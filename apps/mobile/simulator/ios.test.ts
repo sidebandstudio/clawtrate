@@ -11378,6 +11378,100 @@ describe("the iOS app", () => {
   );
 
   it(
+    "#5516: on the engine: on iPhone, a run its subscription's usage limit stopped offers Try again at the reset, which waits with Cancel until Cancel offers it again, whole at the largest text size",
+    { tags: ["engine"] },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Tarragon"]));
+      // Tarragon runs on a subscription of this check's own, where its agent stops at the limit,
+      // which it says resets hours from now.
+      const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-allotment-"));
+      onTestFinished(() => rmSync(home, { recursive: true, force: true }));
+      const {
+        made: [allotment],
+      } = await engineSubscription(url, credential, "Allotment", home);
+      onTestFinished(
+        async () => void (await engineRemoveSubscription(url, credential, allotment!)),
+      );
+      const [tarragon] = await engineBots(url, credential, ["Tarragon"], ENGINE_LIMITED);
+      await engineCommand(url, credential, "bot.update", {
+        botId: tarragon,
+        subscription: allotment,
+      });
+      const key = await engineTask(url, credential, tarragon!, "Plan the beds", "Reset check");
+      const open = [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${tarragon}` }),
+        ...openBotTasks(tarragon!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+      ];
+      const tryAt = { id: "turn-error-try-at-reset", text: "Try again at .+" };
+      const waits = { id: "turn-error-waits", text: "Trying again at .+" };
+      const cancel = { id: "turn-error-cancel-at-reset" };
+      launch({ fresh: true, engine: true });
+      await steps("engine-try-at-reset", [
+        ...open,
+        scrollTo(tryAt, "DOWN", 120_000),
+        still,
+        notSee({ id: waits.id }),
+      ]);
+      await shootPostures("engine-try-at-reset");
+      await steps("engine-trying-at-reset", [
+        tap(tryAt),
+        waitFor(waits, 30_000),
+        see(cancel),
+        notSee({ id: tryAt.id }),
+        still,
+      ]);
+      await shootPostures("engine-trying-at-reset");
+      // The task's row in the bot's list while its message waits: a picture of its dot.
+      if (await shoot()) {
+        await steps("engine-trying-at-reset-tasks", [
+          navBack(),
+          waitFor({ id: `bot-tasks-${tarragon}` }),
+          still,
+        ]);
+        await shoot("engine-trying-at-reset-tasks");
+      }
+      // At the largest text size the card is taller than the chat, which opens at its end: the
+      // line that it waits and Cancel are above. They wrap inside the chat's column, as wide as the
+      // composer. Nothing is pressed at this size, where the composer can cover a button.
+      try {
+        textSize("accessibility-extra-extra-extra-large");
+        launch({ engine: true });
+        await steps("engine-trying-at-reset-largest", [
+          ...open,
+          waitFor({ id: "turn-error" }, 120_000),
+          ...scrollToChat(cancel, "UP", 60_000),
+        ]);
+        const boxes = await layout();
+        const column = boxes.get("composer")?.[0];
+        expect(column, "composer").toBeDefined();
+        for (const id of [waits.id, cancel.id]) {
+          expect(boxes.get(id), id).toBeDefined();
+          for (const box of boxes.get(id)!) {
+            expect(box.x1, id).toBeGreaterThanOrEqual(column!.x1 - 1);
+            expect(box.x2, id).toBeLessThanOrEqual(column!.x2 + 1);
+          }
+        }
+        await shoot("engine-trying-at-reset-largest");
+      } finally {
+        await reset(() => textSize("large"));
+      }
+      launch({ engine: true });
+      await steps("engine-try-at-reset-cancel", [
+        ...open,
+        scrollTo(cancel, "DOWN", 120_000),
+        still,
+        tap(cancel),
+        waitFor(tryAt, 30_000),
+        notSee({ id: waits.id }),
+      ]);
+    },
+  );
+
+  it(
     "#1649: on the engine: on iPhone, a failed run's Get help opens a sheet of the engine's checks with Check again, and a routine's failed run opens the same about its bot",
     { tags: ["engine"] },
     async () => {
