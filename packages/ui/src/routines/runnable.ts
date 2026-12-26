@@ -1,10 +1,28 @@
 // When Run now is offered where a run of a routine is told of, on the Mac and on iPhone, and the
-// chat the run it started is in. No React and no DOM: the iPhone app imports it too.
-import type { ConnectionState, Routine, Task } from "@clawtrate/core";
+// chat the run it started is in; and where Make routine is. No React and no DOM: the iPhone app
+// imports it too.
+import {
+  listedBots,
+  type ClawtrateState,
+  type ConnectionState,
+  type Routine,
+  type Task,
+} from "@clawtrate/core";
 
 export function canManage(connection: ConnectionState): boolean {
   return connection.status === "connected" && connection.canManage;
 }
+
+/**
+ * The bot whose routines Make routine starts in this chat (#5961): its own bot, listed, for someone
+ * who may make routines. Null in a bot team's chat, whose messages a routine of one bot would lose.
+ */
+export const routineBotOf = (state: ClawtrateState, task: Task): string | null =>
+  canManage(state.connection) &&
+  !task.teamChat &&
+  listedBots(state).some((bot) => bot.id === task.botId)
+    ? task.botId
+    : null;
 
 export const running = (routine: Routine) =>
   routine.runningAt !== null || routine.lastTurn === "running";

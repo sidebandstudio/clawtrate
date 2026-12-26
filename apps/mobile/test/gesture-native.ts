@@ -6,6 +6,8 @@
 export const GestureDetector = "GestureDetector";
 export const GestureHandlerRootView = "GestureHandlerRootView";
 export const usePanGesture = <T>(config: T) => config;
+export const useTapGesture = <T>(config: T) => config;
+export const useCompetingGestures = <P, T>(pan: P, tap: T) => ({ pan, tap });
 export const State = { UNDETERMINED: 0, FAILED: 1, BEGAN: 2, CANCELLED: 3, ACTIVE: 4, END: 5 };
 
 export const gestureStates = new Map<number, number>();

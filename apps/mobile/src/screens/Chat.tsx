@@ -109,7 +109,10 @@ import {
   type LayoutChangeEvent,
 } from "react-native";
 import { ClockRow, ScreenFrame, useScreenInsets } from "../components/ScreenFrame.tsx";
+import { RoutineEditor } from "../components/RoutineEditor.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { newDraft, type Draft } from "../../../../packages/ui/src/routines/draft.ts";
+import { routineBotOf } from "../../../../packages/ui/src/routines/runnable.ts";
 import {
   actionKey,
   readView,
@@ -1430,6 +1433,9 @@ export function Chat({
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
+  const routineBot = routineBotOf(state, task);
+  // Make routine's editor, over the chat: what is in the message box stays as it is.
+  const [routine, setRoutine] = useState<Draft | null>(null);
   const actions = useMessageActions({
     taskKey: task.key,
     transcript,
@@ -1440,6 +1446,13 @@ export function Chat({
     covered,
     replies: replies && may.writes,
     composer: may.writes,
+    makeRoutine: routineBot
+      ? (text) => {
+          const { routines } = state;
+          const blank = newDraft(routineBot, routines.routines, Date.now(), routines.omitted === 0);
+          setRoutine({ ...blank, text });
+        }
+      : undefined,
   });
   const targetId = previewId ?? answerMode?.card.id;
   const sendingAnswer = useSyncExternalStore(
@@ -3289,6 +3302,19 @@ export function Chat({
         ))}
       {actions.sheet}
       {actions.renderThread(shownRows)}
+      {routine && (
+        <RoutineEditor
+          state={state}
+          target={{ mode: "new", botId: routine.botId, from: routine }}
+          onClose={() => setRoutine(null)}
+          onSaved={() => {
+            setRoutine(null);
+            AccessibilityInfo.announceForAccessibilityWithOptions("Routine created", {
+              queue: true,
+            });
+          }}
+        />
+      )}
     </ScreenFrame>
   );
   const conversation = (

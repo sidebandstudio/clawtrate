@@ -4,7 +4,10 @@
 // test says so. A test that watches an animation start or stop spies on these.
 import { useMemo } from "react";
 
-export default { View: "AnimatedView" };
+export default {
+  View: "AnimatedView",
+  createAnimatedComponent: <T>(component: T) => component,
+};
 
 export function useSharedValue<T>(start: T) {
   // useMemo, not useState: live-updates.test.ts counts each useState a component calls.
@@ -19,6 +22,9 @@ export function useSharedValue<T>(start: T) {
   }, []);
 }
 export const useAnimatedStyle = <T>(style: () => T) => style();
+export const useAnimatedProps = <T>(props: () => T) => props();
+export const clamp = (value: number, min: number, max: number) =>
+  Math.max(min, Math.min(value, max));
 export const withTiming = (to: number, _config?: object, _done?: (finished?: boolean) => void) =>
   to;
 export const withSpring = (to: number, _config?: object, _done?: (finished?: boolean) => void) =>

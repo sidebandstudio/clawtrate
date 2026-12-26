@@ -1,0 +1,245 @@
+// Make routine on the Mac (#5961): a message's More menu offers it on the person's own plain message
+// where they may make routines, and it opens the routine editor with the chat's bot and the
+// message's words. Mounted on a made-up bridge; every name and message is made up.
+import {
+  emptyActivity,
+  initialRoutinesState,
+  initialState,
+  type Bot,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+  type Routine,
+  type Task,
+  type Transcript,
+  type TranscriptItem,
+} from "@clawtrate/core";
+import type * as React from "react";
+import { createElement } from "react";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { Conversation } from "../src/Conversation.tsx";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { Menu, type MenuEntry } from "../src/Menu.tsx";
+import { routineWords } from "../src/message-words.ts";
+import { act, create, setUpRailWorld, type Instance, type Renderer } from "./rail-harness.ts";
+
+vi.mock("react-dom", async (actual) => ({
+  ...(await actual<object>()),
+  createPortal: (children: unknown) => children,
+}));
+vi.mock("../src/bots/Dialog.tsx", async (actual) => {
+  const react = await import("react");
+  return {
+    ...(await actual<object>()),
+    Dialog: ({ testId, children }: { testId: string; children: React.ReactNode }) =>
+      react.createElement("dialog", { "data-testid": testId }, children),
+  };
+});
+setUpRailWorld();
+beforeAll(() => {
+  const element = () => ({ style: {}, dataset: {}, append: () => {}, remove: () => {} });
+  const getElementById = () => ({ scrollIntoView: () => {} });
+  Object.assign(globalThis.document, { createElement: element, getElementById });
+  Object.assign(globalThis, { innerHeight: 900, cancelAnimationFrame: () => {} });
+});
+
+const KEY = "task-1";
+const T0 = 1_795_000_000_000;
+const ASK = "Water the tomatoes and tell me how dry the soil is.";
+const OTTO = { id: "otto", name: "Otto", role: "", status: "idle" } as unknown as Bot;
+const TASK = { key: KEY, botId: "otto", title: "Garden", status: "idle", updatedAt: T0 } as Task;
+
+const item = (id: string, text: string, extra: Partial<TranscriptItem> = {}) =>
+  ({
+    id,
+    messageId: id,
+    role: "user",
+    timestamp: T0,
+    model: null,
+    blocks: [{ kind: "text", text }],
+    ...extra,
+  }) as TranscriptItem;
+const ITEMS: TranscriptItem[] = [
+  item("mine", ASK, { directInstruction: true }),
+  item("unmarked", "Look at the roses."),
+  item("filed", "Read this.", {
+    directInstruction: true,
+    attachments: [{ name: "beds.txt", mimeType: "text/plain", size: 4 }] as never,
+  }),
+  item("quoted", '> Quoting "beds.txt":\n> Row three\n\nDo this again.', {
+    directInstruction: true,
+  }),
+  item("linked", "Like that chat.", {
+    directInstruction: true,
+    links: [{ key: "task-2", name: "Seeds" }] as never,
+  }),
+  {
+    ...item("theirs", "The soil is dry.", {}),
+    role: "assistant",
+    blocks: [{ kind: "text", text: "The soil is dry.", messageId: "theirs" }],
+  },
+];
+
+function stateFor(canManage: boolean): ClawtrateState {
+  return {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      status: "connected",
+      engine: true,
+      canOperate: true,
+      canManage,
+      connectedAt: T0,
+    },
+    bots: [OTTO],
+    tasksByBot: { otto: [TASK] },
+    routines: { ...initialRoutinesState, status: "loaded" },
+  };
+}
+
+let shown: Renderer | null = null;
+let asked: BridgeCommand[] = [];
+async function mount(state: ClawtrateState) {
+  asked = [];
+  const transcript = {
+    ...emptyActivity,
+    ...{ linkedRuns: {}, interSession: [], mcpTools: {}, sessionKey: KEY, status: "ready" },
+    ...{ items: ITEMS, runs: [], outbox: [], error: null, hasMore: false, live: null },
+    loadedAt: T0,
+  } as unknown as Transcript;
+  const bridge = {
+    info: { kind: "desktop", version: "1.0.0" },
+    getState: () => state,
+    subscribe: () => () => {},
+    send: async () => {},
+    invoke: (command: BridgeCommand) => {
+      asked.push(command);
+      if (command.type !== "createRoutine") return new Promise(() => {});
+      const { input } = command;
+      return Promise.resolve({ status: "saved", routine: { id: "r-1", ...input } as Routine });
+    },
+  } as unknown as ClawtrateBridge;
+  await act(async () => {
+    shown = create(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(Conversation, {
+          ...{ task: TASK, bot: OTTO, taskCount: 1, discovery: state.discovery, transcript },
+          ...{ openError: null, panelOpen: false, strip: null, refreshNote: false },
+          ...{ interactive: true, connection: state.connection, online: true, current: true },
+          ...{ onTogglePanel() {}, onOpenPanel() {}, onBack() {}, onReload() {} },
+        } as never),
+      }),
+    );
+  });
+}
+afterEach(async () => {
+  await act(() => shown?.unmount());
+  shown = null;
+});
+
+const click = (node: Instance) =>
+  act(async () => {
+    (node.props.onClick as (event: unknown) => void)({
+      detail: 1,
+      currentTarget: { getBoundingClientRect: () => ({}), isConnected: true, focus() {} },
+    });
+  });
+/** What the More menu of the message `id` offers, the menu left open. */
+async function more(id: string): Promise<MenuEntry[]> {
+  const [unit] = shown!.root.findAllByProps({ "data-message": id });
+  const [button] = unit!.findAll(
+    (node) =>
+      node.type === "button" && String(node.props["aria-label"] ?? "").startsWith("More for"),
+  );
+  await click(button!);
+  const menus = shown!.root.findAll((node) => node.type === Menu);
+  return menus.at(-1)!.props.entries as MenuEntry[];
+}
+const labels = (entries: MenuEntry[]) =>
+  entries.flatMap((each) => ("label" in each ? [each.label] : []));
+const choose = (entries: MenuEntry[], label: string) =>
+  act(async () => {
+    const entry = entries.find((each) => "label" in each && each.label === label);
+    (entry as { onSelect(): void }).onSelect();
+  });
+const editors = () => shown!.root.findAllByProps({ "data-testid": "routine-editor" });
+const byId = (id: string) =>
+  shown!.root.findAll((node) => typeof node.type === "string" && node.props.id === id)[0]!;
+const button = (label: string) =>
+  shown!.root.findAll((node) => node.type === "button" && textOf(node) === label)[0]!;
+const textOf = (node: Instance | string): string =>
+  typeof node === "string"
+    ? node
+    : ((node as Instance & { children: (Instance | string)[] }).children ?? [])
+        .map(textOf)
+        .join("");
+
+describe("#5961: Make routine from your own message on the Mac", () => {
+  it("#5961: only your own plain message offers Make routine, and only where you may make routines", async () => {
+    await mount(stateFor(true));
+    const offered: Record<string, boolean> = {};
+    for (const { id } of ITEMS) offered[id] = labels(await more(id)).includes("Make routine");
+    expect(offered).toEqual({
+      mine: true,
+      unmarked: false,
+      filed: false,
+      quoted: false,
+      linked: false,
+      theirs: false,
+    });
+    await mount(stateFor(false));
+    expect(labels(await more("mine"))).not.toContain("Make routine");
+  });
+
+  it("#5961: a message that leans on a reply, an answer, a handoff or a cut has no routine words", () => {
+    const plain = item("p", ASK, { directInstruction: true });
+    expect(routineWords(plain)).toBe(ASK);
+    expect(routineWords(item("p", ASK))).toBeNull();
+    for (const extra of [
+      { replyTo: { id: "a", text: "Earlier", sender: null } },
+      { answers: { id: "q", question: "Which bed?" } },
+      { handedTo: { botId: "pip", taskKey: "t", state: "open" } },
+      { cut: ["blocks[0].text"] },
+      { pictures: [{}] },
+    ])
+      expect(routineWords({ ...plain, ...extra } as TranscriptItem)).toBeNull();
+  });
+
+  it("#5961: Make routine opens the routine editor for the chat's bot with the message's words; Cancel leaves the draft and the routines as they were", async () => {
+    writeDraft(`|${KEY}`, "Half a thought");
+    await mount(stateFor(true));
+    await choose(await more("mine"), "Make routine");
+    expect(editors()).toHaveLength(1);
+    expect(byId("e-text").props.value).toBe(ASK);
+    expect(byId("e-name").props.value).toBe("");
+    const [bot] = shown!.root.findAll(
+      (node) => (node.props.field as { id?: string } | undefined)?.id === "e-bot",
+    );
+    expect(bot!.props.value).toBe("otto");
+    await click(button("Cancel"));
+    expect(editors()).toHaveLength(0);
+    expect(readDraft(`|${KEY}`)).toBe("Half a thought");
+    expect(asked.filter(({ type }) => type.includes("Routine"))).toEqual([]);
+    writeDraft(`|${KEY}`, "");
+  });
+
+  it("#5961: Create makes exactly one routine for the chat's bot and runs nothing", async () => {
+    await mount(stateFor(true));
+    await choose(await more("mine"), "Make routine");
+    await act(async () =>
+      (byId("e-name").props.onChange as (event: unknown) => void)({
+        target: { value: "Tomato check" },
+      }),
+    );
+    await click(button("Create routine"));
+    expect(editors()).toHaveLength(0);
+    const writes = asked.filter(({ type }) => type.includes("Routine") || type.includes("send"));
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({
+      type: "createRoutine",
+      input: { botId: "otto", name: "Tomato check", text: ASK },
+    });
+  });
+});

@@ -150,6 +150,7 @@ vi.mock("../src/screens/TaskInfo.tsx", () => ({
   TaskInfo: ({ status }: { status: ReactNode }) =>
     createElement("View", { testID: "task-info" }, status),
 }));
+vi.mock("../src/components/RoutineEditor.tsx", () => ({ RoutineEditor: "RoutineEditor" }));
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/Markdown.tsx", () => ({ Markdown: "Markdown" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
