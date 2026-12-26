@@ -612,7 +612,7 @@ export function googleApi(testOrigin?: string) {
       ...(full && {
         description: cut(each.description, BODY_CHARS),
         attendees,
-        attendees_left_out: guests.length - attendees.length,
+        attendees_left_out: Math.max(0, guests.length - MAX_ADDRESSES),
         ...(hidden && { attendees_hidden: true as const }),
       }),
     };
