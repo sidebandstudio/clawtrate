@@ -159,6 +159,8 @@ export type ConnectionState = {
    * brief's phone setting: nothing may rely on turning the phone off there.
    */
   briefRoutines?: boolean;
+  /** False when the engine can keep the setting but has to run every brief. Absent on older engines. */
+  skipEmptyBriefs?: boolean;
   /**
    * The engine writes a proposed brief's receipt with the press on its card, or refuses the press
    * (its welcome's `proposalReceipts`). False on an engine from before, which would make the routine

@@ -6,6 +6,7 @@ import {
   BRIEF_READS,
   gatewayStamp,
   type BridgeSession,
+  type BriefDelivery,
   type BriefRead,
   type BriefRoutineEdit,
   type ClawtrateBridge,
@@ -80,8 +81,14 @@ export function useNewProposalStands(
 
 export const WEEKDAYS = [1, 2, 3, 4, 5];
 
-/** What the card chooses: the days, the time and zone, and whether the phone is told. */
-export type Choice = { botId: string; days: number[]; time: string; tz: string; phone: boolean };
+export type Choice = {
+  botId: string;
+  days: number[];
+  time: string;
+  tz: string;
+  phone: boolean;
+  skipEmpty: boolean;
+};
 
 /**
  * The brief routines whose briefs come to this chat, by the record: the one named (a brief's own,
@@ -122,6 +129,7 @@ export function choiceOf(routine: Routine, now: number): Choice | null {
     time: draft.time,
     tz: draft.tz,
     phone: routine.deliver?.phone ?? false,
+    skipEmpty: routine.deliver?.skipEmpty ?? false,
   };
 }
 
@@ -150,6 +158,13 @@ export function writeNote(word: string, result: RoutineWrite): string | null {
 export const errorText = (error: unknown) =>
   error instanceof Error ? error.message : String(error);
 
+// Older engines refuse an extra key. A phone-only edit leaves the stored choice alone.
+const deliveryOf = ({ phone, skipEmpty }: Choice, was = false): BriefDelivery => ({
+  chat: true,
+  phone,
+  ...(skipEmpty !== was && { skipEmpty }),
+});
+
 /** The input a Turn on writes: this brief's choice, its reads all the engine records. */
 export function newRoutine(
   choice: Choice,
@@ -164,12 +179,12 @@ export function newRoutine(
     schedule: scheduleOf(draftFor(choice, now)),
     target: "other",
     reads: BRIEF_READS.map((kind) => ({ kind })),
-    deliver: { chat: true, phone: choice.phone },
+    deliver: deliveryOf(choice),
     ...(taskKey === null ? {} : { taskId: taskKey }),
   };
 }
 
-/** Only what differs between the card's choice and a routine's: its schedule, its phone, or both. */
+/** Only what differs between the card's choice and a routine's. */
 export function changesFrom(routine: Routine, choice: Choice, now: number): BriefRoutineEdit {
   const was = choiceOf(routine, now);
   const sameDays = was !== null && [...was.days].sort().join() === [...choice.days].sort().join();
@@ -180,7 +195,9 @@ export function changesFrom(routine: Routine, choice: Choice, now: number): Brie
     was.tz === zoneOf(draftFor(choice, now));
   return {
     ...(sameSchedule ? {} : { schedule: scheduleOf(draftFor(choice, now)) }),
-    ...(was?.phone === choice.phone ? {} : { deliver: { chat: true, phone: choice.phone } }),
+    ...(was?.phone === choice.phone && was.skipEmpty === choice.skipEmpty
+      ? {}
+      : { deliver: deliveryOf(choice, was?.skipEmpty) }),
   };
 }
 
@@ -444,6 +461,7 @@ export function useProposal(
     time: line.time,
     tz: line.timeZone,
     phone: line.phone ?? routine?.deliver?.phone ?? true,
+    skipEmpty: routine?.deliver?.skipEmpty ?? false,
   };
   const reads = routine?.reads?.map((each) => each.kind) ?? [...BRIEF_READS];
 

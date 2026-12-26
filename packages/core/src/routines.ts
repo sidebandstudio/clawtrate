@@ -42,14 +42,14 @@ export const MAX_ROUTINE_RUN_TEXT_CHARS = 2_048;
 export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as const;
 export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
 /** Where a brief goes: always its bot's chat, the routine's task; with `phone`, a notification too. */
-export type BriefDelivery = { chat: true; phone: boolean };
+export type BriefDelivery = { chat: true; phone: boolean; skipEmpty?: boolean };
 /**
  * Why an engine skipped a run (`lastStatus: "skipped"`): `missed`, the engine wasn't running when it
  * was due; `busy`, its last run hadn't finished; `too-soon`, a bot's own routine ran too recently;
  * `no-subscription`, its bot has no subscription chosen on this machine; `away`, the machine its
  * bot works on wasn't connected; `run-limit`, its bot had used its runs for the day;
  * `week-limit`, its bot had used its tokens for the week; `plan-out`, the plan its bot runs on was
- * used up.
+ * used up; `empty`, the scheduled brief had no updates in its selected sources.
  */
 export const ROUTINE_SKIPS = [
   "missed",
@@ -60,6 +60,7 @@ export const ROUTINE_SKIPS = [
   "run-limit",
   "week-limit",
   "plan-out",
+  "empty",
 ] as const;
 export type RoutineSkip = (typeof ROUTINE_SKIPS)[number];
 /**
@@ -156,8 +157,8 @@ export type Routine = {
   waitsFor?: string;
   /** The task of the turn waiting for an answer, even across later skipped runs. */
   waitingSessionKey?: string;
-  /** On the engine: its own bot made it, with its tool. */
-  madeBy?: "bot";
+  /** A bot made it with its tool, or a person made this brief. */
+  madeBy?: "bot" | "person";
   /** On the engine: paused because it came over with its bot, until the person turns it on. */
   pausedReason?: "imported";
   /** On the engine: brought over from OpenClaw or Hermes, which the app may name. */

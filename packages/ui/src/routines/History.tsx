@@ -163,7 +163,13 @@ export function History({
                         {run.name}
                       </span>
                       <span className="r-row-line">
-                        {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
+                        {run.skip === "empty" ? (
+                          `${outcome.text} · ${owner.name}`
+                        ) : (
+                          <>
+                            {owner.name} · <span data-tone={outcome.tone}>{outcome.text}</span>
+                          </>
+                        )}
                       </span>
                     </span>
                     <time dateTime={new Date(run.runAt).toISOString()}>{at}</time>
