@@ -756,6 +756,52 @@ test("#103: the system opens Clawtrate's links with this app, by the command the
   );
 });
 
+test("#1125: a chat link given to a second launch reaches the open window, and its words wait in the message box", async () => {
+  // As Windows starts the app for a link, and as a second launch on a Mac can be given one.
+  const { state } = await hello();
+  const bot = state.bots.find(({ name }) => name === "Juniper")!.id;
+  const gateway = state.connection.gatewayId!;
+  const text = "Words from a link";
+  // Beside the page's own listener: what the preload hands on, and that it comes once.
+  await page.evaluate(() => {
+    const at = window as unknown as {
+      clawtrateHost: { onChatLink(listener: (link: unknown) => void): () => void };
+      linksHeard: unknown[];
+      stopHearing: () => void;
+    };
+    at.linksHeard = [];
+    at.stopHearing = at.clawtrateHost.onChatLink((link) => at.linksHeard.push(link));
+  });
+  const heard = () =>
+    page.evaluate(() => (window as unknown as { linksHeard: unknown[] }).linksHeard);
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const second = spawn(
+    packagedExecutable(APP),
+    [
+      `--user-data-dir=${USER_DATA}`,
+      `--clawtrate-setup-sandbox=${SANDBOX}`,
+      "--",
+      `${CHAT_LINK_SCHEME}://chat?bot=${bot}&gateway=${gateway}&text=${encodeURIComponent(text)}`,
+    ],
+    { cwd: place.cwd, env: place.env, stdio: "ignore" },
+  );
+  const code = await Promise.race([
+    new Promise<number | null>((resolve) => second.once("exit", resolve)),
+    sleep(15_000).then(() => "running" as const),
+  ]);
+  if (code === "running") second.kill();
+  expect(code, "the second launch's exit code").toBe(0);
+  const link = { id: expect.any(Number), status: "valid", link: { bot, gateway, text } };
+  await expect.poll(heard).toEqual([link]);
+  const composer = page.getByTestId("composer-input");
+  await expect(composer).toHaveValue(text);
+  await expect(page.getByTestId("transcript").getByText(text, { exact: true })).toHaveCount(0);
+  expect(await heard(), "it came once").toEqual([link]);
+  // The box empty again for the tests after this one.
+  await composer.fill("");
+  await page.evaluate(() => (window as unknown as { stopHearing(): void }).stopHearing());
+});
+
 test("#4760: closing and reopening the window keeps the chat and the unsent words", async () => {
   test.skip(process.platform !== "darwin", "Mac only: elsewhere closing the window quits");
   await page
