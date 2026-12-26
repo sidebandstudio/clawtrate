@@ -11,7 +11,14 @@ import {
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { BACK, SENDS_ITSELF_MS } from "../src/client.ts";
-import { createEngineSession, NOT_CONNECTED, RETRY_FIRST_MS, RETRY_MAX_MS } from "../src/index.ts";
+import {
+  ASKED_MS,
+  createEngineSession,
+  NOT_CONNECTED,
+  QUIET_MS,
+  RETRY_FIRST_MS,
+  RETRY_MAX_MS,
+} from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
 type Frame = Record<string, unknown>;
@@ -104,6 +111,39 @@ describe("a message whose connection is lost before its answer", () => {
     expect(said(me, key)).toEqual(["Hi", "Next"]);
     const [first, again] = sends(me);
     expect(again).toEqual(first!.slice(-1));
+  });
+
+  it("#5870: sent to another computer over a connection that died unnoticed, it is there within seconds, once", async () => {
+    const { me: owner, key, server } = await idle();
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+    const line = { dead: false };
+    const me = await peer(server.address, {
+      pair: { code, name: "Laptop" },
+      liveness: true,
+      here: false,
+      withhold: () => line.dead,
+    });
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.status === "ready");
+    // Dead both ways: what the engine still had to say doesn't come either.
+    line.dead = true;
+    me.hold.when = () => true;
+    me.clock.advance(QUIET_MS);
+    const { ended } = await press(me, key, "Next");
+    me.clock.advance(ASKED_MS);
+    // The second connection opens: the engine answers, so the first is what went. The client closes
+    // it once it has seen that.
+    await me.sockets.at(-1)!.closed;
+    me.clock.advance(ASKED_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    await until(me.client, () => rows(me, key)[0]?.carried === "waiting");
+    expect(rows(me, key)).toMatchObject([{ text: "Next", onItsWay: true, carried: "waiting" }]);
+    line.dead = false;
+    me.hold.when = null;
+    me.clock.advance(RETRY_FIRST_MS);
+    expect(await ended).toBeNull();
+    await until(me.client, () => rows(me, key).length === 0);
+    expect(said(me, key)).toEqual(["Hi", "Next"]);
   });
 
   it("#5864: goes by itself however often the connection ends, always the same command, and is one message", async () => {

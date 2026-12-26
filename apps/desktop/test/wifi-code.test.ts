@@ -8,6 +8,7 @@ import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
 import * as check from "@clawtrate/engine/key-check";
 import {
+  ASKED_MS,
   createEngineClient,
   engineLink,
   parseEngineLink,
@@ -344,6 +345,74 @@ describe("#5423: a setup code for the same Wi-Fi, on another Mac", () => {
     await vi.waitFor(async () =>
       expect((await file.kept())?.host).toMatch(new RegExp(`^${lanAddress(21)}:`)),
     );
+  });
+
+  it("#5870: a second connection that only looks whether that Mac answers changes nothing kept of the way there", async () => {
+    const net = network();
+    net.at.set(lanAddress(20), "engine");
+    const mac = await studio([lanAddress(20), lanAddress(21)], { name: null });
+    const file = keptIn();
+    // While `quiet`, what the engine says on the connection in use waits, as from a busy one.
+    let quiet = false;
+    const waiting: (() => void)[] = [];
+    let closes = 0;
+    const { open } = net;
+    net.open = (...given) =>
+      new Proxy(open(...given), {
+        get: (target, key) => {
+          const value = Reflect.get(target, key, target) as unknown;
+          if (key === "close")
+            return (...code: []) => {
+              closes += 1;
+              target.close(...code);
+            };
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+        set: (target, key, value) => {
+          const handler = value as ((event: unknown) => void) | null;
+          const given =
+            key === "onmessage" && handler
+              ? (event: unknown) =>
+                  quiet ? void waiting.push(() => handler(event)) : handler(event)
+              : value;
+          return Reflect.set(target, key, given, target);
+        },
+      });
+    const app = await laptop(net, file.store, { runsHere: async () => false });
+    await app.runtime.connect(givenSetupLink(await mac.code())!);
+    await app.connected();
+    await vi.waitFor(async () => expect((await file.kept())?.lan?.hosts).toHaveLength(1));
+    const was = await file.kept();
+    const { client } = app.runtime;
+    // Another address leads there by now.
+    net.at.clear();
+    net.at.set(lanAddress(21), "engine");
+    net.tried.length = 0;
+    closes = 0;
+    quiet = true;
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+      shouldClearNativeTimers: true,
+    });
+    try {
+      app.runtime.homeClients().get(client.state.botHomeId!)!.lookNow();
+      vi.advanceTimersByTime(ASKED_MS);
+      // On real sockets, a step of it each turn: the first address is let go, the second one opens
+      // and is closed at once.
+      for (let turn = 0; turn < 10_000 && (closes < 2 || waiting.length === 0); turn += 1)
+        await new Promise((resolve) => setImmediate(resolve));
+      expect(net.tried).toEqual([lanAddress(20), lanAddress(21)]);
+      expect(closes).toBe(2);
+      quiet = false;
+      for (const go of waiting.splice(0)) go();
+      vi.advanceTimersByTime(2 * ASKED_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(net.tried).toHaveLength(2);
+    expect(client.state.connection.status).toBe("connected");
+    expect(await file.kept()).toEqual(was);
+    expect(await mac.devices()).toHaveLength(1);
   });
 
   it("#5423: says nothing to an engine with another key, at a join and at a later connection, and what is kept stays", async () => {

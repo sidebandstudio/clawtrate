@@ -14,7 +14,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
-import type { EngineSocket } from "@clawtrate/engine-client";
+import { ASKED_MS, type EngineSocket } from "@clawtrate/engine-client";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { throughSocket } from "../../src/host/machine-socket.ts";
 import {
@@ -2441,6 +2441,61 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     await onMachine(runtime);
     expect(forwardsOf(fake)).toBe(2);
     expect(fake.calls).toContain("close");
+  });
+
+  it("#5870: a computer over SSH whose connection is open and says nothing is dialled again through its forward", async () => {
+    let silent = false;
+    let dials = 0;
+    // The connection in use hears nothing any more; one dialled after gets through.
+    const { fake, runtime } = await inUse(
+      {},
+      20,
+      undefined,
+      (socketPath, url) => {
+        const socket = throughSocket(socketPath, url);
+        const late = silent;
+        dials += 1;
+        return new Proxy(socket, {
+          get: (target, key) => {
+            const value = Reflect.get(target, key, target) as unknown;
+            return typeof value === "function" ? value.bind(target) : value;
+          },
+          set: (target, key, value) => {
+            const handler = value as ((event: unknown) => void) | null;
+            const given =
+              key === "onmessage" && handler
+                ? (event: unknown) => (silent && !late ? undefined : handler(event))
+                : value;
+            return Reflect.set(target, key, given, target);
+          },
+        });
+      },
+      () => async () => false,
+    );
+    const status = () => runtime.client.state.connection.status;
+    silent = true;
+    const was = dials;
+    vi.useFakeTimers({
+      toFake: ["setTimeout", "clearTimeout"],
+      shouldClearNativeTimers: true,
+    });
+    try {
+      runtime.homeClients().get(runtime.client.state.botHomeId!)!.lookNow();
+      vi.advanceTimersByTime(ASKED_MS);
+      expect(dials).toBe(was + 1);
+      expect(status()).toBe("connected");
+      // The second connection opens on real sockets, a step of it each turn; then the wait goes on.
+      for (let turn = 0; turn < 1_000 && status() === "connected"; turn += 1) {
+        await new Promise((resolve) => setImmediate(resolve));
+        vi.advanceTimersByTime(ASKED_MS / 100);
+      }
+      expect(status()).toBe("reconnecting");
+      vi.advanceTimersByTime(20);
+    } finally {
+      vi.useRealTimers();
+    }
+    await onMachine(runtime);
+    expect(forwardsOf(fake)).toBe(1);
   });
 
   it("dials again after its engine goes while the machine of a new SSH connection is being saved, with no press", async () => {

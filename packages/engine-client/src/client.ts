@@ -41,8 +41,10 @@ import {
   type ShellTask,
 } from "@clawtrate/engine/wire";
 import {
+  ASKED_MS,
   monotonic,
   PING_AFTER_MS,
+  QUIET_MS,
   RESTART_RETRY_MS,
   RESUME_MS,
   RETRY_FIRST_MS,
@@ -216,8 +218,12 @@ const MAX_CACHED_MESSAGES = 100;
 export const MAX_STOP_ERRORS = 16;
 
 export type EngineClientOptions = {
-  /** A socket with the browser's shape, open on `url`. */
-  open(url: string): EngineSocket;
+  /**
+   * A socket with the browser's shape, open on `url`. `trial`: only to see whether the engine
+   * answers, beside the socket in use (`lookNow`). It is closed once it opens, with nothing said on
+   * it, so nothing about the way there is to be kept.
+   */
+  open(url: string, trial?: true): EngineSocket;
   clock?: EngineClock;
   /**
    * False when the host reconnects it: after a drop nothing is dialled until the host calls
@@ -342,6 +348,13 @@ export interface EngineClient extends HostClient {
    */
   idle(): Promise<void>;
   retry(): void;
+  /**
+   * Asks the engine now whether it is still there, with `liveness`: this computer woke or its
+   * network changed, so the connection may be gone and nothing says so. One on another computer
+   * (`here`) that stays silent is tried on a second connection too, and let go only once that one
+   * opens, so one that is only busy is never cut; any other is only asked.
+   */
+  lookNow(): void;
   disconnect(): void;
   /** `outgoing`, for a `message.send`: the row it sends, which the engine's message replaces. */
   command(kind: string, payload: Payload, outgoing?: Outgoing): Promise<Committed>;
@@ -697,7 +710,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   /** Stops the silence watch on the socket in use (`liveness`). */
   let unwatch: (() => void) | null = null;
   /** Tells that watch a frame came after the welcome, which starts its count of silence again. */
-  let heard: (() => void) | null = null;
+  let heard: ((pong: boolean) => void) | null = null;
+  /** Has that watch ask the engine now (`lookNow`), or only once it was quiet for this long. */
+  let askNow: ((quietFor?: number) => void) | null = null;
+  /** Whether the engine that welcomed the socket in use runs on another computer (`here`). */
+  let elsewhere = false;
   /**
    * Asks that watch, as a frame arrives, whether the socket is still its own: a look already due
    * is taken first, as if its timer had fired, so a frame never revives a socket that look lets go.
@@ -931,7 +948,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     // the welcome too, that comes once the socket's time is up never takes it back.
     if (stillWatched?.() === false) return;
     // Only once welcomed does a frame count as the engine answering: the welcome starts that.
-    if (ready) heard?.();
+    if (ready) heard?.(frame.t === "pong");
     switch (frame.t) {
       case "welcome": {
         if (pair !== null && frame.device !== undefined && "pair" in options) {
@@ -979,7 +996,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             drafts: showsDrafts,
           },
         });
-        if (device && !saidHere) sayHere(frame.engineId);
+        if (device) sayHere(frame.engineId);
         joinWaiting = false;
         anothers = device ? undefined : false;
         sayCarries();
@@ -1314,7 +1331,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let deadline = elapsed() + SILENT_MS;
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
+    let last = elapsed();
     let cancel = () => {};
+    /** Ends what goes on since the engine was asked now, until its pong is here. */
+    let endAsk: (() => void) | null = null;
     /** When the look waited for now is due. */
     let due = 0;
     /** The look at `at`: whether the socket is still kept. */
@@ -1345,6 +1365,58 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (on === socket && look(elapsed())) next();
       });
     };
+    /**
+     * Asked, an engine on another computer has `ASKED_MS` to send something. Silent, it is busy or
+     * the way there is gone, and only a second connection tells: once that opens, the engine answers
+     * again, so the first has as long once more and is let go if it still says nothing. One that
+     * doesn't open lets go of nothing: a busy engine is waited for, up to `SILENT_MS`.
+     */
+    const doubt = () => {
+      let beside: EngineSocket | null = null;
+      let stop = () => {};
+      endAsk = () => {
+        endAsk = null;
+        stop();
+        // Forgotten first: closing one that hasn't opened may say so at once, which would dial again.
+        const trial = beside;
+        beside = null;
+        trial?.close();
+      };
+      const wait = (then: () => void) => {
+        stop();
+        stop = clock.after(ASKED_MS, () => {
+          if (on === socket) then();
+        });
+      };
+      /** The engine answers again: the first connection has until then, by its own ping. */
+      const lastWait = () => {
+        send({ t: "ping" });
+        const until = elapsed() + ASKED_MS;
+        wait(() => {
+          // This process stalled: the answer may be here and not read yet, so it is asked once more.
+          if (elapsed() - until > STALL_MS) return lastWait();
+          endAsk?.();
+          dropped(on, "silent");
+        });
+      };
+      const dial = () => {
+        const tried = open(address!, true);
+        beside = tried;
+        let opened = false;
+        tried.onopen = () => {
+          if (beside !== tried || on !== socket) return tried.close();
+          opened = true;
+          tried.close();
+          lastWait();
+        };
+        tried.onmessage = () => {};
+        tried.onerror = () => {};
+        tried.onclose = () => {
+          if (beside === tried && on === socket && !opened) wait(dial);
+        };
+      };
+      wait(dial);
+    };
     next();
     stillWatched = () => {
       const at = elapsed();
@@ -1354,19 +1426,39 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       next();
       return true;
     };
-    heard = () => {
+    heard = (pong) => {
       const at = elapsed();
+      last = at;
       deadline = at + SILENT_MS;
       nextPing = at + PING_AFTER_MS;
       extended = false;
+      if (endAsk === null) return;
+      // A frame from before may still come on a way that is gone; the pong can't.
+      endAsk();
+      if (!pong) doubt();
     };
-    unwatch = () => cancel();
+    askNow = (quietFor = 0) => {
+      // A look already due comes first: it may be the one that finds a stall.
+      if (!ready || stillWatched?.() === false) return;
+      const at = elapsed();
+      if (at - last < quietFor) return;
+      send({ t: "ping" });
+      nextPing = at + PING_AFTER_MS;
+      // Asked again before it answered, it gets no more time.
+      if (elsewhere && endAsk === null) doubt();
+    };
+    unwatch = () => {
+      cancel();
+      endAsk?.();
+    };
   }
   function stopWatching() {
     unwatch?.();
     unwatch = null;
     heard = null;
+    askNow = null;
     stillWatched = null;
+    elsewhere = false;
   }
 
   /** The wait ended with no yes: its code is used up, and it shows as a refused code does. */
@@ -1392,6 +1484,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     const welcomedOn = socket;
     const say = (runsHere: boolean | undefined) => {
       if (runsHere === undefined || socket !== welcomedOn || !ready) return;
+      elsewhere = !runsHere;
+      if (saidHere) return;
       send({ t: "call", id: HERE_CALL_ID, kind: "device.here", payload: { here: runsHere } });
     };
     if (typeof here === "function") void here(engineId).then(say, () => {});
@@ -1779,6 +1873,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       connection({ status: "connecting", retryAt: null });
       openSocket();
     },
+    lookNow: () => askNow?.(),
     disconnect() {
       updates.forget();
       close();
@@ -1809,6 +1904,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       ended();
     },
     command(kind, payload, outgoing) {
+      // A new task may be made before its first message goes: that asks as a send does.
+      if (kind === "task.create") askNow?.(QUIET_MS);
       if (kind === "message.send" && Array.isArray(payload.quotes)) {
         if (!payload.quotes.length) {
           payload = { ...payload };
@@ -1860,6 +1957,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     },
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
     sending(taskId, shown, send, id = randomId()) {
+      askNow?.(QUIET_MS);
       // Where the engine will put it, by what the record holds now: into the running turn, after
       // the turns waiting, or a turn of its own.
       const turns = records.get(taskId)?.turns ?? [];
@@ -2006,6 +2104,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       );
     },
     sendingNew(kind, payload) {
+      askNow?.(QUIET_MS);
       const sent = startSend(randomId());
       sendingsNew.add(sent);
       return tracked(

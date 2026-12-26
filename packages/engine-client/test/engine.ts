@@ -179,6 +179,7 @@ function apart(
   drop?: (frame: Record<string, unknown>) => boolean,
   hold?: Hold,
   reshape?: (frame: Record<string, unknown>) => void,
+  closesAtOnce = false,
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -209,7 +210,11 @@ function apart(
       return socket.readyState;
     },
     send: (data: string) => socket.send(data),
-    close: (code?: number) => socket.close(code),
+    close: (code?: number) => {
+      const opening = socket.readyState === WebSocket.CONNECTING;
+      socket.close(code);
+      if (opening && closesAtOnce) handlers.onclose?.({});
+    },
   };
   for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
     Object.defineProperty(shown, name, {
@@ -244,6 +249,8 @@ export async function peer(
     people?: boolean;
     holdsQueued?: boolean;
     liveness?: boolean;
+    /** Whether it runs on the engine's own computer, for one that joins by a code (`pair`). */
+    here?: boolean;
     /** The host's starts for this viewer's window (`createStartRecovery`). */
     recovery?: StartRecovery;
     /** What the host gives this viewer. */
@@ -252,6 +259,8 @@ export async function peer(
     withhold?: (frame: Record<string, unknown>) => boolean;
     /** Changes each frame the client is sent before it reaches it, as another engine would send it. */
     reshape?: (frame: Record<string, unknown>) => void;
+    /** A socket closed before it opened says so in that same call, as the app's own over Wi-Fi does. */
+    closesAtOnce?: boolean;
   } = {},
 ): Promise<Peer> {
   const clock = manualClock();
@@ -273,6 +282,7 @@ export async function peer(
     ...(options.people === undefined ? {} : { people: options.people }),
     ...(options.holdsQueued && { holdsQueued: true }),
     ...(options.liveness === undefined ? {} : { liveness: options.liveness }),
+    ...(options.here === undefined ? {} : { here: options.here }),
     open(url) {
       const socket = new WebSocket(url === address ? destination : url);
       const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
@@ -290,7 +300,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop, hold, options.reshape);
+      return apart(socket, options.drop, hold, options.reshape, options.closesAtOnce);
     },
   });
   onTestFinished(() => client.stop());

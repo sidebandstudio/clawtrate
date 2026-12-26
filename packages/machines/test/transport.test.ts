@@ -34,7 +34,12 @@ describe("the options the transport gives ssh", () => {
     expect(pairs(SSH_RUN_OPTIONS)).toEqual(["clearallforwardings=yes"]);
     // Only a call that listens for Tailscale's check lets its banner through.
     expect(pairs(SSH_CHECK_OPTIONS)).toEqual(["loglevel=info"]);
-    expect(pairs(SSH_FORWARD_OPTIONS)).toEqual(["exitonforwardfailure=yes"]);
+    // #5870: a box that is gone ends its forward, after about 20 seconds.
+    expect(pairs(SSH_FORWARD_OPTIONS)).toEqual([
+      "exitonforwardfailure=yes",
+      "serveraliveinterval=5",
+      "serveralivecountmax=3",
+    ]);
     // Each `-o` is followed by its value; nothing else stands alone but `-T` and `-N`.
     const all = [
       ...SSH_SAFE_OPTIONS,

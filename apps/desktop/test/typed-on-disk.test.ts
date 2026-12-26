@@ -29,6 +29,17 @@ it("#5865: while somebody goes on typing, their words are on the disk every five
   expect(flush).toHaveBeenCalledTimes(4);
 });
 
+it("#5870: a clock set back while somebody types keeps no write away", () => {
+  const flush = vi.fn();
+  const typed = typedOnDisk(flush);
+  for (let at = 0; at < 5_000; at += 100) {
+    if (at === 2_000) vi.setSystemTime(Date.now() - 60 * 60_000);
+    typed.written();
+    vi.advanceTimersByTime(100);
+  }
+  expect(flush).toHaveBeenCalledOnce();
+});
+
 it("#5865: as the app ends they are on the disk at once, and once more as it is asked again", () => {
   const flush = vi.fn();
   const typed = typedOnDisk(flush);

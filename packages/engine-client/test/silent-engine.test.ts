@@ -7,15 +7,20 @@
 // its task after either (`lost-sends.test.ts`). An ordinary read may go once more to
 // the same engine; a one-shot read never; another engine is sent nothing meant for the old one.
 // A dial after the first welcome is bounded the same way. Every name is made up.
+import { once } from "node:events";
+import { connect, createServer, type AddressInfo } from "node:net";
 import { WebSocket } from "ws";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
+  ASKED_MS,
   createEngineClient,
   OutcomeUnknownError,
   RETRY_MAX_MS,
   PING_AFTER_MS,
+  QUIET_MS,
   RETRY_FIRST_MS,
   SILENT_MS,
+  STALL_MS,
   type EngineSocket,
 } from "../src/index.ts";
 import { bot, connected, engine, manualClock, peer, SECRET, until, type Peer } from "./engine.ts";
@@ -369,6 +374,226 @@ describe("dials after the first welcome", () => {
     expect(sockets).toHaveLength(1);
     expect(sockets[0]!.readyState).toBe(WebSocket.OPEN);
     expect(sent.map((frame) => frame.t)).toEqual(["hello"]);
+  });
+});
+
+describe("#5870: an engine asked at once whether it is still there", () => {
+  /** A paired device's client, on the engine's own computer or on another one. */
+  async function paired(where: "here" | "elsewhere", more: Parameters<typeof peer>[1] = {}) {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }], []]);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+    const me = await peer(address, {
+      pair: { code, name: "Laptop" },
+      liveness: true,
+      here: where === "here",
+      ...more,
+    });
+    await connected(me.client);
+    await settle();
+    return { me, owner };
+  }
+  const status = (me: Peer) => me.client.state.connection.status;
+
+  it("#5870: on another computer, a connection that died is let go once a second one opens, and dialled again", async () => {
+    const { me, owner } = await paired("elsewhere");
+    freeze(me);
+    me.client.lookNow();
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.clock.advance(ASKED_MS - 1);
+    expect(me.sockets).toHaveLength(1);
+    // Asked again meanwhile, it gets no more time.
+    me.client.lookNow();
+    me.clock.advance(1);
+    expect(me.sockets).toHaveLength(2);
+    await once(me.sockets[1]!.socket, "open");
+    expect(status(me)).toBe("connected");
+    // The second one says nothing: it only shows that the engine answers. It closes at once, and is
+    // no device there.
+    expect(me.sockets[1]!.sent).toEqual([]);
+    await me.sockets[1]!.closed;
+    expect(await owner.client.read("devices.list", {})).toHaveLength(1);
+    me.clock.advance(ASKED_MS);
+    expect(status(me)).toBe("reconnecting");
+    me.hold.when = null;
+    me.hold.frames.length = 0;
+    me.clock.advance(RETRY_FIRST_MS);
+    await connected(me.client);
+    expect(me.sockets).toHaveLength(3);
+  });
+
+  it("#5870: one that answers stays, and has its usual 45 s again", async () => {
+    const { me } = await paired("elsewhere");
+    freeze(me);
+    me.client.lookNow();
+    const pong = await heldFrame(me, (frame) => frame.t === "pong");
+    me.clock.advance(ASKED_MS - 1);
+    pong.deliver();
+    await pass(me, SILENT_MS - 5_000);
+    expect(status(me)).toBe("connected");
+    expect(me.sockets).toHaveLength(1);
+    await pass(me, 5_000);
+    expect(status(me)).toBe("reconnecting");
+  });
+
+  it("#5870: anything it still sends gives it as long again, until its answer", async () => {
+    const { me, owner } = await paired("elsewhere");
+    freeze(me);
+    me.client.lookNow();
+    await bot(owner, "Ada");
+    const news = await heldFrame(me, (frame) => frame.t !== "pong");
+    me.clock.advance(ASKED_MS - 1);
+    news.deliver();
+    me.clock.advance(ASKED_MS - 1);
+    expect(me.sockets).toHaveLength(1);
+    me.clock.advance(1);
+    expect(me.sockets).toHaveLength(2);
+  });
+
+  it("#5870: an answer while the second connection is still opening ends the asking: nothing more is dialled or let go", async () => {
+    const { me } = await paired("elsewhere", { closesAtOnce: true });
+    // Taken by the system there, and answered by nobody.
+    const hole = createServer((from) => void from.on("error", () => {}));
+    await new Promise<void>((resolve) => hole.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void hole.close());
+    me.routeTo({ address: `ws://127.0.0.1:${(hole.address() as AddressInfo).port}/ws` });
+    freeze(me);
+    me.client.lookNow();
+    const pong = await heldFrame(me, (frame) => frame.t === "pong");
+    me.clock.advance(ASKED_MS);
+    expect(me.sockets).toHaveLength(2);
+    me.clock.advance(1_000);
+    me.hold.when = null;
+    pong.deliver();
+    await pass(me, 20_000);
+    expect(status(me)).toBe("connected");
+    expect(me.sockets).toHaveLength(2);
+  });
+
+  it("#5870: a stall of this computer after the second one opened leaves the first the time to answer", async () => {
+    for (const answers of [true, false]) {
+      const { me } = await paired("elsewhere");
+      freeze(me);
+      me.client.lookNow();
+      const pong = await heldFrame(me, (frame) => frame.t === "pong");
+      me.clock.advance(ASKED_MS);
+      await me.sockets[1]!.closed;
+      // The timer comes first, and the answer that was here all along is read after it.
+      me.clock.advance(ASKED_MS + STALL_MS + 1);
+      expect(status(me)).toBe("connected");
+      if (answers) pong.deliver();
+      me.clock.advance(ASKED_MS);
+      expect(status(me)).toBe(answers ? "connected" : "reconnecting");
+    }
+  });
+
+  it("#5870: on this computer it is only asked", async () => {
+    const { me } = await paired("here");
+    freeze(me);
+    me.client.lookNow();
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    await pass(me, SILENT_MS - 5_000);
+    expect(status(me)).toBe("connected");
+    expect(me.sockets).toHaveLength(1);
+    await pass(me, 5_000);
+    expect(status(me)).toBe("reconnecting");
+  });
+
+  it("#5870: a message asks first once nothing came for 3 s, and never before that", async () => {
+    const { me } = await paired("elsewhere");
+    const { key } = await taskOf(me);
+    me.client.lookNow();
+    await settle();
+    const asked = sentBy(me, isPing)[0]!.length;
+    me.clock.advance(QUIET_MS - 1);
+    freeze(me);
+    void send(me, key, "Soon").catch(() => {});
+    await settle();
+    expect(sentBy(me, isPing)[0]).toHaveLength(asked);
+    me.clock.advance(1);
+    void send(me, key, "Later").catch(() => {});
+    await settle();
+    expect(sentBy(me, isPing)[0]).toHaveLength(asked + 1);
+  });
+
+  it("#5870: Start as a new task asks first too, before the task is made", async () => {
+    const { me } = await paired("elsewhere");
+    const { botId } = await taskOf(me);
+    me.clock.advance(QUIET_MS);
+    freeze(me);
+    const asked = sentBy(me, isPing)[0]!.length;
+    void me.apply({ type: "createTask", botId, text: "Begin", label: null }).catch(() => {});
+    await settle();
+    const last = me.sockets[0]!.sent.slice(-2);
+    expect(sentBy(me, isPing)[0]).toHaveLength(asked + 1);
+    expect([isPing(last[0]!), isCreate(last[1]!)]).toEqual([true, true]);
+  });
+
+  it("#5870: an engine that is only busy for 12 s is never cut: what was sent goes once, and nothing is read again", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }], [], []]);
+    // Its door: while it is busy a dial is taken by the system and answered by nobody, and nothing
+    // goes in or out on an open connection, as with an engine that works on one long thing.
+    const busy = { now: false, waiting: [] as (() => void)[] };
+    const { host, hostname, port } = new URL(address);
+    let dials = 0;
+    const door = createServer((from) => {
+      dials += 1;
+      const to = connect(Number(port), hostname);
+      const later = (go: () => void) => void (busy.now ? busy.waiting.push(go) : go());
+      // The engine takes only what names its own address, which the first piece does.
+      from.once("data", (hello) => {
+        const named = hello.toString("latin1").replace(/^Host: .*$/im, `Host: ${host}`);
+        later(() => to.write(named, "latin1"));
+        from.on("data", (data) => later(() => to.write(data)));
+      });
+      to.on("data", (data) => later(() => from.write(data)));
+      from.on("close", () => later(() => to.destroy()));
+      to.on("close", () => from.destroy());
+      for (const each of [from, to]) each.on("error", () => {});
+    });
+    await new Promise<void>((resolve) => door.listen(0, "127.0.0.1", resolve));
+    onTestFinished(() => void door.close());
+    const through = new URL(address);
+    through.port = String((door.address() as AddressInfo).port);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+    const me = await peer(through.href, {
+      pair: { code, name: "Laptop" },
+      liveness: true,
+      here: false,
+    });
+    await connected(me.client);
+    const { key } = await taskOf(me);
+    const was = dials;
+    const states = new Set<string>();
+    onTestFinished(me.client.store.subscribe(() => void states.add(status(me))));
+
+    busy.now = true;
+    // What it had said before is here.
+    await settle();
+    await pass(me, QUIET_MS);
+    const first = send(me, key, "First thing");
+    // Anything but a message is lost for good when its connection is cut.
+    const made = me.client.command("bot.create", { name: "Bea", job: "", agent: "codex" });
+    await pass(me, 6_000);
+    const second = send(me, key, "Second thing");
+    await pass(me, 6_000);
+    // One more connection waits at its door, and nothing goes back and forth.
+    expect(dials - was).toBe(1);
+    expect(status(me)).toBe("connected");
+    busy.now = false;
+    for (const go of busy.waiting.splice(0)) go();
+
+    await Promise.all([first, made, second]);
+    await pass(me, 3 * ASKED_MS);
+    expect([...states]).toEqual(["connected"]);
+    expect(saying(me, key, "First thing")).toHaveLength(1);
+    expect(saying(me, key, "Second thing")).toHaveLength(1);
+    // On the one connection all along: no hello, list or chat asked for again.
+    expect(dials - was).toBe(1);
+    expect(me.sockets.at(-1)!.sent).toEqual([]);
   });
 });
 

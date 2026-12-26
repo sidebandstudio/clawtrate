@@ -182,9 +182,19 @@ export const SSH_RUN_OPTIONS = ["-o", "ClearAllForwardings=yes"] as const;
 /**
  * Shown; on `forward` only, before its `-L`. `-N`: no command runs on the box, only the forward is
  * held. `ExitOnForwardFailure=yes`: `ssh` ends when the forward cannot be opened, rather than
- * staying signed in with no forward.
+ * staying signed in with no forward. `ServerAliveInterval=5`, `ServerAliveCountMax=3`: once the box
+ * itself has answered nothing for about 20 seconds `ssh` ends, rather than hold a forward to a
+ * network that is gone. `sshd` answers that, so an engine that is busy never ends it.
  */
-export const SSH_FORWARD_OPTIONS = ["-N", "-o", "ExitOnForwardFailure=yes"] as const;
+export const SSH_FORWARD_OPTIONS = [
+  "-N",
+  "-o",
+  "ExitOnForwardFailure=yes",
+  "-o",
+  "ServerAliveInterval=5",
+  "-o",
+  "ServerAliveCountMax=3",
+] as const;
 
 /**
  * Not shown; on Windows' `forward` only, before its `-W`. `-W` implies both, but the person's

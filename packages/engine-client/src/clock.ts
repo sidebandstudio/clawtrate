@@ -43,6 +43,15 @@ export const SILENT_MS = 45_000;
  */
 export const STALL_MS = 5_000;
 export const RESUME_MS = 10_000;
+/**
+ * How long an engine on another computer, asked because there is a reason to doubt the connection
+ * (`EngineClient.lookNow`), may say nothing before a second connection is tried, and again before
+ * the first is let go once that one opened. One on this computer has `SILENT_MS` alone: no network
+ * lies between that can go, only an engine that is busy.
+ */
+export const ASKED_MS = 5_000;
+/** A message sent this long after the last frame is such a reason. */
+export const QUIET_MS = 3_000;
 
 /** The first wait before a reconnect; each failed one doubles it, up to `RETRY_MAX_MS`. */
 export const RETRY_FIRST_MS = 500;
