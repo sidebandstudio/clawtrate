@@ -2543,6 +2543,28 @@ it("#4249: a sign-in from another client id that the keychain couldn't read at t
   expect(s.fake.paths).toHaveLength(asked);
 });
 
+it("#5940: an account whose sign-in is gone at a start needs signing in again, and one the keychain can't read stays", async () => {
+  const s = await setup();
+  await s.sign();
+  expect(s.grant("read")).toBe("accepted");
+  const before = s.current();
+  const { id, scopes } = before;
+  const asked = s.fake.paths.length;
+  const get = vi.spyOn(s.keychain, "get").mockRejectedValueOnce(new Error("locked"));
+  const locked = await startedWith(s, s.google);
+  await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+  await locked.accounts.close();
+  expect(s.current()).toEqual(before);
+
+  await s.keychain.delete(id);
+  const accounts = googleAccounts(s.record, s.google);
+  onTestFinished(accounts.close);
+  await vi.waitFor(() => expect(s.current().state).toBe("needs-reconnect"));
+  expect(s.current()).toMatchObject({ id, scopes, grants: [] });
+  await expect(accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
+  expect(s.fake.paths).toHaveLength(asked);
+});
+
 it("#4249: a start leaves an account signed in with this build's own client id as it was", async () => {
   const s = await setup();
   s.fake.expires = 1;
