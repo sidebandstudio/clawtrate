@@ -187,6 +187,33 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     }
   });
 
+  it("#2111: pages past consecutive unchecked files and returns only a listed name as the next mark", async () => {
+    const helper = await import("../src/bots/hold-windows.ts");
+    const { createBot, listBotFolder } = await import("../src/bots/index.ts");
+    const root = tempDir("engine-pages-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const folder = join(root, id, "notes");
+    mkdirSync(folder);
+    const names = ["a", "b", "c", "d", "e", "f", "g", "h", "i"];
+    for (const name of names) writeFileSync(join(folder, name), "plan");
+    const close = await helper.prepareFolderReads();
+    const check = vi
+      .spyOn(helper, "checkFolderFile")
+      .mockImplementation(async (_folders, name) => name === "c" || name === "f");
+    try {
+      const page = (after: string | null) => listBotFolder(root, id, "notes", after, 1);
+      const first = await page(null);
+      expect(first).toMatchObject({ entries: [{ name: "c", path: "notes/c" }], next: "c" });
+      const second = await page(first.next);
+      expect(second).toMatchObject({ entries: [{ name: "f", path: "notes/f" }], next: "f" });
+      expect(await page(second.next)).toEqual({ entries: [], next: null });
+      expect(check.mock.calls.map(([, name]) => name)).toEqual(names);
+    } finally {
+      check.mockRestore();
+      await close();
+    }
+  });
+
   it("#2111: the workspace page used for @ suggestions and search omit files the helper cannot check", async () => {
     const root = tempDir("engine-checked-");
     const skipped = "first.txt";

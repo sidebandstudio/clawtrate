@@ -1504,7 +1504,9 @@ export async function listBotFolder(
     if (folders === undefined) throw new BotError("not-found", "no such folder");
     return { parts, folders };
   });
-  for (let tries = 1; ; tries += 1) {
+  let disappeared = 0;
+  let remaining: number | undefined;
+  for (;;) {
     const release = process.platform === "win32" ? await holdFolders(id, folders) : undefined;
     let page;
     try {
@@ -1513,12 +1515,16 @@ export async function listBotFolder(
       if (release) await release();
     }
     if (page && "entries" in page) return page;
-    // If Windows could check none of these files, use the one retry for the next page.
-    // Only a name we actually return can become the caller's cursor.
-    if (page) after = page.skipThrough;
-    if (tries === FOLDER_PAGE_TRIES) {
-      throw new BotError("invalid", "a folder changed while it was in use");
-    }
+    if (page) {
+      // Move past full pages of unchecked files privately. New names cannot extend the
+      // budget beyond the count on the first scan, even if the folder keeps growing.
+      remaining = (remaining ?? page.count) - limit;
+      if (remaining > 0 && (after === null || page.skipThrough > after)) {
+        after = page.skipThrough;
+        continue;
+      }
+    } else if (++disappeared < FOLDER_PAGE_TRIES) continue;
+    throw new BotError("invalid", "a folder changed while it was in use");
   }
 }
 
@@ -1546,12 +1552,18 @@ async function folderPage(
   parts: readonly string[],
   after: string | null,
   limit: number,
-): Promise<{ entries: FolderEntry[]; next: string | null } | { skipThrough: string } | undefined> {
+): Promise<
+  | { entries: FolderEntry[]; next: string | null }
+  | { skipThrough: string; count: number }
+  | undefined
+> {
   const at = folders.at(-1)?.path as string;
   // The smallest names after the mark, in order, one more than a page to tell there are more.
   const kept: string[] = [];
+  let count = 0;
   await readNames(id, at, (name) => {
     if (after !== null && name <= after) return;
+    count++;
     if (kept.length > limit && name >= (kept.at(-1) as string)) return;
     let low = 0;
     for (let high = kept.length; low < high;) {
@@ -1588,7 +1600,7 @@ async function folderPage(
     }
     guard(label(id), () => confirmFolders(folders));
     if (!found.size && allPresent && kept.length > limit) {
-      return { skipThrough: kept[limit - 1]! };
+      return { skipThrough: kept[limit - 1]!, count };
     }
   }
   return guard(label(id), () => {
