@@ -352,7 +352,7 @@ describe("the bot a person makes from a suggestion", () => {
     s.ok("bot.create", s.create(card));
     await s.worker.drain();
     expect(s.cards()[0]!.line.receipt).toMatchObject({ failed: true });
-    checkBots({ record: s.record, botsRoot: s.root });
+    await checkBots({ record: s.record, botsRoot: s.root });
     expect(s.record.view((state) => state.bot("maple"))?.status).toBe("ready");
     expect(s.cards()[0]!.line.receipt).not.toHaveProperty("failed");
     expect(s.refused("bot.create", s.create(card, { name: "Fern" }))).toBe(BOT_PROPOSAL_ANSWERED);

@@ -420,6 +420,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByRole("heading", { name: title })).toBeVisible();
     });
 
+    test("#1601: Back from search focuses the file row only if it is already in the Library", async ({
+      page,
+    }) => {
+      await page.addInitScript(() => {
+        (globalThis as { fileListsHeld?: boolean }).fileListsHeld = true;
+      });
+      await openFixture(page, `scene=main&${OTTO_DISK}&search=on&files=loaded`);
+      await onEngine(page);
+      const library = page.getByRole("tabpanel", { name: "Library" });
+      const row = library.getByRole("button", { name: /^disk-2026-11-16\.md,/ });
+      const openResult = async () => {
+        await page.keyboard.press("ControlOrMeta+K");
+        await page.getByRole("combobox", { name: "Search" }).fill("disk-2026");
+        await page.getByRole("option", { name: "File notes/disk-2026-11-16.md, Otto" }).click();
+        await expect(library.locator(".reader-body")).toBeFocused();
+        await library.getByRole("button", { name: "Back to this task's files" }).click();
+      };
+      await openResult();
+      await expect(library.getByLabel("Loading files")).toBeVisible();
+      await expect(library).toBeFocused();
+      const workspace = library.getByRole("button", { name: /workspace, all files/ });
+      await workspace.focus();
+      await page.evaluate(() => {
+        (globalThis as { fileListsHeld?: boolean }).fileListsHeld = false;
+      });
+      await expect(row).toBeVisible();
+      await settle(page);
+      await expect(workspace).toBeFocused();
+      await openResult();
+      await expect(row).toBeFocused();
+    });
+
     test("F-731: Enter on a file result opens it in its bot's Files and closes the palette", async ({
       page,
     }) => {

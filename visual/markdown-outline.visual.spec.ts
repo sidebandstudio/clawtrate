@@ -92,6 +92,26 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`markdown outline ${size.name}`, () => {
     test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
 
+    test("#1601: Find from an outline heading closes the list and Tab stays in Find", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "garden-plan.md", "markdown");
+      await openList(page);
+      await expect(items(page).first()).toBeFocused();
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: "Find in this file" });
+      await expect(field).toBeFocused();
+      await expect(list(page)).toBeHidden();
+      await still(page);
+      await expect(page.locator(".work-sections")).toHaveScreenshot(
+        `outline-find-dark-${size.name}.png`,
+      );
+      await page.keyboard.press("Tab");
+      await expect(reader(page).getByRole("button", { name: "Close find" })).toBeFocused();
+      await expect(list(page)).toBeHidden();
+    });
+
     test("F-632: the reader's head with Outline closed matches its baseline", async ({ page }) => {
       await open(page);
       await show(page, "garden-plan.md", "markdown");
@@ -433,6 +453,86 @@ test.describe("markdown outline behaviour", () => {
     reducedMotion: "reduce",
     permissions: ["clipboard-read", "clipboard-write"],
   });
+
+  for (const view of ["docked", "with Outline open", "in the whole window"]) {
+    test(`#1601: Back focuses the Library after reading a chat file ${view}`, async ({ page }) => {
+      await open(page);
+      await show(page, "garden-plan.md", "markdown");
+      if (view === "in the whole window") {
+        await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+        await expect(reader(page).locator(".reader-body")).toBeFocused();
+        await page.keyboard.press("ControlOrMeta+[");
+      } else {
+        if (view === "with Outline open") {
+          await openList(page);
+          await expect(list(page)).toBeVisible();
+        }
+        await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+      }
+      await expect(reader(page)).toHaveCount(0);
+      await still(page);
+      await expect(page.getByRole("tabpanel", { name: "Library" })).toBeFocused();
+    });
+  }
+
+  test("#1601: Back from a Library file keeps focus on the row that opened it", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    const back = reader(page).getByRole("button", { name: "Back to this task's files" });
+    await back.click();
+    const row = page.getByTestId("sent-in-chat").getByRole("button", { name: /^garden-plan\.md,/ });
+    await row.click();
+    await expect(reader(page)).toHaveAttribute("data-body", "markdown");
+    await back.click();
+    await still(page);
+    await expect(row).toBeFocused();
+  });
+
+  for (const focus of ["original Library row", "pinned Library row", "composer"]) {
+    test(`#1601: after Back in reopened Work, task files arrive without moving focus from the ${focus}`, async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=artifact-outline&${OTTO_DISK}&panel=open&tab=files&files=loaded`,
+        "dark",
+      );
+      const pinned = focus === "pinned Library row";
+      if (pinned) {
+        await page.getByRole("button", { name: "Pin garden-plan.md", exact: true }).click();
+        await page.getByRole("button", { name: "Pin media-box.md", exact: true }).click();
+      }
+      const group = page.getByTestId(pinned ? "library-pinned" : "sent-in-chat");
+      const row = group.getByRole("button", { name: /^garden-plan\.md,/ });
+      await row.click();
+      await reader(page).getByRole("button", { name: "Next file" }).click();
+      const next = reader(page).getByRole("heading", { name: "route.csv" });
+      await expect(next).toBeVisible();
+      await page.getByRole("button", { name: "Close work panel" }).click();
+      await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+      const hold = (held: boolean) =>
+        page.evaluate((held) => {
+          (globalThis as { fileListsHeld?: boolean }).fileListsHeld = held;
+        }, held);
+      await hold(true);
+      await page.keyboard.press("ControlOrMeta+\\");
+      await expect(next).toBeVisible();
+      await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+      await expect(page.getByLabel("Loading files")).toBeVisible();
+      await expect(row).toBeFocused();
+      if (pinned) await expect(group.locator(".file-name")).toHaveText(["garden-plan.md"]);
+      const composer = page.getByTestId("composer-input");
+      if (focus === "composer") await composer.focus();
+      await hold(false);
+      await expect(page.getByRole("heading", { name: "Changed in this task" })).toBeVisible();
+      if (pinned)
+        await expect(group.locator(".file-name")).toHaveText(["media-box.md", "garden-plan.md"]);
+      await still(page);
+      await expect(focus === "composer" ? composer : row).toBeFocused();
+    });
+  }
 
   test("F-632: the list holds the report's headings in order, each named with its level and set in by it", async ({
     page,
