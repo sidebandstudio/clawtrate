@@ -383,7 +383,6 @@ export function useConnectionsSection({
     setPage({ page: "list" });
     setOver(null);
     setBotId(null);
-    setByBotOwn(null);
   });
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
