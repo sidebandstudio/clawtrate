@@ -805,6 +805,32 @@ describe("a bot's profile on the engine", () => {
     expect(ids(view)).not.toContain("profile-detail");
   });
 
+  it("#5922: the Fast switch of an open profile follows fast mode turned on and off on another device", async () => {
+    const chosen = await pip();
+    const { session, botId, stamp, engine: phone } = chosen;
+    await session.apply({
+      type: "setBotModel",
+      botId,
+      model: "garden-large",
+      effort: null,
+      shownEffort: null,
+      stamp,
+    });
+    await until(phone, (state) =>
+      state.accounts.bindings.some((each) => each.botId === botId && each.model === "garden-large"),
+    );
+    const view = await profile(chosen);
+    const on = () =>
+      view.root.findAll(
+        (node) => typeof node.type === "string" && node.props.testID === "bot-fast-mode",
+      )[0]?.props.isOn as boolean | undefined;
+    await waitFor(() => on() === false);
+    for (const next of [true, false]) {
+      await session.apply({ type: "setBotFastMode", botId, on: next, stamp });
+      await waitFor(() => on() === next);
+    }
+  });
+
   it("#5819: with one computer, Runs on moves the bot onto a subscription there the engine hasn't looked at yet, with the Mac's command, and its next task runs on it", async () => {
     const chosen = await pip();
     const { client, session, engine: phone, botId } = chosen;

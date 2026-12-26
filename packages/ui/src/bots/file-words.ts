@@ -22,6 +22,18 @@ import { EFFORT_LABEL } from "./words.ts";
 export const EXPORT_INTRO =
   "A Clawtrate file: this app's own JSON format, for another Clawtrate to read. The gateway doesn't know it.";
 export const HOLDS_HEADING = "The file will hold exactly this";
+/** The Job row when the file holds none: the bot has none, or its Personality is longer than one. */
+export function jobLeftOut(read: Pick<BotExportRead, "defaultModel" | "files">, chosen: boolean) {
+  const personality = read.files["SOUL.md"];
+  // On a gateway the job is in another file.
+  const none =
+    read.defaultModel === undefined ||
+    personality.state === "missing" ||
+    (personality.state === "present" && personality.text.trim() === "");
+  if (none) return "None";
+  if (personality.state !== "present") return "Not included.";
+  return chosen ? "Included with Personality." : "Not included. Tick Personality to include it.";
+}
 export const CHOOSE_HEADING = "Instructions, if you choose them";
 export const EXPORT_WARNING =
   "The file leaves out accounts and sign-ins. Check the text for private details, passwords, keys or file paths before saving.";

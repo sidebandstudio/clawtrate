@@ -1,4 +1,5 @@
 import {
+  botMainConversation,
   reviewOf,
   sameStamp,
   STARTER_BOTS,
@@ -98,12 +99,20 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   function openChat(attempt: Attempt, botId: string, automatic: boolean) {
     const { text, agent, use } = attempt;
     tried.current = null;
+    // Kept as a sent message's words are until they are in the chat: if iOS ends the app first,
+    // they come back to the bot's main chat box. `hold` empties that box: words typed there stay.
+    const main = botMainConversation(botId, client.store.get().tasksByBot[botId]).key;
+    const box = drafts.place(connection, main).key;
+    const [typed, chip] = [drafts.get(box), drafts.chip(box)];
+    const held = drafts.hold(box, text);
+    if (typed || chip) drafts.set(box, typed, chip);
     created(botId, {
       botId,
       stamp: use.stamp,
       text,
       state: automatic ? "send" : "unasked",
       firstMessage: true,
+      held,
     });
     const field = drafts.place(connection, FIRST_DRAFT).key;
     if (drafts.get(field) === text) drafts.set(field, "");

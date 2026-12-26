@@ -33,6 +33,10 @@ export function countsWords(
 const areHere = (n: number) =>
   n === 0 ? "No bots came over" : n === 1 ? "1 bot is here" : `${n} bots are here`;
 
+/** Which sign-ins and keys stay behind, those `kept` by the programs named, and which can come. */
+const keysStay = (kept: string) =>
+  `The sign-ins and keys that ${kept} keeps stay behind. A key saved in a chat, note, routine or skill can come along.`;
+
 export const BRING_WORDS = {
   title: "Bring your bots over",
   lede: "Bringing bots over copies them here. Nothing changes where they are now.",
@@ -41,16 +45,18 @@ export const BRING_WORDS = {
   onThisComputer: (n: number, where: string) => `${many(n, "bot")} on ${where}`,
   /** A source's line while its home is read again. */
   lookingAgain: "Looking…",
-  keysNever: "Sign-ins and keys never come over.",
+  keys: keysStay(`${PRODUCT_NAMES.openclaw} or ${PRODUCT_NAMES.hermes}`),
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
   footnote: (product: ImportProduct) =>
-    product === "hermes"
-      ? "Chats arrive as finished tasks. Routines arrive paused. Sign-ins and keys stay behind."
-      : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.",
+    `${
+      product === "hermes"
+        ? "Chats arrive as finished tasks."
+        : "Each bot's main chat arrives in its conversation; its other chats as finished tasks."
+    } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the agent signed in on ${where}.`,
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agent signed in on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -229,7 +235,7 @@ export const LEFT_GROUPS: readonly {
   codes: string[];
 }[] = [
   {
-    title: "Sign-ins and keys",
+    title: "Skill files for sign-ins and keys",
     line: "Never opened. Your bots use the agent signed in here.",
     codes: ["skillSecretFiles"],
   },
