@@ -103,6 +103,45 @@ const sends = (page: Page) => page.evaluate(() => Number(document.body.dataset.s
 test.describe("reply quotes, with a key held", () => {
   test.use(contextFor(SIZES.find((size) => size.name === "1440")!));
 
+  test("#5912: an unfinished comment survives Escape, a chat switch and a disconnect, then adds once", async ({
+    page,
+  }) => {
+    await open(page);
+    const resume = async (words: string) => {
+      await select(page);
+      await quote(page).click();
+      await expect(comment(page)).toHaveValue(words);
+    };
+    await resume("");
+    await comment(page).fill("Try slower");
+    await page.keyboard.press("Escape");
+    await expect(comment(page)).toHaveCount(0);
+    await resume("Try slower");
+    await comment(page).fill("Try slower at first");
+    await page.getByTestId("task").filter({ hasText: "Weekly backup check" }).click();
+    await expect(comment(page)).toHaveCount(0);
+    await page.getByTestId("task").filter({ hasText: "Animation timing" }).click();
+    await resume("Try slower at first");
+    await comment(page).fill("Try slower at first, then faster");
+    const connect = (status: "connected" | "reconnecting") =>
+      page.evaluate((status) => {
+        const { clawtrateFixture: host } = window as unknown as { clawtrateFixture: Fixture };
+        host.setState((state) => ({ ...state, connection: { ...state.connection, status } }));
+      }, status);
+    await connect("reconnecting");
+    await expect(comment(page)).toHaveCount(0);
+    await connect("connected");
+    await settle(page);
+    await resume("Try slower at first, then faster");
+    await expect(draft(page)).toHaveCount(0);
+    await page.getByRole("button", { name: "Add to draft", exact: true }).click();
+    await expect(draft(page)).toHaveCount(1);
+    await expect(draft(page)).toContainText("Try slower at first, then faster");
+    await resume("");
+    await expect(draft(page)).toHaveCount(1);
+    expect(await sends(page)).toBe(0);
+  });
+
   test("#5578: held Cmd/Ctrl+Enter in a quote's comment sends nothing, held Enter adds nothing, and a new press sends once", async ({
     page,
   }) => {
@@ -133,7 +172,7 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await expect(page).toHaveScreenshot("3124-" + state + "-dark-" + size.name + ".png");
     };
 
-    test("F-779: Tab reaches Quote, Escape cancels and an attachment allows only Add to draft", async ({
+    test("F-779: Tab reaches Quote, Escape closes it and an attachment allows only Add to draft", async ({
       page,
     }) => {
       await open(page);
@@ -160,6 +199,8 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
       await select(page);
       await quote(page).click();
       await expect(page.locator(".quote-box").getByText("Send")).toHaveCount(0);
+      await expect(comment(page)).toHaveValue("Keep this, but make the bubbles drift more slowly.");
+      await comment(page).fill("");
       await comment(page).press("Meta+Enter");
       await expect(comment(page)).toBeFocused();
       await picture(page, "attachment");

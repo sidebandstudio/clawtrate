@@ -14,7 +14,7 @@ import {
   useState,
 } from "react";
 import { createPortal } from "react-dom";
-import { addQuote, type QuotePlace } from "./quotes.ts";
+import { addQuote, keepQuoteComment, quoteComment, type QuotePlace } from "./quotes.ts";
 import { DRAWN_BRIEF, quotedInBrief, selectedInBrief, storedWordsOf } from "./brief/quote.ts";
 import { ASK_WORDS, inSight } from "./work/ask-about-this.tsx";
 import { openFoldsAround } from "./folds.ts";
@@ -200,7 +200,7 @@ export function QuoteAction({
         event.preventDefault();
         el.querySelector("button")?.focus({ preventScroll: true });
       }
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !event.isComposing) {
         event.preventDefault();
         event.stopPropagation();
         window.getSelection()?.removeAllRanges();
@@ -244,7 +244,11 @@ export function QuoteAction({
       ) : editing ? (
         <div className="quote-box" role="group" aria-label="Quote">
           <textarea
+            key={place.sessionId}
             ref={field}
+            data-keeps-words=""
+            defaultValue={quoteComment(place, selected)}
+            onChange={(event) => keepQuoteComment(place, selected, event.target.value)}
             maxLength={MAX_QUOTE_CHARS}
             rows={2}
             placeholder="Add an optional comment…"

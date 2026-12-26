@@ -14,7 +14,7 @@ import {
   type ReplyQuote,
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
-import { onDropped, storage } from "./kept-drafts.ts";
+import { keepWords, keptWords, onDropped, storage } from "./kept-drafts.ts";
 
 /**
  * Where a passage belongs: the gateway, by its identity, the task, and the gateway's id of the
@@ -28,6 +28,31 @@ export type QuotePlace = {
 };
 type DraftQuote = Quote & { reply?: Pick<ReplyQuote, "at" | "messageId" | "comment"> };
 export type HeldQuote = DraftQuote & { id: string };
+
+// A comment before Add is separate from the passages a message can send. Two occurrences of
+// the same words in a reply, or different selections starting there, can each have a comment.
+type Passage = Pick<ReplyQuote, "messageId" | "at" | "text" | "cut">;
+function commentKey({ gatewayId, taskKey, sessionId }: QuotePlace, part: Passage) {
+  const at = [sessionId, part.messageId, part.at, part.text.length, !!part.cut];
+  return gatewayId ? `engine:${gatewayId}|${taskKey}|quote-comment|${JSON.stringify(at)}` : null;
+}
+
+export function quoteComment(place: QuotePlace, part: Passage): string {
+  const key = commentKey(place, part);
+  const words = key && keptWords(key);
+  if (!words) return "";
+  try {
+    const saved = JSON.parse(words) as { text: unknown; comment: unknown };
+    return saved.text === part.text && typeof saved.comment === "string" ? saved.comment : "";
+  } catch {
+    return "";
+  }
+}
+
+export function keepQuoteComment(place: QuotePlace, part: Passage, comment: string): void {
+  const key = commentKey(place, part);
+  if (key) keepWords(key, comment && JSON.stringify({ text: part.text, comment }));
+}
 
 const NONE: readonly HeldQuote[] = [];
 type Held = { session: string | undefined; quotes: readonly HeldQuote[] };
@@ -279,6 +304,10 @@ export function addQuote(place: QuotePlace, quote: DraftQuote): "added" | "full"
   if (now.length >= MAX_QUOTES) return "full";
   made += 1;
   store(place, [...now, { ...quote, id: `quote-${born}-${made}` }], true);
+  if (quote.reply?.comment) {
+    const part = { ...quote.reply, text: quote.text, cut: quote.cut };
+    if (quoteComment(place, part) === part.comment) keepQuoteComment(place, part, "");
+  }
   return "added";
 }
 
