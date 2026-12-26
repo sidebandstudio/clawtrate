@@ -232,7 +232,7 @@ export async function askPerson(
     // A Stop can come right after the yes: then the run was stopped, not left without an answer.
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
-  if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
+  if (!("optionId" in answer) || answer.optionId !== ALLOW) return notAllowed(DECLINED);
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
   const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
