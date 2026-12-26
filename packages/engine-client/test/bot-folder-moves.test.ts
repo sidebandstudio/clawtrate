@@ -18,7 +18,7 @@ vi.mock("node:fs", async (load) => {
   return { ...fs, renameSync };
 });
 
-async function setup(stopOnClose = false) {
+async function setup() {
   const pause = Promise.withResolvers<void>();
   const { address, home, agent } = await engine(
     [
@@ -34,8 +34,6 @@ async function setup(stopOnClose = false) {
   const open = agent.openSession.bind(agent);
   agent.openSession = async (input) => {
     const session = await open(input);
-    // Some agents acknowledge an interrupt before the turn actually ends.
-    if (stopOnClose) session.interruptTurn = async () => {};
     session.subscribe((event) => {
       if (event.type === "session" && event.status === "closed") closed.push(disk.attempts);
     });
@@ -73,7 +71,7 @@ async function setup(stopOnClose = false) {
   };
 }
 
-it("#6117: a failed move keeps the running turn, queued message, files and routine", async () => {
+it("#6117: a failed move stops the run but keeps the queued message, files and routine", async () => {
   const { me, botId, file, stamp, remove, hold, release } = await setup();
   await until(me.client, (state) => state.routines.status === "loaded");
   const made = await me.apply({
@@ -99,19 +97,25 @@ it("#6117: a failed move keeps the running turn, queued message, files and routi
   expect(before.turns.map((turn) => turn.status)).toEqual(["running", "queued"]);
 
   hold(Infinity);
-  expect(await remove()).toMatchObject({ moveFailed: true });
+  const result = await remove();
+  expect(result).toMatchObject({
+    kind: "unconfirmed",
+    moveFailed: true,
+    listed: true,
+    message: expect.stringContaining("The work Notes was doing was stopped."),
+  });
   expect(me.client.bot(botId)?.status).toBe("ready");
   expect(readFileSync(file, "utf8")).toBe("Mine");
   expect(await me.apply({ type: "readRoutine", id: made.routine.id })).toMatchObject({
     enabled: true,
     nextRunAt: made.routine.nextRunAt,
   });
-  expect(record().turns).toEqual(before.turns);
+  expect(record().turns[0]?.status).toBe("stopped");
   expect(record().messages).toEqual(before.messages);
   release();
   await until(me.client, () => record().turns[1]?.status === "finished");
   expect(record().messages.map((message) => message.text)).toEqual(
-    expect.arrayContaining(["First", "Second", "First done.", "Second done."]),
+    expect.arrayContaining(["First", "Second", "First done."]),
   );
 });
 
@@ -195,12 +199,47 @@ it("#6117: Delete closes an idle session before moving the folder and leaves it 
 });
 
 it("#6116: a successful retry stops the active session before deleting the files", async () => {
-  const { me, botId, closed, hold, remove } = await setup(true);
+  const { me, botId, closed, hold, remove } = await setup();
   const { key } = await me.apply({ type: "createTask", botId, text: "First", label: "Plan" });
   await me.apply({ type: "openSession", key });
   await until(me.client, () => me.client.record(key)?.turns[0]?.status === "running");
   hold(2);
   expect(await remove(true)).toMatchObject({ kind: "answered", folder: "deleted" });
-  expect(closed).toEqual([3]);
+  expect(closed).toEqual([0]);
   expect(me.client.bot(botId)).toBeUndefined();
+});
+
+it("#6117: a repeat Delete waits for its own result when the previous move failed", async () => {
+  const { me, remove, hold } = await setup();
+  hold(Infinity);
+  expect(await remove()).toMatchObject({
+    moveFailed: true,
+    message: expect.stringMatching(heldFile),
+  });
+  hold(0);
+  me.hold.when = (frame) => frame.t === "shell";
+  const again = remove();
+  await vi.waitFor(() => expect(disk.attempts).toBe(1));
+  me.hold.when = null;
+  for (const frame of me.hold.frames.splice(0)) frame.deliver();
+  expect(await again).toMatchObject({ kind: "answered" });
+});
+
+it("#6117: a permission refusal says when Delete stopped a run", async () => {
+  const { me, botId, agent, remove, hold } = await setup();
+  const { key } = await me.apply({ type: "createTask", botId, text: "First", label: "Plan" });
+  await me.apply({ type: "openSession", key });
+  await until(
+    me.client,
+    () => me.client.record(key)?.turns[0]?.status === "running" && agent.started.length > 0,
+  );
+  hold(Infinity, "EACCES");
+  expect(await remove()).toMatchObject({
+    kind: "unconfirmed",
+    listed: true,
+    moveFailed: true,
+    message: expect.stringMatching(/permission.*The work Notes was doing was stopped\./i),
+  });
+  expect(me.client.bot(botId)?.failure).toBe("move-denied-stopped");
+  expect(me.client.record(key)?.turns[0]?.status).toBe("stopped");
 });

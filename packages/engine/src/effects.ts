@@ -59,7 +59,19 @@ export function laneHeads(db: DatabaseSync): Effect[] {
     const lane = laneOf(effect);
     if (!heads.has(lane)) heads.set(lane, effect);
   }
-  return [...heads.values()];
+  // Leave a deleting bot's queued turns in their lanes without taking a worker slot.
+  const ready = [...heads.values()];
+  if (!ready.some((effect) => effect.kind === "turn.start")) return ready;
+  const removals = db
+    .prepare(`SELECT json_extract(payload_json, '$.botId') AS bot FROM effects
+    WHERE kind = 'bot.remove' AND status IN ('pending', 'running')`)
+    .all();
+  if (!removals.length) return ready;
+  const held = new Set(removals.map((row) => String(row.bot)));
+  const task = db.prepare("SELECT bot_id FROM tasks WHERE id = ?");
+  return ready.filter(
+    (effect) => effect.kind !== "turn.start" || !held.has(String(task.get(effect.taskId)?.bot_id)),
+  );
 }
 
 export function hasUnsettled(db: DatabaseSync): boolean {

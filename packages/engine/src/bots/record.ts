@@ -730,7 +730,7 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
 
 const FOLDER_IN_USE = "The bot's folder is still in use.";
 
-/** Ask to stop work only if the folder moves. Until then a second delete must wait. */
+/** A confirmed delete stops running turns now. Queued messages stay until the move succeeds. */
 export function stoppingRemoval(
   state: StateView,
   row: BotRow | undefined,
@@ -738,18 +738,23 @@ export function stoppingRemoval(
   extra: Payload = {},
 ): Decision {
   if (row && state.botWorkWaiting(row.id, "bot.remove")) return { refused: FOLDER_IN_USE };
-  return removal(row, at, { ...extra, stopWork: true });
+  const running = row
+    ? state.botActiveTurns(row.id).filter((id) => state.turn(id)?.status === "running")
+    : [];
+  const move = removal(row, at, { ...extra, stopWork: true, running });
+  if ("refused" in move) return move;
+  return stopOwnTurns(state, running, move);
 }
 
 /** Stop only this bot's turns, never the runs its message_bot calls started. */
-function stopRemoved(
+function stopOwnTurns(
   state: StateView,
-  botId: string,
+  turnIds: string[],
   removed: Exclude<Decision, { refused: string }>,
 ): Decision {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  for (const turnId of state.botActiveTurns(botId)) {
+  for (const turnId of turnIds) {
     const turn = state.turn(turnId);
     if (turn === undefined) continue;
     const stopped = stopTurn(turn);
@@ -1893,7 +1898,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
-   * to be stopped once the folder moves. An engine before `stopWork` ignores it and refuses.
+   * to be stopped first. An engine before `stopWork` ignores it and refuses.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -1953,7 +1958,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       events: [...decided.events, ...deletionLines(state, command, newId)],
     };
     const { work, ok, botId } = command.payload;
-    return work === "remove" && ok ? stopRemoved(state, String(botId), result) : result;
+    return work === "remove" && ok
+      ? stopOwnTurns(state, state.botActiveTurns(String(botId)), result)
+      : result;
   },
 
   /**
@@ -2423,7 +2430,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.requested"(db, event) {
     db.prepare(
       `UPDATE bots SET pending = pending + 1,
-         failure = CASE WHEN status = 'removed' OR failure IN ('file-busy', 'move-denied')
+         failure = CASE WHEN status = 'removed' OR failure IN (
+                          'file-busy', 'move-denied', 'file-busy-stopped', 'move-denied-stopped', 'stop-unconfirmed')
                         THEN NULL ELSE failure END WHERE id = ?`,
     ).run(String(event.payload.botId));
   },

@@ -2183,9 +2183,11 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 
 `bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work.
 
-Delete bot… sends `stopWork: true`. The engine closes idle sessions before it moves the folder to `.removed`. If another program holds a file open, the engine tries the move five more times over half a second. If the folder stays put, the bot keeps working. Its queued messages, chats, files and routines stay in place. The app says the bot wasn't deleted and asks the person to close the file and try again. When the system may have refused permission, the app also asks them to check the folder permissions.
+Confirming Delete sends `stopWork: true`. The engine holds new runs of that bot, including routines and queued messages. It stops the bot's running turns, waits for them to end and closes its sessions before moving the folder to `.removed`. If the program doesn't stop within 30 seconds, the folder stays put.
 
-Once the move succeeds, the engine records the removal and stops the bot's own turns in one commit. It cancels a queued turn with its message. Runs that `message_bot` started on other bots continue. An explicit `turn.stop` still reaches them. An older engine that ignores `stopWork` refuses to remove a bot at work.
+If another program holds a file open, the engine tries the move five more times over half a second. If the move fails, the app says the bot wasn't deleted and asks the person to close the file and try again. When the system may have refused permission, the app also asks them to check the folder permissions. The bot keeps its chats, files and routines. Queued messages go ahead. Work that stopped stays stopped.
+
+Once the move succeeds, the engine records the removal and cancels any queued turns with their messages in one commit. Runs that `message_bot` started on other bots continue. An explicit `turn.stop` still reaches them. An older engine that ignores `stopWork` refuses to remove a bot at work.
 
 ### A deleted bot put back
 

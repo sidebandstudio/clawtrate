@@ -196,7 +196,7 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
 
 /**
  * The worker's handlers for the bots' effects, over the folders under `botsRoot`. A removal waits
- * for its idle sessions to close. A running turn stops only once the folder moves. A bot deleted for
+ * for the bot's work to stop and its sessions to close before moving its folder. A bot deleted for
  * good goes to the person's Trash in `trash`; without it, or with no Trash there, it is deleted.
  */
 export function botEffectHandlers(
@@ -333,7 +333,11 @@ export function botEffectHandlers(
     }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
-      await closeBot(botId, true);
+      await closeBot(botId, payload.stopWork === true);
+      const running = Array.isArray(payload.running) ? payload.running : [];
+      const stopped = record.view((state) => running.map((id) => state.turn(String(id))?.status));
+      if (stopped.includes("running") || stopped.includes("failed"))
+        throw new BotError("stop-unconfirmed", "the bot couldn't be stopped");
       const { createdAt } = heldNow(botId);
       const folder = join(botsRoot, botId);
       try {
@@ -348,6 +352,11 @@ export function botEffectHandlers(
           return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt), identity };
         });
       } catch (error) {
+        if (stopped.includes("stopped") && error instanceof BotError) {
+          if (error.code === "file-busy") throw new BotError("file-busy-stopped", error.message);
+          if (error.code === "move-denied")
+            throw new BotError("move-denied-stopped", error.message);
+        }
         // A failed create can have no folder of its own. A blocked move still needs a retry.
         if (
           payload.failed !== true ||

@@ -2631,7 +2631,10 @@ export type BotPicture = PictureFile | PictureDescription;
 
 export type BotErrorCode =
   | "file-busy"
+  | "file-busy-stopped"
   | "move-denied"
+  | "move-denied-stopped"
+  | "stop-unconfirmed"
   | "invalid"
   | "not-found"
   | "exists"

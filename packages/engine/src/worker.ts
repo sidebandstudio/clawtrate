@@ -75,6 +75,9 @@ export class EngineClosingError extends Error {
   }
 }
 
+/** Delete arrived while a queued turn was resolving its settings. Wait for it to settle. */
+export class TurnHeldError extends Error {}
+
 /** Every report's command id starts with this; a client may not use it. */
 export const REPORT_ID_PREFIX = "effect:";
 /** The id an effect's report is committed under, so the same effect can never report twice. */
@@ -168,7 +171,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     try {
       report = await handler(effect, rest);
     } catch (error) {
-      if (error instanceof EngineClosingError) {
+      if (error instanceof EngineClosingError || error instanceof TurnHeldError) {
         transaction(db, () => putBack(db, effect.effectId, now()));
       } else transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
       return;

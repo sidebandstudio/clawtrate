@@ -245,7 +245,7 @@ describe("deleting the bot whose turn started them, its work stopped (#2516)", (
   it("stops only Ada's own turns and removes her: Bo's running and queued runs go on", () => {
     const { e, ada, running, queued, later, read } = atWork();
     e.commit("bot.remove", { botId: "ada", stopWork: true });
-    expect(read(ada.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: false });
+    expect(read(ada.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: true });
     expect(read(later).turns[0]?.status).toBe("queued");
     e.commit("bot.settle", { botId: "ada", work: "remove", ok: true, entry: "ada-1000" });
     expect(read(ada.taskId).turns[0]).toMatchObject({ status: "running", stopRequested: true });

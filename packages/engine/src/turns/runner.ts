@@ -75,6 +75,7 @@ import type {
 } from "../types.ts";
 import {
   EngineClosingError,
+  TurnHeldError,
   REPORT_ID_PREFIX,
   type EffectHandler,
   type WorkerOptions,
@@ -93,6 +94,7 @@ import {
 } from "./made-on.ts";
 import { refusedAccess } from "../tools/google.ts";
 import { briefRunText, freezeBrief, handedBrief, type RunIds } from "../briefs/state.ts";
+import { BotError } from "../bots/files.ts";
 import { worksElsewhere } from "../bots/bot.ts";
 import { missingFolderLine, toolsReported } from "../bots/record.ts";
 import { shownName, type LeftSkill } from "../bots/index.ts";
@@ -630,9 +632,9 @@ export interface TurnRunner {
   close(): Promise<void>;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
-   * closed. Before a removal, close only idle sessions so a failed move leaves work running.
+   * closed. A confirmed Delete waits for the running turns it stopped first.
    */
-  closeBot(botId: string, idleOnly?: boolean): Promise<void>;
+  closeBot(botId: string, stopping?: boolean): Promise<void>;
   /**
    * Has each task's next turn of the bot open its session anew, going on with its conversation: a
    * file its program reads as it starts has changed. A running turn goes on as it is.
@@ -1445,8 +1447,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * closed again).
    */
   const opening = new Set<Promise<void>>();
-  /** Each session closing, until it has closed: `close()` waits for them. */
-  const ending = new Set<Promise<void>>();
+  /** Separate from reusable sessions until close succeeds. A refusal waits for the next Delete. */
+  const ending = new Map<AgentSession, { botId: string; done: Promise<boolean> | null }>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
   const stopLinks = new AbortController();
@@ -1694,24 +1696,58 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     deleted(taskId) ||
     record.view((state) => state.turn(turn.id)?.stopRequested === true);
 
+  const closeProgram = (session: AgentSession, botId: string, folder?: string): Promise<void> => {
+    const done = session
+      .close()
+      .then(
+        () => true,
+        () => false,
+      )
+      .finally(() => dropFolder(folder));
+    ending.set(session, { botId, done });
+    return done.then((closed) => {
+      if (closed) ending.delete(session);
+      else ending.set(session, { botId, done: null });
+    });
+  };
+
   const closeSession = (taskId: string, held: Held): Promise<void> => {
     if (sessions.get(taskId) === held) sessions.delete(taskId);
     held.closeIdle?.();
     held.revoke?.();
-    const ended = held.session
-      .close()
-      .catch(() => {})
-      .then(() => dropFolder(held.ownFolder));
-    ending.add(ended);
-    void ended.finally(() => ending.delete(ended));
-    return ended;
+    return closeProgram(held.session, held.botId, held.ownFolder);
   };
 
-  const closeBot = async (botId: string, idleOnly = false): Promise<void> => {
-    const closed = [...sessions].filter(
-      ([taskId, held]) => held.botId === botId && (!idleOnly || !active.has(taskId)),
-    );
-    await Promise.all(closed.map(([taskId, held]) => closeSession(taskId, held)));
+  const closeBot = async (botId: string, stopping = false): Promise<void> => {
+    const timeout = Promise.withResolvers<never>();
+    const unconfirmed = new BotError("stop-unconfirmed", "the bot couldn't be stopped");
+    const cancel = clock.after(STOP_CONFIRM_MS, () => timeout.reject(unconfirmed));
+    const shutdown = () => timeout.reject(new EngineClosingError());
+    stopLinks.signal.addEventListener("abort", shutdown);
+    try {
+      // A close that fails during this Stop must fail this Delete too.
+      const previous = [...ending].filter(([, entry]) => entry.botId === botId && !entry.done);
+      if (stopping) {
+        const turns = record.view((state) =>
+          [...active.values()].filter((turn) => state.task(turn.taskId)?.botId === botId),
+        );
+        await Promise.race([Promise.all(turns.map((turn) => turn.whenEnded)), timeout.promise]);
+      }
+      for (const [session, entry] of previous) {
+        if (ending.get(session) === entry) void closeProgram(session, botId);
+      }
+      for (const [taskId, held] of sessions) {
+        if (held.botId === botId) void closeSession(taskId, held);
+      }
+      const closed = [...ending.values()]
+        .filter((entry) => entry.botId === botId)
+        .map(({ done }) => done ?? false);
+      const confirmed = await Promise.race([Promise.all(closed), timeout.promise]);
+      if (confirmed.includes(false)) throw unconfirmed;
+    } finally {
+      stopLinks.signal.removeEventListener("abort", shutdown);
+      cancel();
+    }
     await linking.get(botId);
     if (skills?.ended !== undefined && !(await skills.ended(botId, stopLinks.signal))) {
       throw new EngineClosingError();
@@ -2452,6 +2488,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const turn = active.get(taskId);
       if (turn?.session === held && turn.delegated) return handedOff(turn);
       if (turn?.session !== held) return;
+      if (
+        turn.stopRequested &&
+        record.view((state) => state.botWorkWaiting(held.botId, "bot.remove"))
+      )
+        return finish(turn, "stopped");
       // The engine closed while its files went: the next start ends it, as any run left on a machine.
       if (closing && turn.carrying !== undefined) return;
       // What it was given and never confirmed is why it ended, more than its machine's going, and
@@ -2866,6 +2907,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         return;
       }
       case "turn_ended": {
+        if (
+          turn.stopRequested &&
+          record.view((state) => state.botWorkWaiting(held.botId, "bot.remove"))
+        )
+          return finish(turn, "stopped");
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }
@@ -3313,6 +3359,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;
+    // Delete may arrive after the worker claimed this turn, while resolving its bot.
+    const checkRemoval = () => {
+      if (record.view((state) => state.botWorkWaiting(queuedTask.botId, "bot.remove")))
+        throw new TurnHeldError();
+    };
+    checkRemoval();
     // Sent for a machine bots work on: it runs there or nowhere, on the subscription it was sent
     // for, never one chosen here. While that machine isn't linked, the turn waits queued, holding
     // no running slot, until the machine is back (`machine.back`) or the person cancels it.
@@ -3343,6 +3395,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const botId = task.botId;
       const before = record.view((state) => settingsOf(state, task.id, botId));
       bot = await resolveBot(botId, task.id);
+      checkRemoval();
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
         const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
@@ -3355,6 +3408,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         const { agent, folder: cwd, home } = bot;
         if (machine !== undefined) await machines?.canAskEveryTimeNow(machine, agent);
         else await canAskEveryTimeNow(agents, agent, { env, cwd, ...(home && { home }) });
+        checkRemoval();
       }
       const fresh = record.view((state) => ({
         task: state.task(task.id),
@@ -3875,7 +3929,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     try {
       await run(turn);
     } catch (error) {
-      if (error instanceof EngineClosingError) throw error;
+      if (error instanceof EngineClosingError || error instanceof TurnHeldError) throw error;
       failed(turn, error);
     } finally {
       release?.();
@@ -4141,7 +4195,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       );
       // A session a delete closed is closing already: it is waited for, not closed again.
       for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
-      await Promise.all(ending);
+      await Promise.all([...ending.values()].map(({ done }) => done));
+      ending.clear();
       await Promise.race([Promise.all(opening), giveUp]);
       await Promise.all(linking.values());
       cancel();
