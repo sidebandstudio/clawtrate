@@ -37,7 +37,7 @@ export const NO_RULES = "None";
 /** What rules are, apart from the bot's instructions, which only ask. */
 export const rulesLead = (name: string) =>
   `Clawtrate stops ${name} from doing these, whatever its instructions say. A blocked call shows in the chat.`;
-export const RULES_APART = "Instructions only ask. Rules are enforced.";
+export const RULES_APART = "Instructions only ask. Each rule says how well it holds.";
 /** Under the choices while the engine has no tools of the bot's to offer. */
 export const toolsLater = (name: string) => `${name}'s tool servers show here after its next run.`;
 /** Under "Only these files". */

@@ -301,7 +301,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         ]);
         await expect(rules.locator(".settings-card-state")).toHaveText(Array(4).fill("Enforced"));
         // Guidance and rules are kept apart: the bot's instructions only ask.
-        await expect(tab.getByText("Instructions only ask. Rules are enforced.")).toBeVisible();
+        await expect(
+          tab.getByText("Instructions only ask. Each rule says how well it holds."),
+        ).toBeVisible();
         await expect(tab.getByRole("checkbox", { name: "habits.md" })).toBeChecked();
         await expect(tab.getByRole("checkbox", { name: "plan.md" })).not.toBeChecked();
         await picture(page, `bot-rules-enforced-${theme}-${size.name}.png`);
