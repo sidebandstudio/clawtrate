@@ -120,6 +120,7 @@ async function open(
   read: PeopleRead,
   more: typeof answers = {},
   status: ClawtrateState["connection"]["status"] = "connected",
+  info: Partial<HostInfo> = {},
 ) {
   asked = [];
   answers = { listPeople: read, listUnclaimedRoutines: { kind: "listed", routines: [] }, ...more };
@@ -137,7 +138,7 @@ async function open(
   };
   state = { ...initialState, connection, people: 1 };
   const bridge = {
-    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+    info: { kind: "desktop", version: "1.0.0", ...info } as HostInfo,
     getState: () => state,
     subscribe: (listener: () => void) => (
       listeners.add(listener),
@@ -628,6 +629,29 @@ it("#3617: opened while the engine is away, the page says who uses the bots can'
   await set({ connection: { ...state.connection, status: "connected" } });
   expect(text()).toContain("Sam Member");
   expect(text()).not.toContain("Can't reach");
+});
+
+it("#5951: with no name for the engine's computer yet, the page says this Mac on a Mac, this PC on a PC", async () => {
+  const setup = { platform: "darwin" } as NonNullable<HostInfo["setup"]>;
+  const { computer: _, ...unnamed } = initialState.connection;
+  const away = (more: Partial<ClawtrateState["connection"]>) =>
+    set({ connection: { ...unnamed, status: "connecting", engine: true, ...more } });
+  const line = (computer: string) =>
+    `Can't reach ${computer}, so who uses your bots can't be read now.`;
+  const other = { name: "office", host: "office", current: false };
+  await open(listed([OWNER, SAM]), {}, "connecting", { setup });
+  await away({});
+  expect(text()).toBe(line("this Mac"));
+  await away({ otherComputer: { ...other, here: "this PC" } });
+  expect(text()).toBe(line("this PC"));
+  // Another computer's engine, once it has a name, is never said to be this one.
+  await away({ computer: "office", otherComputer: { ...other, current: true, here: "this PC" } });
+  expect(text()).toBe(line("office"));
+  await act(() => shown!.unmount());
+  // Not a Mac, and no name yet: no kind of computer is said.
+  await open(listed([OWNER, SAM]), {}, "connecting", { setup: { ...setup, platform: "linux" } });
+  await away({});
+  expect(text()).toBe(line("this computer"));
 });
 
 it("#3617: a code the engine ended is shown as good no more, in its sheet or by its row", async () => {
