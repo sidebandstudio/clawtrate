@@ -696,8 +696,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const machines: Machine[] = [];
   /** The machine the latest Add was for, while it isn't kept yet: its run and check are shown. */
   let adding: Machine | null = null;
-  /** The machine the latest Add was for: its check stays the prompt's once the Add has ended. */
-  let lastAdd: Machine | null = null;
+  /** The last check that ended on the prompt, until that computer tries again. */
+  let lastEnded: Machine["check"] = null;
   /** The machine an Add or Connect again is setting up, while it runs: its check is the press's. */
   let settingUp: Machine | null = null;
   let run: MachineRun | null = null;
@@ -796,22 +796,30 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine.check.adds ||
       machine.pressed ||
       machine.kept?.current === true);
-  /** The check the window's prompt shows: the press's setup's, else the one in use's, else an Add's. */
-  const checked = () =>
-    [adding?.kept === null ? adding : null, settingUp, current(), lastAdd].find(
-      (each) => each !== null && checkShown(each),
-    ) ?? null;
-  /** A machine's own check as the windows are told it, while it is shown; else null. */
-  const checkOf = (machine: Machine): MachineCheck | null =>
-    checkShown(machine)
-      ? {
-          state: machine.check!.link === null ? "ended" : "waiting",
-          name: shownName(machine),
-          key: machine.check!.key,
-          ...(machine.id === "" ? {} : { id: machine.id }),
-          ...(machine.id === "" || machine.check!.adds ? { target: machine.name } : {}),
-        }
-      : null;
+  /** A setup or the computer in use can ask now. An old check must never hide either. */
+  const checked = () => {
+    const used = current();
+    const first = adding?.kept === null && !adding.dropped ? adding : null;
+    const waiting = [settingUp, used].find(
+      (each) => each !== null && checkShown(each) && each.check!.link !== null,
+    );
+    if (waiting) return waiting;
+    // A Connect again can leave the prompt open after its page has moved on to the failure.
+    if (lastEnded !== null) {
+      if (first?.check === lastEnded) return first;
+      const last = machines.find((each) => each.check === lastEnded);
+      if (last) return last;
+    }
+    return [used, first].find((each) => each !== null && checkShown(each)) ?? null;
+  };
+  /** A machine's check as the windows are told it, without its page. */
+  const checkOf = (machine: Machine): MachineCheck => ({
+    state: machine.check!.link === null ? "ended" : "waiting",
+    name: shownName(machine),
+    key: machine.check!.key,
+    ...(machine.id === "" ? {} : { id: machine.id }),
+    ...(machine.id === "" || machine.check!.adds ? { target: machine.name } : {}),
+  });
 
   /** A machine's own state: its client's, with what its last client read until its own read lands. */
   const liveOf = (machine: Machine): ClawtrateState => {
@@ -856,7 +864,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
               ? {}
               : {
                   list: machines.map((each) => {
-                    const check = checkOf(each);
+                    const check = checkShown(each) ? checkOf(each) : null;
                     return {
                       id: each.id,
                       target: each.name,
@@ -878,7 +886,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                     ...(computers.setup.join === null ? {} : { join: computers.setup.join }),
                   },
                 }),
-            ...(checking === null ? {} : { check: checkOf(checking)! }),
+            ...(checking === null ? {} : { check: checkOf(checking) }),
           };
     const base = withShownNames(computers.client.state);
     const here = base.connection;
@@ -1763,7 +1771,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (!trying) return;
         trying = false;
         if (machine.check === null || machine.check.key !== key) return;
+        const onPrompt = !signal.aborted && checked() === machine;
         machine.check = signal.aborted ? null : { key, link: null, adds };
+        if (onPrompt) lastEnded = machine.check;
         // Why an earlier Connect again failed is older than what stopped this Add.
         if (adds && !signal.aborted) machine.failed = null;
         refresh();
@@ -2468,7 +2478,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
-    lastAdd = added;
     const held = newKey;
     const first = added.kept === null;
     const end = () => void endRun(added);

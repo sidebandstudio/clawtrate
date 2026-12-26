@@ -218,3 +218,53 @@ it("#5680: closed with Later, the computer's own page still installs again, and 
   expect(alerts()).toEqual([MACHINES_WORDS.busy]);
   expect(send).not.toHaveBeenCalled();
 });
+
+it("#6056: a listed computer opens Verify even when its check and an earlier Add share a key", async () => {
+  await ended({ name: "spare", target: "spare" });
+  await act(() =>
+    all("button")
+      .find((each) => text(each) === MACHINES_WORDS.later)!
+      .props.onClick(),
+  );
+  const machine = installEnded();
+  await show({ ...machine, check: { ...machine.check!, key: 1, state: "waiting" } });
+  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("mini")]);
+  await act(() =>
+    all("button")
+      .find((each) => text(each) === MACHINES_WORDS.verify)!
+      .props.onClick(),
+  );
+  expect(send.mock.calls).toEqual([[{ type: "machineVerify", homeId: "mini-id" }]]);
+  expect(all("h2").map(text)).toEqual([]);
+});
+
+it("#6056: a listed check that clears closes its prompt even when an older Add still says it ended", async () => {
+  const previous = await ended({ name: "spare", target: "spare" });
+  const machine = installEnded();
+  await show({ ...machine, check: { ...machine.check!, state: "waiting" } });
+  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("mini")]);
+  await show(previous);
+  expect(all("h2").map(text)).toEqual([]);
+});
+
+it("#6056: Try again after an expired Add repeats the listed computer's install, Connect again or reconnect", async () => {
+  const machine = installEnded();
+  for (const way of ["install", "connect", "reconnect"]) {
+    await ended({ name: "spare", target: "spare" });
+    const check: MachineCheck =
+      way === "install" ? machine.check! : { name: "mini", id: "mini-id", key: 2, state: "ended" };
+    const list = machine.list!.map((entry) =>
+      entry.id === check.id ? { ...entry, revoked: way !== "reconnect" } : entry,
+    );
+    await show({ ...machine, list, check: { ...check, state: "waiting" } });
+    expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("mini")]);
+    await show({ ...machine, list, check });
+    expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkEnded("mini")]);
+    await again();
+  }
+  expect(invoke.mock.calls).toEqual([
+    ...installs,
+    [{ type: "machineConnectAgain", homeId: "mini-id", by: THIS_WINDOW }],
+  ]);
+  expect(send.mock.calls).toEqual([[{ type: "retryBotHome", homeId: "mini-id" }]]);
+});

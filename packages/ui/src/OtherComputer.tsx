@@ -665,6 +665,10 @@ const CheckPrompt = createContext<{
   again: () => {},
 });
 
+// Keys are times. Two computers can start a check in the same millisecond.
+const sameCheck = (a: MachineCheck | null, b: MachineCheck | undefined) =>
+  a !== null && b !== undefined && a.key === b.key && a.id === b.id && a.target === b.target;
+
 /**
  * Holds Tailscale's check prompt for the window. It opens by itself once for each of the check's
  * keys: once in a wait for the machine, so a retry's check is only in the status line, which opens
@@ -684,14 +688,14 @@ export function TailscaleCheckProvider({
   const [chosen, setChosen] = useState<string | null>(null);
   const check =
     chosen === null ? machine?.check : machine?.list?.find((each) => each.id === chosen)?.check;
-  const [open, setOpen] = useState(false);
-  const [opened, setOpened] = useState<number | null>(null);
-  // Set while drawing, as state that follows the connection is.
-  if (check === undefined && open) setOpen(false);
-  if (machine?.check?.state === "waiting" && opened !== machine.check.key) {
-    setOpened(machine.check.key);
+  const [open, setOpen] = useState<MachineCheck | null>(null);
+  const [opened, setOpened] = useState<MachineCheck | null>(null);
+  // When the check clears, an older ended check can be there again. Close the prompt either way.
+  if (open && !sameCheck(open, check)) setOpen(null);
+  if (machine?.check?.state === "waiting" && !sameCheck(opened, machine.check)) {
+    setOpened(machine.check);
     setChosen(null);
-    setOpen(true);
+    setOpen(machine.check);
   }
   // Try again pressed on the prompt while another change runs.
   const { why, turnAway, clear } = useTurnedAway();
@@ -703,7 +707,7 @@ export function TailscaleCheckProvider({
   const prompt = useMemo(() => {
     const show = (check?: MachineCheck) => {
       setChosen(check?.id ?? null);
-      setOpen(true);
+      setOpen(check ?? null);
     };
     return {
       show,
@@ -749,10 +753,10 @@ export function TailscaleCheckProvider({
               type: "machineVerify",
               ...(check.id === undefined ? {} : { homeId: check.id }),
             });
-            setOpen(false);
+            setOpen(null);
           }}
           onAgain={() => prompt.again(check)}
-          onClose={() => setOpen(false)}
+          onClose={() => setOpen(null)}
         />
       )}
     </CheckPrompt.Provider>
