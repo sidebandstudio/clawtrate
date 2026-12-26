@@ -264,7 +264,7 @@ export function sealedListStore<T extends { current: boolean }>(
 ): {
   load(): Promise<Listed<T> | null>;
   save(kept: Listed<T> | null, requireSave?: boolean): Promise<boolean>;
-  beforeRemoval(): Promise<T[] | null>;
+  beforeRemoval(freshSSH: boolean): Promise<T[] | null>;
 } {
   let held: Listed<T> | null = null;
   let writes: Promise<void> = Promise.resolve();
@@ -272,6 +272,7 @@ export function sealedListStore<T extends { current: boolean }>(
   let aside: unknown[] = [];
   /** The first load takes the list for the run; a later one, such as Try now's, only looks. */
   let firstLoad: Promise<boolean> | undefined;
+  let opening: Promise<Listed<T> | null> | undefined;
   /** That first load passed over the file, and no write has read it since. */
   let skipped = false;
   // Bound: the computers that file held, none of them this run's; each one saved here drops one.
@@ -387,21 +388,25 @@ export function sealedListStore<T extends { current: boolean }>(
   };
   return {
     load() {
-      const read = readList(!firstLoad);
-      firstLoad ??= read.then(
+      // A cancelled retry can leave the first read still opening a copy for startup.
+      if (opening) return opening;
+      if (firstLoad) return readList(false);
+      opening = readList(true).finally(() => (opening = undefined));
+      firstLoad = opening.then(
         () => true,
         () => false,
       );
-      return read;
+      return opening;
     },
     // The background engine retries at startup, before the app has opened the list.
-    async beforeRemoval() {
+    async beforeRemoval(freshSSH) {
       await writes;
       if (!firstLoad) await this.load();
       if (!(await firstLoad)) return null;
       // A write after a locked launch can still restore devices from copies. Until the
       // store has accounted for each copy, the primary file alone cannot rule a device out.
-      if (box) {
+      // A device made by a new SSH pairing this run cannot be in a pre-existing copy.
+      if (box && !freshSSH) {
         const numbers = await copies();
         if (!numbers || numbers.some((n) => !opened.some(({ at }) => at === copyAt(n))))
           return null;
@@ -517,7 +522,7 @@ export const sealedComputerStore = (
         : [`engine ${JSON.stringify([kept.host, kept.engineId])}`]),
     ],
   });
-  cancelled.protect(() => store.beforeRemoval());
+  cancelled.protect((freshSSH) => store.beforeRemoval(freshSSH));
   return {
     load: store.load,
     async save(kept, requireSave) {
@@ -1032,7 +1037,7 @@ export async function pairByCode(options: {
     if (removals.full) await withinRemovalWait(revokeWaitMs, () => removals.flush(), quit);
     if (quit.aborted) return { refused: { kind: "cancelled" }, error: null };
   }
-  const slot = removals.reserve(name);
+  const slot = removals.reserve(name, "code");
   if ("waiting" in slot) {
     const words = removalLimitWords({ state: "removals-full", ...slot })!;
     return {

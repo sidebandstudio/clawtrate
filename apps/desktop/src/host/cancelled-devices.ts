@@ -14,6 +14,8 @@ type Cancelled = {
   token: string;
   /** A setup code's address or the LAN listener. Absent for SSH and codes made without a host. */
   via?: string;
+  /** Only evidence for the lifetime of the store that reserved this SSH pairing. */
+  sshRun?: string;
 };
 type Saved = { engineId?: string; device: { id: string; token: string } };
 const kept = (list: Saved[], entry: Cancelled) =>
@@ -93,16 +95,17 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   // so even a failed removal and failed write together can never displace an older one.
   const held = new Map<string, { computer: string; entry?: Cancelled }>();
   const writes = new Map<string, Promise<void>>();
-  let protectedList: (() => Promise<Saved[] | null>) | undefined;
+  const run = randomUUID();
+  let protectedList: ((freshSSH: boolean) => Promise<Saved[] | null>) | undefined;
   // The first list read can be waiting on secure storage long after this connection ends.
-  const savedBeforeRemoval = async (signal: AbortSignal) => {
+  const savedBeforeRemoval = async (signal: AbortSignal, freshSSH: boolean) => {
     if (!protectedList) return [];
     if (signal.aborted) return null;
     const stopped = Promise.withResolvers<null>();
     const stop = () => stopped.resolve(null);
     signal.addEventListener("abort", stop, { once: true });
     try {
-      return await Promise.race([protectedList(), stopped.promise]);
+      return await Promise.race([protectedList(freshSSH), stopped.promise]);
     } finally {
       signal.removeEventListener("abort", stop);
     }
@@ -147,7 +150,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
 
   return {
     /** A saved device wins over a stale pending removal. Null means the list is locked. */
-    protect(read: () => Promise<Saved[] | null>) {
+    protect(read: (freshSSH: boolean) => Promise<Saved[] | null>) {
       protectedList = read;
     },
     saved(list: Saved[]) {
@@ -162,7 +165,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         if (entry?.key === key && entry.via === via) return entry.engineId;
       return null;
     },
-    reserve(computer: string): RemovalSlot | { waiting: string } {
+    reserve(computer: string, source: "ssh" | "code" = "ssh"): RemovalSlot | { waiting: string } {
       if (held.size >= MAX_PENDING) {
         return { waiting: held.values().next().value!.computer };
       }
@@ -174,6 +177,8 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         },
         remember(entry) {
           if (!held.delete(id)) return;
+          // A successful seal frees the slot, so keep the run marker inside the sealed record.
+          if (protectedList && source === "ssh") entry = { ...entry, sshRun: run };
           const name = file(entry);
           held.set(name, { computer, entry });
           seal(name, entry);
@@ -237,8 +242,9 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
           // A different listener can refuse a live session as an unknown credential.
           const { via } = entry;
           if (!routes.includes(via) || (key !== undefined && entry.key !== key)) continue;
-          const list = await savedBeforeRemoval(signal);
-          if (signal.aborted || list === null) return;
+          const list = await savedBeforeRemoval(signal, entry.sshRun === run);
+          if (signal.aborted) return;
+          if (list === null) continue;
           if (
             kept(list, entry) ||
             (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true))
