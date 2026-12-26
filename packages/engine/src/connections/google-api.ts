@@ -504,6 +504,8 @@ export interface CalendarEvent {
   location: string;
   description?: string;
   attendees?: string[];
+  /** The guests `attendees` doesn't name: past the most it holds, or without an address. */
+  attendees_left_out?: number;
 }
 
 export interface MailMessage {
@@ -591,6 +593,11 @@ export function googleApi(testOrigin?: string) {
   const event = (item: unknown, full: boolean): CalendarEvent => {
     const each = record(item);
     const time = full ? whenThere : when;
+    const guests = list(each.attendees);
+    const attendees = guests
+      .slice(0, MAX_ADDRESSES)
+      .map((one) => cut(record(one).email, FIELD_CHARS))
+      .filter(Boolean);
     return {
       id: cut(each.id, 1024),
       title: cut(each.summary, FIELD_CHARS),
@@ -599,10 +606,8 @@ export function googleApi(testOrigin?: string) {
       location: cut(each.location, FIELD_CHARS),
       ...(full && {
         description: cut(each.description, BODY_CHARS),
-        attendees: list(each.attendees)
-          .slice(0, MAX_ADDRESSES)
-          .map((one) => cut(record(one).email, FIELD_CHARS))
-          .filter(Boolean),
+        attendees,
+        attendees_left_out: guests.length - attendees.length,
       }),
     };
   };
@@ -619,12 +624,15 @@ export function googleApi(testOrigin?: string) {
   };
 
   return {
-    /** UTC times, as `toISOString` writes them. */
+    /**
+     * UTC times, as `toISOString` writes them. `received`: how many events Google gave. `more`: the
+     * range may hold others, as it gave as many as were asked for, or says there is a next page.
+     */
     async events(
       access: () => Promise<string>,
       range: { from: string; to: string; query?: string | undefined; max: number },
       signal: AbortSignal,
-    ): Promise<CalendarEvent[]> {
+    ): Promise<{ events: CalendarEvent[]; received: number; more: boolean }> {
       // Each time with its offset is one instant, whatever the calendar's time zone. A `timeZone`
       // beside them could change the zone of the times that come back.
       const instant = (time: string) => `${time.slice(0, 19)}+00:00`;
@@ -637,13 +645,18 @@ export function googleApi(testOrigin?: string) {
         ...(range.query && { fullText: range.query }),
       };
       const data = await calendar("list_events", input, await access(), signal);
-      const items = list(data.events).slice(0, range.max);
+      const received = list(data.events);
+      const items = received.slice(0, range.max);
       // A series instead of its events has the dates of its first one: never told as this range's.
       if (
         items.map(record).some((each) => list(each.recurrence).length > 0 && !each.recurringEventId)
       )
         throw new GoogleRefused(0);
-      return items.map((item) => event(item, false));
+      return {
+        events: items.map((item) => event(item, false)),
+        received: received.length,
+        more: received.length >= range.max || Boolean(data.nextPageToken),
+      };
     },
     async event(
       access: () => Promise<string>,
