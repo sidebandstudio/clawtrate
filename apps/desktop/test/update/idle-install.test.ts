@@ -174,17 +174,24 @@ describe("#4317: the decision", () => {
     expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBeNull();
   });
 
-  it("#5864: a message cut off by the app's own end isn't answered, so its words stay kept, and an answer to a question is", async () => {
+  it("#5864: a message cut off by the app's own end isn't answered while its page keeps its words, and one nobody keeps is", async () => {
     let quits = false;
     const sends = createSendsGoing(() => quits);
     const lost = () => Promise.reject(new Error("Not connected to the engine."));
-    await expect(sends.follow({ type: "sendMessage" }, lost())).rejects.toThrow("Not connected");
+    const kept = { kept: true } as const;
+    const refused = (command: Parameters<typeof sends.follow>[0]) =>
+      expect(sends.follow(command, lost())).rejects.toThrow("Not connected");
+    await refused({ type: "sendMessage", ...kept });
     quits = true;
     const told = vi.fn();
-    sends.follow({ type: "sendMessage" }, lost()).then(told, told);
-    sends.follow({ type: "createTask" }, lost()).then(told, told);
-    await expect(sends.follow({ type: "answerQuestion" }, lost())).rejects.toThrow("Not connected");
-    expect(await sends.follow({ type: "sendMessage" }, Promise.resolve("m1"))).toBe("m1");
+    sends.follow({ type: "sendMessage", ...kept }, lost()).then(told, told);
+    sends.follow({ type: "createTask", ...kept }, lost()).then(told, told);
+    // A page's edits, a message sent again, a secret, a storage with no room.
+    await refused({ type: "sendMessage" });
+    await refused({ type: "createTask" });
+    await refused({ type: "answerQuestion" });
+    const answered = sends.follow({ type: "sendMessage", ...kept }, Promise.resolve("m1"));
+    expect(await answered).toBe("m1");
     expect(told).not.toHaveBeenCalled();
     expect(sends.any()).toBe(false);
   });
@@ -194,7 +201,8 @@ describe("#4317: the decision", () => {
     const collect = runInNewContext("gc") as () => void;
     const sends = createSendsGoing(() => true);
     const lost = () => Promise.reject(new Error("Not connected to the engine."));
-    const answer = new WeakRef(sends.follow({ type: "sendMessage" }, lost()).catch(() => {}));
+    const held = sends.follow({ type: "sendMessage", kept: true }, lost()).catch(() => {});
+    const answer = new WeakRef(held);
     await new Promise((resolve) => setTimeout(resolve, 5));
     collect();
     expect(answer.deref()).toBeDefined();

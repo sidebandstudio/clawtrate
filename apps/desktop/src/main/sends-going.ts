@@ -16,11 +16,6 @@ const SENDS: ReadonlySet<BridgeCommand["type"]> = new Set<BridgeCommand["type"]>
   "sendSetupMessage",
   "retryMessage",
 ]);
-/** The sends whose words the page keeps on the disk until they are answered (`kept-sends.ts`). */
-const KEPT: ReadonlySet<BridgeCommand["type"]> = new Set<BridgeCommand["type"]>([
-  "sendMessage",
-  "createTask",
-]);
 
 /** `quits`: whether the app is about to end. */
 export function createSendsGoing(quits: () => boolean = () => false) {
@@ -31,17 +26,17 @@ export function createSendsGoing(quits: () => boolean = () => false) {
   return {
     any: () => [...going].some(({ at }) => Date.now() - at < SENDS_ITSELF_MS),
     /** Follows a window's command to its `answer`, and gives that back. */
-    follow<T>({ type }: Pick<BridgeCommand, "type">, answer: Promise<T>): Promise<T> {
+    follow<T>(command: Pick<BridgeCommand, "type"> & { kept?: true }, answer: Promise<T>) {
+      const { type, kept } = command;
       if (!SENDS.has(type)) return answer;
       const send = { at: Date.now() };
       going.add(send);
       return answer
         .finally(() => going.delete(send))
         .catch((error: unknown) => {
-          // Cut off by the app's own end: the page isn't told, so it keeps the words, and the next
-          // start asks the engine what became of them and says so.
-          if (quits() && KEPT.has(type))
-            return new Promise<never>((resolve) => void untold.push(resolve));
+          // Cut off by the app's own end: a page that keeps the words isn't told, and the next start
+          // asks the engine what became of them and says so. Any other is, as ever.
+          if (quits() && kept) return new Promise<never>((resolve) => void untold.push(resolve));
           throw error;
         });
     },

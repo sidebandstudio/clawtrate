@@ -562,6 +562,11 @@ export type BridgeCommand =
        */
       sendId?: string;
       /**
+       * The page keeps its words on the disk until this is answered, and asks what became of it at its
+       * next start: cut off by the app's own end, it isn't answered (`sends-going.ts`).
+       */
+      kept?: true;
+      /**
        * The keys of the tasks the composer's chips link. A host that lets a message's bot read
        * what it links reads them here, never from the text; a gateway ignores them.
        */
@@ -694,6 +699,7 @@ export type BridgeCommand =
       text: string;
       label: string | null;
       /** As for `sendMessage`. */
+      kept?: true;
       linkKeys?: string[];
       pastWeekLimit?: true;
     }
@@ -5424,6 +5430,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           : {}),
         ...(command.quotes !== undefined && { quotes: replyQuotes(command.quotes) }),
         ...(command.sendId !== undefined && { sendId: id(command.sendId, "send id") }),
+        ...(command.kept === true && { kept: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...(command.handTo !== undefined && { handTo: id(command.handTo, "bot id") }),
         ...pastWeekLimitOf(command.pastWeekLimit),
@@ -5654,6 +5661,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId,
         text: messageText(command.text),
         label: label ?? null,
+        ...(command.kept === true && { kept: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };

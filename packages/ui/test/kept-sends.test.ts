@@ -163,6 +163,19 @@ it("#5864: a message is kept with all it holds before its box is empty, and unti
   await at.close();
 });
 
+it.each([
+  ["the storage has says so as it goes", true],
+  ["no storage took doesn't, so it is given back as the app ends", false],
+])("#5864: a message %s", async (_, has) => {
+  const at = await box(engineId(), () => new Promise(none));
+  await at.type("Water the beds");
+  room = (name) => has || !name.startsWith(SENDING);
+  await at.press();
+  expect(sendings()).toHaveLength(has ? 1 : 0);
+  expect(sends(at.sent).map(({ kept }) => kept)).toEqual([has ? true : undefined]);
+  await at.close();
+});
+
 it("#5864: one its engine refuses is back in the box, and kept nowhere else", async () => {
   const at = await box(engineId(), () => Promise.reject(new Error("Not now.")));
   await at.type("Water the beds");
@@ -188,6 +201,7 @@ it("#5864: words that are a secret's answer are never kept", async () => {
   const at = await box(engine, () => new Promise(none));
   await at.press();
   expect(sends(at.sent)).toHaveLength(1);
+  expect(sends(at.sent)[0]!.kept).toBeUndefined();
   expect(JSON.stringify([...kept])).not.toContain("hunter2");
   expect(sendings()).toEqual([]);
   await at.close();

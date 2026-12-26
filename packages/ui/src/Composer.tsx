@@ -1956,6 +1956,7 @@ export function Composer({
       const links = {
         ...(linkKeys.length > 0 && { linkKeys }),
         ...(pastWeek && { pastWeekLimit: true as const }),
+        ...(keptSend?.kept() && { kept: true as const }),
       };
       // On the engine the box is free once the message is out: it has a row of its own there until
       // it went, however long its connection is gone, and the next one goes behind it.

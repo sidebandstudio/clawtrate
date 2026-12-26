@@ -58,6 +58,8 @@ export function keepSend(key: string, send: KeptSend) {
     .catch(() => {});
   let kept = put();
   return {
+    /** Whether the storage has it: the app's own end then needn't give its words back here. */
+    kept: () => kept,
     /** Its words are out of the draft: a storage with no room for them twice has it for them once. */
     emptied() {
       kept ||= put();
