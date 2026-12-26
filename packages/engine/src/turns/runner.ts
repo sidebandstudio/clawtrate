@@ -3913,6 +3913,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn !== undefined && !turn.ended) noteWait(turn);
   };
 
+  /**
+   * What came of each steer that isn't to be given again, by its effect, until that is written: a
+   * write that fails runs the effect again, and the program may have the words.
+   */
+  const steersOver = new Map<string, Payload>();
+
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
 
@@ -3932,9 +3938,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
       // What the program said of words it was given, when it said anything (`message.requeue`).
-      let said: Payload = {};
+      let said = steersOver.get(effect.effectId);
       const turn = runningFor(effect.payload);
-      if (turn !== undefined) {
+      if (turn !== undefined && said === undefined) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
@@ -3987,6 +3993,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           turn.stirred = stirred;
           if (!(error instanceof UnansweredError)) said = { refused: true };
           else said = error.goesOn ? { silent: true } : { stopped: !closing };
+          steersOver.set(effect.effectId, said);
         }
       }
       waitsStill(String(effect.payload.taskId));
@@ -3995,6 +4002,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...said,
         ...(givenBefore && { given: true }),
       });
+      steersOver.delete(effect.effectId);
       return undefined;
     },
 

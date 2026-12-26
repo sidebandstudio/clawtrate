@@ -8,6 +8,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentEvent } from "@clawtrate/agents";
 import { ScriptedAgent, UnansweredError } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { RETRY_BASE_MS } from "../src/effects.ts";
 import { createTurnRunner, Live } from "../src/index.ts";
 import { stoppedUnsaidLine } from "../src/turns/commands.ts";
 import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
@@ -142,9 +143,12 @@ async function onItsWay(waiting: readonly string[] = WAITING) {
   const clock = manualClock();
   const bot = agent("holds");
   const now = engine(path, clock, bot);
-  const db = new DatabaseSync(path);
-  db.exec("UPDATE bots SET name = 'Ada'");
-  db.close();
+  const sql = (text: string) => {
+    const db = new DatabaseSync(path);
+    db.exec(text);
+    db.close();
+  };
+  sql("UPDATE bots SET name = 'Ada'");
   const taskId = taskIdOf(createTask(now.record));
   now.send({ taskId, text: "First" });
   await vi.waitFor(() => expect(bot.at.given).toEqual(["First"]));
@@ -158,7 +162,7 @@ async function onItsWay(waiting: readonly string[] = WAITING) {
   await vi.waitFor(() => expect(bot.at.steered).toEqual(["Extra"]));
   await settled();
   return {
-    ...{ bot, clock, taskId, now },
+    ...{ bot, clock, taskId, now, sql },
     fates: () => fates(now, taskId),
     /** The engine starts again on what it left; `killed`: as it stands now, with no close. */
     async startsAgain(killed: boolean) {
@@ -174,6 +178,8 @@ async function onItsWay(waiting: readonly string[] = WAITING) {
     },
   };
 }
+
+type OnItsWay = Awaited<ReturnType<typeof onItsWay>>;
 
 const WAIT = WAITING.map((text) => `${text}: queued`);
 const WENT = WAITING.map((text) => `${text}: finished`);
@@ -256,6 +262,60 @@ describe("#6093: a message on its way to the bot's program", () => {
     e.bot.at.finishes();
     await vi.waitFor(() => expect(e.fates()).toEqual(["First: finished", ...WENT, "Extra: other"]));
     expect(e.bot.at.given).toEqual(["First", ...WAITING]);
+  });
+
+  it.each([
+    [
+      "refused it",
+      (e: OnItsWay) => e.bot.at.fails(new Error("no active turn to steer")),
+      undefined,
+    ],
+    ["ended", (e: OnItsWay) => e.bot.at.ends(true), stoppedUnsaidLine("Codex", "Ada")],
+    [
+      "never answered",
+      (e: OnItsWay) => e.bot.at.fails(new UnansweredError("It did not answer in time.", true)),
+      "No answer was returned.",
+    ],
+  ])(
+    "#6093: isn't sent into the run again when the program %s and that can't be written at first, and says so",
+    async (_, happens, line) => {
+      const e = await onItsWay([]);
+      const { record } = e.now;
+      const commit = record.commit.bind(record);
+      let failed = 0;
+      const full = vi.spyOn(record, "commit").mockImplementation((command) => {
+        if (command.kind === "message.requeue" && (failed += 1) <= 2) throw new Error("disk full");
+        return commit(command);
+      });
+      onTestFinished(() => full.mockRestore());
+      e.bot.at.program = "works";
+      happens(e);
+      for (const wait of [RETRY_BASE_MS, 2 * RETRY_BASE_MS]) {
+        await settled();
+        expect(e.fates().at(-1)).toBe("Extra");
+        e.clock.advance(wait);
+      }
+      await settled();
+      expect(failed).toBe(3);
+      e.bot.at.finishes();
+      const fate = line === undefined ? "Extra: finished" : "Extra: other";
+      await vi.waitFor(() => expect(e.fates().at(-1)).toBe(fate));
+      if (line !== undefined)
+        expect(e.now.record.snapshot(e.taskId).turns.at(-1)).toMatchObject({
+          failureMessage: line,
+        });
+      expect(e.bot.at.steered).toEqual(["Extra"]);
+    },
+  );
+
+  it("#6093: names the program the run was on, though the bot is on another by now", async () => {
+    const e = await onItsWay([]);
+    e.sql("UPDATE turns SET subscription_id = 'codex'; UPDATE bots SET agent = 'claude'");
+    e.bot.at.ends(true);
+    await vi.waitFor(() => expect(e.fates().at(-1)).toBe("Extra: other"));
+    expect(e.now.record.snapshot(e.taskId).turns.at(-1)).toMatchObject({
+      failureMessage: stoppedUnsaidLine("Codex", "Ada"),
+    });
   });
 
   it.each([
