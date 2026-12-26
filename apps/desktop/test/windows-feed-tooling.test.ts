@@ -3,7 +3,15 @@
 // upgrade trial passed. Keys are made here; GitHub's downloads and its proofs are stand-ins.
 
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -659,7 +667,11 @@ describe("the site's Windows feed", () => {
     }
     /** Assembles the site from GitHub's releases as they stand, and what it says of Windows. */
     let deploys = 0;
-    async function deploy(rows: ReleaseRow[], bodies: Record<string, Buffer | string>, prove: Prove) {
+    async function deploy(
+      rows: ReleaseRow[],
+      bodies: Record<string, Buffer | string>,
+      prove: Prove,
+    ) {
       const source = join(site, "source");
       mkdirSync(join(source, "download/mac"), { recursive: true });
       mkdirSync(join(source, "download/windows"), { recursive: true });
@@ -698,9 +710,11 @@ describe("the site's Windows feed", () => {
         after: () => ({
           mac: read("download/mac/index.html"),
           page: read("download/windows/index.html"),
-          feed: (JSON.parse(read("updates/channel/beta/windows/feed.json") ?? "{}") as object & {
-            version?: string;
-          }).version,
+          feed: (
+            JSON.parse(read("updates/channel/beta/windows/feed.json") ?? "{}") as object & {
+              version?: string;
+            }
+          ).version,
         }),
       };
     }
