@@ -3,7 +3,12 @@
 // Undo. When the call that asked ends before the app is done, a line says at once that it goes on,
 // and the one that says how it ended takes its place. An engine that starts with such a line left
 // has nothing to wait for, so it says that this isn't known.
-import type { ComputerAdded, ComputerOutcome, NotAddedStep } from "./computer-requests.ts";
+import {
+  clawtrateOn,
+  type ComputerAdded,
+  type ComputerOutcome,
+  type NotAddedStep,
+} from "./computer-requests.ts";
 import { COMPUTER_REMOVE_WORDS, REMOVE_GOES_ON, STILL_REMOVED } from "./computer-removals.ts";
 import { addNeedsYou, addStopped, notAdded } from "./computer-stop-words.ts";
 import type { Decider, NewEvent, StateView } from "./types.ts";
@@ -28,15 +33,14 @@ export const COMPUTER_ADD_WORDS = {
   /** Asked and made by an app on another computer, which says no more of it than this. */
   saidThere: (bot: string, name: string) => `${bot} added ${name}.`,
   notDoneThere: (name: string, mac: string | undefined) =>
-    `${notAdded(name)} Clawtrate on ${mac ?? "your Mac"} said why.`,
+    `${notAdded(name)} ${clawtrateOn(mac)} said why.`,
   /** The call ended first. */
   goesOn: (name: string) => `${name}${STILL}`,
   /** Read by the person, on the line. */
   needsYou: addNeedsYou,
   /** The app's connection went first. */
   notKnown: (name: string, mac: string | undefined) =>
-    `Clawtrate on ${mac ?? "your Mac"} didn't say whether ${name} was added. ` +
-    "Look in Settings › Computers.",
+    `${clawtrateOn(mac)} didn't say whether ${name} was added. ` + "Look in Settings › Computers.",
 } as const;
 
 /** The line of an add that ended after its call had: what became of it, in every case. */

@@ -23,6 +23,7 @@ import {
   type AppSettingName,
 } from "../app-settings.ts";
 import { sameName } from "../bots/record.ts";
+import { APPS_COMPUTER } from "../computer-requests.ts";
 import { whileAsked } from "./computers.ts";
 import { botNamed } from "./message-bot.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
@@ -34,7 +35,7 @@ const on = (device: string | undefined) => `Clawtrate on ${at(device)}`;
 const elsewhere = (device: string | undefined) =>
   `The person can change it in Settings on ${at(device)}, or ask in a new chat with you.`;
 
-/** Where the person has updates download and install by themselves. */
+/** Where the person has updates download and install by themselves: only a Mac's app does that. */
 const installs =
   "installs by itself once that Mac is idle. The person can also restart sooner in " +
   `${APP_UPDATES_PLACE} there.`;
@@ -157,7 +158,7 @@ export const SPEECH_KEY_WORDS = {
 export const NO_SPEECH_KEY_WORDS = {
   late: NO_KEY_YET,
   cant: "Clawtrate can't use a speech service on this computer.",
-  phone: "That key is kept on your Mac. Ask again in Clawtrate there.",
+  phone: `That key is kept on ${APPS_COMPUTER}. Ask again in Clawtrate there.`,
 } as const;
 const showMicrophone = (where: string) =>
   `To get the Dictate button beside Send, turn on Show microphone ${where}.`;

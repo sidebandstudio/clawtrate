@@ -190,6 +190,16 @@ type Refused =
 /** `not-done`: the person allowed it, and it didn't work. No answer in time is `declined` too. */
 export type AskedEnd = "done" | "declined" | "not-done";
 
+/**
+ * What the words call the computer of the person's app where the engine has no name for it. The
+ * engine isn't told that app's system, and the person may be on another device now, such as an
+ * iPhone: so neither "your Mac" nor "the computer you're using".
+ */
+export const APPS_COMPUTER = "the computer you use Clawtrate on";
+/** That app itself: on the computer the engine calls `mac`, where it has a name for it. */
+export const clawtrateOn = (mac: string | undefined): string =>
+  `Clawtrate on ${mac ?? "the computer you use it on"}`;
+
 /** How a request ended, for the tool to word. `mac` names the computer of the app asked, if known. */
 export type ComputerOutcome =
   /** No owner's app that carries requests is connected; `older`, one that can't is. */

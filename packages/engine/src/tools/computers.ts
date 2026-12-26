@@ -5,6 +5,8 @@
 import { z } from "zod";
 import { notAdded } from "../computer-stop-words.ts";
 import {
+  APPS_COMPUTER,
+  clawtrateOn as on,
   type ComputerAction,
   type ComputerAnswer,
   type ComputerOutcome,
@@ -16,15 +18,10 @@ import { fromUnmarked } from "../turns/speaker.ts";
 import { DEVICE_NAME_MAX_CHARS, isDeviceName } from "../wire/frames.ts";
 import { defineTool, refuse, type ToolContext } from "./tool.ts";
 
-/** What the words call a Mac whose name the engine doesn't have. */
-const YOUR_MAC = "your Mac";
-const on = (mac: string | undefined) => `Clawtrate on ${mac ?? YOUR_MAC}`;
-
 /** Every sentence of these tools. A name in them is the app's, as the engine checked it. */
 export const COMPUTERS_WORDS = {
-  noApp: (mac: string | undefined) => `Open Clawtrate on ${mac ?? YOUR_MAC} to see your computers.`,
-  olderApp: (mac: string | undefined) =>
-    `Update Clawtrate on ${mac ?? YOUR_MAC} to see your computers.`,
+  noApp: (mac: string | undefined) => `Open ${on(mac)} to see your computers.`,
+  olderApp: (mac: string | undefined) => `Update ${on(mac)} to see your computers.`,
   /** A list changes nothing, so it can be asked for again as it is. */
   listGone: (mac: string | undefined) => `${on(mac)} closed before it answered. Try again.`,
   gone: (mac: string | undefined) =>
@@ -48,7 +45,8 @@ export const COMPUTERS_WORDS = {
   notFound: "That computer isn't listed. Call list_computers for the ids.",
   none: (mac: string | undefined) => `${on(mac)} has no other computers yet.`,
   listed: (mac: string | undefined) => `The computers in ${on(mac)}:`,
-  found: "Found on that Mac and not added yet:",
+  /** Named again, not "that computer", which could be the last one listed. */
+  found: (mac: string | undefined) => `Found on ${mac ?? APPS_COMPUTER} and not added yet:`,
   connected: (name: string) => `${name} is connected.`,
   notConnected: (name: string, mac: string | undefined) =>
     `${name} couldn't be connected again. ${on(mac)} shows why.`,
@@ -78,7 +76,7 @@ export const COMPUTERS_WORDS = {
     "if it isn't yet.",
   /** The name isn't in the app's list now, or is none a list could have given. */
   notFoundThere: (mac: string | undefined) =>
-    `That isn't one of the computers found on ${mac ?? YOUR_MAC}. Call list_computers for the ones ` +
+    `That isn't one of the computers found on ${mac ?? APPS_COMPUTER}. Call list_computers for the ones ` +
     "that can be added.",
   /** From an app on another computer, which asks the person itself (`askThere`). */
   nothingToAdd: (name: string, mac: string | undefined) =>
@@ -109,7 +107,7 @@ export const COMPUTERS_WORDS = {
   /** What a yes does where only the app's list changes, after a removal that failed. */
   onlyHereCard: ({ name, ownName, shown, failed }: ComputerRemoval, mac: string | undefined) =>
     [
-      `Only remove ${name} from ${mac ?? YOUR_MAC}`,
+      `Only remove ${name} from ${mac ?? APPS_COMPUTER}`,
       ...(ownName === undefined ? [] : [`Its own name is ${ownName}.`]),
       // Without an answer to that removal, nobody knows whether it is still there.
       `Clawtrate ${failed === "unknown" ? "may still be" : "stays"} on ${name}. ` +
@@ -121,10 +119,10 @@ export const COMPUTERS_WORDS = {
   onlyAfterFailed: (name: string) =>
     `${name} can be taken off the list alone only after removing Clawtrate from it has failed. ` +
     "Nothing was changed.",
-  /** The person's Mac isn't the computer the bot runs on. */
+  /** The app is on another computer than the bot. Said in full: `name` is a computer too. */
   onlyHereThere: (name: string) =>
-    `The person does this in Clawtrate on their Mac: Settings › Computers, ${name}, Remove. If ` +
-    "that fails, it offers to only remove it from that Mac.",
+    `The person does this in Clawtrate on the computer they use it on: Settings › Computers, ${name}, ` +
+    "Remove. If that fails, it offers to only remove it from the computer they use Clawtrate on.",
   /** After a removal that failed, for the bot alone. */
   offersOnlyHere: (said: string) =>
     `${said} If the person wants it off their list all the same, call this again with only_here.`,
@@ -267,12 +265,13 @@ const line = ({ id, name, kind, connected }: ListedComputer) =>
 export const listComputers = defineTool({
   name: "list_computers",
   description:
-    "Lists the person's other computers as Clawtrate on their Mac shows them in Computers: each " +
-    "one's id and name, whether it is connected, and how it was added. On the Mac the engine runs " +
-    "on, it also names computers found there that aren't added yet. Call it only when the person " +
-    "asks about their computers. It changes nothing. Two things there only the person does, on a " +
-    "computer's page in Settings › Computers: Bring your bots over, with its Stop and Undo while it " +
-    "is open, and Verify with Tailscale. They paste a setup code under Add a computer there.",
+    "Lists the person's other computers as Clawtrate on the computer they use it on shows them " +
+    "in Computers: each one's id and name, whether it is connected, and how it was added. On the " +
+    "computer you run on, it also names computers found there that aren't added yet. Call it " +
+    "only when the person asks about their computers. It changes nothing. Two things there only " +
+    "the person does, on a computer's page in Settings › Computers: Bring your bots over, with " +
+    "its Stop and Undo while it is open, and Verify with Tailscale. They paste a setup code " +
+    "under Add a computer there.",
   input: {},
   async run(_input, context) {
     const { answer, mac } = answerOf(
@@ -286,7 +285,9 @@ export const listComputers = defineTool({
       ...(answer.listed.length === 0
         ? [COMPUTERS_WORDS.none(mac)]
         : [COMPUTERS_WORDS.listed(mac), ...answer.listed.map(line)]),
-      ...(found.length === 0 ? [] : [COMPUTERS_WORDS.found, ...found.map((name) => `- ${name}`)]),
+      ...(found.length === 0
+        ? []
+        : [COMPUTERS_WORDS.found(mac), ...found.map((name) => `- ${name}`)]),
     ].join("\n");
   },
 });
@@ -328,10 +329,11 @@ export const connectComputerAgain = defineTool({
 export const renameComputer = defineTool({
   name: "rename_computer",
   description:
-    "Gives one of the person's computers a name in Clawtrate on their Mac, as Rename in Settings › " +
-    "Computers does; nothing on that computer changes. Name it by its id from list_computers. Call " +
-    "it only when the person asks for it. The task shows a line saying so, and the person can undo " +
-    "it. Returns what it is called now, or why nothing was changed.",
+    "Gives one of the person's computers a name in Clawtrate on the computer they use it on, as " +
+    "Rename in Settings › Computers does; nothing on the renamed computer changes. Name it by " +
+    "its id from list_computers. Call it only when the person asks for it. The task shows a line " +
+    "saying so, and the person can undo it. Returns what it is called now, or why nothing was " +
+    "changed.",
   input: {
     computer: z.string().describe("The computer's id, from list_computers."),
     name: z.string().describe("Its new name, on one line."),

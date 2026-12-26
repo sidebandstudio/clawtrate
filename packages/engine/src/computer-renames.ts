@@ -3,6 +3,7 @@
 // The line is the one every bot-made change has (`setting-changes.ts`), with the same `setting.undo`:
 // the server first has the app that renamed it put the old name back, and only then marks the line.
 import {
+  clawtrateOn,
   type ComputerCalled,
   type ComputerOutcome,
   type ComputerRequests,
@@ -21,19 +22,19 @@ export const COMPUTER_NAME_WORDS = {
   said: (bot: string, from: string, to: string) => `${bot} renamed ${from} to ${to}.`,
   undone: (from: string, to: string) => `${to} is called ${from} again.`,
   /** Why an Undo is refused, said after "Undo didn't go through:". */
-  noApp: (mac: string | undefined) => `Open Clawtrate on ${mac ?? "your Mac"} to change this.`,
-  olderApp: (mac: string | undefined) => `Update Clawtrate on ${mac ?? "your Mac"} to change this.`,
+  noApp: (mac: string | undefined) => `Open ${clawtrateOn(mac)} to change this.`,
+  olderApp: (mac: string | undefined) => `Update ${clawtrateOn(mac)} to change this.`,
   busy: (mac: string | undefined) =>
-    `Clawtrate on ${mac ?? "your Mac"} is already changing a computer. Try again once that's done.`,
+    `${clawtrateOn(mac)} is already changing a computer. Try again once that's done.`,
   notSaved: "The name couldn't be saved. Try again.",
   /** Its id is no longer listed: removed, and perhaps added again under another. */
   notListed: (mac: string | undefined) =>
-    `That computer is no longer in Clawtrate on ${mac ?? "your Mac"}, so there's nothing to undo.`,
+    `That computer is no longer in ${clawtrateOn(mac)}, so there's nothing to undo.`,
   /** The app that has the name is a device whose pairing ended: it never answers here again. */
   notPaired:
     "The app that renamed it isn't paired here any more. Rename it in Settings › Computers.",
   notKnown: (mac: string | undefined) =>
-    `Clawtrate on ${mac ?? "your Mac"} closed before it answered. Try again.`,
+    `${clawtrateOn(mac)} closed before it answered. Try again.`,
 } as const;
 
 /** Whether a line's setting is a computer's name, which only its app can put back. */

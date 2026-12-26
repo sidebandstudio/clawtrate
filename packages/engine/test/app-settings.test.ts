@@ -1332,7 +1332,7 @@ describe("#5132: a bot has the app show the way to the page for a speech service
     await carriesKey(device);
     await e.say(ASK, device);
     expect(await e.said(2)).toBe(
-      'Tell the person: "That key is kept on your Mac. Ask again in Clawtrate there."',
+      'Tell the person: "That key is kept on the computer you use Clawtrate on. Ask again in Clawtrate there."',
     );
     expect([askedEver(e.app), askedEver(device)]).toEqual([false, false]);
     const { device: pc } = await e.pairDevice("Desk PC");
