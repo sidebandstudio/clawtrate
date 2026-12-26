@@ -44,6 +44,7 @@ import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
 import { decidesItself } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
+import { useDiscard } from "./SheetChanges.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
 import { homeInside } from "../computer-title.ts";
@@ -95,6 +96,7 @@ import {
   takeTyped,
   holdCreate,
   isSuggested,
+  leaveSuggestion,
   type CreateChoices,
   CREATE,
   askLabel,
@@ -151,7 +153,7 @@ type Draft = {
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
   request?: string;
   /** The card it was opened from. Its words are the card's to keep, never New bot's own. */
-  suggested?: Pick<SuggestedBot, "proposal" | "on"> | undefined;
+  suggested?: SuggestedBot | undefined;
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
@@ -592,6 +594,19 @@ export function NewBot({
   // is made with stay as sent. A change meanwhile would leave the Create's answer with nothing to
   // finish: the bot made, and its request never sent.
   const holding = held || (preparing && connection.engine === true);
+  const card = draft.suggested;
+  useLayoutEffect(() => {
+    if (!card) return;
+    return () => {
+      const waits = keptAttempt(card.on, false);
+      if (!waits || !createWaits(waits)) leaveSuggestion(card);
+    };
+  }, [card]);
+  const discard = useDiscard(
+    !!card && !holding && (draft.name !== card.name || draft.job !== card.job || !!draft.request),
+    card?.name ?? "",
+    cancel,
+  );
   // Never while a Create is held: a reconnect or a read since changes nothing it was sent with.
   if (
     draft.chosenOn &&
@@ -1106,7 +1121,7 @@ export function NewBot({
       className="icon-button b-close"
       aria-label="Close"
       title="Close (Esc)"
-      onClick={cancel}
+      onClick={discard.close}
     >
       <CloseIcon />
     </button>
@@ -1797,7 +1812,8 @@ export function NewBot({
   }
 
   return (
-    <Dialog kind="create" labelledBy="create-title" onClose={cancel} testId="new-bot">
+    <Dialog kind="create" labelledBy="create-title" onClose={discard.close} testId="new-bot">
+      {discard.question}
       <div className="b-sheet" data-first={first || undefined}>
         {head}
         <div className="b-body">{body}</div>

@@ -5,6 +5,8 @@ import type { Bot } from "@clawtrate/core";
 import { useId, useRef, useState } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { recall } from "../bots/memory.ts";
+import { useDiscard, useInterruptedSheet } from "../bots/SheetChanges.tsx";
 import { Select } from "../bots/parts.tsx";
 import { CloseIcon } from "../icons.tsx";
 import { SettingsRow } from "./parts.tsx";
@@ -36,11 +38,13 @@ const W = DESCRIBE_TEAM_WORDS;
 const MAX_CHARS = 650;
 
 export function DescribeTeam({
+  gatewayId,
   bots,
   asked,
   onClose,
   onAsk,
 }: {
+  gatewayId: string;
   /** The bots that can propose a team. */
   bots: readonly Bot[];
   /** The one the person was with last. */
@@ -51,16 +55,30 @@ export function DescribeTeam({
 }) {
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
-  const [chosen, setChosen] = useState(asked);
-  const [goal, setGoal] = useState("");
+  const key = JSON.stringify(["describe-team", gatewayId]);
+  const [copy] = useState(() => recall<{ chosen: string; goal: string }>(key));
+  const [chosen, setChosen] = useState(copy?.chosen ?? asked);
+  const [goal, setGoal] = useState(copy?.goal ?? "");
+  const forget = useInterruptedSheet(key, goal ? { chosen, goal } : null);
+  const discard = useDiscard(goal !== "", W.title, () => {
+    forget();
+    onClose();
+  });
   const bot = bots.find((each) => each.id === chosen) ?? bots[0]!;
   return (
-    <Dialog kind="copy" labelledBy={`${id}-title`} onClose={onClose} testId="describe-team-sheet">
+    <Dialog
+      kind="copy"
+      labelledBy={`${id}-title`}
+      onClose={discard.close}
+      testId="describe-team-sheet"
+    >
+      {discard.question}
       <form
         className="b-sheet sp-team-sheet sp-describe-sheet"
         onSubmit={(event) => {
           event.preventDefault();
           onAsk(bot.id, goal.trim());
+          forget();
         }}
       >
         <header className="b-head">
@@ -73,7 +91,7 @@ export function DescribeTeam({
             data-variant="quiet"
             aria-label="Close"
             title="Close (Esc)"
-            onClick={onClose}
+            onClick={discard.close}
           >
             <CloseIcon />
           </button>
@@ -121,7 +139,7 @@ export function DescribeTeam({
         </div>
         <footer className="b-foot">
           <div className="b-actions">
-            <button type="button" className="button" onClick={onClose}>
+            <button type="button" className="button" onClick={discard.close}>
               {W.cancel}
             </button>
             <button type="submit" className="button" data-variant="primary">

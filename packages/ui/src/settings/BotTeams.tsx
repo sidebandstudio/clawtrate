@@ -34,6 +34,8 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateSelector, useClawtrateState } from "../bridge.tsx";
 import { asksFirstNow } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
+import { recall } from "../bots/memory.ts";
+import { useDiscard, useInterruptedSheet } from "../bots/SheetChanges.tsx";
 import { Select } from "../bots/parts.tsx";
 import {
   BackIcon,
@@ -489,6 +491,8 @@ export function BotTeamsSection({
       </div>
       {describing && asks && (
         <DescribeTeam
+          key={gatewayId}
+          gatewayId={gatewayId}
           bots={bots.filter((bot) => bot.worksOn === undefined)}
           asked={asked.id}
           onClose={() => setDescribing(false)}
@@ -658,12 +662,26 @@ function changesOf(was: BotTeam, now: BotTeam, bots: readonly Bot[]): string[] {
 
 /** What a bot suggested a team be, for `BotTeamSheet` to review. */
 export type SuggestedTeam = {
+  proposalId: string;
+  messageId: string;
   team: ProposedBotTeam;
   /** Whose suggestion it is, in words, and the bot. */
   by: string;
   bot: Bot | undefined;
   /** That the team it changes was removed, in words: nothing can be saved. */
   gone: string | null;
+};
+
+type TeamDraft = {
+  step: Step;
+  name: string;
+  goal: string;
+  example: string;
+  roles: Record<string, string>;
+  picked: string[];
+  leadId: string | null;
+  route: TeamChat["route"];
+  base: BotTeam | null;
 };
 
 /**
@@ -689,12 +707,29 @@ export function BotTeamSheet({
   const id = useId();
   const review = suggested !== undefined;
   const start = suggested?.team ?? team;
-  const [step, setStep] = useState(first);
-  const [name, setName] = useState(start?.name ?? "");
-  const [goal, setGoal] = useState(start?.goal ?? "");
-  const [example, setExample] = useState(start?.example ?? "");
-  const [roles, setRoles] = useState<Record<string, string>>(() =>
-    Object.fromEntries((start?.members ?? []).map((member) => [member.botId, member.role])),
+  const connection = useClawtrateSelector((state) => state.connection);
+  const [gateway] = useState(connection.gatewayId);
+  useLayoutEffect(() => {
+    if (connection.gatewayId !== null && connection.gatewayId !== gateway) onClose();
+  }, [connection.gatewayId, gateway, onClose]);
+  const [key] = useState(() =>
+    JSON.stringify([
+      "team",
+      gateway ?? [connection.target, connection.connectedAt],
+      team?.id,
+      suggested?.messageId,
+      suggested?.proposalId,
+    ]),
+  );
+  const [copy] = useState(() => recall<TeamDraft>(key));
+  const [step, setStep] = useState(copy?.step ?? first);
+  const [name, setName] = useState(copy?.name ?? start?.name ?? "");
+  const [goal, setGoal] = useState(copy?.goal ?? start?.goal ?? "");
+  const [example, setExample] = useState(copy?.example ?? start?.example ?? "");
+  const [roles, setRoles] = useState<Record<string, string>>(
+    () =>
+      copy?.roles ??
+      Object.fromEntries((start?.members ?? []).map((member) => [member.botId, member.role])),
   );
   // Whom the sheet offers: the bots there are now, and any of the team's or the suggestion's that
   // were removed, before or while the sheet is open, who stay on it unless the person leaves them out.
@@ -712,14 +747,14 @@ export function BotTeamSheet({
   for (const { botId, name } of suggested?.team.members ?? [])
     if (!offered.some((each) => each.id === botId))
       offered.push({ id: botId, name, bot: null, line: TEAM_PAGE_WORDS.botRemoved(name) });
-  const [picked, setPicked] = useState<string[]>(() =>
-    (start?.members ?? []).map((member) => member.botId),
+  const [picked, setPicked] = useState<string[]>(
+    () => copy?.picked ?? (start?.members ?? []).map((member) => member.botId),
   );
   const members = picked.flatMap((botId) => offered.find((each) => each.id === botId) ?? []);
   const mayLead = members.filter((each) => each.bot !== null);
   // Who led and was removed is asked for again, and so is a suggested lead the person took out; else
   // a lead left out of the team gives way to its first.
-  const [leadId, setLeadId] = useState<string | null>(start?.leadBotId ?? null);
+  const [leadId, setLeadId] = useState(copy ? copy.leadId : (start?.leadBotId ?? null));
   const leadGone = review
     ? !mayLead.some((each) => each.id === leadId)
     : team !== null && (leadId === null || removed.some((row) => row.botId === leadId));
@@ -731,13 +766,13 @@ export function BotTeamSheet({
   const leadAsks =
     lead?.bot != null && asksFirstNow({ engineAgents, accounts: { bindings } }, lead.bot);
   const mayBeOpen = useClawtrateSelector((state) => state.connection.botTeamOpen === true);
-  const [route, setRoute] = useState<TeamChat["route"]>(team?.route ?? "lead");
+  const [route, setRoute] = useState<TeamChat["route"]>(copy?.route ?? team?.route ?? "lead");
   const [error, setError] = useState<{ at: "name" | "bots" | "save"; text: string } | null>(null);
   // A save refused after the team changed makes `team` the team as it is now: the refusal says
   // what changed since the sheet opened, and what the person left as it was moves on with the team,
   // so the next save changes only what they changed.
   const [opened] = useState(team);
-  const base = useRef(team);
+  const base = useRef(copy?.base ?? team);
   useEffect(() => {
     const was = base.current;
     base.current = team;
@@ -778,6 +813,14 @@ export function BotTeamSheet({
     return () => holdWords("bot-team", false);
   }, [typed]);
   const gone = suggested?.gone ?? null;
+  const forget = useInterruptedSheet(
+    key,
+    typed ? { step, name, goal, example, roles, picked, leadId, route, base: team } : null,
+  );
+  const discard = useDiscard(typed, name || (review ? "Review team" : "New team"), () => {
+    forget();
+    onClose();
+  });
   const sheet = useRef<HTMLFormElement>(null);
   // The step's first field takes the keyboard, once it is drawn. Back on Review team it is the
   // button the person left by, unless a lead has to be chosen.
@@ -835,6 +878,7 @@ export function BotTeamSheet({
           role: (roles[each.id] ?? "").trim(),
         })),
       });
+      forget();
     } catch (failure) {
       setBusy(false);
       refuse("save", failure instanceof Error ? failure.message : String(failure));
@@ -897,9 +941,10 @@ export function BotTeamSheet({
     <Dialog
       kind="copy"
       labelledBy={`${id}-title`}
-      onClose={() => !busy && onClose()}
+      onClose={() => !busy && discard.close()}
       testId="bot-team-sheet"
     >
+      {discard.question}
       <form
         ref={sheet}
         className="b-sheet sp-team-sheet"
@@ -928,7 +973,7 @@ export function BotTeamSheet({
             aria-label="Close"
             title="Close (Esc)"
             disabled={busy}
-            onClick={onClose}
+            onClick={discard.close}
           >
             <CloseIcon />
           </button>
@@ -1093,7 +1138,7 @@ export function BotTeamSheet({
                 type="button"
                 className="button"
                 disabled={busy}
-                onClick={() => (step === "roles" ? setStep("bots") : onClose())}
+                onClick={() => (step === "roles" ? setStep("bots") : discard.close())}
               >
                 {step === "roles" ? "Back" : "Cancel"}
               </button>
@@ -1105,7 +1150,7 @@ export function BotTeamSheet({
               data-variant="primary"
               disabled={busy}
               onClick={(event) => {
-                if (gone !== null) return onClose();
+                if (gone !== null) return discard.close();
                 // The second press of a double one: it was for Set roles, never for what took its place.
                 if (event.detail > 1) event.preventDefault();
               }}

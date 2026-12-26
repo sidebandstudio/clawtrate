@@ -20,6 +20,8 @@ import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
+import { recall } from "../bots/memory.ts";
+import { useInterruptedSheet } from "../bots/SheetChanges.tsx";
 import { Note, Select } from "../bots/parts.tsx";
 import {
   draftOf,
@@ -53,6 +55,16 @@ export type EditorTarget =
   | { mode: "new"; botId: string | null; from?: Draft }
   | { mode: "edit"; routine: Routine };
 
+type Interrupted = {
+  mode: EditorTarget;
+  opening: Draft;
+  draft: Draft;
+  original: RoutineFields | null;
+  accepted: Routine | undefined;
+  mine: { draft: Draft; base: RoutineFields } | null;
+  save: Save;
+};
+
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
@@ -70,7 +82,7 @@ type Check =
 
 type Save =
   | { status: "idle" }
-  | { status: "saving" }
+  | { status: "saving"; sent: RoutineFields; asked: Asked }
   | { status: "refused"; error: string }
   | { status: "not-sent"; reason: "admin" | "offline" | "gateway" | "changed" }
   /**
@@ -143,12 +155,18 @@ export function Editor({
   const { connection, bots, routines: store } = state;
   // The bots a new routine can be for: the ones the rail lists (F-562).
   const shown = listedBots(state);
-  const admin = connection.status === "connected" && connection.canManage;
   // The machine the routine runs on.
   const on = machineName(connection);
   const who = atStart(on);
   const [now] = useState(() => Date.now());
-  const [mode, setMode] = useState(target);
+  const [gateway, setGateway] = useState(connection.gatewayId);
+  const copyKey = JSON.stringify([
+    "routine",
+    gateway ?? [connection.target, connection.connectedAt],
+    target.mode === "edit" ? target.routine.id : target,
+  ]);
+  const [copy] = useState(() => recall<Interrupted>(copyKey));
+  const [mode, setMode] = useState(copy?.mode ?? target);
   const id = mode.mode === "edit" ? mode.routine.id : null;
   const cached = store.routines.find((each) => each.id === id);
   const removed = id !== null && store.removed?.id === id;
@@ -163,9 +181,9 @@ export function Editor({
   const initial = mode.mode === "edit" ? mode.routine : undefined;
   // What the editor opened with: a save writes only what differs from it.
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
-    initial ? fieldsOf(initial) : null,
+    copy ? copy.original : initial ? fieldsOf(initial) : null,
   );
-  const [accepted, setAccepted] = useState(initial);
+  const [accepted, setAccepted] = useState(copy?.accepted ?? initial);
   // On an engine several people share, another person's routine: its words are only read here, and
   // on a device that is nobody's yet all of it is.
   const kept = mode.mode === "edit" ? (live ?? mode.routine) : undefined;
@@ -173,33 +191,50 @@ export function Editor({
   const readOnly = theirs && kept.whose === undefined;
   // A bot's usual zone is read only from a list that holds all of its routines (F-196).
   const complete = store.omitted === 0;
-  const [draft, setDraft] = useState<Draft>(() =>
-    target.mode === "new" && target.from
-      ? target.from
-      : openingDraft(
-          initial,
-          (target.mode === "new" && target.botId) ||
-            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-            "main",
-          store.routines,
-          now,
-          complete,
-        ),
+  const [draft, setDraft] = useState<Draft>(
+    () =>
+      copy?.draft ??
+      (target.mode === "new" && target.from
+        ? target.from
+        : openingDraft(
+            initial,
+            (target.mode === "new" && target.botId) ||
+              (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+              "main",
+            store.routines,
+            now,
+            complete,
+          )),
   );
+  const [opening] = useState(copy?.opening ?? draft);
   // And always the bot the draft is for, whichever way the editor was opened.
   const offered = bots.filter((each) => shown.includes(each) || each.id === draft.botId);
   // The gateway treats a second add with the same key as an edit of the first, so a
   // retry after a check that found nothing gets a new key: that save may still land,
   // and its key must not overwrite what it became since.
   const key = useRef(randomId());
-  const [save, setSave] = useState<Save>({ status: "idle" });
+  const [save, setSave] = useState<Save>(() => {
+    const last = copy?.save;
+    // A save still out when the sheet went away has to be checked before a second press.
+    if (last?.status === "saving" || last?.status === "unknown")
+      return { error: "", ...last, status: "unknown", check: { status: "idle" } };
+    return { status: "idle" };
+  });
   /** The gateway said it has no such routine. */
   const [gone, setGone] = useState(false);
   const [checkedAt, setCheckedAt] = useState<number | null>(null);
   // The draft as the person had it when they chose to see the other version.
   // With the fields it was edited from, so only what the person changed is restored.
-  const [mine, setMine] = useState<{ draft: Draft; base: RoutineFields } | null>(null);
-  const [gateway, setGateway] = useState(connection.gatewayId);
+  const [mine, setMine] = useState(copy?.mine ?? null);
+  const dirty = mine !== null || JSON.stringify(draft) !== JSON.stringify(opening);
+  const forget = useInterruptedSheet(
+    copyKey,
+    dirty ? { mode, opening, draft, original, accepted, mine, save } : null,
+  );
+  const saved = (routine: Routine, created: boolean) => {
+    forget();
+    onSaved(routine, created);
+  };
   // The host's target as the editor opened: a Connect, Disconnect or switch since refuses a save.
   const [openedTarget] = useState(connection.target);
   const stamp = { gatewayId: gateway, target: openedTarget };
@@ -234,6 +269,15 @@ export function Editor({
   const bot = bots.find((each) => each.id === draft.botId);
   const botName = bot?.name ?? draft.botId;
   const deleted = id !== null && (gone || removed || (read.status === "ready" && !read.value));
+  // An interrupted editor may have outlived its bot or routine. Wait for this engine's record.
+  const admin =
+    connection.status === "connected" &&
+    connection.canManage &&
+    (!copy ||
+      (gateway !== null &&
+        gateway === connection.gatewayId &&
+        !!bot &&
+        (!id || !!live || deleted)));
   const saving = !deleted && save.status === "saving";
   const busy = saving || (!deleted && save.status === "unknown");
   // A new routine opened for a bot that leaves the gateway's list closes; one opened with no
@@ -242,7 +286,7 @@ export function Editor({
   const closeMissingBot =
     newBotMissing && (bots.length === 0 || (target.mode === "new" && target.botId === draft.botId));
   const fallbackBotId =
-    newBotMissing && !closeMissingBot
+    newBotMissing && !closeMissingBot && !copy
       ? // From the bots the rail lists (F-562), as a new draft picks.
         ((shown.find((each) => each.isDefault) ?? shown[0])?.id ?? null)
       : null;
@@ -283,6 +327,7 @@ export function Editor({
   };
 
   const submit = (against = accepted, asNew = mode.mode === "new") => {
+    if (!admin) return;
     if (asNew && mode.mode === "edit" && !accepted?.canRecreate) return;
     const submittedAt = Date.now();
     setCheckedAt(submittedAt);
@@ -306,10 +351,10 @@ export function Editor({
         : { key: key.current };
     const id = (attempt.current += 1);
     const sentOn = connection.gatewayId;
-    setSave({ status: "saving" });
+    setSave({ status: "saving", sent: fields, asked });
     const settle = (result: RoutineWrite) => {
       if (id !== attempt.current || sentOn !== state.connection.gatewayId) return;
-      if (result.status === "saved") onSaved(result.routine, asNew);
+      if (result.status === "saved") saved(result.routine, asNew);
       else if (result.status === "deleted") {
         setSave({ status: "idle" });
         setGone(true);
@@ -392,7 +437,7 @@ export function Editor({
       }
       // The gateway may only not have applied this save yet: its answer can still come and settle it.
       if (found.status === "unchanged") return at({ status: "unchanged" });
-      if (found.status === "matches" && "key" in asked) return onSaved(found.routine, true);
+      if (found.status === "matches" && "key" in asked) return saved(found.routine, true);
       if (found.status === "matches") return at({ status: "matches", routine: found.routine });
       if ("key" in asked) {
         // It landed, then changed: the editor now edits it, from what this save
@@ -496,7 +541,15 @@ export function Editor({
             </button>
           )}
           {c.status === "matches" && (
-            <button type="button" className="button" data-size="sm" onClick={onClose}>
+            <button
+              type="button"
+              className="button"
+              data-size="sm"
+              onClick={() => {
+                forget();
+                onClose();
+              }}
+            >
               Close
             </button>
           )}
@@ -569,7 +622,7 @@ export function Editor({
             className="button"
             data-size="sm"
             data-variant="quiet"
-            onClick={onClose}
+            onClick={() => close()}
           >
             Close
           </button>
@@ -818,21 +871,22 @@ export function Editor({
   }, [noteKeys]);
 
   // What was typed is never dropped by a stray Escape or click outside: a changed draft asks first.
-  const [opening] = useState(draft);
   // Where the editor goes once the person discards: closed, or the routine's page.
   const [asking, setAsking] = useState<(() => void) | null>(null);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(opening);
-  const unsaved = dirty && !deleted;
   useEffect(() => {
-    if (!unsaved) return;
+    if (!dirty) return;
     onUnsaved?.(true);
     return () => onUnsaved?.(false);
-  }, [unsaved, onUnsaved]);
+  }, [dirty, onUnsaved]);
   // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
   const leave = (then: () => void) => {
     if (saving) return;
     if (asking) setAsking(null);
-    else if (dirty && admin && !deleted) setAsking(() => then);
+    else if (dirty)
+      setAsking(() => () => {
+        forget();
+        then();
+      });
     else then();
   };
   const close = () => leave(onClose);
@@ -994,7 +1048,7 @@ export function Editor({
               </button>
             )
           )}
-          {admin && (
+          {(admin || dirty) && (
             <div className="b-actions">
               <button
                 type="button"
@@ -1005,7 +1059,7 @@ export function Editor({
               >
                 {readOnly ? "Close" : "Cancel"}
               </button>
-              {save.status !== "unknown" && !deleted && !changed && !readOnly && (
+              {admin && save.status !== "unknown" && !deleted && !changed && !readOnly && (
                 <button
                   type="button"
                   className="button r-primary"

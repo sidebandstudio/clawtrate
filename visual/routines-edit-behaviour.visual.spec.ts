@@ -884,6 +884,40 @@ test.describe("1440", () => {
     await expect(view(page).getByTestId("routine-next")).toHaveText(next!);
   });
 
+  test("#5912: Escape while disconnected asks once and a second Escape resumes the changed routine", async ({
+    page,
+  }) => {
+    await open(page);
+    await fillNew(page, "Keep this routine");
+    await setConnection(page, { status: "reconnecting", canManage: false });
+    await page.keyboard.press("Escape");
+    await expect(editor(page).getByRole("heading", { name: "Discard changes?" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(editor(page).getByLabel("Name")).toHaveValue("Keep this routine");
+    await expect(save(page)).toHaveCount(0);
+    await editor(page).getByRole("button", { name: "Cancel" }).click();
+    await editor(page).getByRole("button", { name: "Discard" }).click();
+    await expect(editor(page)).toHaveCount(0);
+  });
+
+  test("#5912: a routine interrupted by a computer switch resumes on that computer alone", async ({
+    page,
+  }) => {
+    await open(page);
+    const gatewayId = await connectionValue(page, "gatewayId");
+    const main = row(page, "Morning digest").locator(".r-row-main");
+    await main.click();
+    await editor(page).getByLabel("Name").fill("Earlier digest");
+    await setConnection(page, { gatewayId: "another gateway" });
+    await expect(editor(page)).toHaveCount(0);
+    await main.click();
+    await expect(editor(page).getByLabel("Name")).toHaveValue("Morning digest");
+    await page.keyboard.press("Escape");
+    await setConnection(page, { gatewayId });
+    await main.click();
+    await expect(editor(page).getByLabel("Name")).toHaveValue("Earlier digest");
+  });
+
   test("F-189: losing admin while editing keeps what was typed, and the next save after it is granted works", async ({
     page,
   }) => {

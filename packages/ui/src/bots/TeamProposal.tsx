@@ -133,6 +133,8 @@ function ProposalHere({
         <BotTeamSheet
           team={reviewing.team}
           suggested={{
+            messageId: messageId!,
+            proposalId: line.proposalId,
             team: line.team,
             by: W.by(name),
             bot: state.bots.find((each) => each.id === line.botId),

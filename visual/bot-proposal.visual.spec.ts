@@ -104,6 +104,7 @@ for (const [size, theme] of [
       await shot(page, "new-bot");
       await name.fill("Willow");
       await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Discard", exact: true }).click();
       await expect(newBot(page)).toHaveCount(0);
       await expect(cardOf(page).getByRole("heading")).toHaveText("New bot: Maple");
       // Opened again, it is the bot's suggestion again.
@@ -153,6 +154,33 @@ test.describe("a suggested bot, one size", () => {
     await newBot(page).getByTestId("create").click();
     await expect(newBot(page)).toHaveCount(0);
     await expect(page.getByTestId("bot").filter({ hasText: "Willow" })).toHaveCount(1);
+  });
+
+  test("#5912: a changed suggestion asks before losing the job or first request and leaves New bot alone", async ({
+    page,
+  }) => {
+    await open(page);
+    await put(page, MAPLE);
+    await page.keyboard.press("ControlOrMeta+n");
+    const job = newBot(page).getByRole("textbox", { name: "What is it for?" });
+    await job.fill("Ordinary draft");
+    await page.keyboard.press("Escape");
+    await setUp(page).click();
+    await job.fill("Compare fares");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(job).toHaveValue("Compare fares");
+    await job.fill(MAPLE.job);
+    await choose(page);
+    const request = newBot(page).getByLabel("First request");
+    await request.fill("Compare Tuesday's fares");
+    await newBot(page).getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(request).toHaveValue("Compare Tuesday's fares");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await page.keyboard.press("ControlOrMeta+n");
+    await expect(job).toHaveValue("Ordinary draft");
   });
 
   test("#5686: a draft of the person's own is there again after a suggestion was set aside", async ({
