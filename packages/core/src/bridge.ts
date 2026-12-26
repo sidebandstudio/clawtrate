@@ -3275,6 +3275,8 @@ export type SkillStanding = {
   changed: boolean | null;
   /** Why the bot's last run couldn't bring it or remove it. */
   left?: string;
+  /** The name on the copy we couldn't remove, if the shared skill has since been renamed. */
+  copyName?: string;
 };
 
 /** A skill several bots follow. `hash` is alike for skills alike in every file. */
@@ -3301,11 +3303,13 @@ export type OwnSkill = {
   hash: string | null;
 };
 
-/** A shared skill deleted while its text is still kept, and the bots it was on for. */
+/** A deleted skill with files to restore or a copy still to remove. */
 export type DeletedSkill = {
   id: string;
   name: string;
   wasOn: string[];
+  /** False once the files to restore are gone. */
+  canRestore?: boolean;
   /** Only bots whose last run could not remove the copy. */
   bots?: SkillStanding[];
 };

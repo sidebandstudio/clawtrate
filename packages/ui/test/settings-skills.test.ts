@@ -1234,6 +1234,31 @@ describe("Settings › Skills", () => {
     }
   });
 
+  it("#2112: a failed removal stays visible without Bring back or Undo once the deleted files expire", async () => {
+    const tide = shared("tide", stands("wren"));
+    const library: SkillLibrary = { shared: [tide], own: [] };
+    const page = await mount(library, { state: giving, answer: deletes(library, tide) });
+    await page.open("shared:s-tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.button(W.bringBackOf("tide"))).toBeDefined();
+    expect(page.button(W.undo)).toBeDefined();
+    const left = "The bot can still use this skill.";
+    library.deleted = [
+      {
+        ...library.deleted![0]!,
+        canRestore: false,
+        bots: [stands("wren", { on: false, left })],
+      },
+    ];
+    await page.focus();
+    expect(page.shown()).toContain(`Wren ${left}`);
+    expect(
+      page.all((node) => [W.undo, W.bringBack].includes(String(node.props.children))),
+    ).toHaveLength(0);
+    expect(page.shown()).not.toContain(W.keptFor);
+  });
+
   it("#4321: a deleted skill whose name another shared one has now says so in place of Bring back and Undo; one on no bot here says that", async () => {
     const tide = shared("tide", stands("wren"));
     const library: SkillLibrary = { shared: [tide], own: [] };

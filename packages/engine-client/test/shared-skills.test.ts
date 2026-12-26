@@ -201,11 +201,16 @@ describe("the skills bots share, through the bridge", () => {
     expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
   });
 
-  it.each(["Off", "Delete"])(
-    "#2112: after %s a failed removal shows on the right bot and in Skills until the next successful run",
-    async (action) => {
+  it.each([
+    ["Off", "tide"],
+    ["Delete", "tide"],
+    ["Off", "boat"],
+    ["Delete", "boat"],
+  ])(
+    "#2112: after %s for %s a failed removal names the retained copy on the right bot and stays in Skills until the next successful run",
+    async (action, name) => {
       const said = [{ type: "say" as const, pieces: ["Done."] }];
-      const { address, home } = await engine([said, said, said]);
+      const { address, home, clock } = await engine([said, said, said]);
       const me = await peer(address);
       const otto = await bot(me, "Otto");
       const ada = await bot(me);
@@ -222,7 +227,7 @@ describe("the skills bots share, through the bridge", () => {
         );
       };
       const from = { description: "Reads the tide.", text: "Ask which harbor." };
-      const { skillId } = await me.apply({
+      const { skillId, versionId } = await me.apply({
         type: "shareSkill",
         name: "tide",
         from,
@@ -230,6 +235,7 @@ describe("the skills bots share, through the bridge", () => {
         stamp: stamp(me.client),
       });
       await run();
+      if (name !== "tide") await me.client.call("library.rename", { skillId, versionId, name });
       const stampNow = stamp(me.client);
       if (action === "Off")
         await me.apply({
@@ -254,13 +260,30 @@ describe("the skills bots share, through the bridge", () => {
       const list = () => me.apply({ type: "listSharedSkills" });
       const key = action === "Off" ? "shared" : "deleted";
       expect((await list())[key]).toMatchObject([
-        { id: skillId, bots: [{ botId: otto, left: why }] },
+        { id: skillId, name, bots: [{ botId: otto, left: why }] },
       ]);
       expect(await botLeft(otto)).toEqual([{ name: "tide", why }]);
       expect(await botLeft(ada)).toBeUndefined();
+      if (action === "Delete" && name !== "tide") {
+        // The deleted version expires while the bot still has the older one.
+        clock.step(31 * 24 * 60 * 60 * 1000);
+        await me.apply({
+          type: "shareSkill",
+          name: "moon",
+          from,
+          botIds: [],
+          stamp: stamp(me.client),
+        });
+        expect((await list()).deleted).toMatchObject([
+          { id: skillId, canRestore: false, bots: [{ botId: otto, left: why }] },
+        ]);
+        expect(await botLeft(otto)).toEqual([{ name: "tide", why }]);
+      }
       await run();
       expect(await botLeft(otto)).toBeUndefined();
-      expect(JSON.stringify(await list())).not.toContain(why);
+      const after = await list();
+      expect(JSON.stringify(after)).not.toContain(why);
+      if (action === "Delete" && name !== "tide") expect(after.deleted).toEqual([]);
     },
   );
 

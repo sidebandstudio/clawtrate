@@ -600,8 +600,8 @@ export const BOT_COMMANDS = {
       { skills: { name: string }[] } | null,
     ];
     const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
-      const why = bots?.find((each) => each.botId === botId)?.left;
-      return why === undefined ? [] : [{ name, why }];
+      const bot = bots?.find((each) => each.botId === botId);
+      return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
     const own = new Map<string, boolean>();
     for (const { name } of files) {

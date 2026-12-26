@@ -28,8 +28,13 @@ export const SKILL_COMMANDS = {
       client.read("library.own", {}) as Promise<{ skills: OwnSkill[] }>,
       deletedSkills(client),
     ]);
-    // Listed for good, but without its files once they are no longer kept: it can't come back.
-    const deleted = gone.filter(({ files }) => files.length > 0);
+    // A bot can still have a copy after the files to restore are gone.
+    const deleted = gone.flatMap((skill) => {
+      if (skill.files.length > 0) return [skill];
+      return skill.bots?.some((bot) => !bot.on && bot.left)
+        ? [{ ...skill, canRestore: false }]
+        : [];
+    });
     return { shared, own, deleted };
   },
   async readSharedSkill({ skillId }, { client }) {

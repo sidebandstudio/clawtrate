@@ -460,6 +460,7 @@ export function useSkillsSection({
     if ("deletedId" in was.while) {
       const { deletedId } = was.while;
       const skill = listed?.deleted.find((each) => each.id === deletedId);
+      if (skill?.canRestore === false) return { ...was, undo: undefined };
       if (skill && !nameTaken(skill)) return was;
       const text = skill ? `${was.text} ${W.nameTaken(skill.name)}` : was.text;
       return { ...was, text, undo: undefined };
@@ -1635,10 +1636,11 @@ export function useSkillsSection({
               {W.deleted}
             </summary>
             <div className="b-disclosure-body">
-              <SettingsGroup foot={W.keptFor}>
+              <SettingsGroup foot={deleted.some((each) => each.canRestore !== false) && W.keptFor}>
                 <SettingsCard>
                   {deleted.map((each) => {
-                    const taken = nameTaken(each);
+                    const restorable = each.canRestore !== false;
+                    const taken = restorable && nameTaken(each);
                     const failed = removalLines(each, bots);
                     const line = taken
                       ? W.nameTaken(each.name)
@@ -1659,7 +1661,7 @@ export function useSkillsSection({
                           )
                         }
                       >
-                        {!taken ? (
+                        {restorable && !taken ? (
                           <button
                             type="button"
                             className="button"

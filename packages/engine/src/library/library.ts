@@ -78,6 +78,8 @@ export interface SkillStanding {
   changed: boolean | null;
   /** Why the last run could not put the skill in place or remove it. */
   left?: string;
+  /** The name on the copy we couldn't remove, if the shared skill has since been renamed. */
+  copyName?: string;
 }
 
 /** A file to keep: its path in the skill, its bytes and whether it runs. */
@@ -438,7 +440,15 @@ export function createLibrary(options: {
             const comes = copy.placing?.id === copy.now.id;
             const waits = copy.on && !current && !comes && changed !== true;
             const left = !copy.on ? removal : waits ? copies.leftWhy(botId, copy) : undefined;
-            standing.push({ botId, on: copy.on, current, changed, ...(left && { left }) });
+            const copyName = !copy.on && left ? copy.has?.name : undefined;
+            standing.push({
+              botId,
+              on: copy.on,
+              current,
+              changed,
+              ...(left && { left }),
+              ...(copyName && copyName !== skill.name && { copyName }),
+            });
             yield;
           }
           skills.push({
