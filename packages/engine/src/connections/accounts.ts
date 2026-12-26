@@ -761,7 +761,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         throw new KeychainUnavailable();
       });
       signal.throwIfAborted();
-      if (value && (!validToken(value) || value.address !== address)) throw new Error();
+      if (!value || !validToken(value) || value.address !== address) throw new Error();
       return value;
     };
     const held = await read();
