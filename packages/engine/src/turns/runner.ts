@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { mayGoAgain } from "./recovery.ts";
+import { mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -29,6 +29,7 @@ import {
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
+  UnansweredError,
   UntriedVersionError,
   type AgentAdapter,
   type AgentCapabilities,
@@ -1949,13 +1950,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * A turn on a machine whose link went before its input did: nothing ran there, so it waits for
    * the machine again (`turn.requeue`), as a message sent while it was away does. Its next start is
    * a new run, counted from nothing against `KEPT_A_TURN`: this one wrote nothing the machine sent.
-   * So does one here whose settings changed as it waited for an update. `line` is why it failed,
-   * where it can't be queued again.
+   * So does one here whose settings changed as it waited for an update, and, no sooner than
+   * `after`, one whose program couldn't be started. `line` is why it failed, where it can't be
+   * queued again.
    */
-  const waitsAgain = (turn: Running, line = MACHINE_GONE): void => {
+  const waitsAgain = (turn: Running, line = MACHINE_GONE, after?: number): void => {
     if (turn.ended) return;
     const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
       turnId: turn.id,
+      ...(after !== undefined && { after }),
     })?.events.some((event) => event.kind === "turn.requeued");
     if (requeued !== true) {
       if (turn.stopRequested) return finish(turn, "stopped");
@@ -3187,6 +3190,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ...choice,
             answersOnly: true,
             ...(secrets.length === 0 ? {} : { secrets }),
+            signal: turn.opening.signal,
           },
     );
     const gone = () => closing || deleted(task.id);
@@ -3871,6 +3875,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its session was still opening when a Stop or the engine closing ended that.
       const cut = turn.session === undefined && turn.opening.signal.aborted;
       if (cut && turn.stopRequested) return finish(turn, "stopped");
+      // Not for a refusal of the engine's own, which a later start gets too.
+      const failure = failureOf(error);
+      const notStarted =
+        turn.session === undefined && failure.kind === "other" && !(error instanceof LineError);
+      const now = clock.now();
+      if (!cut && notStarted && record.view((state) => startsLater(state, turn, now)))
+        return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
@@ -3929,6 +3940,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn !== undefined && !turn.ended) noteWait(turn);
   };
 
+  /**
+   * What came of each steer that isn't to be given again, by its effect, until that is written: a
+   * write that fails runs the effect again, and the program may have the words.
+   */
+  const steersOver = new Map<string, Payload>();
+
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
 
@@ -3947,8 +3964,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const { messageId, text } = effect.payload as { messageId: string; text: string };
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
+      // What the program said of words it was given, when it said anything (`message.requeue`).
+      let said = steersOver.get(effect.effectId);
       const turn = runningFor(effect.payload);
-      if (turn !== undefined) {
+      if (turn !== undefined && said === undefined) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
@@ -3994,18 +4013,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             await unconfirmedUntil(held, held.session.steerTurn(input));
             return undefined;
           }
-        } catch {
+        } catch (error) {
           if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
           // The agent would not take it: the message gets a turn of its own, and the run is as it
-          // was, still waiting if it did.
+          // was, still waiting if it did. One it may have taken gets one that has failed.
           turn.stirred = stirred;
+          if (!(error instanceof UnansweredError)) said = { refused: true };
+          else said = error.goesOn ? { silent: true } : { stopped: !closing };
+          steersOver.set(effect.effectId, said);
         }
       }
       waitsStill(String(effect.payload.taskId));
       mustCommit(String(effect.payload.taskId), `${effect.effectId}:requeue`, "message.requeue", {
         messageId,
+        ...said,
         ...(givenBefore && { given: true }),
       });
+      steersOver.delete(effect.effectId);
       return undefined;
     },
 

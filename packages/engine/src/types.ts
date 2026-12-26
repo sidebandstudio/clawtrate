@@ -437,6 +437,8 @@ export interface StateView
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */
   lastTurn(taskId: string): Turn | undefined;
+  /** The turn before this one in its task. */
+  turnBefore(turnId: string): Turn | undefined;
   /** A failed turn's retry, if a person asked for one. */
   retryOf(turnId: string): Retry | undefined;
   /** The retries not yet run, of a task, of a bot's tasks or of one message, oldest first. */
