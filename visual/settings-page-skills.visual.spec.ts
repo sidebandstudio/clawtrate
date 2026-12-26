@@ -348,6 +348,9 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
         const skills = await openSkills(page, theme, "own");
         await picture(page, name("own"));
         await skills.getByRole("button", { name: /^proofread/u }).click();
+        await expect(page.getByTestId("skill-says")).toBeVisible();
+        await expect(botRow(page, "Marlow").locator(".sp-line")).toHaveText("editing");
+        await picture(page, name("owner"));
         await skills.getByRole("switch", { name: "Otto" }).click();
         await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAttribute(
           "aria-checked",
