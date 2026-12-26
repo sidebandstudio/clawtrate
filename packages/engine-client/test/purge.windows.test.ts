@@ -15,7 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { bot, connected, engine, peer, until } from "./engine.ts";
+import { bot, engine, peer, until } from "./engine.ts";
 
 async function holdOpen(path: string) {
   const program = join(
@@ -169,10 +169,10 @@ describe.runIf(process.platform === "win32")("deleting a bot's files on Windows"
     await held.close();
     await release();
     const last = await engine([], { home });
-    const { client } = await peer(last.address);
-    await connected(client);
-    expect(client.bot(newId)).toMatchObject({ name: "Notes", status: "ready" });
     expect(readFileSync(file, "utf8")).toBe("New");
     expect(existsSync(folder)).toBe(false);
+    const { client } = await peer(last.address);
+    await until(client, () => client.bot(newId));
+    expect(client.bot(newId)).toMatchObject({ name: "Notes", status: "ready" });
   }, 60_000);
 });

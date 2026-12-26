@@ -171,9 +171,19 @@ it("#6116: an older removal needs its own settings before it can delete anything
 it("#6116: a bot can use the same name while the old folder waits for cleanup", async () => {
   const { first, folder, me, purge } = await setup(Infinity);
   expect(await purge()).toMatchObject({ filesLeft: "busy" });
-  expect(await bot(me, "Notes")).toBe("notes-2");
+  const newId = await bot(me, "Notes");
+  expect(newId).toBe("notes-2");
+  const file = join(first.home, "bots", newId, "sheet.csv");
+  writeFileSync(file, "New");
   await first.close();
   expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+  disk.held = 0;
+  const last = await engine([], { home: first.home });
+  expect(readFileSync(file, "utf8")).toBe("New");
+  expect(existsSync(folder)).toBe(false);
+  const { client } = await peer(last.address);
+  await until(client, () => client.bot(newId));
+  expect(client.bot(newId)).toMatchObject({ name: "Notes", status: "ready" });
 });
 
 it("#6116: restart recognizes the original folder after the disk is renumbered", async () => {
