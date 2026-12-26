@@ -16,7 +16,6 @@ import {
 } from "@clawtrate/core";
 import {
   Component,
-  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -1329,7 +1328,32 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
       ? { shown: actions.map((each) => each.id), folded: [] as string[] }
       : foldHead(actions, width);
   const folded = actions.filter((each) => fold.folded.includes(each.id));
-  const entries = folded.flatMap((each) => each.entries);
+  const entries = folded.flatMap(({ id, entries }) => entries.map((entry) => ({ id, entry })));
+  if (open && entries.length === 0) setOpen(null);
+
+  // When a resize removes the focused control, follow its action into the row or back to More.
+  const leaving = useRef<{ group: HTMLElement; head: Element; id: string } | null>(null);
+  const follow = (action?: string) => (group: HTMLSpanElement | null) => {
+    if (!group) return;
+    return () => {
+      const at = document.activeElement;
+      const head = group.parentElement;
+      if (!at || !head || !group.contains(at)) return;
+      const index = [...group.querySelectorAll('[role="menuitem"]')].indexOf(at);
+      const id = action ?? entries[index]?.id ?? entries[0]?.id;
+      if (id) leaving.current = { group, head, id };
+    };
+  };
+  useLayoutEffect(() => {
+    const was = leaving.current;
+    leaving.current = null;
+    if (!was || was.group.isConnected || document.activeElement !== document.body) return;
+    const inline = was.head.querySelector<HTMLElement>(
+      `[data-head-action="${was.id}"] button:enabled`,
+    );
+    (inline ?? was.head.querySelector<HTMLElement>(".reader-more > button"))?.focus();
+  });
+
   const choose = (entry: MenuEntry) =>
     entry.kind === "item"
       ? {
@@ -1346,10 +1370,17 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
       {actions
         .filter((each) => fold.shown.includes(each.id))
         .map((each) => (
-          <Fragment key={each.id}>{each.node}</Fragment>
+          <span
+            key={each.id}
+            data-head-action={each.id}
+            style={{ display: "contents" }}
+            ref={follow(each.id)}
+          >
+            {each.node}
+          </span>
         ))}
       {entries.length > 0 && (
-        <span className="reader-more">
+        <span className="reader-more" ref={follow()}>
           <button
             type="button"
             className="icon-button"
@@ -1378,7 +1409,7 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
               label="More actions"
               className="reader-more-menu"
               {...(menuTop === null ? {} : { style: { top: menuTop } })}
-              entries={entries.map(choose)}
+              entries={entries.map(({ entry }) => choose(entry))}
               trigger={open}
               onClose={(refocus) => {
                 if (refocus) open.focus();
