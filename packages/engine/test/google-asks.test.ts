@@ -968,6 +968,28 @@ it.each(EITHER_WAY)(
   },
 );
 
+it.each(EITHER_WAY.flatMap(([how, asks]) => READS.map((read) => ({ ...read, how, asks }))))(
+  "#4249: $tool of a bot that $how sends Google nothing once a second person joined before its request",
+  async ({ tool, capability, asks }) => {
+    const s = await setup();
+    if (!asks) s.fullAccess();
+    s.grant(capability);
+    const { call, cards, asksTo } = await s.chat(OWNERS, asks);
+    const { get } = s.google.keychain;
+    s.google.keychain.get = async (id) => {
+      s.google.keychain.get = get;
+      addPerson(s.db);
+      return get(id);
+    };
+    expect((await call(tool)).refused).toBe(true);
+    expect(s.google.keychain.get).toBe(get);
+    expect(s.fake.api).toEqual([]);
+    expect(cards()).toEqual([]);
+    expect(s.history()).toEqual([[capability, "blocked"]]);
+    expect(await asksTo(tool)).toBe(true);
+  },
+);
+
 it("#4249: with a team, a read is refused with no card once someone else wrote in the chat", async () => {
   const s = await setup();
   addPerson(s.db);
