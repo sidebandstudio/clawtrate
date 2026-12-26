@@ -1269,12 +1269,12 @@ export class Chat {
     const row = this.#db
       .prepare(
         `SELECT state, outcome, EXISTS (SELECT 1 FROM chat_offers o
-           WHERE o.seq = e.seq AND o.line IN ('dont', 'no')) AS no
+           WHERE o.seq = e.seq AND o.line IN ('post', 'dont', 'no')) AS pressed
          FROM chat_events e WHERE link_id = ? AND answer_digest = ?`,
       )
       .get(linkId, card);
     if (row?.state === "asking") return "waiting";
-    const pressed = row?.outcome === "ended" ? row.no === 1 : row && row.outcome !== "expired";
+    const pressed = row?.outcome === "ended" ? row.pressed === 1 : row && row.outcome !== "expired";
     return pressed ? "duplicate" : "let-go";
   }
 

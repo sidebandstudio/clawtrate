@@ -160,6 +160,21 @@ it("#5846: a press on an answer that newer ones let go isn't told that somebody 
   expect(service.texts()).toEqual([]);
 });
 
+it("#5846: an answer whose Post was pressed stays settled when Stop ended it before it went", async () => {
+  const { card, engine, linkId, service } = await asked();
+  service.sending = ({ what }) =>
+    what.as === "post" ? new Promise(() => {}) : { outcome: "posted" };
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("running");
+  service.ready = { stopped: [{ linkId, threadId: "100.1" }] };
+  const before = service.signedIn.length;
+  service.cut();
+  await engine.call("retry");
+  await soon(() => expect(service.signedIn).toHaveLength(before + 1));
+  expect(await service.got(press(service, linkId, card, "post"))).toBe("duplicate");
+  expect(await engine.waiting()).toEqual([]);
+  expect(service.texts()).toEqual([]);
+});
+
 it("#4187: a press for other words, from someone else or for another place posts nothing", async () => {
   const { card, engine, linkId, service } = await asked();
   for (const over of [{ senderId: "U2" }, { placeId: "C2" }, { workspaceId: "W2" }])
