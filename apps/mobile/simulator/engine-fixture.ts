@@ -349,6 +349,19 @@ export const ENGINE_RULER_TOOLS = [
  */
 export const ENGINE_LIMITED = "Plans the beds, as far as its plan allows.";
 
+/** The job of a bot whose turns each ask for a secret, then reply. */
+export const ENGINE_KEY_ASKER = "Keeps the shed locked, and asks for its code in private.";
+const KEY_TURN: ScriptStep[] = [
+  {
+    type: "ask",
+    id: "shed-code",
+    kind: "question",
+    prompt: "What is the code for the shed's lock?",
+    secret: true,
+  },
+  say("The shed is open."),
+];
+
 /** Each job's turns, for a bot whose own job it is. */
 const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map([
   [
@@ -399,6 +412,7 @@ const SCRIPTS: ReadonlyMap<string, readonly (readonly ScriptStep[])[]> = new Map
       ],
     ],
   ],
+  [ENGINE_KEY_ASKER, [KEY_TURN, KEY_TURN, KEY_TURN]],
   [
     ENGINE_CHOOSER,
     [
