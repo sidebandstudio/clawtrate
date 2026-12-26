@@ -12,8 +12,8 @@
   "dependencies": {
     "@clawtrate/core": "workspace:*",
     "@clawtrate/engine": "workspace:*",
-    "@fontsource-variable/figtree": "5.3.0",
-    "@fontsource-variable/jetbrains-mono": "5.3.0",
+    "@fontsource-variable/figtree": "5.3.1",
+    "@fontsource-variable/jetbrains-mono": "5.3.1",
     "character-entities": "2.0.2",
     "croner": "10.0.1",
     "lowlight": "3.3.0",
