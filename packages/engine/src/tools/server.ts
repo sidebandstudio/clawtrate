@@ -1038,6 +1038,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           }
           let approved: ToolContext["approved"];
           let unasked = false;
+          let unheld = true;
           // It only adds a question: every refusal came before it, and comes again after a yes. A
           // tool with a card of its own asks on that one (`ToolContext.ruleAsked`).
           const ruleAsked = tool.ownCard !== true && ruleAsks(grant, tool.name);
@@ -1056,6 +1057,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
                 record.view((state) => turnAsks(state, grant.botId, turnId))) &&
               (grant.work ? asksInWork(tool) : asksFirst(tool, count));
             if (!done && (asking || ruleAsked || must)) {
+              unheld = false;
               unasked = !ruleAsked && !must && tool.allowed?.(input, call) === true;
               if (!unasked) approved = await askPerson(tool, input, call, held, ruleAsked);
             }
@@ -1067,6 +1069,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
             ...call,
             ...(approved !== undefined && { approved }),
             ...(unasked && { unasked }),
+            ...(unheld && { unheld }),
           });
           keepChanges(record, botsRoot, before, { turnId });
           ({ text, startedTaskId, png, title, existed, placed } =

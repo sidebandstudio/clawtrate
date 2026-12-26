@@ -41,7 +41,7 @@
   - button "Back"
   - heading "Every item" [level=2]
   - button "Close"
-  - heading "Sign-ins and keys" [level=3]
+  - heading "Skill files for sign-ins and keys" [level=3]
   - list:
     - listitem:
       - paragraph: workspace/skills/brew/.env

@@ -4732,7 +4732,12 @@ describe("the iOS app", () => {
           },
           20_000,
         ),
-        see({ id: "engine-update-line", text: `${lit("Updating restarts Clawtrate on ")}.*` }),
+        see({
+          id: "engine-update-line",
+          text: lit(
+            "This usually takes about a minute. With a long chat history it can take longer.",
+          ),
+        }),
         see({ id: "engine-update-start", text: `${lit("Update Clawtrate on ")}.*` }),
         still,
         capture("engine-update-ready", "dark"),

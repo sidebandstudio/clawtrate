@@ -245,7 +245,7 @@ export function MoveSheet({ here, onClose }: { here: string; onClose: () => void
   const picked = bots.filter((bot) => chosen.has(bot.id));
   return (
     <Sheet title={W.title} testId="move-bots" onClose={onClose}>
-      <p className="bring-lede">{W.lede(to)}</p>
+      <p className="bring-lede">{W.lede(to, here)}</p>
       {bots.length === 0 ? (
         <p className="other-fine bring-fine">{W.noBots(here)}</p>
       ) : (
