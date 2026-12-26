@@ -1,10 +1,13 @@
 // How much one look at a bot's folder takes (`src/claude/plain.ts`). Its other cases, which run on
 // Windows too, are in `plain.windows.test.ts`: these write thousands of files for a count alone.
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { folderLook, heldFolder } from "../../src/claude/plain.ts";
 import { FolderSettingsError } from "../../src/index.ts";
-import { bot, put } from "./harness.ts";
+import { bot, claude, put } from "./harness.ts";
+
+// Loading the harness makes its stand-in `claude`.
+afterAll(() => claude.remove());
 
 const SHARED = ".claude/settings.json";
 const without = async (at: { folder: string; env: Record<string, string> }) =>
