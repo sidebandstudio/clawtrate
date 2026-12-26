@@ -9,7 +9,7 @@ import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { expect, it, onTestFinished } from "vitest";
 import { WebSocket } from "ws";
 
-import { chat, type engineBox, until } from "./engine-box.ts";
+import { chat, type engineBox, seedBox, until } from "./engine-box.ts";
 import { added } from "./stream-pc.ts";
 
 /** The wire to an engine: what of it is `lost`, and `cut` ends all on it. */
@@ -170,13 +170,46 @@ it("#5762: where the new sign-in may not see the chat, a message that came is gi
   expect(runtime.client.state.bots).toEqual([]);
 });
 
-it.each([
+it.each(cases)(
+  "#5762: where a computer's link takes the place of a sign-in that still holds, a message %s",
+  async (_, lost, said, held) => {
+    const made = await sent(true, lost);
+    const { box, fake, runtime, shows, connected, to, outcome } = made;
+    const [before] = await box.devices();
+    fake.say.down = true;
+    to.cut();
+    await shows((state) => state.connection.status === "reconnecting");
+    const { code } = (await box.owner.call("device.code.create", { host: null })) as {
+      code: string;
+    };
+    const link = engineLink(`127.0.0.1:${box.engine.port}`, code, undefined, box.owner.engineKey!);
+    Object.assign(fake.say, { down: false });
+    to.lost = null;
+    await runtime.connect(link, "window-one", runtime.client.state.botHomeId!);
+    await connected();
+    expect(await outcome).toBe(said);
+    expect(await copies(made)).toBe(held);
+    const [device, ...others] = await box.devices();
+    expect(others).toEqual([]);
+    expect(device!.id).not.toBe(before!.id);
+  },
+);
+
+const ends = [
   ["", false],
   ["ends the sign-in and then ", true],
-])(
-  "#5762: once the engine there %sis replaced by a new one, a message to it is given back as one that may have come",
-  async (_, endedFirst) => {
-    const { box, fake, runtime, run, shows, to, outcome } = await sent(true, "answer");
+] as const;
+it.each(
+  ends.flatMap(([how, endedFirst]) =>
+    (["words", "answer"] as const).map(
+      (lost) => [how, lost === "words" ? "never came" : "came", lost, endedFirst] as const,
+    ),
+  ),
+)(
+  "#5762: once the engine there %sis replaced by a new one, a message to it that %s is given back as one that may have come, and the new one gets nothing of it",
+  async (_, _came, lost, endedFirst) => {
+    const { box, fake, runtime, run, shows, connected, to, outcome } = await sent(true, lost);
+    const was = box.engine.engineId;
     if (endedFirst) {
       const [device] = await box.devices();
       await box.owner.call("device.revoke", { deviceId: device!.id });
@@ -195,7 +228,20 @@ it.each([
     );
     Object.assign(fake.say, { down: false, key: box.owner.engineKey! });
     to.lost = null;
+    // As the windows are told: with the engine it was, once none of the app's computers is that one.
+    const told = shows((state) => state.newEngine && state);
     expect((await run(() => runtime.connectAgain())).status).toBe("done");
     expect(await outcome).toBe(BACK.unsure);
+    const { newEngine, connection, botHomes } = await told;
+    expect(newEngine).toEqual({ id: expect.any(String), name: "box", was });
+    expect([connection.gatewayId, ...(botHomes ?? []).map((home) => home.gatewayId)]).not.toContain(
+      was,
+    );
+    await seedBox(box.owner);
+    await connected();
+    const { send, received } = await chat(runtime, box.owner);
+    await send("And the beans");
+    expect(await received("And the beans")).toBe(1);
+    expect(JSON.stringify(box.owner.state.transcripts)).not.toContain("Water the roses");
   },
 );

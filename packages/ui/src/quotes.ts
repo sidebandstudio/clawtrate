@@ -74,6 +74,11 @@ const stayed = new Map<string, string>();
 /** By the draft's own key (`forgetWords`): a named gateway is an engine by its id. */
 const keptAt = (key: string) =>
   `clawtrate.draft-quotes.engine:${(stayed.get(key) ?? key).replace("\n", "|")}`;
+/** The passages the browser keeps with the draft `key` of an engine's chat. */
+export const quotesKeptWith = (key: string): readonly HeldQuote[] =>
+  key.startsWith("engine:")
+    ? storedAt(key.slice("engine:".length).replace("|", "\n")).quotes
+    : NONE;
 function storedAt(key: string): Held {
   try {
     let text = storage().getItem(keptAt(key));

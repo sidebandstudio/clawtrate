@@ -241,8 +241,8 @@ for (const theme of ["dark", "light"] as const) {
 
       if (theme === "dark") {
         /** As a press just connected to another Clawtrate on homelab than the one known. */
-        const another = async (page: Page) => {
-          await page.evaluate(() => {
+        const another = async (page: Page, was?: string) => {
+          await page.evaluate((was) => {
             const { clawtrateFixture } = window as unknown as {
               clawtrateFixture: {
                 setState(change: (state: ClawtrateState) => ClawtrateState): void;
@@ -250,9 +250,9 @@ for (const theme of ["dark", "light"] as const) {
             };
             clawtrateFixture.setState((state) => ({
               ...state,
-              newEngine: { id: "engine-1", name: "homelab" },
+              newEngine: { id: "engine-1", name: "homelab", ...(was && { was }) },
             }));
-          });
+          }, was);
           const notice = page.getByTestId("rail-notice");
           await expect(notice).toContainText(
             "Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.",
@@ -281,6 +281,31 @@ for (const theme of ["dark", "light"] as const) {
           );
           await another(page);
           await picture(page, name("new-engine-chat"));
+        });
+
+        test("#5762: a message for the Clawtrate before is offered for copying beside the chat", async ({
+          page,
+        }) => {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=closed&other=connected`,
+            theme,
+          );
+          await page.evaluate(() => {
+            const text =
+              "Water the roses and the beans before noon, then write down how much each bed got.\n" +
+              "If it rains, leave the beans and look at the tomatoes instead. They were yellow on Monday, and the north bed was dry.";
+            const send = { id: "send-1", at: 1, text, handTo: null, emptied: true };
+            localStorage.setItem(
+              "clawtrate.draft-sending.engine:before|t1|send-1",
+              JSON.stringify({ ...send, chips: [], tasks: [], files: [], quotes: [] }),
+            );
+          });
+          const notice = await another(page, "before");
+          await expect(notice).toContainText("This Clawtrate doesn't have this message.");
+          await picture(page, name("new-engine-words"));
+          await notice.getByRole("button", { name: "Copy" }).click();
+          await expect(notice).toHaveCount(0);
         });
       }
 

@@ -522,6 +522,8 @@ export const MACHINES_WORDS = {
   /** Said once, after a press connected to a computer whose engine is another one now. */
   newEngine: (here: string, name: string) =>
     `Clawtrate on ${name} isn't the one ${here} knew, so its bots and chats may be different.`,
+  /** Beside it, over the words of a message for the engine before, with their Copy. */
+  notHere: "This Clawtrate doesn't have this message.",
   connectAgain: "Connect again",
   /** Tailscale holds the connection for a check in the browser; the check ended unanswered. */
   checkTitle: (name: string) => `Verify access to ${name}`,

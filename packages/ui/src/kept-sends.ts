@@ -252,6 +252,32 @@ export function keepsSend(id: string): boolean {
 }
 
 /**
+ * What the browser keeps for the drafts `which` picks, in the order they were pressed, each with its
+ * own key among the drafts (`dropDrafts`); and whether this window still sends one of them.
+ */
+export function sendsOf(which: (key: string) => boolean): {
+  sends: { key: string; send: KeptSend }[];
+  going: boolean;
+} {
+  let names: string[] = [];
+  try {
+    const store = storage();
+    names = Array.from({ length: store.length }, (_, at) => store.key(at) ?? "").filter(isKeptSend);
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+  }
+  const sends = names.flatMap((name) => {
+    const key = name.slice(START.length);
+    const send = read(name);
+    return send !== null && which(key.slice(0, -`|${send.id}`.length)) ? [{ key, send }] : [];
+  });
+  return {
+    sends: sends.sort((a, b) => a.send.at - b.send.at),
+    going: [...here.values()].some(({ key, dropped }) => !dropped && which(key)),
+  };
+}
+
+/**
  * Those whose engine is to say what became of them, by id: how long it hasn't, how long of that
  * there was a connection, and what ends the wait for the answer that is out.
  */

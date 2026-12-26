@@ -601,6 +601,7 @@ export function ArchivedGroup({
  */
 type NoticeAction = {
   label: string;
+  /** With `keeps`, what it gives back is waited for before the keyboard moves on. */
   onSelect: () => void;
   undo?: boolean;
   disabled?: boolean;
@@ -669,10 +670,11 @@ export function RailNoticeLine({
   const line = useRef<HTMLDivElement>(null);
   // A press that takes the notice away with the keyboard in it gives the keyboard to the control
   // after it (Routines, in the rail), unless the press put it somewhere itself.
-  const leave = (press: () => void) => {
+  const leave = async (press: () => unknown) => {
     const at = line.current;
     const next = at?.contains(document.activeElement) ? controlAfter(at) : null;
-    press();
+    const pressed = press();
+    if (pressed instanceof Promise) await pressed;
     if (next)
       requestAnimationFrame(() => {
         const now = document.activeElement;
@@ -684,7 +686,7 @@ export function RailNoticeLine({
   useUndoOffer(
     undo
       ? () =>
-          leave(() => {
+          void leave(() => {
             undo.onSelect();
             dismiss();
           })
@@ -720,9 +722,10 @@ export function RailNoticeLine({
               data-size="sm"
               disabled={action.disabled}
               onClick={() =>
-                leave(() => {
-                  action.onSelect();
-                  if (!action.keeps) dismiss();
+                void leave(() => {
+                  const pressed: unknown = action.onSelect();
+                  if (action.keeps) return pressed;
+                  dismiss();
                 })
               }
             >
@@ -735,7 +738,7 @@ export function RailNoticeLine({
         className="icon-button"
         data-variant="quiet"
         aria-label="Dismiss notice"
-        onClick={() => leave(dismiss)}
+        onClick={() => void leave(dismiss)}
       >
         <CloseIcon />
       </button>

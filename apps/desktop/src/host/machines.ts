@@ -51,6 +51,7 @@ import {
   parseEngineLink,
   updateFailure,
   type EngineClient,
+  type Took,
   type EngineLink,
   type EngineSocket,
   type PairedDevice,
@@ -1104,7 +1105,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     return { ...state, deviceMarked: saying };
   };
   /** A press paired anew with a computer whose engine has another key: until a window said it. */
-  let newEngine: { id: string; homeId: string } | null = null;
+  let newEngine: { id: string; homeId: string; was?: string } | null = null;
   let newEngines = 0;
   let sayingEngine: ClawtrateState["newEngine"];
   const withNewEngine = (state: ClawtrateState): ClawtrateState => {
@@ -1112,7 +1113,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (newEngine === null || !machine) return state;
     const name = shownName(machine);
     if (sayingEngine?.id !== newEngine.id || sayingEngine.name !== name)
-      sayingEngine = { id: newEngine.id, name };
+      sayingEngine = { id: newEngine.id, name, ...(newEngine.was && { was: newEngine.was }) };
     return { ...state, newEngine: sayingEngine };
   };
   /** On a computer added just now, with how many devices are marked there already. */
@@ -1635,6 +1636,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   // By the engine's id, never the address: a forward's is loopback wherever it leads, and `ssh` to
   // this computer's own name leads back here.
   const here = async (engineId: string) => options.runsHere?.(engineId);
+  /**
+   * What became of a message, as `client`'s engine says it: it closes the message's id first, so one
+   * it doesn't have can't come any more, also from a session that still holds there.
+   */
+  const became =
+    (client: EngineClient): Took =>
+    async (taskId, id, after) => {
+      const settled = await client.settleSend(taskId, id);
+      if (settled !== null) return settled !== false;
+      // An engine that can't close it: not there now, it may still come.
+      return (await client.holds(taskId, id, after)) || null;
+    };
   /** How each machine's client dials: a later connection may bring the same client a new way. */
   const dials = new WeakMap<EngineClient, (url: string) => EngineSocket>();
   /** Without `dial` it is only the machine's until its first connection, which brings its own. */
@@ -2262,9 +2275,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.checkOpen = false;
     machine.keyAsked = 0;
     machine.endAsked = 0;
-    // Its engine ended the session before, so takes nothing more of it: what it holds now says
-    // whether a message still without an answer came (#5762).
-    if (machine.revoked) before.client?.replacedBy(next.holds);
+    // The engine this computer had before, where it isn't known to be this one: by its id, or by its
+    // key alone, as a copy of an engine has the same id.
+    const had = before.client?.state.connection.gatewayId ?? before.kept?.engineId ?? engineId;
+    // The same engine says whether a message still without an answer came (#5762). A session it
+    // ended takes nothing more, so there what it holds is enough. Another one can't say.
+    if (before.client !== next && !another && had === engineId)
+      before.client?.replacedBy(machine.revoked ? next.holds : became(next));
     machine.client = next;
     machine.forward = held;
     attempt.pending?.slot.release();
@@ -2285,9 +2302,13 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const writing = changed ? Promise.resolve() : keepEntry(machine, settled);
     // How the earlier engine's update ended says nothing of this one, on the same version or not.
     // With no key kept for that one, its id tells them apart.
-    const had = before.client?.state.connection.gatewayId ?? before.kept?.engineId ?? engineId;
-    if (another || (known === undefined && had !== engineId)) leaveUpdate(machine);
-    if (another && !fresh) newEngine = { id: `engine-${++newEngines}`, homeId: id };
+    const anew = another || (known === undefined && had !== engineId);
+    if (anew) leaveUpdate(machine);
+    if (anew && !fresh)
+      newEngine = {
+        ...{ id: `engine-${++newEngines}`, homeId: id },
+        ...(had !== engineId && { was: had }),
+      };
     // The same machine's engine again, the one its last client or its kept view had (read now: the
     // view may have been read meanwhile).
     if (machine.kept?.current === true && before.client !== next) {

@@ -11,7 +11,7 @@ import {
   type Transcript,
 } from "@clawtrate/core";
 import { createElement } from "react";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import {
   askBecame,
@@ -326,6 +326,33 @@ describe("a refused first request in the window", () => {
     await chat.change({ deviceMarked: undefined });
     await chat.dismiss();
     expect(chat.notices()).toEqual([expect.stringContaining("Clawtrate on homelab isn't the one")]);
+    await chat.dismiss();
+    expect(chat.notices()).toEqual([]);
+    await chat.end();
+  });
+
+  it("#5762: a computer's new engine is said once, with the words of a message for the one before", async () => {
+    const chat = await refused(refusals[0][1]);
+    await chat.press("Not now");
+    // The harness's storage names nothing it keeps.
+    vi.stubGlobal("localStorage", {
+      ...localStorage,
+      length: 1,
+      key: (at: number) => [...storage.keys()].filter((name) => name.includes("sending"))[at],
+    });
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const send = { id: "send-1", at: 1, text: "Water the roses", handTo: null };
+    storage.set(
+      "clawtrate.draft-sending.engine:e0|t1|send-1",
+      JSON.stringify({ ...send, chips: [], tasks: [], files: [], quotes: [] }),
+    );
+    await chat.change({ newEngine: { id: "engine-1", name: "homelab", was: "e0" } });
+    expect(chat.notices()).toEqual([
+      expect.stringMatching(/isn't the one .* doesn't have this message\.Water the roses/),
+    ]);
+    // Said, the engine's client takes it out.
+    await chat.change({ newEngine: undefined });
+    expect(chat.notices()).toHaveLength(1);
     await chat.dismiss();
     expect(chat.notices()).toEqual([]);
     await chat.end();

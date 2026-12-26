@@ -1,7 +1,14 @@
 // Why a message is back in its box (#5864), kept with the draft it became: also while its chat isn't
 // drawn (Routines, another computer) and across a restart, until its words are sent or changed or
 // the person dismisses it.
-import { holdsKept, isSecretDraft, onDropped, readDraft, storage } from "./kept-drafts.ts";
+import {
+  holdsKept,
+  isSecretDraft,
+  keptDraft,
+  onDropped,
+  readDraft,
+  storage,
+} from "./kept-drafts.ts";
 
 export type Why = { id: string; title: string; reason: string | null };
 /** What is said, and the words of the draft it is said of. */
@@ -93,6 +100,24 @@ function put(key: string, now: Said | null): void {
 export function whyBack(key: string): readonly Why[] {
   const now = at(key);
   return now !== null && now.words === readDraft(key) ? now.lines : NONE;
+}
+/** The keys of the drafts the browser keeps such a sentence with. */
+export function whyKeys(): string[] {
+  const start = keptAt("");
+  try {
+    const store = storage();
+    return Array.from({ length: store.length }, (_, each) => store.key(each) ?? "")
+      .filter((name) => name.startsWith(start))
+      .map((name) => name.slice(start.length));
+  } catch {
+    // Storage may be unavailable: then none is kept there.
+    return [];
+  }
+}
+/** Whether the browser keeps such a sentence with the draft of `key` as it keeps that. */
+export function keptWhy(key: string): boolean {
+  const now = stored(key);
+  return now !== null && now.lines.length > 0 && now.words === keptDraft(key);
 }
 /** Says it of the draft as it is now, beside what is said of what else came back to it. */
 export function sayWhy(key: string, { title, reason }: Line): void {

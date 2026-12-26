@@ -5908,20 +5908,23 @@ button.settings-card-open:hover {
 }
 
 /* Studio can offer both Open and Undo. Give a long theme name its own line. */
-.rail-notice[data-studio] {
+.rail-notice[data-studio],
+.rail-notice:has(> span > .old-words) {
   display: grid;
   grid-template-columns: auto auto 1fr;
   align-items: center;
   padding: 10px 12px;
 }
 
-.rail-notice[data-studio] > span {
+.rail-notice[data-studio] > span,
+.rail-notice:has(> span > .old-words) > span {
   grid-column: 1 / -1;
   padding-top: 0;
   overflow-wrap: anywhere;
 }
 
-.rail-notice[data-studio] > .icon-button {
+.rail-notice[data-studio] > .icon-button,
+.rail-notice:has(> span > .old-words) > .icon-button {
   grid-column: 3;
   justify-self: end;
 }
@@ -5932,7 +5935,7 @@ button.settings-card-open:hover {
 }
 
 /* In a wide window it is as wide as the message box under it. */
-.conversation > .rail-notice[data-tone="info"]:has(.joined-by) {
+.conversation > .rail-notice[data-tone="info"]:has(.joined-by, .old-words) {
   align-self: center;
   width: calc(100% - 2 * var(--space-3));
   max-width: calc(var(--transcript-max) - 2 * var(--space-5));
@@ -5948,6 +5951,23 @@ button.settings-card-open:hover {
 .joined-by {
   display: block;
   overflow-wrap: anywhere;
+}
+
+/* A message for a computer's Clawtrate before: its first lines, the whole of it by its Copy. */
+.old-words-line,
+.old-words {
+  display: block;
+  margin-top: var(--space-2);
+}
+
+.old-words {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-left: var(--space-2);
+  border-left: 2px solid var(--border-strong);
+  white-space: pre-wrap;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
 }
 
 /* A phone showing Settings or Routines has no composer. Use the top of that pane. */

@@ -32,13 +32,19 @@ export function useWaitingSends(keys: readonly string[]): WaitingSend[] {
   return useMemo(() => (version < 0 ? [] : waitingSends(names.split("\n"))), [names, version]);
 }
 
-const chipsOf = ({ chips }: KeptSend) => chips.map((chip) => ({ ...chip, description: null }));
-const wordsOf = (send: KeptSend, links: readonly LinkedThread[]) =>
+type Written = Pick<KeptSend, "chips" | "quotes" | "text">;
+const chipsOf = ({ chips }: Written) => chips.map((chip) => ({ ...chip, description: null }));
+const wordsOf = (send: Written, links: readonly LinkedThread[]) =>
   composedText(chipsOf(send), send.quotes, withThreadLinks(send.text, links));
-const repliesOf = ({ quotes }: KeptSend) =>
+const repliesOf = ({ quotes }: Written) =>
   quotes.flatMap(({ reply, text, cut }) =>
     reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
   );
+/** What the person wrote: their comment on each quote, as the row draws it, and then the words. */
+export const ownWords = (send: Written, links: readonly LinkedThread[] = []) =>
+  [...repliesOf(send).map(({ comment }) => comment), wordsOf(send, links)]
+    .filter((each) => each.trim() !== "")
+    .join("\n\n");
 const missingOf = ({ name, info, missing = "gone" }: KeptSendFile) => ({
   name,
   ...(info === null && { missing }),
@@ -96,10 +102,7 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
   }, [bridge, tasks, connected]);
   const words = wordsOf(send, links);
   const replies = repliesOf(send);
-  // What the person wrote: their comment on each quote, as the row draws it, and then the words.
-  const own = [...replies.map(({ comment }) => comment), words]
-    .filter((each) => each.trim() !== "")
-    .join("\n\n");
+  const own = ownWords(send, links);
   const missing = missingFilesReason(send.files.map(missingOf));
   // What the box says of its files is said there: nothing can be added to them here. And nothing is
   // being checked with no connection.

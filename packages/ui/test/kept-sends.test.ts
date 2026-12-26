@@ -1146,3 +1146,19 @@ it("#5864: of a secret's answer nothing is said of space, and no copy is ever wr
     await at.close();
   });
 });
+
+it("#5762: words that come back once their chat was closed are in its box, with why", async () => {
+  const engine = engineId();
+  let refuse!: (why: Error) => void;
+  const at = await box(engine, () => new Promise((_done, fail) => (refuse = fail)));
+  await at.type("Water the beds");
+  await at.press();
+  at.close();
+  const reason = "The connection was lost. Your message is back here.";
+  await act(async () => refuse(new Error(reason)));
+  expect(at.said).toMatchObject([{ title: "Couldn't send this message.", reason, back: true }]);
+  const later = await box(engine, none);
+  expect(later.words()).toBe("Water the beds");
+  expect(sends(later.sent)).toEqual([]);
+  later.close();
+});

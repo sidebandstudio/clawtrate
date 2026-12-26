@@ -205,6 +205,11 @@ export const wordKeys = (): string[] =>
     .map((key) => key.slice(WORDS.length))
     .filter((key) => keptWords(key) !== "");
 
+/** Which drafts are of the chats of the engine `engineId`, a reply in a thread's among them. */
+export const ofEngine = (engineId: string) => (key: string) =>
+  key.startsWith(`engine:${engineId}|`) ||
+  key.startsWith(`[${JSON.stringify(`engine:${engineId}`)},`);
+
 /** What was typed for one engine ends with it, as its computer is removed; for one task, with it. */
 export function forgetWords(engineId: string | null, taskKey?: string): void {
   if (engineId === null) return;

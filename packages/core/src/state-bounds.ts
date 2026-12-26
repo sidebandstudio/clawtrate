@@ -2480,7 +2480,7 @@ export const STATE: Bound = flagged<ClawtrateState>()({
       computer: NAME,
     }),
   ),
-  newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME }),
+  newEngine: object<NonNullable<ClawtrateState["newEngine"]>>()({ id: ID, name: NAME, was: ID }),
   deviceMarked: object<NonNullable<ClawtrateState["deviceMarked"]>>()({
     id: ID,
     name: NAME,
