@@ -70,6 +70,15 @@
 .conversation:has(> .conversation-wallpaper) :is(.stamp, .task-line) {
   margin-inline: auto;
 }
+.conversation:has(> .conversation-wallpaper) :is(.reply-quote, .replies-link) {
+  background: var(--bg-pane);
+  border-radius: 10px;
+  padding: 4px 9px;
+  width: fit-content;
+}
+.conversation:has(> .conversation-wallpaper) .reply-quote {
+  margin-block: 3px 2px;
+}
 .conversation:has(> .conversation-wallpaper) .turn[data-role="user"] .msg-caption {
   margin-left: auto;
 }
