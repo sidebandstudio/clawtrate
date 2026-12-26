@@ -58,8 +58,11 @@ export function SelectText({
   whole: boolean;
   canUse?: (() => boolean) | undefined;
   onRetry?: (() => void) | undefined;
-  /** Where the connection writes: the words go into the composer as a block quote. */
-  onAddToChat: ((words: string) => void) | null;
+  /**
+   * Where the connection writes: the words go into the composer as a block quote, or nothing
+   * does and it says why.
+   */
+  onAddToChat: ((words: string) => string | null) | null;
   /** In a bot's reply, where the engine takes quotes and the connection writes. */
   quote?: {
     bot: string;
@@ -72,12 +75,13 @@ export function SelectText({
   } | null;
   onClose: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
+  const [addNote, setAddNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -163,7 +167,6 @@ export function SelectText({
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
-                keyboardAppearance={scheme}
                 onChangeText={setComment}
                 style={{
                   maxHeight: 120,
@@ -225,7 +228,6 @@ export function SelectText({
       editable={false}
       multiline
       scrollEnabled={whole}
-      keyboardAppearance={scheme}
       onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
       style={{
         ...(whole ? { flex: 1, textAlignVertical: "top" } : {}),
@@ -311,6 +313,16 @@ export function SelectText({
             )}
           </>
         )}
+        {addNote && (
+          <Txt
+            testID="add-to-chat-note"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {addNote}
+          </Txt>
+        )}
         {result && (
           <View
             style={{
@@ -328,8 +340,10 @@ export function SelectText({
                 style={{ minHeight: TOUCH.taskRow }}
                 onPress={() => {
                   if (canUse?.() === false) return;
-                  onAddToChat(selectedText(result.text, selection));
-                  onClose();
+                  const refused = onAddToChat(selectedText(result.text, selection));
+                  if (refused === null) return onClose();
+                  setAddNote(refused);
+                  AccessibilityInfo.announceForAccessibilityWithOptions(refused, { queue: true });
                 }}
               />
             )}

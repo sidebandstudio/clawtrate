@@ -196,7 +196,7 @@ function NameField({
   onChange: (value: string) => void;
   onSubmit?: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   return (
     <View style={{ gap: S["space-2"] }}>
       <Txt size={S["text-sm"]} color="text-faint">
@@ -214,7 +214,6 @@ function NameField({
         returnKeyType="done"
         submitBehavior="blurAndSubmit"
         {...(onSubmit && { onSubmitEditing: onSubmit })}
-        keyboardAppearance={scheme}
         style={{
           minHeight: TOUCH.large,
           paddingHorizontal: S["space-3"],
