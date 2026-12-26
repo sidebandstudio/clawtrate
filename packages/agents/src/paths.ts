@@ -2,8 +2,20 @@
 // below the folder is looked at in turn and no link is followed, so a link anywhere on the way,
 // the last part included, is not inside, wherever it leads. And where a path leads as the system
 // resolves it, links followed, for the checks that go by the real file rather than its spelling.
-import { lstatSync, readlinkSync, type Stats } from "node:fs";
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs";
+import { homedir } from "node:os";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  normalize,
+  parse,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+import { computerOf, sameName } from "./other-computers.ts";
 
 /** What is at a path below a folder, looked at without following a link. */
 export interface PathFacts {
@@ -89,6 +101,8 @@ export interface Lookups {
   ) => (Pick<Stats, "isSymbolicLink"> & { readonly dev: bigint; readonly ino: bigint }) | undefined;
   /** A link's target, as the link holds it. */
   readonly target: (path: string) => string;
+  /** Where the bot's own folder is as the system names it, a drive that is a share by its name. */
+  readonly real?: (path: string) => string;
 }
 
 export const SYSTEM_LOOKUPS: Lookups = {
@@ -100,6 +114,13 @@ export const SYSTEM_LOOKUPS: Lookups = {
     }
   },
   target: (path) => readlinkSync(path),
+  real: (path) => {
+    try {
+      return realpathSync.native(path);
+    } catch {
+      return path;
+    }
+  },
 };
 
 /** The most links `systemPath` follows, as the system stops at its own limit. */
@@ -184,15 +205,211 @@ export function sameEntry(one: string, other: string, look: Lookups = SYSTEM_LOO
   );
 }
 
-/** Whether `path`, read from `from`, may lead out of `folder`. */
-export function leadsOut(folder: string, from: string, path: string): boolean {
-  const root = systemPath(folder);
-  return (
-    path.startsWith("~") ||
-    [resolve(from, path), isAbsolute(path) ? path : `${from}${sep}${path}`].some((each) => {
-      const to = systemPath(each);
-      // Compared as the system does: on Windows a drive or a folder in another case is the same.
-      return relative(root, to) !== "" && !isPathInside(root, to);
-    })
-  );
+/** What a name can end with on Windows and still be the same file: a stream, then dots and spaces. */
+const STREAM = /:.*$/su;
+const DOTS = /(?<![. ])[. ]+$/u;
+
+/**
+ * The places `path`, read from the absolute `from`, can mean on Windows beyond how it is written,
+ * each absolute and tidied; none on another system. `/` parts names as `\` does. One with no drive
+ * is on `from`'s, and one with a drive and no `\` behind it (`C:name`) is read from `from` when
+ * that is on the drive, else from the drive's top. The dots and spaces at a name's end are dropped,
+ * and what follows a `:` in it. A name of dots and spaces alone can be the folder it is in or the
+ * one above, so both are given. A drive as Git Bash or WSL writes it (`/c/`, `/cygdrive/c/`,
+ * `/proc/cygdrive/c/`, `/mnt/c/`), a path PowerShell names with its provider (`FileSystem::`) and
+ * the system's own `\??\` are taken too. The file is not looked at: a short name, another case, a
+ * second drive letter, a share or a junction is for `systemPath` and `sameEntry`, which go by the
+ * entry.
+ */
+export function windowsReadings(path: string, from: string): readonly string[] {
+  if (sep !== "\\") return [];
+  const at = path
+    .replaceAll("/", "\\")
+    .replace(/^(?:Microsoft\.PowerShell\.Core\\)?FileSystem::/iu, "")
+    .replace(/^\\\?\?\\/u, () => "\\\\?\\");
+  const wholes: string[] = [];
+  const [, drive, below] = /^([a-z]:)(?!\\)(.*)$/isu.exec(at) ?? [];
+  if (drive !== undefined) {
+    const own = /^(?:\\\\[?.]\\)?([a-z]:)/iu.exec(from)?.[1];
+    const same = own?.toLowerCase() === drive.toLowerCase();
+    wholes.push(`${same ? from : drive}\\${below}`);
+  } else if (/^\\(?!\\)/u.test(at)) {
+    wholes.push(parse(from).root + at.slice(1));
+    const mounted = /^\\(?:(?:proc\\)?cygdrive\\|mnt\\)?([a-z])(?:\\(.*))?$/isu.exec(at);
+    if (mounted !== null) wholes.push(`${mounted[1]}:\\${mounted[2] ?? ""}`);
+  } else wholes.push(isAbsolute(at) ? at : `${from}\\${at}`);
+  const readings = new Set<string>();
+  for (const whole of wholes) {
+    const { root } = parse(whole);
+    const names = whole.slice(root.length).split("\\");
+    for (const dots of [".", ".."]) {
+      const plain = names.map((name) =>
+        name === "" || name === ".."
+          ? name
+          : name.replace(STREAM, "").replace(DOTS, "") || (name === "." ? name : dots),
+      );
+      readings.add(normalize(root + plain.join("\\")));
+    }
+  }
+  return [...readings];
+}
+
+/**
+ * Every place `path`, read from the absolute `from`, can mean before any link is followed: as
+ * written, with its `.` and `..` taken from the text, and on Windows as `windowsReadings` gives it.
+ * Each without the spaces and line ends around the path, which Claude Code's file tools take off,
+ * and then with them. A check that keeps something from being reached holds for each.
+ */
+export function pathReadings(path: string, from: string): readonly string[] {
+  const readings = [...new Set([path.trim(), path])].flatMap((each) => {
+    const written = isAbsolute(each) ? each : `${from}${sep}${each}`;
+    return [written, normalize(written), ...windowsReadings(each, from)];
+  });
+  return [...new Set(readings)];
+}
+
+/** The user's home, as `env` says it, else as the system does. */
+export const homeOf = (env: Readonly<Record<string, string>>): string =>
+  (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+
+/** `look`, each path looked at once: what it gave the first time is given again. */
+export function remembered(look: Lookups): Lookups {
+  const entries = new Map<string, ReturnType<Lookups["entry"]>>();
+  const targets = new Map<string, string>();
+  return {
+    ...look,
+    entry: (path) => {
+      if (!entries.has(path)) entries.set(path, look.entry(path));
+      return entries.get(path);
+    },
+    target: (path) => {
+      const target = targets.get(path) ?? look.target(path);
+      targets.set(path, target);
+      return target;
+    },
+  };
+}
+
+/** Look-ups that stay on this computer. */
+export interface Near extends Lookups {
+  /** The other computer a path names by its spelling; "" for a place with no computer's name. */
+  readonly other: (path: string) => string | undefined;
+  /** The same, or the one that a link on the way to it, or at it, leads to. */
+  readonly leads: (path: string) => string | undefined;
+  /** The other computers that one path, read in these ways, names, else those that links lead to. */
+  readonly others: (readings: readonly string[]) => readonly string[];
+  /** The other computers that links looked at so far lead to. */
+  readonly met: ReadonlySet<string>;
+}
+
+/** Where a link leads whose target can't be read: no computer's name, and nothing to look at. */
+const UNCLEAR = "\\\\.\\unclear\\";
+
+/**
+ * `look`, each path looked at once, and none on another computer than `folder`'s: a path there has
+ * no entry, however it is written. A link's target is read before anything there is looked at, so
+ * none is followed to one. `folder`'s own computer is the one its path names or leads to; the rest
+ * are looked at by `far`, where it is given.
+ */
+export function near(folder: string, look: Lookups = SYSTEM_LOOKUPS, far?: Lookups): Near {
+  const plain = remembered(look);
+  const met = new Set<string>();
+  if (sep !== "\\")
+    return { ...plain, other: () => undefined, leads: () => undefined, others: () => [], met };
+  let own: Set<string> | undefined;
+  const owned = (): Set<string> => {
+    const names = new Set<string>();
+    const passes = (path: string) => {
+      const name = computerOf(path);
+      if (name) names.add(sameName(name));
+    };
+    const entry = (path: string) => {
+      passes(path);
+      return plain.entry(path);
+    };
+    for (const at of [folder, systemPath(folder, { ...plain, entry }), look.real?.(folder)])
+      if (at !== undefined) passes(at);
+    return names;
+  };
+  const other = (path: string): string | undefined => {
+    const name = computerOf(path);
+    if (name === undefined || name === "") return name;
+    return (own ??= owned()).has(sameName(name)) ? undefined : name;
+  };
+  const lookAt = (path: string) => (other(path) === undefined ? plain : far);
+  const target = (path: string): string => {
+    let to: string;
+    try {
+      to = lookAt(path)?.target(path) ?? UNCLEAR;
+    } catch {
+      to = UNCLEAR;
+    }
+    const name = other(to);
+    if (name !== undefined) met.add(name);
+    return to;
+  };
+  const places = new Map<string, string>();
+  /** Where the tidied `path` leads, each part from where the one before it did. */
+  const place = (path: string): string => {
+    const known = places.get(path);
+    if (known !== undefined) return known;
+    const above = dirname(path);
+    if (above === path) return path;
+    // A link that leads back to itself leads nowhere.
+    places.set(path, path);
+    const at = join(place(above), basename(path));
+    let to = at;
+    if (lookAt(at)?.entry(at)?.isSymbolicLink()) {
+      to = place(resolve(dirname(at), target(at)));
+    }
+    places.set(path, to);
+    return to;
+  };
+  const guarded = remembered({
+    entry: (path) => {
+      if (other(path) !== undefined && far === undefined) return undefined;
+      const tidy = normalize(path);
+      const above = dirname(tidy);
+      const at = above === tidy ? tidy : join(place(above), basename(tidy));
+      return lookAt(at)?.entry(at);
+    },
+    target,
+  });
+  const leads = (path: string) => other(path) ?? other(place(normalize(systemPath(path, guarded))));
+  const others = (readings: readonly string[]) => {
+    const named = readings.flatMap((each) => other(each) ?? []);
+    return [...new Set(named.length > 0 ? named : readings.flatMap((each) => leads(each) ?? []))];
+  };
+  return { ...guarded, other, leads, others, met };
+}
+
+/**
+ * Whether `path` is `folder` or below it, both as `systemPath` gave them. On Windows a drive or a
+ * folder in another case is the same, unless the disk has another folder by that name.
+ */
+export function leadsInto(folder: string, path: string, look: Lookups): boolean {
+  if (relative(folder, path) !== "" && !isPathInside(folder, path)) return false;
+  const at = path.slice(0, folder.length);
+  if (at === folder) return true;
+  const [here, own] = [look.entry(at), look.entry(folder)];
+  if (own === undefined) return here === undefined;
+  return here !== undefined && here.dev === own.dev && here.ino === own.ino;
+}
+
+/**
+ * Whether `path`, read from `from`, may lead out of `folder`. One that can mean a place on another
+ * computer does, or that a link takes there, and nothing is looked up on that computer.
+ */
+export function leadsOut(
+  folder: string,
+  from: string,
+  path: string,
+  look: Lookups = SYSTEM_LOOKUPS,
+): boolean {
+  if (path.startsWith("~")) return true;
+  const here = near(folder, look);
+  const readings = pathReadings(path, from);
+  if (here.others(readings).length > 0) return true;
+  const root = systemPath(folder, here);
+  return readings.some((each) => !leadsInto(root, systemPath(each, here), here));
 }

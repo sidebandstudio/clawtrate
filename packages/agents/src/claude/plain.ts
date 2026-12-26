@@ -8,11 +8,11 @@
 //
 // Nothing here is kept from one look to the next, so each look sees what is there then.
 
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FOLDER_PARTS, type FolderPart } from "../adapter.ts";
+import { homeOf, type Near, near } from "../paths.ts";
 import { folderInstructions, givenRules, rulesTogether, type GivenRules } from "./given.ts";
 
 /** What `.claude` may hold: words for the bot, and what Claude Code writes there and doesn't load. */
@@ -120,6 +120,8 @@ async function namesIn(folder: string, look: Look): Promise<string[]> {
 
 /** Where `path` leads, when that is inside the bot's folder; throws for one that leads nowhere. */
 async function inside(path: string, look: Look): Promise<string | undefined> {
+  // One on another computer isn't, and isn't looked at.
+  if (near(look.root).leads(path) !== undefined) return undefined;
   const real = await realpath(path);
   return isWithin(look.root, real) ? real : undefined;
 }
@@ -141,9 +143,38 @@ async function textIsPlain(
   }
 }
 
+/** Archiving a skill on Windows leaves its junction in place for a later restore. */
+async function missingOwnSkill(path: string, look: Look): Promise<boolean> {
+  const name = basename(path);
+  const skills = join(look.root, "skills");
+  if (!(await lstat(path)).isSymbolicLink()) return false;
+  const target = await readlink(path);
+  // The engine may have reached the bot through a short name or another path to its parent.
+  return (
+    isAbsolute(target) &&
+    basename(target) === name &&
+    (await realpath(dirname(path))) === join(look.root, ".claude", "skills") &&
+    (await lstat(skills)).isDirectory() &&
+    (await realpath(dirname(target))) === skills &&
+    (await entryAt(join(skills, name))) === undefined
+  );
+}
+
 /** A skill's folder: its `SKILL.md`, and no plugin's own description beside it. */
 async function skillIsPlain(path: string, look: Look): Promise<boolean> {
-  const real = await inside(path, look);
+  let real: string | undefined;
+  try {
+    real = await inside(path, look);
+  } catch (error) {
+    if (
+      process.platform === "win32" &&
+      (error as NodeJS.ErrnoException).code === "ENOENT" &&
+      (await missingOwnSkill(path, look))
+    ) {
+      return true;
+    }
+    throw error;
+  }
   if (real === undefined || !(await lstat(real)).isDirectory()) return false;
   const names = await namesIn(real, look);
   if (names.some((name) => /^\.claude/iu.test(name))) return false;
@@ -212,7 +243,7 @@ async function upFrom(folder: string, homes: readonly string[]): Promise<Set<str
 
 /** The person's home in `env`, as given and by where it leads. */
 async function homesOf(env: Readonly<Record<string, string>>): Promise<string[]> {
-  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  const home = homeOf(env);
   return [home, await realpath(home).catch(() => home)];
 }
 
@@ -227,6 +258,8 @@ export async function folderLook(
   again = true,
 ): Promise<FolderLook> {
   try {
+    // What another computer has set up isn't looked at.
+    if (near(folder).leads(cwd) !== undefined) return "set-up";
     const homes = await homesOf(env);
     const all = new Set<string>();
     for (const start of new Set([folder, cwd]))
@@ -246,6 +279,7 @@ export async function inWorktree(
   env: Readonly<Record<string, string>>,
   cwd: string,
 ): Promise<boolean> {
+  if (near(folder).leads(cwd) !== undefined) return false;
   const homes = await homesOf(env);
   for (const start of new Set([folder, cwd]))
     for (const each of await upFrom(start, homes)) if (await leadsToCheckout(each)) return true;
@@ -294,15 +328,21 @@ type SettingsPlace = (typeof SETTINGS_FILES)[Source];
 
 /**
  * Why a bot that asks before changes can't work in its folder: this settings file can't be read for
- * certain, so what it forbids isn't known, or the folder can't be looked at (`unchecked`).
+ * certain, so what it forbids isn't known, the folder can't be looked at (`unchecked`), or a link
+ * takes its settings, or its git data and with it a checkout's settings, to another computer
+ * (`elsewhere`, `git-elsewhere`), where nothing is looked at.
  */
-export type SettingsRefusal = SettingsPlace | "unchecked";
+export type SettingsRefusal = SettingsPlace | "unchecked" | "elsewhere" | "git-elsewhere";
 
 /** The sentence for it, `whose` being the bot's name. */
 export const settingsRefusalText = (whose: string, refusal: SettingsRefusal): string =>
   refusal === "unchecked"
-    ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again, or turn off Ask before changes.`
-    : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
+    ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again.`
+    : refusal === "elsewhere"
+      ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder takes its settings from another computer, so Clawtrate can't check them. Put them in the bot's own folder, then try again.`
+      : refusal === "git-elsewhere"
+        ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder keeps its git data on another computer, so Clawtrate can't check the settings there. Use a folder with its git data on this computer, then try again.`
+        : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
 
 /**
  * What a turn ends with when its program can't go on as the bot's folder is now. `again` asks for the
@@ -313,7 +353,9 @@ export const folderChangedLine = (again: boolean): string =>
 
 /** The refusal another computer's engine sent, checked again: undefined for what is none. */
 export const settingsRefusalOf = (given: unknown): SettingsRefusal | undefined =>
-  (["unchecked", ...Object.values(SETTINGS_FILES)] as const).find((each) => each === given);
+  (["unchecked", "elsewhere", "git-elsewhere", ...Object.values(SETTINGS_FILES)] as const).find(
+    (each) => each === given,
+  );
 
 /** The bot asks before changes, and its folder's settings can't be held to the person's answers. */
 export class FolderSettingsError extends Error {
@@ -345,8 +387,14 @@ async function isHeld(look: () => Promise<boolean>): Promise<boolean> {
   }
 }
 
+/** Throws for a `path` on another computer, or that a link takes there: nothing is looked at there. */
+function stays(path: string, here: Near): void {
+  if (here.leads(path) !== undefined) throw new Error("on another computer");
+}
+
 /** The members of the JSON object in the file at `path`; undefined when there is no file. */
-async function membersAt(path: string): Promise<Record<string, unknown> | undefined> {
+async function membersAt(path: string, here: Near): Promise<Record<string, unknown> | undefined> {
+  stays(path, here);
   if ((await entryAt(path)) === undefined) return undefined;
   const entry = await stat(path);
   if (!entry.isFile() || entry.size > TEXT_MAX_BYTES) throw new Error("no text");
@@ -357,20 +405,23 @@ async function membersAt(path: string): Promise<Record<string, unknown> | undefi
 }
 
 /** What `path` leads to, and nothing for a link that leads nowhere. */
-const ledTo = async (path: string) =>
-  stat(path).catch((error: NodeJS.ErrnoException) => {
+const ledTo = async (path: string, here: Near) => {
+  stays(path, here);
+  return stat(path).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined;
     throw error;
   });
+};
 
-/** What one look at a folder's settings has left to take. */
+/** What one look at a folder's settings has left to take, and its look-ups on this computer. */
 interface Left {
   entries: number;
+  readonly here: Near;
 }
 
 /** The names in the folder `path`, none when it isn't there; `unchecked` past what one look takes. */
 async function namesAt(path: string, left: Left): Promise<string[]> {
-  if ((await ledTo(path)) === undefined) return [];
+  if ((await ledTo(path, left.here)) === undefined) return [];
   const names = await readdir(path);
   left.entries -= names.length;
   if (left.entries < 0) throw new FolderSettingsError("unchecked");
@@ -381,7 +432,7 @@ async function namesAt(path: string, left: Left): Promise<string[]> {
 async function helpersAreHeld(path: string, left: Left): Promise<boolean> {
   for (const name of await namesAt(path, left)) {
     const at = join(path, name);
-    const entry = await ledTo(at);
+    const entry = await ledTo(at, left.here);
     if (entry?.isDirectory()) {
       if (!(await helpersAreHeld(at, left))) return false;
     } else if (entry !== undefined && /\.md$/iu.test(name)) {
@@ -402,6 +453,17 @@ async function holdsText(path: string, left: Left): Promise<boolean> {
   return false;
 }
 
+/** Whether no command in or below the folder `path` is on another computer. */
+async function commandsAreHere(path: string, left: Left): Promise<boolean> {
+  if (sep !== "\\") return true;
+  for (const name of await namesAt(path, left)) {
+    const at = join(path, name);
+    stays(at, left.here);
+    if ((await lstat(at)).isDirectory()) await commandsAreHere(at, left);
+  }
+  return true;
+}
+
 /** Whether no skill in the folder `path` is a plugin: one can bring what no list here holds. */
 async function noPlugins(path: string, left: Left): Promise<boolean> {
   const isPlugins = (name: string) => /^\.claude/iu.test(name);
@@ -409,7 +471,9 @@ async function noPlugins(path: string, left: Left): Promise<boolean> {
   if (names.some(isPlugins)) return false;
   for (const name of names) {
     const at = join(path, name);
-    if ((await ledTo(at))?.isDirectory() && (await namesAt(at, left)).some(isPlugins)) return false;
+    if (!(await ledTo(at, left.here))?.isDirectory()) continue;
+    if ((await namesAt(at, left)).some(isPlugins)) return false;
+    stays(join(at, "SKILL.md"), left.here);
   }
   return true;
 }
@@ -454,16 +518,25 @@ async function skillsToGive(path: string, left: Left) {
   const given: GivenSkill[] = [];
   const not: { readonly name: string; readonly plugin: boolean }[] = [];
   let plugins = false;
-  for (const name of (await namesAt(path, left)).toSorted()) {
+  const { here } = left;
+  // What is on another computer is missing.
+  const away = here.leads(path) !== undefined;
+  for (const name of away ? [] : (await namesAt(path, left)).toSorted()) {
     const at = join(path, name);
-    if (name.startsWith(".") || !(await ledTo(at))?.isDirectory()) continue;
+    if (name.startsWith(".")) continue;
+    if (here.leads(join(at, "SKILL.md")) !== undefined) {
+      not.push({ name, plugin: false });
+      continue;
+    }
+    if (!(await ledTo(at, here))?.isDirectory()) continue;
     const parts = (await namesAt(at, left)).map((part) => part.toLowerCase());
     const plugin = parts.includes(".claude-plugin");
     if (plugin) plugins = true;
     if (!parts.includes("skill.md")) continue;
     const alone =
       !parts.some((part) => part.startsWith(".claude") || PLUGIN_PARTS.has(part)) &&
-      (await isHeld(() => helpersAreHeld(join(at, "agents"), left)));
+      (await isHeld(() => helpersAreHeld(join(at, "agents"), left))) &&
+      (await isHeld(() => commandsAreHere(join(at, "commands"), left)));
     if (!alone) {
       not.push({ name, plugin });
       continue;
@@ -474,19 +547,26 @@ async function skillsToGive(path: string, left: Left) {
     const called = header.exec(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!)?.[1] ?? name;
     given.push({ path: at, names: [...new Set([`${name}:${name}`, `${name}:${called}`])] });
   }
-  return { given, not, plugins };
+  return { given, not, plugins, away };
 }
 
 /** The names of the tool servers a `.mcp.json` brings. */
-async function serversAt(path: string): Promise<string[]> {
-  const given = (await membersAt(path))?.mcpServers ?? {};
+async function serversAt(path: string, here: Near): Promise<string[]> {
+  const given = (await membersAt(path, here))?.mcpServers ?? {};
   if (typeof given !== "object") throw new Error("no object");
   return Object.keys(given);
 }
 
-/** The checkout whose settings Claude Code reads too, for a `folder` that is a worktree of it. */
-async function otherCheckout(folder: string): Promise<string | undefined> {
-  const git = join(folder, ".git");
+/**
+ * The checkout whose settings Claude Code reads too, for a `folder` that is a worktree of it. Throws
+ * for one on another computer, named by a file or a link here.
+ */
+async function otherCheckout(folder: string, here: Near): Promise<string | undefined> {
+  const settled = (path: string) => {
+    if (here.leads(path) !== undefined) throw new FolderSettingsError("git-elsewhere");
+    return path;
+  };
+  const git = settled(join(folder, ".git"));
   const entry = await entryAt(git);
   if (entry === undefined) return undefined;
   let own = git;
@@ -495,15 +575,20 @@ async function otherCheckout(folder: string): Promise<string | undefined> {
     if (to === undefined) throw new Error("no place");
     own = resolve(folder, to.trim());
   }
-  if ((await entryAt(join(own, "commondir"))) === undefined) return undefined;
-  return dirname(resolve(own, (await readFile(join(own, "commondir"), "utf8")).trim()));
+  const common = settled(join(own, "commondir"));
+  if ((await entryAt(common)) === undefined) return undefined;
+  return settled(dirname(resolve(own, (await readFile(common, "utf8")).trim())));
 }
 
 /** The bot's `folder`, those above it, and the checkouts they belong to. */
-async function foldersOf(folder: string, homes: readonly string[]): Promise<Set<string>> {
+async function foldersOf(
+  folder: string,
+  homes: readonly string[],
+  here: Near,
+): Promise<Set<string>> {
   const found = await upFrom(folder, homes);
   for (const each of [...found]) {
-    const other = await otherCheckout(each);
+    const other = await otherCheckout(each, here);
     if (other !== undefined && !homes.includes(other)) found.add(other);
   }
   return found;
@@ -555,10 +640,11 @@ export async function heldFolder(
 ): Promise<FolderSetup> {
   const servers = new Set<string>();
   const homes = await homesOf(env);
-  const all = await foldersOf(folder, homes).catch(() => {
-    throw new FolderSettingsError("unchecked");
+  const here = near(folder);
+  const all = await foldersOf(folder, homes, here).catch((error: unknown) => {
+    throw error instanceof FolderSettingsError ? error : new FolderSettingsError("unchecked");
   });
-  const left: Left = { entries: ENTRIES_MAX };
+  const left: Left = { entries: ENTRIES_MAX, here };
   const without = new Set<Source>();
   const files: { source: Source; at: string; permissions: unknown }[] = [];
   const looked = new Set<string>();
@@ -571,13 +657,14 @@ export async function heldFolder(
     const own = join(each, ".claude");
     for (const source of ["project", "local"] as const) {
       const place = SETTINGS_FILES[source];
-      const given = await readAt(place, () => membersAt(join(each, place)));
+      if (here.leads(join(each, place)) !== undefined) throw new FolderSettingsError("elsewhere");
+      const given = await readAt(place, () => membersAt(join(each, place), here));
       if (given === undefined) continue;
       if (!Object.keys(given).every((name) => HELD_SETTINGS.has(name))) without.add(source);
       files.push({ source, at: each, permissions: given.permissions });
     }
     const read = await isHeld(async () => {
-      for (const name of await serversAt(join(each, ".mcp.json"))) servers.add(name);
+      for (const name of await serversAt(join(each, ".mcp.json"), here)) servers.add(name);
       return true;
     });
     // What can't be read is missing too, here and below.
@@ -585,20 +672,29 @@ export async function heldFolder(
     const held =
       read &&
       (await isHeld(() => helpersAreHeld(join(own, "agents"), left))) &&
-      (await isHeld(() => noPlugins(join(own, "skills"), left)));
+      (await isHeld(() => noPlugins(join(own, "skills"), left))) &&
+      // Claude Code would look at one there as it starts.
+      (await isHeld(() => commandsAreHere(join(own, "commands"), { ...left })));
     if (!held) without.add("project");
   }
   // Claude Code takes one that lies in the person's home for the folder's too. Its other files there
   // are the person's own, and one that can't be read there says nothing of the folder.
   const real = await leadsTo(folder);
-  for (const home of homes)
-    if (isWithin(home, folder) || isWithin(home, real))
-      for (const name of await serversAt(join(home, ".mcp.json")).catch(() => []))
-        servers.add(name);
+  for (const home of homes) {
+    if (!isWithin(home, folder) && !isWithin(home, real)) continue;
+    const at = join(home, ".mcp.json");
+    // One on another computer is left out, as one in the folder is.
+    if (here.leads(at) === undefined)
+      for (const name of await serversAt(at, here).catch(() => [])) servers.add(name);
+    else {
+      without.add("project");
+      missing.add("tools");
+    }
+  }
   if (without.size === 0) return { ...NOTHING_SET, servers: [...servers] };
 
   if (servers.size > 0) missing.add("tools");
-  const again: Left = { entries: ENTRIES_MAX };
+  const again: Left = { entries: ENTRIES_MAX, here };
   const rules: GivenRules[] = [];
   for (const { source, at, permissions } of files) {
     const place = SETTINGS_FILES[source];
@@ -607,12 +703,12 @@ export async function heldFolder(
     const from = [...new Set([folder, real, at, await leadsTo(at)])];
     rules.push(await readAt(place, () => givenRules(permissions, from)));
   }
-  const near = alone ? [real] : [...(await upFrom(real, homes))];
+  const nearer = alone ? [real] : [...(await upFrom(real, homes))];
   const skills: GivenSkill[] = [];
   const leftOut: string[] = [];
   let out = false;
   if (without.has("project"))
-    for (const each of near) {
+    for (const each of nearer) {
       for (const [part, kind] of [
         ["helpers", "agents"],
         ["commands", "commands"],
@@ -622,6 +718,7 @@ export async function heldFolder(
       }
       const found = await skillsToGive(join(each, ".claude", "skills"), again);
       if (found.plugins) missing.add("plugins");
+      if (found.away) out = true;
       // Of two with one name the nearer one counts.
       const has = (name: string) => skills.some(({ path }) => basename(path) === name);
       for (const { name, plugin } of found.not) {
@@ -646,7 +743,7 @@ export async function heldFolder(
     rules: { deny: named(deny), ask: named(ask) },
     skills,
     instructions: await folderInstructions(
-      near.toReversed(),
+      nearer.toReversed(),
       without.has("project"),
       without.has("local"),
       async (path) => {
@@ -687,7 +784,10 @@ export async function isFolderSkill(
   if (!/^[\p{L}\p{N}_][\p{L}\p{N}_. -]*$/u.test(own)) return false;
   try {
     const folders = await upFrom(folder, await homesOf(env));
-    return [...folders].some((at) => existsSync(join(at, ".claude", "skills", own, "SKILL.md")));
+    const { leads } = near(folder);
+    return [...folders]
+      .map((at) => join(at, ".claude", "skills", own, "SKILL.md"))
+      .some((path) => leads(path) === undefined && existsSync(path));
   } catch {
     return false;
   }

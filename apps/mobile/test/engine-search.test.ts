@@ -207,7 +207,6 @@ describe("the search screen on the engine", () => {
       returnKeyType: "search",
       autoCorrect: false,
       autoComplete: "off",
-      keyboardAppearance: "dark",
     });
     // The scopes are a segmented control: All, Messages, Bots, All chosen first.
     const scopes = renderer.root.findByType("Picker" as never);

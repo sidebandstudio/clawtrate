@@ -229,6 +229,7 @@ import {
   ENGINE_REPLY,
   ENGINE_ROUTE,
   ENGINE_CHOOSER,
+  ENGINE_KEY_ASKER,
   ENGINE_WEEK,
   ENGINE_WEEK_PLANS,
   ENGINE_TALKER,
@@ -7180,7 +7181,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
+    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… shows what the bot's file holds and its Share opens the share sheet with it, and New bot's Import a bot file… opens the import sheet",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7236,11 +7237,16 @@ describe("the iOS app", () => {
           waitFor(row, 20_000),
           ...holdUntilShown(row, "Share…", "Hold Vervain to share"),
           tap("Share…"),
+          waitFor({ id: "share-bot-name", text: "Vervain" }, 20_000),
+          see({ id: "share-bot-job-text", text: lit("Vervain looks after the garden.") }),
+          capture("bot-copy-share-preview", "dark"),
+          tap({ id: "share-bot-send" }),
           waitFor("Save to Files", SHARE_SHEET_MS),
           capture("bot-copy-share-sheet", "dark"),
 
-          // Last: on iOS 27 the tap that closes the sheet also reaches Home under it.
-          ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
+          // Last: on iOS 27 the tap that closes the sheet also reaches the sheet under it, whose
+          // title, centred, does nothing.
+          ...tapUntilGone({ point: "50%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
@@ -10161,14 +10167,13 @@ describe("the iOS app", () => {
             tap({ id: "message-actions" }),
             waitFor("Reply", 10_000),
             capture(`engine-profile-long-held-${tag}`, "dark"),
-            // At the largest size the menu's last rows are below the screen: the menu scrolls.
-            {
-              repeat: {
-                times: 4,
-                while: { notVisible: "Select Text" },
-                commands: [{ swipe: { start: "50%,92%", end: "50%,72%", duration: 600 } }],
-              },
-            },
+            // At the largest size the menu, from the button under the reply, is taller than the
+            // room above it, and Select Text is cut off at its foot: Maestro counts the row on
+            // screen, but a tap there lands outside the menu and closes it. A drag up from the
+            // menu's middle scrolls it to its end.
+            ...(tag === "ax5"
+              ? [{ swipe: { start: "50%,60%", end: "50%,30%", duration: 600 } }, still]
+              : []),
             tap("Select Text"),
             waitFor({ id: "select-text-field" }, 20_000),
           ]);
@@ -13384,6 +13389,46 @@ describe("the iOS app", () => {
       } finally {
         await reset(() => textSize("large"));
       }
+    },
+  );
+
+  it(
+    "on the engine: #5923: on iPhone, words typed for a secret stay out of a message once its question closes, until Clear",
+    { tags: ["engine"], timeout: 30 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      const [sorrel] = await engineBots(url, credential, ["Sorrel"], ENGINE_KEY_ASKER);
+      const key = await engineTask(url, credential, sorrel!, "Open the shed", "Shed");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      const typed = { id: "composer-field", text: "shed-code-4417" };
+      launch({ fresh: true, engine: true });
+      await steps("secret-5923-type", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        ...openBotTasks(sorrel!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "question-card" }, 180_000),
+        typeInto("composer-field", typed.text),
+      ]);
+      // The question closes elsewhere while what was typed for it is still in the box.
+      await engineSkipQuestions(url, credential, key);
+      await steps("secret-5923-closed", [
+        waitFor({ id: "secret-closed" }, 60_000),
+        see({ text: ".*That question has closed.*" }),
+        notSee({ id: "answer-clear" }),
+        see({ id: "send", enabled: false }),
+        see(typed),
+        still,
+      ]);
+      await shoot("secret-closed");
+      await steps("secret-5923-clear", [
+        tap({ id: "secret-clear" }),
+        waitGone({ id: "secret-closed" }),
+        notSee(typed),
+        notSee({ id: "send" }),
+      ]);
     },
   );
 

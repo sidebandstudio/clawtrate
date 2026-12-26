@@ -27,13 +27,19 @@ export const NOT_ONE_LINE = /[\p{Cc}\p{Zl}\p{Zp}]|(?!\u200d)\p{Cf}/u;
 const BREAKS = new RegExp(NOT_ONE_LINE.source, "gu");
 
 /**
+ * An agent's words made one line, so that none of them stands on a card like one of the engine's own
+ * lines there.
+ */
+export const oneLine = (value: string): string =>
+  value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
+
+/**
  * Every text taken from a program, made one line and cut: to `max` characters as a person sees
  * them, then to as many code points, since one character can hold any number of marks. Empty when
  * nothing of it is left.
  */
 export function cleanText(value: string, max: number): string {
-  const line = value.replace(BREAKS, " ").replace(/\s+/gu, " ").trim();
-  const seen = graphemes(line).slice(0, max).join("");
+  const seen = graphemes(oneLine(value)).slice(0, max).join("");
   return [...seen].slice(0, max).join("").trim();
 }
 
@@ -53,6 +59,23 @@ export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string 
   const tail = max - 1 - head;
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
+
+/** Text that shows as it is on one line: nothing hidden in it, and one space at a time inside it. */
+export const ONE_SPACED = /^[^\s\p{C}]+(?: [^\s\p{C}]+)*$/u;
+
+/**
+ * A name or path a call gives, as it is where it is made of `plain` characters, else in quotes with
+ * what can't be seen as its code; none for a blank one.
+ */
+export const plainly = (name: unknown, plain = /^[\p{L}\p{N}_./@ -]+$/u): string | undefined =>
+  typeof name !== "string" || name.trim() === ""
+    ? undefined
+    : plain.test(name)
+      ? name
+      : JSON.stringify(name).replace(
+          /[\p{C}\p{Zl}\p{Zp}]/gu,
+          (sign) => `\\u{${sign.codePointAt(0)!.toString(16)}}`,
+        );
 
 /**
  * What an approval says is asked of the tool server `server` for what it offers: the list of it,

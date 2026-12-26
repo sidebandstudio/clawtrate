@@ -1,0 +1,44 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+      - button "Skills"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Skills":
+  - heading "Skills" [level=3]
+  - button "New skill"
+  - group "Shared":
+    - heading "Shared" [level=4]
+    - button "tide-table":
+      - text: tide-table
+      - strong: Otto
+      - text: Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.
+  - group:
+    - text: Deleted trip-costs Was on Otto
+    - strong: Otto
+    - text: Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.
+    - button "Bring back trip-costs": Bring back
+    - paragraph: Kept for up to 30 days.
+  - status
+- status

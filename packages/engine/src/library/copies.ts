@@ -35,7 +35,7 @@ import {
   type Folder,
 } from "../bots/files.ts";
 import { keepShared } from "../bots/changes.ts";
-import { BOT_COPY_MAX_BYTES, linkBotSkills, readBotFile } from "../bots/index.ts";
+import { BOT_COPY_MAX_BYTES, linkAfterSkillEdit, readBotFile } from "../bots/index.ts";
 import { SKILLS_FILES_MAX, SKILLS_LISTED_MAX, unlinkSkill } from "../bots/learned.ts";
 import {
   NO_REMOVED_SKILL,
@@ -79,6 +79,10 @@ export const LIBRARY_COPY_DISK_FULL =
   "The bot's computer has no disk space left, so this skill wasn't copied. The next run tries again.";
 export const LIBRARY_COPY_UNWRITABLE =
   "Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.";
+const stillUsable =
+  "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.";
+const removalFailed =
+  "Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.";
 export const LIBRARY_COPY_NAME =
   "A file or folder in this skill has a name the bot's computer can't use, so it wasn't copied.";
 export const LIBRARY_COPY_CHANGING =
@@ -343,6 +347,21 @@ export function createCopies(options: {
       (at) => folded(at) === folded(entry.at) || !beside.includes(at),
     );
   };
+  /** Check every destination before an Undo moves anything, or before restoring after Off. */
+  const checkReturns = (botId: string, own: OwnMove, copy: BotCopy) => {
+    for (const entry of own.entries) {
+      if (!copy.on && entry.copy !== undefined) continue;
+      if (staysAside(own, entry, copy) || !isArchived(botId, entry.as)) continue;
+      const name = basename(entry.at);
+      if (isTakenAgain(botId, own, entry, copy.has?.name)) throw new CopyLeft(skillBackTaken(name));
+      // A junction looks like the engine's own link to takenBy, but Windows keeps it in place.
+      const parts = entry.at.split("/").slice(0, -1);
+      if (parts.length === 1) continue;
+      const place = walk(folderOf(botId), parts, false);
+      if (place && entryAt(join(place.at(-1)!.path, name)))
+        throw new CopyLeft(skillBackTaken(name));
+    }
+  };
   /**
    * What an Undo that leaves the skill on brings at the bot's next run: `itsCopy`, the copy it had
    * changed, once its place is free; `keepsName`, one of its own at the shared one's name, which had
@@ -588,32 +607,6 @@ export function createCopies(options: {
     room: Room,
     built: Built | undefined,
   ): CopyRan | ToBuild => {
-    const own = rows.owns(botId)[skillId];
-    const undone = comingBack(own);
-    // Undone before a run moved any, or a start cut short had put them back.
-    if (own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
-      giveBack(botId, skillId);
-    let ran: CopyRan | ToBuild;
-    try {
-      ran = settleCopy(botId, skillId, late, room, built);
-    } catch (error) {
-      leftOut(botId, skillId);
-      throw error;
-    }
-    if ("build" in ran) return ran;
-    giveBack(botId, skillId);
-    const { on } = rows.copy(skillId, botId);
-    // Undone with the skill still on: its own keeps the name again.
-    if (on && ran.versionId === null && undone.length > 0) throw new CopyLeft(LIBRARY_COPY_TAKEN);
-    return ran;
-  };
-  const settleCopy = (
-    botId: string,
-    skillId: string,
-    late: boolean,
-    room: Room,
-    built: Built | undefined,
-  ): CopyRan | ToBuild => {
     let copy = rows.copy(skillId, botId);
     let own = rows.owns(botId)[skillId];
     if (copy.placing !== null) {
@@ -628,6 +621,45 @@ export function createCopies(options: {
       copy = rows.copy(skillId, botId);
       own = rows.owns(botId)[skillId];
     }
+    // Only after recognizing a copy already installed can we tell which names are occupied.
+    const undone = comingBack(own);
+    const windows = process.platform === "win32";
+    const removing = !copy.on && own?.move !== "back";
+    if (windows && copy.has !== null && (!copy.on || own !== undefined)) {
+      // Never take a junction or a loose file in the shared copy's place for that copy.
+      const skills = walk(folderOf(botId), ["skills"], false);
+      const entry = skills && entryAt(join(skills.at(-1)!.path, copy.has.name));
+      if (entry && !entry.isDirectory()) throw new CopyLeft(skillBackTaken(copy.has.name));
+    }
+    if (windows && own && !removing) checkReturns(botId, own, copy);
+    // Undone before a run moved any, or a start cut short had put them back.
+    if (copy.on && own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
+      giveBack(botId, skillId);
+    let ran: CopyRan | ToBuild;
+    try {
+      ran = settleCopy(botId, copy, late, room, built);
+    } catch (error) {
+      if (copy.on) leftOut(botId, skillId);
+      throw error;
+    }
+    if ("build" in ran) return ran;
+    // A kept junction can delay restoring an original, never an explicit removal.
+    if (windows && own && removing) checkReturns(botId, own, rows.copy(skillId, botId));
+    giveBack(botId, skillId);
+    const { on } = rows.copy(skillId, botId);
+    // Undone with the skill still on: its own keeps the name again.
+    if (on && ran.versionId === null && undone.length > 0) throw new CopyLeft(LIBRARY_COPY_TAKEN);
+    return ran;
+  };
+  const settleCopy = (
+    botId: string,
+    copy: BotCopy,
+    late: boolean,
+    room: Room,
+    built: Built | undefined,
+  ): CopyRan | ToBuild => {
+    const { skillId } = copy;
+    const own = rows.owns(botId)[skillId];
     const { now: next, on } = copy;
     const current = copy.has?.id === next.id;
     let seen: Held =
@@ -775,8 +807,17 @@ export function createCopies(options: {
         } catch (error) {
           if (error instanceof Stopped) return;
           // By version: what is wrong with one says nothing of the next, also one edited since.
-          left.set(rows.copy(skillId, botId).now.id, whyLeft(error));
-          ran.push(asItIs(botId, skillId, true));
+          const copy = rows.copy(skillId, botId);
+          const held = asItIs(botId, skillId, true);
+          left.set(copy.now.id, whyLeft(error));
+          if (!copy.on && held.versionId !== null) {
+            const undo = rows.owns(botId)[skillId]?.move === "back";
+            left.set(
+              skillId,
+              undo ? whyLeft(error) : held.changed === false ? stillUsable : removalFailed,
+            );
+          }
+          ran.push(held);
         }
       }
       yield;
@@ -850,7 +891,7 @@ export function createCopies(options: {
       }
     },
     leftWhy(botId, copy) {
-      const why = rows.leftWhy(copy.skillId, botId);
+      const why = rows.leftFor(botId)[copy.now.id];
       if (why === undefined) return undefined;
       try {
         // Its own of that name keeps it out, whatever did as the run started; unless it gives way.
@@ -984,7 +1025,7 @@ export function createCopies(options: {
         // At once, as the app's answer waits for it.
         const steps = settling(botId, skillId, { brought: false, late: () => false }, newRoom());
         while (steps.next().done !== true);
-        linkBotSkills(botsRoot, botId);
+        linkAfterSkillEdit(botsRoot, botId);
       } catch {
         asItIs(botId, skillId, true); // On, and the bot's next run says why it isn't there.
       }
