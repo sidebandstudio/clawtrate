@@ -1605,7 +1605,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * undefined when it may, else its answer, read in its task, or a throw with why it comes back.
    * Its task is read first, so nothing goes behind something newer, or twice. It isn't there yet,
    * but may still be on its way there: it only comes back with its id closed. `refused`: the engine
-   * refused it when it went again, which doesn't say that it never took it.
+   * refused it when it went again, which doesn't say that it never took it, or never will.
    */
   const lookAgain = async (
     kind: string,
@@ -1679,10 +1679,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     if (!namesCommands) throw unsure();
     // Then it may be further up, or something newer be there: it never goes again.
     const inPart = !placed && (record.earlier || newer);
-    if (refused !== undefined && !inPart) throw refused;
     const lost = inPart || cameBack || !repeats;
     const why = old ? BACK.old : lost ? BACK.lost : newer ? BACK.newer : null;
-    if (why === null) return undefined;
+    if (why === null && refused === undefined) return undefined;
     let taken: string | false | null;
     try {
       taken = await Promise.race([settleSend(going.taskId, sent.went.id), sent.over]);
@@ -1692,7 +1691,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       return lookAgain(kind, payload, sent, going, refused);
     }
     if (taken === null) throw unsure();
-    if (taken === false) throw refused ?? new GivenBack(why);
+    if (taken === false) throw refused ?? new GivenBack(why ?? BACK.lost);
     return { sequence: 0, made: [taken] };
   };
 

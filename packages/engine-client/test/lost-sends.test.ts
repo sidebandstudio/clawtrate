@@ -597,6 +597,46 @@ describe("a message whose connection is lost before its answer", () => {
     expect(said(me, key)).toEqual(["Hi", "Next"]);
   });
 
+  it("#5864: refused when it goes again, what went first can't arrive any more once the words are back", async () => {
+    let refuse = false;
+    const { me, key, line, server } = await idle({
+      // The engine refuses this before it keeps anything under the id, as it does by a rule of the
+      // moment: it says nothing of what went first.
+      rewrite: (frame) => {
+        if (refuse && isSend(frame)) frame.kind = "message.unknown";
+      },
+    });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    const held = sends(me)[0]!.at(-1)!;
+    line.dead = false;
+    refuse = true;
+    await back(me);
+    expect((await ended)?.message).toBe("reserved id");
+    expect(rows(me, key)).toEqual([]);
+    refuse = false;
+    expect(await letThrough(server.address, held)).toMatchObject({ ok: false });
+    expect(said(me, key)).toEqual(["Hi"]);
+  });
+
+  it("#5864: refused when it goes again, on an engine that can't close what went first, it may have arrived", async () => {
+    let refuse = false;
+    const { me, key, line } = await idle({
+      rewrite: (frame) => {
+        if (refuse && (isSend(frame) || frame.kind === "message.settle"))
+          frame.kind = "message.unknown";
+      },
+    });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    await drop(me);
+    line.dead = false;
+    refuse = true;
+    await back(me);
+    expect(unsureSend(await ended)).toBe(true);
+  });
+
   it("#5864: with files, goes again with the same files, uploaded once", async () => {
     const { me, key, line } = await idle();
     const { store, session, id } = await withFile(me, key);
