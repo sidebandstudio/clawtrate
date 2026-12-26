@@ -246,6 +246,7 @@ declare const process: {
 
 export function createIosHost(): IosHost {
   const accessible = SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY;
+  const keychain = createKeychainStore(SecureStore, accessible);
   const secrets = createSecrets();
   const sharing = createSharing(iosShareSystem(requireNativeModule<NativeShare>("ClawtrateShare")));
   // What a run closed with the sheet open, or a delete that failed, left: gone before anything else.
@@ -276,6 +277,7 @@ export function createIosHost(): IosHost {
               process.env.EXPO_PUBLIC_CLAWTRATE_BRIEFS === "1"
                 ? requireNativeModule<Briefs>("ClawtrateBriefs")
                 : null,
+            keychain,
           },
     taps: iosTaps,
     opened: iosOpened,
@@ -287,7 +289,7 @@ export function createIosHost(): IosHost {
     randomId: randomUUID,
     devEngine: devEngineHint(fetch),
     engineSessions: createEngineSessions(SecureStore, accessible, secrets.learn, READS_STORE),
-    keychain: createKeychainStore(SecureStore, accessible),
+    keychain,
     deviceModel: () => fetch.deviceModel(),
     simulator: fetch.isSimulator(),
     secrets,
