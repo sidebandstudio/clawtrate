@@ -8,7 +8,14 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { composedText, quotesRefusal } from "../src/Composer.tsx";
-import { addQuote, bindQuotes, quotesAt, takeQuotes, type QuotePlace } from "../src/quotes.ts";
+import {
+  addQuote,
+  bindQuotes,
+  quotesAt,
+  recalled,
+  takeQuotes,
+  type QuotePlace,
+} from "../src/quotes.ts";
 import { QuoteChips, QuotedText } from "../src/SentQuotes.tsx";
 import { cellsQuote } from "../src/work/cells-quote.ts";
 import type { CellRange } from "../src/work/table-copy.ts";
@@ -73,6 +80,68 @@ describe("a passage of a table's cells", () => {
       ].join("\n"),
     );
     expect(splitQuotes(sent).quotes).toEqual([quote]);
+  });
+
+  it("#1593: keeps blank columns and rows when a passage is sent and reopened", () => {
+    const quote = cellsQuote({
+      title: LOG,
+      head: ["", ""],
+      rows: [
+        ["1", ""],
+        ["", ""],
+      ],
+      range: range(0, 0, 1, 1),
+      ...asShown,
+    })!;
+    expect(quote.text).toBe("\t\n1\t\n\t");
+    expect(quote.cut).toBe(false);
+    const sent = composedText([], [quote], "");
+    expect(sent).toBe(`> Quoting "${LOG}", rows 2–3:\n> \t\n> 1\t\n> \t`);
+    expect(recalled(sent)).toEqual({ words: "", quotes: [quote] });
+  });
+
+  it("#1593: counts spaces and blank rows at the cut and keeps a whole character", () => {
+    const selected = (cell: string, last = "", heading = "A") =>
+      cellsQuote({
+        title: LOG,
+        head: [heading],
+        rows: [[cell], [last]],
+        range: range(0, 0, 1, 0),
+        ...asShown,
+      });
+    const spaces = " ".repeat(MAX_QUOTE_CHARS - 3);
+    expect(selected(spaces)).toMatchObject({ text: `A\n${spaces}\n`, cut: false });
+    expect(selected(" ", "", "")).toBeNull();
+    expect(selected(`${" ".repeat(MAX_QUOTE_CHARS - 1)}x`, "", "")).toBeNull();
+    expect(selected("", "", `e${"\u0301".repeat(MAX_QUOTE_CHARS)}`)).toBeNull();
+    expect(selected(`${spaces}e\u0301`)).toMatchObject({ text: `A\n${spaces}`, cut: true });
+    const quote = selected(" ".repeat(MAX_QUOTE_CHARS), "after")!;
+    expect(quote).toMatchObject({ text: `A\n${spaces} `, cut: true });
+    const sent = composedText([], [quote], "Why?");
+    expect(sent).toContain("cut to its first 1,000 characters:");
+    expect(splitQuotes(sent).quotes).toEqual([quote]);
+  });
+
+  it("#1593: stops reading a wide row at the first cell that overflows the passage", () => {
+    let read = 0;
+    const row = Array.from({ length: 50 }, () => "x".repeat(32_767));
+    const cells = new Proxy(row, {
+      get(target, key, receiver) {
+        if (typeof key === "string" && /^\d+$/.test(key)) read += 1;
+        return Reflect.get(target, key, receiver) as unknown;
+      },
+    });
+    const quote = cellsQuote({
+      title: "trail-log.xlsx",
+      sheet: "Week 2",
+      head: row.map(() => "H"),
+      rows: [cells],
+      range: range(0, 0, 0, 49),
+      ...asShown,
+    })!;
+    expect(read).toBe(1);
+    expect(quote.text).toHaveLength(MAX_QUOTE_CHARS);
+    expect(quote.cut).toBe(true);
   });
 
   it("keeps each row on one line: a cell's line breaks and tabs are spaces", () => {

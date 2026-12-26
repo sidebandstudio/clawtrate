@@ -139,12 +139,15 @@ export function headingWhere(heading: string | null, inTable = false): string | 
 // eslint-disable-next-line no-control-regex
 const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
+/** A cell's tabs and line breaks are spaces, so only the table itself adds columns and rows. */
+export const quoteCell = (cell: string) => cell.replace(/[\t\r\n]+/g, " ").replace(CONTROL, "");
+
 /**
  * `text` cut to `limit` code units at the last whole character a reader sees within them: never
  * between a letter and its combining mark, or inside a joined emoji. Where the runtime can't tell
  * those apart, never between the two halves of one code point.
  */
-function cutTo(text: string, limit: number): string {
+export function cutTo(text: string, limit: number): string {
   if (text.length <= limit) return text;
   if (typeof Intl.Segmenter === "function") {
     let end = 0;
