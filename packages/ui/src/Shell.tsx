@@ -1701,6 +1701,8 @@ export function Shell({
       if (opening.card) arriveAtCard(opening.taskKey, opening.requestId);
       selection.selectTask(opening.botId, opening.taskKey, null, opening.sessionId);
       openDetail();
+      // Closing Search can focus the heading before the notification gives the chat the keyboard.
+      if (chatAsked.current) navigatedTo.current = null;
       // Drawn again even when the task is already the one open, so its card is reached now.
       setNoticesChosen((count) => count + 1);
     };
