@@ -4510,8 +4510,8 @@ export interface DevicePaired {
 }
 
 /**
- * A bot deleted for good has gone: its id, and where its folder went, the person's Trash or
- * deleted, as its `bot.purged` event says (none for a bot that had no folder). A copy that failed
+ * A bot deleted for good has gone. Its `bot.purged` event gives its id and, when known,
+ * whether its folder went to the person's Trash or was deleted. A copy that failed
  * goes the same way, with why, and the name of the file that stopped it when one did.
  */
 export interface BotPurged {

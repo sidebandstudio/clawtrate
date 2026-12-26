@@ -1,9 +1,13 @@
 import { reviewOf } from "@clawtrate/core";
+import { botEffectHandlers, openRecord } from "@clawtrate/engine";
 import type * as Fs from "node:fs";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
+  rmSync,
   renameSync,
   symlinkSync,
   writeFileSync,
@@ -12,6 +16,8 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { claim, laneHeads } from "../../engine/src/effects.ts";
+import { addPerson } from "../../engine/test/helpers.ts";
 import { bot, connected, engine, peer, until } from "./engine.ts";
 
 // Stand in for a program holding a file open, sometimes after the settings have gone.
@@ -22,7 +28,9 @@ const disk = vi.hoisted(() => ({
   renumber: false,
   unknownBirth: "",
   noNumber: false,
+  reused: 0n,
   birthChanged: false,
+  holdEmpty: false,
   code: "EBUSY",
   held: 0,
   partial: false,
@@ -56,13 +64,19 @@ vi.mock("node:fs", async (load) => {
       if (path === disk.folder && disk.renumber) found.dev++;
       if (disk.unknownBirth && (path === disk.unknownBirth || path === disk.folder)) {
         found.birthtimeNs = 0n;
+        if (disk.reused) found.ino = disk.reused;
         if (disk.noNumber) found.ino = 0n;
       }
       if (path === disk.folder && disk.birthChanged) found.birthtimeNs++;
     }
     return found;
   }) as typeof fs.lstatSync;
-  return { ...fs, rmSync, lstatSync };
+  const rmdirSync: typeof fs.rmdirSync = (path) => {
+    if (path === disk.folder && disk.holdEmpty)
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    fs.rmdirSync(path);
+  };
+  return { ...fs, rmSync, lstatSync, rmdirSync };
 });
 
 async function setup(held: number, partial = false) {
@@ -81,7 +95,9 @@ async function setup(held: number, partial = false) {
     disk.renumber = false;
     disk.unknownBirth = "";
     disk.noNumber = false;
+    disk.reused = 0n;
     disk.birthChanged = false;
+    disk.holdEmpty = false;
     disk.code = "EBUSY";
   });
   const purge = (deleteFiles = true) =>
@@ -211,6 +227,39 @@ it("#6116: a disk without birth times keeps the settings until the held file can
   expectNoRemoval(home);
 });
 
+it("#6116: without birth times an empty folder stays after the final unlink", async () => {
+  const { first, home, bots, botId, folder, purge } = await setup(0);
+  disk.unknownBirth = join(bots, botId);
+  disk.holdEmpty = true;
+  const outcome = await purge();
+  expect(outcome).toMatchObject({ kind: "answered", purgeFailed: false });
+  expect(outcome).not.toHaveProperty("folder");
+  expect(outcome).not.toHaveProperty("filesLeft");
+  await first.close();
+  expect(readdirSync(folder)).toEqual([]);
+  disk.holdEmpty = false;
+  const place = tempDir("trash-");
+  const trash = join(place, ".Trash");
+  mkdirSync(trash);
+  const next = await engine([], { home, trash: { platform: "darwin", home: place, env: {} } });
+  await next.close();
+  expect(readdirSync(folder)).toEqual([]);
+  expect(readdirSync(trash)).toEqual([]);
+  expect(unfinished(home)).toEqual([]);
+  expectNoRemoval(home);
+});
+
+it("#6116: without birth times an empty replacement stays even if bot.json is gone", async () => {
+  const { home, folder } = await heldWithoutBirth();
+  renameSync(folder, folder + "-old");
+  mkdirSync(folder);
+  const next = await engine([], { home });
+  await next.close();
+  expect(readdirSync(folder)).toEqual([]);
+  expect(unfinished(home)).toMatchObject([{ notice: { filesLeft: "changed" } }]);
+  expectNoRemoval(home);
+});
+
 it("#6116: a disk without birth times still sends the whole folder to Trash first", async () => {
   const { home, folder, botId } = await heldWithoutBirth();
   const place = tempDir("trash-");
@@ -286,6 +335,232 @@ function unfinished(home: string) {
     db.close();
   }
 }
+
+/** A stand-in for the saved history of a purge requested by a manager. */
+async function pendingHistory(withoutBirth = false) {
+  const { first, home, folder, bots, botId, purge } = await setup(Infinity);
+  if (withoutBirth) disk.unknownBirth = join(bots, botId);
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  disk.held = 0;
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    const deletion = {
+      sequence: 101,
+      occurredAt: 5010,
+      payload: {
+        botId: "notes",
+        botSequence: 8,
+        name: "Original",
+        by: { person: "kit" },
+        folder: "gone",
+      },
+    };
+    db.prepare(
+      "UPDATE meta SET value = json_set(value, '$.deletion', json(?)) WHERE key GLOB 'purge-folder:*'",
+    ).run(JSON.stringify(deletion));
+  } finally {
+    db.close();
+  }
+  return { home, folder, bots };
+}
+
+function history(home: string) {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT sequence, deleted_at, name, person_id, folder FROM deleted_bots")
+      .all();
+  } finally {
+    db.close();
+  }
+}
+
+function purgeEvents(home: string) {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT payload_json FROM events WHERE kind = 'bot.purged'")
+      .all()
+      .map(({ payload_json }) => JSON.parse(String(payload_json)));
+  } finally {
+    db.close();
+  }
+}
+
+for (const original of ["recorded", "recovered", "empty"]) {
+  it(`#6116: replay leaves the destination unknown for the ${original} folder cleared before settlement`, async () => {
+    const { first, home, bots, botId, folder, purge } = await setup(0);
+    const empty = original === "empty";
+    if (empty) {
+      disk.unknownBirth = join(bots, botId);
+      disk.holdEmpty = true;
+    }
+    await purge(false);
+    await first.close();
+    const trash = { platform: "darwin", home: tempDir("trash-"), env: {} } as const;
+    const bin = join(trash.home, ".Trash");
+    mkdirSync(bin);
+    const path = join(home, "record.sqlite");
+    const record = openRecord(path, { botsRoot: bots });
+    const db = new DatabaseSync(path);
+    try {
+      if (original === "recovered")
+        db.prepare("DELETE FROM meta WHERE key = ?").run("removed-folder:" + botId);
+      const at = first.clock.now();
+      addPerson(db, "kit", "manager");
+      const from = { allowed: "manage", owner: false, person: "kit" } as const;
+      record.commit({ id: "purge", kind: "bot.purge", payload: { botId }, at, from });
+      const queued = laneHeads(db).find(({ kind }) => kind === "bot.purge")!;
+      const effect = claim(db, queued.effectId, at)!;
+      // Stop after the move or final unlink, before committing the worker's report.
+      const work = botEffectHandlers(record, bots, undefined, empty ? undefined : trash)[
+        "bot.purge"
+      ]!;
+      const report = await work(effect);
+      expect(report?.payload).toMatchObject(empty ? { ok: true } : { ok: true, folder: "trash" });
+    } finally {
+      db.close();
+      record.close();
+    }
+    disk.holdEmpty = false;
+    if (empty) expect(readdirSync(folder)).toEqual([]);
+    else expect(existsSync(folder)).toBe(false);
+    for (let start = 0; start < 2; start++) {
+      const next = await engine([], { home, trash });
+      const { client } = await peer(next.address);
+      await connected(client);
+      await until(client, () => !client.bot(botId));
+      await next.close();
+      expect(purgeEvents(home)).toEqual([{ botId }]);
+      expect(unfinished(home)).toEqual([]);
+      expectNoRemoval(home);
+      expect(history(home)).toMatchObject([{ name: "Notes", person_id: "kit", folder: "gone" }]);
+    }
+    if (empty) {
+      expect(readdirSync(folder)).toEqual([]);
+      expect(readdirSync(bin)).toEqual([]);
+    } else {
+      expect(readdirSync(bin)).toEqual([botId]);
+      expect(readFileSync(join(bin, botId, "sheet.csv"), "utf8")).toBe("Mine");
+    }
+  });
+}
+
+for (const entry of ["absent", "empty with a reused number", "nonempty with a reused number"]) {
+  it(`#6116: startup checks the pending purge and owner history once when the entry is ${entry}`, async () => {
+    const { home, folder } = await pendingHistory(entry !== "absent");
+    const changed = entry === "nonempty with a reused number";
+    if (entry === "absent") rmSync(folder, { recursive: true });
+    else {
+      disk.reused = lstatSync(folder, { bigint: true }).ino;
+      renameSync(folder, folder + "-old");
+      mkdirSync(folder);
+      if (changed) writeFileSync(join(folder, "keep"), "New");
+    }
+    for (let start = 0; start < 2; start++) {
+      const next = await engine([], { home });
+      await next.close();
+      expectNoRemoval(home);
+      expect(purgeEvents(home)).toEqual([{ botId: "notes", filesLeft: "busy" }]);
+      if (changed) {
+        expect(readFileSync(join(folder, "keep"), "utf8")).toBe("New");
+        expect(unfinished(home)).toMatchObject([{ notice: { filesLeft: "changed" } }]);
+        expect(history(home)).toEqual([]);
+      } else {
+        if (entry !== "absent") expect(readdirSync(folder)).toEqual([]);
+        expect(unfinished(home)).toEqual([]);
+        expect(history(home)).toEqual([
+          { sequence: 101, deleted_at: 5010, name: "Original", person_id: "kit", folder: "gone" },
+        ]);
+      }
+    }
+  });
+}
+
+for (const change of [
+  "missing parent",
+  "replaced parent",
+  "replaced root",
+  "link",
+  "bad name",
+  "read error",
+]) {
+  it(`#6116: cleanup cannot confirm absence with a ${change}`, async () => {
+    const { home, folder, bots } = await pendingHistory();
+    const removed = join(bots, ".removed");
+    if (change === "missing parent" || change === "replaced parent") {
+      renameSync(removed, removed + "-old");
+      if (change === "replaced parent") mkdirSync(removed);
+    } else if (change === "replaced root") {
+      renameSync(bots, bots + "-old");
+      mkdirSync(removed, { recursive: true });
+    } else if (change === "link") {
+      renameSync(folder, folder + "-old");
+      symlinkSync(folder + "-old", folder, "junction");
+    } else if (change === "bad name") {
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      try {
+        db.exec("UPDATE meta SET key = 'purge-folder:invalid' WHERE key GLOB 'purge-folder:*'");
+      } finally {
+        db.close();
+      }
+    } else {
+      rmSync(folder, { recursive: true });
+      disk.blocked = 1;
+    }
+    const next = await engine([], { home });
+    await next.close();
+    expect(unfinished(home)).toMatchObject([
+      { notice: { filesLeft: change === "read error" ? "busy" : "changed" } },
+    ]);
+    expect(history(home)).toEqual([]);
+  });
+}
+
+it("#6116: a busy retry from before parent identities were kept can confirm absence next time", async () => {
+  const { home, folder } = await pendingHistory();
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    db.exec(
+      "UPDATE meta SET value = json_remove(value, '$.parents') WHERE key GLOB 'purge-folder:*'",
+    );
+  } finally {
+    db.close();
+  }
+  disk.held = Infinity;
+  const busy = await engine([], { home });
+  await busy.close();
+  expect(unfinished(home)).toMatchObject([{ notice: { filesLeft: "busy" } }]);
+  disk.held = 0;
+  rmSync(folder, { recursive: true });
+  const next = await engine([], { home });
+  await next.close();
+  expect(unfinished(home)).toEqual([]);
+  expectNoRemoval(home);
+  expect(history(home)).toMatchObject([{ name: "Original", folder: "gone" }]);
+});
+
+it("#6116: an older retry keeps the recorded name and purge date despite replacement settings", async () => {
+  const { home, folder } = await pendingHistory();
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    db.exec(`DELETE FROM meta WHERE key GLOB 'purge-left:*';
+      UPDATE meta SET value = json_remove(value, '$.ref', '$.parents') WHERE key GLOB 'purge-folder:*'`);
+  } finally {
+    db.close();
+  }
+  renameSync(folder, folder + "-old");
+  mkdirSync(folder);
+  const settings = JSON.parse(readFileSync(join(folder + "-old", "bot.json"), "utf8"));
+  writeFileSync(join(folder, "bot.json"), JSON.stringify({ ...settings, name: "Replacement" }));
+  const next = await engine([], { home });
+  await next.close();
+  expect(unfinished(home)).toMatchObject([
+    { notice: { name: "Original", at: 5010, filesLeft: "changed" } },
+  ]);
+  expect(history(home)).toEqual([]);
+});
 
 it("#6116: a file left behind keeps one reference and the latest reason until cleanup succeeds", async () => {
   const { first, home, purge } = await setup(Infinity);
