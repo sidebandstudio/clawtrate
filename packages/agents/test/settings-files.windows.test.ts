@@ -105,7 +105,7 @@ function caseLookups(ignoring: boolean): Lookups {
   return {
     entry: (path) => {
       const at = found(path);
-      return at === undefined ? undefined : lstatSync(at);
+      return at === undefined ? undefined : lstatSync(at, { bigint: true });
     },
     target: (path) => readlinkSync(found(path) ?? path),
   };

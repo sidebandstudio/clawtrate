@@ -349,6 +349,39 @@ describe("the engine's own key", () => {
     }
   });
 
+  it("#5752: every ask reads a key that couldn't be read once more, with no restart, and none makes, moves or replaces it", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const { pin } = await turnOn(first.me);
+    await first.engine.close();
+    const folder = join(home, LAN_FOLDER);
+    const path = join(folder, LAN_KEY_FILE);
+    const key = readFileSync(path);
+    const asks: [string, Frame][] = [
+      ["lan.on", {}],
+      ["device.code.create", { lan: true }],
+      ["device.code.create", { host: "mac.example.com" }],
+    ];
+    for (const [call, payload] of asks) {
+      writeFileSync(path, "not a key");
+      const { engine, me } = await engineIn(home);
+      const files = readdirSync(folder).sort();
+      for (const _ of [1, 2])
+        expect(await ask(me, call, payload)).toEqual({ refused: KEY_UNREADABLE });
+      expect(readFileSync(path, "utf8")).toBe("not a key");
+      expect(readdirSync(folder).sort()).toEqual(files);
+      // It can be read again: the next ask finds it, and it is the one devices check.
+      writeFileSync(path, key);
+      // A code for the local network needs its listener first, which the app turns on by the same press.
+      if (payload.lan === true) await turnOn(me);
+      expect(await ask(me, call, payload)).toHaveProperty("value");
+      expect(readFileSync(path)).toEqual(key);
+      expect((await turnOn(me)).pin).toBe(pin);
+      expect(readdirSync(folder).sort()).toEqual(files);
+      await engine.close();
+    }
+  });
+
   it("#4530: a key that is gone is said at a start, and a new one is made only once a person asks for it", async () => {
     const home = join(tempDir("lan-"), "home");
     const first = await engineIn(home);

@@ -1,0 +1,11 @@
+- status
+- region "Add a computer":
+  - button "Back to Computers": Computers
+  - heading "Add a computer" [level=3]
+  - text: Run your bots on another computer
+  - alert: Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
+  - button "Try again"
+  - button "Make a new key"
+  - button "Set up over SSH Or connect one with a setup code. Its bots live there."
+  - status
+- status
