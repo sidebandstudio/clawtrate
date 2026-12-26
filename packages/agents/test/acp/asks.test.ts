@@ -401,6 +401,39 @@ describe("OpenCode's question form", () => {
 });
 
 describe("a question through the adapter", () => {
+  it("#5890: closing one form releases just its open parts once, and decline can be a choice on another", async () => {
+    const { acp, session, heard, prompt } = await turn();
+    const first = acp.ask(
+      "elicitation/create",
+      form({ q0: colorQuestion, q1: colorQuestion, q1_custom: colorCompanion }),
+      12,
+    );
+    const choice = { ...colorQuestion, oneOf: [{ const: "decline", title: "Later" }] };
+    const other = acp.ask("elicitation/create", form({ q0: choice }), 13);
+    await flush();
+    expect(heard.of("request")).toMatchObject([
+      { id: "acp:12/1", freeText: false },
+      { id: "acp:12/2", freeText: true },
+      { id: "acp:13", freeText: false },
+    ]);
+    await session.respond({ requestId: "acp:12/2", answer: { optionId: "decline" }, skip: true });
+    expect((await first).result).toEqual({ action: "cancel" });
+    expect(acp.answered(13)).toBe(false);
+    await expect(
+      session.respond({ requestId: "acp:12/1", answer: { optionId: "red" } }),
+    ).rejects.toThrow("no open request");
+    await session.respond({ requestId: "acp:13", answer: { optionId: "decline" } });
+    expect((await other).result).toEqual({ action: "accept", content: { q0: "decline" } });
+    prompt.answer({ stopReason: "end_turn" });
+    await heard.ended("t1");
+    expect(acp.sent.filter((frame) => frame.id === 12)).toHaveLength(1);
+    expect(heard.of("request").slice(3)).toMatchObject([
+      { id: "acp:12/1", status: "dismissed" },
+      { id: "acp:12/2", status: "dismissed" },
+      { id: "acp:13", status: "answered" },
+    ]);
+  });
+
   it("takes the person's own words for OpenCode's choice, as its companion field", async () => {
     const { acp, session, heard } = await turn();
     const answered = acp.ask(

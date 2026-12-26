@@ -186,6 +186,8 @@ export class OpenAsks {
       prompt: part.prompt,
       options: part.options,
       status: "open",
+      ...(part.kind === "question" && { freeText: part.freeText }),
+      ...(!single && { formId: `${ACP_ASK}${rpcId}` }),
       ...(part.action && { action: part.action }),
       // The tool call's own work item, as the turn's updates show it: it waits, not works.
       ...(ask.toolCallId === undefined ? {} : { itemId: toolItemId(turnId, ask.toolCallId) }),
@@ -198,6 +200,19 @@ export class OpenAsks {
   /** Whether a request about the call `toolCallId` still waits for its answer. */
   waitsOn(toolCallId: string): boolean {
     return [...this.#byEvent.values()].some(({ ask }) => ask.toolCallId === toolCallId);
+  }
+
+  /** Close the one form this part belongs to, including only its still open parts. */
+  skip(requestId: string) {
+    const asked = this.#byEvent.get(requestId);
+    if (!asked) throw new Error(`no open request ${requestId}`);
+    const events: RequestEvent[] = [];
+    for (const event of asked.events) {
+      if (this.#byEvent.get(event.id) !== asked) continue;
+      this.#byEvent.delete(event.id);
+      events.push({ ...event, status: "dismissed" });
+    }
+    return { events, reply: { id: asked.rpcId, result: asked.ask.cancelled } };
   }
 
   /** The answered event, and the agent's reply once the last part is answered. */

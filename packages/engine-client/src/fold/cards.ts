@@ -69,7 +69,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
         optionsOmitted: 0,
         multiSelect: false,
         // An approval drawn as a question is answered by its options alone.
-        allowsOther: request.kind === "question",
+        allowsOther: request.kind === "question" && request.freeText !== false,
         ...(request.secret === true && { secret: true }),
       },
     ],

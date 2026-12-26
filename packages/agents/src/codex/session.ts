@@ -5,7 +5,7 @@ import type {
   AgentSession,
   LimitWindow,
   OpenSessionInput,
-  RequestAnswer,
+  RequestResponse,
   SessionEvent,
   SteerInput,
   TurnFailure,
@@ -448,12 +448,9 @@ export class CodexSession implements AgentSession {
     await this.#stop(turn);
   }
 
-  async respond(input: {
-    readonly requestId: string;
-    readonly answer: RequestAnswer;
-  }): Promise<void> {
+  async respond(input: RequestResponse): Promise<void> {
     this.#input.beforeActing?.();
-    const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    const { event, reply } = this.#asks.answer(input.requestId, input.skip ? null : input.answer);
     if (reply?.result instanceof Promise) {
       const { id, result } = reply;
       const hook = this.#hookAsks.has(id);

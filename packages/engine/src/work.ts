@@ -50,7 +50,7 @@ import type {
   OpenSessionInput,
   PermissionMode,
   RequestAction,
-  RequestAnswer,
+  RequestResponse,
   SteerInput,
   TurnChoice,
   TurnFile,
@@ -416,11 +416,15 @@ function steerInputOf(value: unknown): SteerInput {
   return { text: value.text, ...(links.length > 0 && { links }) };
 }
 
-function responseOf(value: unknown): { requestId: string; answer: RequestAnswer } {
+function responseOf(value: unknown): RequestResponse {
   const answer = isObject(value) ? value.answer : undefined;
   if (!isObject(value) || !isText(value.requestId) || !isObject(answer)) throw new Said(REFUSED);
   if (isText(answer.optionId))
-    return { requestId: value.requestId, answer: { optionId: answer.optionId } };
+    return {
+      requestId: value.requestId,
+      answer: { optionId: answer.optionId },
+      ...(value.skip === true && { skip: true as const }),
+    };
   if (isText(answer.text)) return { requestId: value.requestId, answer: { text: answer.text } };
   throw new Said(REFUSED);
 }

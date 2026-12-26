@@ -19,7 +19,7 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Conversation } from "../src/Conversation.tsx";
-import { withOpenQuestions } from "../src/live.ts";
+import { composerFor, withOpenQuestions } from "../src/live.ts";
 
 // The server renderer can't draw Conversation's composer portal (#2011): draw it in place.
 vi.mock("react-dom", async (actual) => ({
@@ -130,6 +130,7 @@ function render(transcript: Transcript, switches = { commands: false, thinking: 
       ...initialState.connection,
       status: "connected",
       canOperate: true,
+      canAnswer: true,
       engine: true,
       computer: "this Mac",
     },
@@ -269,6 +270,27 @@ function steered(): Transcript {
 }
 
 describe("a bot's questions in a long turn on the engine", () => {
+  it("#5890: a choice-only card leaves the box for a waiting message, and older engines still offer typing", () => {
+    const box = { bot: bot.name, connected: true, chosen: null, engine: true, canAnswer: true };
+    for (const freeText of [false, true, undefined]) {
+      const card = asked("q", ROSES);
+      const detail = freeText === undefined ? {} : { freeText };
+      const record = applyEvents(empty(), [
+        person("m1", "Plan the garden", 1, { startsTurn: "u1" }),
+        event("turn.began", { turnId: "u1", canSteer: true }),
+        event("request.changed", { ...card.payload, ...detail }),
+      ]);
+      const transcript = { ...transcriptOf(KEY, record, 5), loadedAt: 5 };
+      const html = render(transcript);
+      expect(html).toContain('data-testid="question-card"');
+      expect(html.includes('class="own-answer"')).toBe(freeText !== false);
+      const view = composerFor(transcript, box);
+      expect(view.mode).toBe("hold");
+      expect(view.answers?.id ?? null).toBe(freeText === false ? null : "u1:q");
+      expect(view.modeWord).toBe(freeText === false ? "Wait" : "Answer");
+    }
+  });
+
   it("draws everything in time order, the answer under its question, and the open question last", () => {
     const html = render(asking());
     const at = places(html, [

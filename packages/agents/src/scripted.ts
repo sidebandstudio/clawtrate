@@ -83,6 +83,7 @@ export type ScriptStep =
       readonly ownerOnly?: true;
       readonly ruleAsked?: true;
       readonly secret?: true;
+      readonly freeText?: boolean;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -398,6 +399,7 @@ class ScriptedSession implements AgentSession {
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
           ...(ruleAsked === undefined ? {} : { ruleAsked }),
           ...(secret === undefined ? {} : { secret }),
+          ...(step.freeText === undefined ? {} : { freeText: step.freeText }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<RequestAnswer | undefined>((resolve) => (turn.wake = resolve));
