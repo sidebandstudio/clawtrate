@@ -240,6 +240,6 @@ export async function askPerson(
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
   // days of a calendar read are settled, and are only said with their year once another has begun.
   const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
-  if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
+  if (((now.prompt !== prompt && !settled) || now.prompt !== prompt) || now.meant !== meant) return refusedThere(CHANGED);
   return approved;
 }
