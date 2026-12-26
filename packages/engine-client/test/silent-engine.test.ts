@@ -518,8 +518,8 @@ describe("#5870: an engine asked at once whether it is still there", () => {
     await pass(me, SILENT_MS - QUIET_MS - 5_000);
     expect(status(me)).toBe("connected");
     expect(me.sockets).toHaveLength(1);
-    // Let go by the usual 45 s alone.
-    await pass(me, 5_000);
+    // Let go by the usual 45 s alone, from the last frame, which can have come as the clock moved.
+    await pass(me, 5_000 + QUIET_MS);
     expect(status(me)).toBe("reconnecting");
     expect(me.sockets).toHaveLength(1);
   });
