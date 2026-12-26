@@ -42,10 +42,13 @@ export const ANSWER_DEADLINES_MS: Readonly<Record<string, number>> = {
 export class NoAnswerError extends Error {
   readonly kind = "no_answer";
   readonly step: string;
-  constructor(step: string) {
+  /** Its answer, if one still comes. */
+  readonly later: Promise<unknown>;
+  constructor(step: string, later: Promise<unknown>) {
     super(`Codex did not answer ${step} in time`);
     this.name = "NoAnswerError";
     this.step = step;
+    this.later = later;
   }
 }
 
@@ -106,8 +109,12 @@ export class Rpc {
     if (deadline !== undefined) {
       void this.#clock.sleep(deadline).then(() => {
         const waiting = this.#pending.get(id);
-        this.#pending.delete(id);
-        waiting?.reject(new NoAnswerError(method));
+        if (waiting === undefined) return;
+        const later = Promise.withResolvers<unknown>();
+        // Nobody has to listen for it.
+        later.promise.catch(() => {});
+        this.#pending.set(id, later);
+        waiting.reject(new NoAnswerError(method, later.promise));
       });
     }
     return answer;

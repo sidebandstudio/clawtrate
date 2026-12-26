@@ -5,7 +5,7 @@ import { copyFileSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, UnansweredError, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { createTurnRunner, Live, type Command } from "../src/index.ts";
+import { createTurnRunner, Live, MAX_ATTEMPTS, type Command } from "../src/index.ts";
 import { recordPath, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
 
@@ -126,12 +126,17 @@ const outcomeRefused = () => {
   return (command: Command | undefined) => command === undefined && ++own > 1;
 };
 
-/** The engine killed now and started again, with room, on what the disk holds. */
-function killed(engine: Engine, turns: ScriptStep[][] = [SAID, SAID]) {
+/** The engine killed now and started again, with room, on what the disk holds, after `sql` on it. */
+function killed(engine: Engine, turns: ScriptStep[][] = [SAID, SAID], sql?: string) {
   const path = recordPath();
   for (const end of ["", "-wal"])
     if (existsSync(engine.path + end)) copyFileSync(engine.path + end, path + end);
   vi.restoreAllMocks();
+  if (sql !== undefined) {
+    const db = new DatabaseSync(path);
+    db.exec(sql);
+    db.close();
+  }
   return start(path, turns);
 }
 
@@ -362,6 +367,27 @@ it("#5957: an approval nothing shows a bot got is closed after a restart, and is
   expect(next.program.answered).toEqual([]);
   expect(next.agent.prompts).toEqual([]);
   expect(chat(next, taskId).messages).toEqual([["person", "Start", "stopped"]]);
+});
+
+it("#6125: an approval the engine was killed over at its last try is closed after a restart too, and is no yes", async () => {
+  const { engine, taskId } = ada([[ask("approval"), HOLD]]);
+  send(engine, taskId, "Start");
+  await vi.waitFor(() => expect(chat(engine, taskId).requests).toEqual(["open"]));
+  const { turnId, id: requestId } = engine.record.snapshot(taskId).requests[0]!;
+  fill(engine, outcomeRefused());
+  engine.person("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
+  await vi.waitFor(() => expect(engine.program.answered).toHaveLength(1));
+  await settled();
+
+  const next = killed(
+    engine,
+    [SAID],
+    `UPDATE effects SET attempt_count = ${MAX_ATTEMPTS} WHERE kind = 'request.respond'`,
+  );
+  await vi.waitFor(() => expect(chat(next, taskId).requests).toEqual(["closed"]));
+  await settled();
+  expect(next.program.answered).toEqual([]);
+  expect(next.agent.prompts).toEqual([]);
 });
 
 /** Ada hands its whole job to a new chat after it spoke; the disk refuses what `refuses` picks. */
