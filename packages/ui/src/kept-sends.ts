@@ -38,6 +38,11 @@ export type KeptSend = {
   at: number;
   /** Its words make a new chat, which isn't known here: nothing can be asked of it. */
   newTask?: true;
+  /**
+   * Not a message on its way, but one that Edit takes out of its chat (#5884), by its id there:
+   * `id` is the one it goes out under. It is "sent" while it stays in the chat.
+   */
+  edit?: string;
   /** The box was emptied of it. Until then the box holds it still. */
   emptied?: true;
   /** The question it was to wait behind, and not to answer. */
@@ -282,6 +287,9 @@ export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
     if (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS) return [];
     return [{ name, send: { ...send, said: CHECKING }, asked: true }];
   });
+/** What asks the host for one of the chat `key`. */
+export const askOf = (key: string, { id, edit }: KeptSend) =>
+  ({ type: "findSent", key, sendId: id, ...(edit !== undefined && { edit }) }) as const;
 /** Asks for `send`, until its engine has said or was given long enough. */
 async function askFor(send: KeptSend, ask: Ask): Promise<Became> {
   const wait = unsaid.get(send.id) ?? { since: 0, connected: 0 };
