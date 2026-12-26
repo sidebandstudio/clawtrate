@@ -305,6 +305,36 @@ describe("a Word document read into plain kinds", () => {
     expect(inlinesOf(doc.blocks).find((each) => each.kind === "link")?.href).toBeNull();
   });
 
+  it("#1517: Word omits email links with only hidden, deleted or field code runs", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const mail = (label: string) => `<w:hyperlink r:id="mail">${label}</w:hyperlink>`;
+    const hidden = run("Hidden", ["vanish"]);
+    const deleted = "<w:del><w:r><w:delText>Deleted</w:delText></w:r></w:del>";
+    const code =
+      '<w:r><w:fldChar w:fldCharType="begin"/><w:instrText>DATE</w:instrText>' +
+      '<w:fldChar w:fldCharType="end"/></w:r>';
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body:
+            para(run("Before") + mail(hidden) + mail(deleted) + mail(code) + run(" after")) +
+            para(mail(hidden + run("Trail crew") + deleted)) +
+            para(mail(picture("rPic1", "Crew badge", 20, 20))),
+          rels: [["mail", type, "mailto:crew@trails.example", true]],
+          media: { "badge.png": PNG },
+        }),
+      ),
+    );
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "Before after",
+      "Trail crew (crew@trails.example)",
+      " (crew@trails.example)",
+    ]);
+    const inlines = inlinesOf(doc.blocks);
+    expect(inlines.filter((each) => each.kind === "link")).toHaveLength(2);
+    expect(inlines.find((each) => each.kind === "picture")).toMatchObject({ alt: "Crew badge" });
+  });
+
   it("#1517: an email label split across styled runs or pages shows the address once", async () => {
     const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
     const mail = (label: string) => para(`<w:hyperlink r:id="mail">${label}</w:hyperlink>`);

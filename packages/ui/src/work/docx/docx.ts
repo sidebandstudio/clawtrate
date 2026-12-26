@@ -1098,7 +1098,9 @@ class Builder {
               .map((piece) => (piece.kind === "text" ? piece.text : ""))
               .join("")
               .replace(/^mailto:/i, "");
-            if (address && address !== words) this.text(` (${address})`, {}, inner);
+            if (label.length > 0 && address && address !== words) {
+              this.text(` (${address})`, {}, inner);
+            }
             href = null;
           }
           // A comment opens from a button. Never put that control inside a link.
