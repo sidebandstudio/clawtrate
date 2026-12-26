@@ -156,6 +156,8 @@ export interface Peer {
    * the client, until its `deliver` is called.
    */
   hold: Hold;
+  /** The bytes each socket says came in (`EngineSocket.received`): what a test sets it to. */
+  arrived: { bytes: number };
   apply<C extends BridgeCommand>(command: C): Promise<BridgeResultFor<C>>;
 }
 
@@ -179,6 +181,7 @@ function apart(
   drop?: (frame: Record<string, unknown>) => boolean,
   hold?: Hold,
   reshape?: (frame: Record<string, unknown>) => void,
+  arrived = { bytes: 0 },
 ): EngineSocket {
   const handlers: Record<"onopen" | "onmessage" | "onclose" | "onerror", Handler> = {
     onopen: null,
@@ -210,6 +213,7 @@ function apart(
     },
     send: (data: string) => socket.send(data),
     close: (code?: number) => socket.close(code),
+    received: () => arrived.bytes,
   };
   for (const name of Object.keys(handlers) as (keyof typeof handlers)[]) {
     Object.defineProperty(shown, name, {
@@ -259,6 +263,7 @@ export async function peer(
   let destination = address;
   const cut: Peer["cut"] = { after: null };
   const hold: Hold = { when: null, frames: [] };
+  const arrived = { bytes: 0 };
   const client = createEngineClient({
     ...(options.pair
       ? { pair: options.pair, onPaired() {} }
@@ -290,7 +295,7 @@ export async function peer(
           socket.terminate();
         }
       }) as typeof socket.send;
-      return apart(socket, options.drop, hold, options.reshape);
+      return apart(socket, options.drop, hold, options.reshape, arrived);
     },
   });
   onTestFinished(() => client.stop());
@@ -306,6 +311,7 @@ export async function peer(
     },
     cut,
     hold,
+    arrived,
     apply: (command) => session.apply(command),
   };
 }

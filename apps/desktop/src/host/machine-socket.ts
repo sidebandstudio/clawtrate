@@ -6,6 +6,16 @@ import type { Duplex } from "node:stream";
 import type { EngineSocket } from "@clawtrate/engine-client";
 import { WebSocket } from "ws";
 
+/** `socket`, saying how many bytes came in on its connection, and whether it is `timed`. */
+function counted(socket: WebSocket, timed = false): EngineSocket {
+  let received = 0;
+  // `ws` starts to read it right after this event.
+  socket.once("upgrade", ({ socket: way }) =>
+    way.on("data", (chunk: Buffer) => (received += chunk.length)),
+  );
+  return Object.assign(socket, { received: () => received, timed }) as unknown as EngineSocket;
+}
+
 /**
  * A socket to an engine through the Unix socket at `socketPath`. It says the `Host` of the address
  * it is given (`127.0.0.1:<the engine's port>`): over a socket path the engine answers to no other.
@@ -13,9 +23,7 @@ import { WebSocket } from "ws";
  */
 export function throughSocket(socketPath: string, url: string): EngineSocket {
   const { host, pathname } = new URL(url);
-  return new WebSocket(`ws+unix://${socketPath}:${pathname}`, {
-    headers: { host },
-  }) as unknown as EngineSocket;
+  return counted(new WebSocket(`ws+unix://${socketPath}:${pathname}`, { headers: { host } }));
 }
 
 /**
@@ -41,5 +49,5 @@ export function throughStream(
     clearTimeout(late);
     opened();
   });
-  return socket as unknown as EngineSocket;
+  return counted(socket, true);
 }

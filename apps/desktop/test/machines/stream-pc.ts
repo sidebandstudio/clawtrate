@@ -2,7 +2,7 @@
 // and a real engine in this process, dialled by a stream each time, over a made-up transport.
 import type { ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import type { EngineSocket } from "@clawtrate/engine-client";
+import type { EngineClock, EngineSocket } from "@clawtrate/engine-client";
 import type { Transport } from "@clawtrate/machines";
 import { join } from "node:path";
 import { expect, onTestFinished } from "vitest";
@@ -29,6 +29,8 @@ export async function pc(
     forward?: Transport["forward"];
     /** How that computer's engine is started. */
     boxed?: Parameters<typeof engineBox>[0];
+    /** The time its clients for that computer go by. */
+    clock?: EngineClock;
   } = {},
 ) {
   const box = await engineBox(more.boxed);
@@ -59,6 +61,7 @@ export async function pc(
     retryFirstMs: 20,
     quietRetryMs: 50,
     ...(more.joinWaitMs !== undefined && { joinWaitMs: more.joinWaitMs }),
+    ...(more.clock && { clock: more.clock }),
   });
   onTestFinished(() => runtime.close());
   const shows = <T>(pick: (state: ClawtrateState) => T | undefined | false) =>

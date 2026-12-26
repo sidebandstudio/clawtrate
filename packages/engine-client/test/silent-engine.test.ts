@@ -14,6 +14,7 @@ import {
   OutcomeUnknownError,
   RETRY_MAX_MS,
   PING_AFTER_MS,
+  RESUME_MS,
   RETRY_FIRST_MS,
   SILENT_MS,
   type EngineSocket,
@@ -161,6 +162,44 @@ describe("an engine that stops answering on an open connection", () => {
     await pass(me, 3 * SILENT_MS);
     expect(me.client.state.connection.status).toBe("connected");
     expect(sentBy(me, isPing).flat()).toEqual([]);
+  });
+});
+
+describe("a socket that says how many bytes came in", () => {
+  it("#6092: stays while a part of a big answer keeps coming, and is let go once nothing does", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    freeze(me);
+    let silent = 0;
+    me.client.onSilent(() => silent++);
+    for (let gone = 0; gone < 4 * SILENT_MS; gone += 5_000) {
+      me.arrived.bytes += 1_000;
+      await pass(me, 5_000);
+    }
+    expect(me.client.state.connection.status).toBe("connected");
+    expect(silent).toBe(0);
+    await pass(me, SILENT_MS + PING_AFTER_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
+    expect(silent).toBe(1);
+  });
+
+  it("#6092: after this process slept, any byte in the next 10 s answers, and one from before it doesn't", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
+    const me = await peer(address, { liveness: true });
+    await connected(me.client);
+    await settle();
+    freeze(me);
+    me.arrived.bytes += 1_000;
+    me.clock.advance(10 * 60_000);
+    expect(sentBy(me, isPing)[0]).toHaveLength(1);
+    me.arrived.bytes += 1;
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("connected");
+    me.arrived.bytes += 1_000;
+    me.clock.advance(10 * 60_000);
+    me.clock.advance(RESUME_MS);
+    expect(me.client.state.connection.status).toBe("reconnecting");
   });
 });
 
