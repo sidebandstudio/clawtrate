@@ -405,6 +405,21 @@ describe("Settings › Skills", () => {
     expect(page.row("otto")).toBe("Otto");
   });
 
+  it.each([true, false])(
+    "#5506: a shared skill shows the bot's description only when it has no status, can manage %s",
+    async (canManage) => {
+      const bots = [bot("wren", { theme: "weather" }), bot("otto", { theme: "editing" })];
+      const page = await mount(
+        { shared: [shared("tide", stands("wren"), stands("otto", { changed: true }))], own: [] },
+        { state: stateOf(bots, { canManage }) },
+      );
+      await page.open("shared:s-tide");
+      const value = canManage ? "" : W.isOn;
+      expect(page.row("wren")).toBe(`Wrenweather${value}`);
+      expect(page.row("otto")).toBe(`Otto${W.follows}${value}`);
+    },
+  );
+
   it("#5506: a bot's own skill shows its short description under the bot's name", async () => {
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },

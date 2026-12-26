@@ -30,13 +30,13 @@
   - heading "proofread" [level=3]
   - group "On these bots":
     - heading "On these bots" [level=4]
-    - text: Juniper
+    - text: Juniper research
     - switch "Juniper"
-    - text: Marlow editing Its own Otto
+    - text: Marlow editing Its own Otto home server operations
     - switch "Otto"
-    - text: Pip
+    - text: Pip planning
     - switch "Pip"
-    - text: Quartermaster of the Family Calendar and Errands
+    - text: Quartermaster of the Family Calendar and Errands household logistics
     - switch "Quartermaster of the Family Calendar and Errands"
     - paragraph: Turn on another bot and both follow this text.
   - group "What it says":
