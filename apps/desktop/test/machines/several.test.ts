@@ -2430,6 +2430,50 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     },
   );
 
+  it("#5680: once only the engine goes on a connected computer, an Install again's check that ran out is gone there, and Try again only connects", async () => {
+    const { mini, runtime, fake, miniId } = await installHeld("mini", "true");
+    expect(windowCheck(runtime)).toMatchObject({ state: "ended", target: "mini" });
+    delete fake.say.check;
+    // SSH and its forward stay up.
+    await mini.engine.close();
+    await until(runtime.client.store, (state) => state.connection.status !== "connected");
+    expect(listed(runtime).mini).toMatchObject({ current: true });
+    expect(listed(runtime).mini).not.toHaveProperty("check");
+    expect(windowCheck(runtime)).toBeUndefined();
+
+    // The card's button, by what its entry says, as the interface reads it.
+    const from = fake.calls.length;
+    const target = listed(runtime).mini?.check?.target;
+    if (target !== undefined) await press(runtime, { type: "machineAdd", name: target });
+    else await pressCode(runtime, { type: "retryBotHome", homeId: miniId });
+    await until(runtime.client.store, () => fake.calls.slice(from).includes("status"));
+    await later(200);
+    expect(fake.calls.slice(from)).not.toContain("install");
+  });
+
+  it("#5680: an Install again stopped while its check waits, by a switch away, leaves why Connect again failed before", async () => {
+    const { mini, runtime, fakes, miniId } = await endedAway();
+    await mini.owner.call("device.revoke", { deviceId: (await mini.devices())[0]!.id });
+    await until(runtime.client.store, () => listed(runtime).mini?.revoked);
+    answers(fakes.mini, "status", { code: 127, stdout: "" });
+    await press(runtime, { type: "machineConnectAgain", homeId: miniId });
+    expect((await ended(runtime, "mini")).status).toBe("stopped");
+    expect(listed(runtime).mini).toMatchObject({ failed: { state: "not-installed" } });
+    const { promise: answered, resolve } = Promise.withResolvers<"expired">();
+    onTestFinished(() => resolve("expired"));
+    fakes.mini.say.check = { link: "https://login.tailscale.com/a/made-up", answered, at: "true" };
+    await press(runtime, { type: "machineAdd", name: "mini" });
+    await until(runtime.client.store, () => listed(runtime).mini?.check?.state === "waiting");
+
+    await press(runtime, { type: "machineUse", computer: "this" });
+    expect((await ended(runtime, "mini")).status).toBe("stopped");
+    expect(listed(runtime).mini).not.toHaveProperty("check");
+    expect(listed(runtime).mini).toMatchObject({
+      current: false,
+      failed: { state: "not-installed" },
+    });
+  });
+
   it("#5680: a check that only a connect asked for never names an install, also after an Install again's", async () => {
     const { runtime, boxId, fake, fakes, miniId } = await installHeld("box", "true");
     // Connect again on that computer: its check is a connect's from its press on.

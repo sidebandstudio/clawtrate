@@ -1304,6 +1304,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (status === "reconnecting" && was === "connected" && machine.forward !== null) {
         machine.waitSince = Date.now();
         machine.gaveUp = null;
+        leaveEndedCheck(machine);
       }
       was = status;
       if (dial !== undefined || !waiting(on)) return;
@@ -1764,7 +1765,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (machine.check === null || machine.check.key !== key) return;
         machine.check = signal.aborted ? null : { key, link: null, adds };
         // Why an earlier Connect again failed is older than what stopped this Add.
-        if (adds) machine.failed = null;
+        if (adds && !signal.aborted) machine.failed = null;
         refresh();
       },
     };
