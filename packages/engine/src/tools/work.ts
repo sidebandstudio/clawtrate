@@ -131,7 +131,7 @@ export async function allowedAccounts(
   stillOpen();
   // Times that name no days: the tool says so, and nobody's yes would change it.
   const days = () => record.view((state) => calendarAsked(state, tool.name, input));
-  if (capability === "calendar-read" && days() === undefined) return;
+  void days;
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
     // The account as the record names it, never as the bot wrote it.
