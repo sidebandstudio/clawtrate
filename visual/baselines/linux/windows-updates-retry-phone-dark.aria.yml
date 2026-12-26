@@ -1,0 +1,15 @@
+- region "Updates":
+  - button "Back to settings": Settings
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - paragraph: Clawtrate couldn't check whether it's installed for everyone on this PC.
+  - group "Update status":
+    - text: Clawtrate Version 0.1.0 · Clawtrate 0.2.0 is available.
+    - button "Try again"
+  - text: Download updates in the background Downloads each newer build as soon as it's found.
+  - switch "Download updates in the background"
+  - group: Build details Windows · Stable
+  - status: Clawtrate 0.2.0 is available. Clawtrate couldn't check whether it's installed for everyone on this PC.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "Devbox No newer version yet": Devbox Engine 0.0.9 No newer version yet

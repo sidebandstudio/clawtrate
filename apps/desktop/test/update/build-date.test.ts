@@ -305,7 +305,9 @@ it.each([
       expect(script).toContain("OpenBaseKey('LocalMachine','Registry64')");
       expect(script).toContain("GetValue('InstallLocation'");
       expect(values.CLAWTRATE_UPDATE_KEY).toBe(WINDOWS_INSTALL_KEY);
-      expect(service.get().install).toEqual({ kind: "unavailable-in-this-build", reason });
+      await vi.waitFor(() =>
+        expect(service.get().install).toEqual({ kind: "unavailable-in-this-build", reason }),
+      );
       if (reason === "windows-all-users")
         expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
       service.shutdown();

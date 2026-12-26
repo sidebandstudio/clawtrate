@@ -380,6 +380,23 @@ it("#5946: a slow Windows check leaves the offer visible and a press waits for t
   expect(snapshots.some((s) => s.state.kind === "downloading" && s.state.background)).toBe(false);
 });
 
+it("#5946: a manual check returns the offer while a person's Download waits for Windows", async () => {
+  const held = Promise.withResolvers<"absent">();
+  const read = vi.fn(() => held.promise);
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  const { snapshot } = await service.check("stable", service.get().revision);
+  const offer = snapshot.state as Offered;
+  expect(offer.kind).toBe("offered");
+  expect(read).toHaveBeenCalledOnce();
+  const press = service.download(offer.offerId);
+  expect(requests()).toEqual(["/stable"]);
+  held.resolve("absent");
+  expect((await press).outcome).toBe("accepted");
+  expect(read).toHaveBeenCalledOnce();
+  expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
+  expect(service.get().install.kind).toBe("restart-available");
+});
+
 it("#5946: a failed Windows check leaves the saved file alone and a retry downloads without restarting", async () => {
   mkdirSync(updates());
   const older = join(updates(), "older.exe");
@@ -416,6 +433,25 @@ it("#5946: the next quiet check can download the same Windows offer after an una
   expect(read).toHaveBeenCalledTimes(2);
   expect(requests()).toEqual(["/stable", "/stable", "/files/setup.exe"]);
   expect(service.get().install.kind).toBe("restart-available");
+});
+
+it("#5946: a deferred Windows download waits for the same offer after registration recovers during a feed outage", async () => {
+  const read = vi.fn(async () => "absent" as const).mockRejectedValueOnce(Error("Timed out"));
+  const service = await startWindows({ installer: { ...installer }, windowsRegistration: read });
+  await service.setBackgroundDownload(true);
+  await service.checkQuietly();
+  const offer = state(service);
+  expect(offer.kind).toBe("offered");
+  server.route("/stable", (_req, res) => res.destroy());
+  await service.checkQuietly();
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(state(service)).toEqual(offer);
+  expect(requests()).toEqual(["/stable", "/stable"]);
+  server.route("/stable", windowsFeed("1.1.0"));
+  await service.checkQuietly();
+  expect(requests()).toEqual(["/stable", "/stable", "/stable", "/files/setup.exe"]);
+  expect(service.get().install.kind).toBe("restart-available");
+  expect(read).toHaveBeenCalledTimes(2);
 });
 
 it("#312: a Download pressed as the launch check's offer shows waits for older downloads to clear, then downloads it", async () => {

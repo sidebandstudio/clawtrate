@@ -331,11 +331,9 @@ it("#5946: an all-users Windows copy opens Updates with the installer page inste
   for (const state of [snapshot.state, offered, verified]) {
     const { actions, html } = render(state, { install, backgroundDownload: true });
     expect(html).toContain("Installed for everyone on this PC");
+    expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
     expect(html).toContain(
-      "To update this copy, quit Clawtrate and run the new Windows installer.",
-    );
-    expect(html).toContain(
-      'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Windows download page</a>',
+      'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
     );
     expect(html).not.toMatch(/background-download|Restart to Update|Ready to install/);
     expect(actions).not.toContain("Download");
@@ -345,12 +343,12 @@ it("#5946: an all-users Windows copy opens Updates with the installer page inste
   expect(updateEntry(shared)?.press).toBe("updates");
   expect(filledUpdate(shownUpdateAction(shared, null))).toBe("app");
   const current = render({ kind: "nothing-newer" }, { install });
-  expect(current.html).toContain("Windows download page");
+  expect(current.html).toContain("Open download page");
   expect(current.html).not.toContain('data-variant="primary"');
   expect(current.actions).toEqual(["Check for updates"]);
   const personal = render(offered);
   expect(personal.actions).toEqual(["Download"]);
-  expect(personal.html).not.toContain("Windows download page");
+  expect(personal.html).not.toContain("Open download page");
 });
 it("#5946: an unanswered Windows check offers a retry without calling this a shared install", () => {
   const install = {
@@ -362,10 +360,11 @@ it("#5946: an unanswered Windows check offers a retry without calling this a sha
     { install },
   );
   expect(offer.actions).toEqual(["Try again"]);
+  expect(offer.html).not.toContain("update-source-fact");
   expect(offer.html).toContain(
     "Clawtrate couldn't check whether it's installed for everyone on this PC.",
   );
-  expect(offer.html).not.toMatch(/Installed for everyone|Windows download page|Restart to Update/);
+  expect(offer.html).not.toMatch(/Installed for everyone|Open download page|Restart to Update/);
 });
 it("#309: a copy refused for a quote in its folder says to run the new installer by hand", () => {
   const steps =

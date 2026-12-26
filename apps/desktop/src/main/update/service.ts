@@ -103,6 +103,7 @@ export class DesktopUpdateService {
   private windowsRegistration: UpdateServiceOptions["windowsRegistration"];
   private windowsRead: Promise<void> | null = null;
   private windowsPress = false;
+  private deferredWindowsOffer: string | null = null;
   /**
    * Set while the quiet check's result shows and the older downloads still clear. `pressed`: the
    * person already pressed Download on the offer it shows.
@@ -499,6 +500,16 @@ export class DesktopUpdateService {
     return clearUpdateDirectory(this.options.downloadDir);
   }
 
+  /** A bot must not queue a download behind a Windows check. A person's own press can wait. */
+  get checkingWindowsInstallation(): boolean {
+    return (
+      this.windowsRead !== null ||
+      (!!this.windowsRegistration &&
+        this.snapshot.state.kind === "offered" &&
+        !this.options.installer?.unavailable)
+    );
+  }
+
   /** A check and a press can share the same read. Only a definite answer lasts. */
   private checkWindows(): Promise<void> {
     if (this.windowsRead) return this.windowsRead;
@@ -522,6 +533,8 @@ export class DesktopUpdateService {
         installer.unavailable = result === "absent" ? null : "windows-registration-failed";
       }
       if (result !== null) this.windowsRegistration = undefined;
+      else if (this.snapshot.state.kind === "offered")
+        this.deferredWindowsOffer = this.snapshot.state.offerId;
       if (!this.closed) this.publish(this.snapshot.state);
     })().finally(() => {
       this.windowsRead = null;
@@ -671,18 +684,18 @@ export class DesktopUpdateService {
     if (!changed || !result) {
       engine.cancel();
       if (checkedAt) this.republish();
-      if (this.windowsRegistration) {
-        await this.checkWindows();
-        if (
-          result?.kind === "available" &&
-          state.kind === "offered" &&
-          this.snapshot.backgroundDownload &&
-          this.installs &&
-          !this.windowsPress &&
-          this.engine === current
-        )
-          await this.download(state.offerId, true);
-      }
+      if (this.windowsRegistration) await this.checkWindows();
+      // Registration can recover while the feed is down. Wait for the feed to confirm that offer.
+      if (
+        result?.kind === "available" &&
+        state.kind === "offered" &&
+        state.offerId === this.deferredWindowsOffer &&
+        this.snapshot.backgroundDownload &&
+        this.installs &&
+        !this.windowsPress &&
+        this.engine === current
+      )
+        await this.download(state.offerId, true);
       return;
     }
     this.retireFile();
@@ -891,8 +904,9 @@ export class DesktopUpdateService {
       },
       failed("unreachable"),
     );
-    if (this.windowsRegistration) await this.checkWindows();
     if (this.engine !== engine) return this.reply("superseded");
+    // Release the Check button's command now so Download can share the pending lookup.
+    if (this.windowsRegistration) void this.checkWindows();
     return this.reply("accepted");
   }
 

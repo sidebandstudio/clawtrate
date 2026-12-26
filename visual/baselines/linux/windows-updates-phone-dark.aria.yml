@@ -5,8 +5,8 @@
   - group "Update status":
     - text: Clawtrate Version 0.1.0 · Clawtrate 0.2.0 is available.
     - button "Check for updates"
-  - text: Installed for everyone on this PC To update this copy, quit Clawtrate and run the new Windows installer.
-  - link "Windows download page":
+  - text: Installed for everyone on this PC To update, download the new installer, quit Clawtrate, then run it.
+  - link "Open download page":
     - /url: https://clawtrate.dev/download/windows/
   - group: Build details Windows · Stable
   - status: Clawtrate 0.2.0 is available.

@@ -97,7 +97,7 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
 }
 
 type UpdateAction =
-  | "Windows download page"
+  | "Open download page"
   | "Check for updates"
   | "Try again"
   | "Download"
@@ -118,7 +118,7 @@ export function shownUpdateAction(
   pending: UpdateTrack | null,
 ): UpdateAction | null {
   if (!s) return null;
-  if (installedForEveryone(s) && s.state.kind !== "nothing-newer") return "Windows download page";
+  if (installedForEveryone(s) && s.state.kind !== "nothing-newer") return "Open download page";
   const move = misplacedLines(s.install)?.button;
   if (move) return move;
   const { action } = updateRow(s, pending);
@@ -126,12 +126,12 @@ export function shownUpdateAction(
 }
 
 /**
- * The page's one filled button: the Windows download page or the move to Applications, else
+ * The page's one filled button: the download link or the move to Applications, else
  * "Restart to Update", else "Download", else OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
  */
 export function filledUpdate(appAction: UpdateAction | null): "app" | "openclaw" {
   return appAction === "Restart to Update" ||
-    appAction === "Windows download page" ||
+    appAction === "Open download page" ||
     appAction === "Download" ||
     appAction === "Move to Applications" ||
     appAction === "Quit and open"
@@ -773,7 +773,10 @@ export function Updates({
   // Where it checks, in the states that said so on the first row: never beside a Download, whose
   // file comes from elsewhere, nor while a track is being chosen.
   const sourceFact =
-    shownAction && shownAction !== "Restart to Update" && shownAction !== "Download"
+    shownAction &&
+    shownAction !== "Restart to Update" &&
+    shownAction !== "Download" &&
+    !(shownAction === "Try again" && state.kind === "offered")
       ? `Checks ${source} for a newer build.`
       : null;
   // A checked download, ready or not installable from here: never one that changed since.
@@ -884,7 +887,7 @@ export function Updates({
               target="_blank"
               rel="noreferrer noopener"
             >
-              Windows download page
+              Open download page
             </a>
           </div>
         )}
