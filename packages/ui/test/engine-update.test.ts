@@ -76,7 +76,7 @@ describe("F-790: the engine's update card", () => {
   it("offers Update engine while nothing runs, in one grey sentence", () => {
     expect(engineCard(behind, at(AVAILABLE))).toEqual({
       title: "Clawtrate 0.1.0 is available for Devbox",
-      line: "Updating restarts Clawtrate on Devbox for about a minute.",
+      line: "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
       actions: [{ label: "Update Clawtrate on Devbox", send: "update", filled: true }],
     });
     // An update that came back is ready again; the notice says so.
@@ -194,7 +194,7 @@ describe("F-790: the engine's update card", () => {
           status: "reconnecting",
         }),
       ),
-    ).toMatchObject({ line: "Clawtrate on Devbox hasn't come back after 5 minutes." });
+    ).toMatchObject({ line: "Clawtrate on Devbox hasn't come back after 25 minutes." });
   });
 
   it("#5519: a check that failed says it couldn't check, with why, and Try again only checks again", () => {
@@ -335,7 +335,7 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     ] as const) {
       expect(overSsh(update)).toEqual({
         title,
-        line: "Updating restarts Clawtrate on Devbox for about a minute.",
+        line: "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
         actions: [{ label: "Update Clawtrate on Devbox", send: "ssh", filled: true }],
       });
       expect(overSsh(update, 1)).toEqual({
@@ -661,7 +661,7 @@ describe("the engine is asked before Update engine is offered", () => {
     expect(
       await card(async () => ({ result: "available", current: "0.0.9", newest: "0.1.0" })),
     ).toEqual({
-      text: "Clawtrate 0.1.0 is available for DevboxUpdating restarts Clawtrate on Devbox for about a minute.Update Clawtrate on Devbox",
+      text: "Clawtrate 0.1.0 is available for DevboxUpdating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.Update Clawtrate on Devbox",
       buttons: ["Update Clawtrate on Devbox"],
       calls: ["engine.update.check"],
     });
@@ -721,9 +721,9 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
       ],
       [
         AVAILABLE,
-        "Clawtrate 0.1.0 is available for Devbox | Updating restarts Clawtrate on Devbox for about a minute. | Update Clawtrate on Devbox",
-        "Clawtrate 0.1.0 is available for your computer | Updating restarts Clawtrate on your computer for about a minute. | Update Clawtrate on your computer",
-        "Engine 0.0.9 is behind Clawtrate 0.1.0 | Updating restarts the engine on this Mac for about a minute. | Update engine",
+        "Clawtrate 0.1.0 is available for Devbox | Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on Devbox",
+        "Clawtrate 0.1.0 is available for your computer | Updating restarts Clawtrate on your computer. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on your computer",
+        "Engine 0.0.9 is behind Clawtrate 0.1.0 | Updating restarts the engine on this Mac. This usually takes about a minute. With a long chat history it can take longer. | Update engine",
       ],
       [
         { phase: "current", current: "0.0.9" },
@@ -756,7 +756,7 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
       expect(said(update, MAC)).toBe(here);
     }
     expect(said({ phase: "failed", reason: "not-supported" }, over({}))).toBe(
-      "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) | Updating restarts Clawtrate on Devbox for about a minute. | Update Clawtrate on Devbox",
+      "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0) | Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer. | Update Clawtrate on Devbox",
     );
   });
 
@@ -792,8 +792,8 @@ describe("#5484: every line of another computer's update says Clawtrate", () => 
         "The engine isn't connected.",
       ],
       "not-running": [
-        (on: string) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
-        "The engine hasn't come back after 5 minutes.",
+        (on: string) => `Clawtrate on ${on} hasn't come back after 25 minutes.`,
+        "The engine hasn't come back after 25 minutes.",
       ],
       "not-packaged": [
         (on: string) =>

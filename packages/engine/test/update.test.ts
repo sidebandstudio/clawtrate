@@ -2541,6 +2541,234 @@ describe("after an update that migrated the record", () => {
   });
 });
 
+describe("#5907: an update waits as long as the new version's one start goes on", () => {
+  const MINUTE = 60_000;
+  const UPTO = UPDATE_WAITS.up / MINUTE;
+
+  /**
+   * 1.0.0 with its record, and 2.0.0 offered, which answers nothing after its restart but what
+   * `says` gives, until it commits `commitsAt` minutes later. `pid`: the process the service
+   * manager names then, by its minutes; `null` while none runs, undefined where it says none.
+   */
+  async function long(
+    platform: "linux" | "darwin",
+    {
+      commitsAt = Infinity,
+      pid = () => 200,
+      says = () => undefined,
+      look = () => {},
+    }: {
+      commitsAt?: number;
+      pid?: (minutes: number) => number | null | undefined;
+      says?: (minutes: number) => ControlAnswer | undefined;
+      look?: (minutes: number, s: Stand) => void;
+    } = {},
+  ) {
+    const { s, before } = await migrating(SCHEMA_VERSION, platform);
+    s.slow = (version) => version === "2.0.0";
+    /** When each restart was, by the stand's clock. */
+    const at: number[] = [];
+    const minutes = () => (s.now - at[0]!) / MINUTE;
+    /** How the service's own program says it. */
+    const named = (id: number | null | undefined) =>
+      platform === "linux"
+        ? `LoadState=loaded\nActiveState=${id === null ? "activating" : "active"}\nUnitFileState=enabled\n${id === undefined ? "" : `MainPID=${id ?? 0}\n`}`
+        : `gui/501/dev.clawtrate.engine = {\n\tactive count = 1\n\tstate = ${id === null ? "spawn scheduled" : "running"}\n${id ? `\tpid = ${id}\n` : ""}\tlast exit code = 0\n}\n`;
+    const engine = s.starter;
+    s.starter = (command) => {
+      if (command[2] === "show" || command[1] === "print") {
+        const id = at.length === 0 ? 100 : at.length === 1 ? pid(minutes()) : 300;
+        return Promise.resolve({ code: 0, stdout: named(id), stderr: "" });
+      }
+      if (command.includes("restart") || command[1] === "kickstart") at.push(s.now);
+      return engine(command);
+    };
+    const { ask } = s.options();
+    const update = () =>
+      s.update(["--json"], {
+        // The update's own waits, on the stand's clock.
+        waits: {},
+        ask: (home, waiting) => {
+          if (at.length === 1 && s.settling !== undefined) {
+            look(minutes(), s);
+            if (minutes() < commitsAt) {
+              const said = says(minutes());
+              return said === undefined
+                ? Promise.reject(new NoEngineError("no socket"))
+                : Promise.resolve(said);
+            }
+            commit(s, s.held!, s.settling);
+            s.engine = s.settling;
+            s.settling = undefined;
+          }
+          return ask(home, waiting);
+        },
+      });
+    /** How many minutes after its restart 2.0.0 was given up on. */
+    const gaveUpAfter = () => (at[1]! - at[0]!) / MINUTE;
+    return { s, before, update, minutes, gaveUpAfter };
+  }
+  /** The engine runs on 1.0.0 again, its record as it was. */
+  const back = ({ s, before }: { s: Stand; before: unknown }) => {
+    expect(s.engine).toBe("1.0.0");
+    expect(readlinkSync(join(s.root, "current"))).toBe("1.0.0");
+    expect(heldRows(s)).toEqual(before);
+  };
+  const settling = {
+    ok: false,
+    reason: "settling",
+    version: "2.0.0",
+    start: "start-2",
+  } as ControlAnswer;
+
+  for (const platform of ["linux", "darwin"] as const) {
+    it(`#5907: a start that goes on is waited for past the minute, and the update goes through, on ${platform}`, async () => {
+      for (const commitsAt of [0.5, UPTO + 1, 12, 19]) {
+        const t = await long(platform, { commitsAt });
+        expect(await t.update()).toBeUndefined();
+        expect(t.s.engine).toBe("2.0.0");
+        expect(t.minutes()).toBeGreaterThanOrEqual(commitsAt);
+        expect(t.minutes()).toBeLessThan(commitsAt + 0.1);
+        expect(openedFor(t.s.held!)).toBe(SCHEMA_VERSION);
+      }
+    });
+
+    it(`#5907: once that start has ended, the engine goes back, also when the system began it again, on ${platform}`, async () => {
+      for (const after of [null, 201]) {
+        // Within the minute the wait is what it was: another start may still come up in it.
+        for (const [endsAt, upTo] of [
+          [0.2, UPTO],
+          [5, 5],
+        ] as const) {
+          const t = await long(platform, { pid: (now) => (now < endsAt ? 200 : after) });
+          expect(await t.update()).toBe("rolled-back");
+          expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(upTo);
+          expect(t.gaveUpAfter()).toBeLessThan(upTo + 0.1);
+          back(t);
+        }
+      }
+    });
+
+    it(`#5907: where the system doesn't name the process, a minute is what a start has, and the service's log says so, on ${platform}`, async () => {
+      const t = await long(platform, { pid: () => undefined });
+      const log = join(t.s.home, "service.log");
+      writeFileSync(log, "before\n");
+      expect(await t.update()).toBe("rolled-back");
+      expect(t.gaveUpAfter()).toBe(UPTO);
+      expect(readFileSync(log, "utf8")).toBe(
+        "before\nThe update could not read the engine's process from the service manager, so each start has 60 seconds to come up.\n",
+      );
+      back(t);
+    });
+  }
+
+  it("#5907: a start that comes up after another one ended counts within the minute", async () => {
+    const t = await long("linux", { commitsAt: 0.8, pid: (now) => (now < 0.3 ? 200 : 201) });
+    expect(await t.update()).toBeUndefined();
+    expect(t.s.engine).toBe("2.0.0");
+  });
+
+  it("#5907: a start that never answers has 20 minutes, and one that answered a minute from then", async () => {
+    const silent = await long("linux");
+    expect(await silent.update()).toBe("rolled-back");
+    expect(silent.gaveUpAfter()).toBeGreaterThanOrEqual(20);
+    expect(silent.gaveUpAfter()).toBeLessThan(20.1);
+    back(silent);
+
+    for (const answers of [settling, { ok: true, version: "2.0.0", running: false } as const]) {
+      const t = await long("linux", { says: (now) => (now >= 7 ? answers : undefined) });
+      expect(await t.update()).toBe("rolled-back");
+      expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(7 + UPTO);
+      expect(t.gaveUpAfter()).toBeLessThan(7 + UPTO + 0.1);
+      back(t);
+    }
+  });
+
+  it("#5907: one that holds its record closed after a long start is sent back at once", async () => {
+    const held = { ok: false, reason: "held", version: "2.0.0" } as ControlAnswer;
+    const t = await long("linux", { says: (now) => (now >= 6 ? held : undefined) });
+    expect(await t.update()).toBe("rolled-back");
+    expect(t.gaveUpAfter()).toBeGreaterThanOrEqual(6);
+    expect(t.gaveUpAfter()).toBeLessThan(6.1);
+    back(t);
+  });
+
+  it("#5907: past the minute, two looks without a word of the process don't end the wait, and three in a row do", async () => {
+    // Every two seconds one look, from five minutes on.
+    const without = (looks: number) => (now: number) =>
+      now >= 5 && now < 5 + (looks * 2 - 1) / 60 ? undefined : 200;
+    const goesOn = await long("linux", { commitsAt: 8, pid: without(2) });
+    expect(await goesOn.update()).toBeUndefined();
+    const ends = await long("linux", { commitsAt: 8, pid: without(3) });
+    expect(await ends.update()).toBe("rolled-back");
+    expect(ends.gaveUpAfter()).toBeLessThan(5.2);
+  });
+
+  it("#5907: a computer asleep during the wait has not waited, and both of the update's locks stay new", async () => {
+    let asleep = false;
+    const ages: number[] = [];
+    const t = await long("linux", {
+      commitsAt: 3 * 60,
+      look: (now, s) => {
+        const locks = [UPDATE_LOCK, ".install-lock"].map((name) => join(s.root, name));
+        if (now >= 3 && !asleep) {
+          asleep = true;
+          // Nearly three hours: the clock has moved on, and the locks are as old.
+          s.now += 170 * MINUTE;
+          const then = new Date(Date.now() - 170 * MINUTE);
+          for (const lock of locks) utimesSync(lock, then, then);
+        } else if (now >= 175)
+          ages.push(...locks.map((lock) => Date.now() - statSync(lock).mtimeMs));
+      },
+    });
+    expect(await t.update()).toBeUndefined();
+    expect(t.s.engine).toBe("2.0.0");
+    expect(ages.length).toBeGreaterThan(0);
+    expect(Math.max(...ages)).toBeLessThan(MINUTE);
+  });
+
+  it("#5907: an update killed in its long wait is no longer said to run, though it left its lock and no end", async () => {
+    const results: unknown[] = [];
+    const t = await long("linux", {
+      commitsAt: 9,
+      look: (now, s) => {
+        if (now < 8 || results.length > 0) return;
+        const lock = join(s.root, UPDATE_LOCK);
+        const own = readFileSync(lock, "utf8");
+        results.push(lastUpdateOf(s.root, s.home)?.result);
+        // As a killed run leaves it: the lock names a program that is gone.
+        writeFileSync(lock, "1\n");
+        results.push(lastUpdateOf(s.root, s.home)?.result);
+        writeFileSync(lock, own);
+      },
+    });
+    expect(await t.update()).toBeUndefined();
+    expect(results).toEqual(["running", "unfinished"]);
+  });
+
+  it("#5907: going back waits as long for the version before, which copies the record again", async () => {
+    const t = await long("linux", { pid: () => null });
+    const { ask } = t.s.options();
+    let backAt: number | undefined;
+    const answer = await t.s.update(["--json"], {
+      waits: {},
+      ask: (home, waiting) => {
+        if (t.s.engine === "1.0.0" && restarts(t.s) === 2) {
+          backAt ??= t.s.now;
+          if (t.s.now < backAt + 9 * MINUTE) return Promise.reject(new NoEngineError("no socket"));
+        }
+        // 2.0.0 never answers, as it has ended.
+        return t.s.settling === undefined
+          ? ask(home, waiting)
+          : Promise.reject(new NoEngineError(""));
+      },
+    });
+    expect(answer).toBe("rolled-back");
+    expect(t.s.now - backAt!).toBeGreaterThanOrEqual(9 * MINUTE);
+    back(t);
+  });
+});
+
 /** Removes the copies in `home`, as something other than the update might. */
 function removeCopiesForTest(home: string): void {
   for (const name of readdirSync(home)) {

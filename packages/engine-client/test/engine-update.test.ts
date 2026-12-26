@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl } from "../../engine/src/control.ts";
+import { UPDATE_WAITS } from "../../engine/src/update.ts";
 import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
 import {
   createEngineUpdates,
@@ -314,6 +315,11 @@ describe("updating", () => {
     s.welcome("start-2", "1.0.0");
     expect(s.shown()).toEqual({ phase: "updating" });
     expect(s.calls).toHaveLength(2);
+  });
+
+  it("#5907: waits for the engine past the longest its update waits for a start", () => {
+    expect(RESTART_WAIT_MS).toBeGreaterThan(UPDATE_WAITS.start + UPDATE_WAITS.up);
+    expect(TURNS_WAIT_MS).toBe(UPDATE_WAITS.turns);
   });
 
   it("says the engine is not running when it does not come back", async () => {

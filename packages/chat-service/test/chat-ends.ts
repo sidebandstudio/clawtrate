@@ -161,7 +161,7 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       engine = await chatEngine({ origin } as ChatStandIn, {
         ...(home !== undefined && { home }),
         clock,
-        config: { origin, discordKey: world.discord.publicKey },
+        config: { origin, discordKey: world.discord.publicKey, work: true },
         answer: (given) => {
           ends.given.push(given);
           return ends.answer(given);
