@@ -21,11 +21,19 @@ type Instance = {
   children: (Instance | string)[];
   findAll(test: (node: Instance) => boolean): Instance[];
 };
-type Renderer = { root: Instance; toJSON(): unknown; unmount(): void };
+type Renderer = {
+  root: Instance;
+  toJSON(): unknown;
+  update(element: unknown): void;
+  unmount(): void;
+};
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(
+    element: unknown,
+    options: { createNodeMock(element: { props: Record<string, unknown> }): unknown },
+  ): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 vi.mock("../src/bots/Dialog.tsx", async () => {
@@ -43,7 +51,8 @@ const { OtherPhone } = await import("../src/OtherComputer.tsx");
 const { OWN_MARK_WORDS } = await import("../src/setup/own-mark-words.ts");
 const { AddPage } = await import("../src/setup/WorkMachines.tsx");
 const { refusalOf } = await import("../src/setup/MachinesSection.tsx");
-const { ThisMacPhoneSheet, ThisMacSharing } = await import("../src/ThisMacPhone.tsx");
+const phoneScreens = await import("../src/ThisMacPhone.tsx");
+const { ThisMacPhoneCards, ThisMacPhoneSheet, ThisMacSharing } = phoneScreens;
 
 /** This Mac's own engine, its owner the desktop app. */
 const mine: ConnectionState = {
@@ -63,6 +72,10 @@ const theirs: ConnectionState = { ...mine, scopes: ["read", "operate", "manage"]
 
 let shown: Renderer;
 let asked: string[];
+/** The titles given the keyboard, each by its class. */
+let focused: unknown[];
+/** Another `screen` in the place of the one mounted, on the same bridge. */
+let change: (screen: React.ReactElement) => Promise<void>;
 /** Mounts `screen`; each command is answered by the next of its answers. */
 async function mount(
   screen: React.ReactElement,
@@ -70,6 +83,7 @@ async function mount(
   connection = mine,
 ) {
   asked = [];
+  focused = [];
   const state = { ...initialState, connection, botsElsewhere: true as const };
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
@@ -80,9 +94,14 @@ async function mount(
       return answers[type]!.shift();
     },
   } as unknown as ClawtrateBridge;
+  const on = (children: React.ReactElement) => createElement(BridgeProvider, { bridge, children });
   await act(async () => {
-    shown = create(createElement(BridgeProvider, { bridge, children: screen }));
+    shown = create(on(screen), {
+      createNodeMock: ({ props }) =>
+        props.tabIndex === -1 ? { focus: () => focused.push(props.className) } : null,
+    });
   });
+  change = (next) => act(async () => shown.update(on(next)));
 }
 afterEach(() => act(() => shown.unmount()));
 
@@ -362,5 +381,301 @@ describe("#4551: the engine's own key, on the screens that add a device", () => 
       );
     }
     await mount(phone("studio"), {}, elsewhere);
+  });
+});
+
+describe("#5752: a key that can't be read is asked for once more before a new one is made", () => {
+  const unreadable = { kind: "no-key", why: "unreadable" } as const;
+  const AGAIN = `Tried again, with the same result. ${KEY_UNREADABLE}`;
+  /** The screen's own buttons, without the "i"s, the fold and Close; the filled one with a star. */
+  const choices = () =>
+    shown.root
+      .findAll(
+        (node) =>
+          node.type === "button" &&
+          String(node.props.className).split(" ").includes("button") &&
+          textOf(node) !== "",
+      )
+      .map((node) => `${node.props["data-variant"] === "primary" ? "*" : ""}${textOf(node)}`);
+  const alerts = () => shown.root.findAll((node) => node.props.role === "alert").map(textOf);
+  const later = () => {
+    let answer = (_answer: unknown) => {};
+    const promise = new Promise((resolve) => (answer = resolve));
+    return { promise, answer: (value: unknown) => act(async () => answer(value)) };
+  };
+  const code = {
+    kind: "made",
+    code: "MADEUPCODEABCDEFGHIJ",
+    expiresAt: Date.now() + 60_000,
+    host: null,
+    engineId: "engine-made-up",
+  };
+  const tunnel = { available: true, on: true, ours: true };
+
+  it("#5752: Try again is the phone sheet's main button, and a key it finds readable goes on to the code", async () => {
+    const first = later();
+    await mount(sheet(unreadable), { phoneWifiCode: [first.promise] });
+    expect(alerts()).toEqual([KEY_UNREADABLE]);
+    expect(choices()).toEqual(["*Try again", "Make a new key"]);
+    await press("Try again");
+    // It says that it asks, and another press meanwhile asks for nothing more.
+    expect(choices()).toEqual(["*Turning on…"]);
+    await press("Turning on…");
+    await first.answer(made);
+    expect(asked).toEqual(["phoneWifiCode"]);
+    expect(text()).toContain("Scan this with Clawtrate on your iPhone");
+  });
+
+  it("#5752: Try again that finds it unreadable still says that it tried, with the same choices", async () => {
+    await mount(sheet(unreadable), { phoneWifiCode: [unreadable, unreadable, gone] });
+    for (const _ of [1, 2]) {
+      await press("Try again");
+      expect(alerts()).toEqual([AGAIN]);
+      expect(choices()).toEqual(["*Try again", "Make a new key"]);
+    }
+    // Gone by now: only a new key helps.
+    await press("Try again");
+    expect(alerts()).toEqual([KEY_GONE]);
+    expect(choices()).toEqual(["*Make a new key"]);
+    expect(asked).toEqual(["phoneWifiCode", "phoneWifiCode", "phoneWifiCode"]);
+  });
+
+  it("#5752: a key that is gone keeps Make a new key as the main button, with no Try again", async () => {
+    await mount(sheet(gone), {});
+    expect(alerts()).toEqual([KEY_GONE]);
+    expect(choices()).toEqual(["*Make a new key"]);
+  });
+
+  it("#5752: Make a new key beside Try again still asks its question first, then makes the code", async () => {
+    await mount(sheet(unreadable), { engineKeyRenew: [{ kind: "made" }], phoneWifiCode: [made] });
+    await press("Make a new key");
+    expect(text()).toContain("Make a new key?");
+    expect(asked).toEqual([]);
+    await press("Cancel");
+    expect(asked).toEqual([]);
+    expect(choices()).toEqual(["*Try again", "Make a new key"]);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(asked).toEqual(["engineKeyRenew", "phoneWifiCode"]);
+    expect(text()).toContain("Scan this with Clawtrate on your iPhone");
+  });
+
+  it("#5752: a sheet closed while Try again asks goes on with nothing", async () => {
+    const first = later();
+    let closed = 0;
+    const open = createElement(ThisMacPhoneSheet, {
+      connection: mine,
+      initial: { kind: "problem", answer: unreadable },
+      onClose: () => void (closed += 1),
+    });
+    await mount(open, { phoneWifiCode: [first.promise] });
+    await press("Try again");
+    await act(() => shown.unmount());
+    await first.answer(unreadable);
+    expect(asked).toEqual(["phoneWifiCode"]);
+    expect(closed).toBe(0);
+  });
+
+  it("#5752: With Tailscale and a typed address have Try again too, each for its own code", async () => {
+    const both = { ...mine, tunnel };
+    const open = createElement(ThisMacPhoneSheet, {
+      connection: both,
+      initial: { kind: "offer" },
+      onClose() {},
+    });
+    await mount(
+      open,
+      {
+        phoneTailscaleLook: [{ kind: "looked" }],
+        phoneTailscaleCode: [unreadable, unreadable],
+        phoneAddressCode: [unreadable, unreadable, made],
+      },
+      both,
+    );
+    await press("Make a code");
+    expect(alerts()).toEqual([KEY_UNREADABLE]);
+    expect(choices()).toEqual(["*Turn on", "Try again", "Make a new key"]);
+    await press("Try again");
+    expect(alerts()).toEqual([AGAIN]);
+
+    await press("Have a secure address?");
+    await act(async () =>
+      shown.root.findAll((node) => node.type === "input")[0]!.props.onChange!({
+        target: { value: "https://mac.example.com" },
+      }),
+    );
+    await press("Make a code");
+    expect(alerts()).toEqual([AGAIN, KEY_UNREADABLE]);
+    expect(choices().slice(3)).toEqual(["Try again", "Make a new key"]);
+    await press("Try again");
+    expect(alerts()).toEqual([AGAIN, AGAIN]);
+    await press("Try again");
+    expect(asked.filter((type) => type === "phoneTailscaleCode")).toHaveLength(2);
+    expect(asked.filter((type) => type === "phoneAddressCode")).toHaveLength(3);
+    expect(asked).not.toContain("engineKeyRenew");
+    expect(text()).toContain("mac.example.com, the address you gave.");
+  });
+
+  it("#5752: the Sharing card tries the key again, and says what that try was answered", async () => {
+    const lan = { on: true, listening: false, reason: "key-unreadable" } as const;
+    const card = { ...mine, lan };
+    const [first, second] = [later(), later()];
+    await mount(
+      createElement(ThisMacSharing, { connection: card }),
+      {
+        phoneWifiOn: [first.promise, second.promise, { kind: "port-taken", port: 4791 }, gone],
+        engineKeyRenew: [{ kind: "made" }],
+      },
+      card,
+    );
+    expect(text()).toContain(KEY_UNREADABLE);
+    expect(choices()).toEqual(["Try again", "Make a new key", "Turn off sharing…"]);
+    // Only what a try was answered is an alert. The sentence stays in place while one asks.
+    expect(alerts()).toEqual([]);
+    await press("Try again");
+    expect(choices()).toEqual(["Turning on…", "Make a new key", "Turn off sharing…"]);
+    expect(text()).toContain(KEY_UNREADABLE);
+    expect(alerts()).toEqual([]);
+    await press("Turning on…");
+    await press("Make a new key");
+    expect(text()).not.toContain("Make a new key?");
+    await first.answer(unreadable);
+    expect(asked).toEqual(["phoneWifiOn"]);
+    expect(alerts()).toEqual([AGAIN]);
+    await press("Try again");
+    expect(alerts()).toEqual([AGAIN]);
+    await second.answer(unreadable);
+    expect(alerts()).toEqual([AGAIN]);
+    // The key can be read now, and something else is in the way: no words of the key any more.
+    await press("Try again");
+    expect(alerts()).toEqual([
+      expect.stringContaining("Another program on this Mac is in the way (port 4791)."),
+    ]);
+    expect(choices()).toEqual(["Try again", "Turn off sharing…"]);
+    await press("Try again");
+    expect(text()).toContain(KEY_GONE);
+    expect(choices()).toEqual(["Make a new key", "Turn off sharing…"]);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(asked.slice(4)).toEqual(["engineKeyRenew"]);
+  });
+
+  /** The card and Make a code on this Mac's page, whose engine's own reason `says` changes. */
+  const page = async (answers: Parameters<typeof mount>[1], lan: ConnectionState["lan"]) => {
+    const screen = (now: ConnectionState["lan"]) => {
+      const connection = { ...mine, lan: now! };
+      return createElement(
+        "div",
+        null,
+        createElement(ThisMacPhoneCards, { key: 1, connection, owner: "a", ask: 0, onAsked() {} }),
+        createElement(ThisMacSharing, { key: 2, connection }),
+      );
+    };
+    await mount(screen(lan), answers, { ...mine, lan: lan! });
+    return { says: (now: ConnectionState["lan"]) => change(screen(now)) };
+  };
+  const UNREAD = { on: true, listening: false, reason: "key-unreadable", port: 4791 } as const;
+  const TAKEN = { ...UNREAD, reason: "port-taken" } as const;
+  const IN_THE_WAY = "Another program on this Mac is in the way (port 4791).";
+
+  const ON = { on: true, listening: true, port: 4791 } as const;
+  /** The one alert there is, to tell a new one with the same words from the one before. */
+  const alert = () => {
+    const found = shown.root.findAll((node) => node.props.role === "alert");
+    expect(found).toHaveLength(1);
+    return found[0];
+  };
+
+  it("#5995: the Sharing card's sentence stays while a try asks, and each failed try says it anew", async () => {
+    const [second, third] = [later(), later()];
+    const answers = { phoneWifiOn: [unreadable, second.promise, third.promise] };
+    const { says } = await page(answers, UNREAD);
+    await press("Try again");
+    const first = alert();
+    await press("Try again");
+    expect(alert()).toBe(first);
+    await second.answer(unreadable);
+    expect(alerts()).toEqual([AGAIN]);
+    expect(alert()).not.toBe(first);
+    // One that works says nothing: the engine's own word that it listens comes next.
+    const last = alert();
+    await press("Try again");
+    await third.answer({ kind: "on" });
+    expect(alert()).toBe(last);
+    await says(ON);
+    expect(alerts()).toEqual([]);
+    expect(text()).toContain("Reachable on your Wi-Fi");
+  });
+
+  it("#5995: what a try was answered is forgotten once the engine's reason is another, also when the first one comes back", async () => {
+    const { says } = await page({ phoneWifiOn: [{ kind: "port-taken", port: 4791 }] }, UNREAD);
+    await press("Try again");
+    // The answer comes a moment before the engine's reason, which changes nothing on the card.
+    const said = alert();
+    expect(alerts()).toEqual([expect.stringContaining(IN_THE_WAY)]);
+    await says(TAKEN);
+    expect(alert()).toBe(said);
+    await says(ON);
+    await says(UNREAD);
+    expect(text()).toContain(KEY_UNREADABLE);
+    expect(text()).not.toContain(IN_THE_WAY);
+    expect(choices()).toContain("Make a new key");
+  });
+
+  it("#5995: once Make a new key goes with its reason, the Sharing card's first line has the keyboard", async () => {
+    const { says } = await page({ engineKeyRenew: [{ kind: "made" }] }, UNREAD);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(focused).toEqual([]);
+    await says(TAKEN);
+    expect(choices()).toEqual(["*Make a code", "Try again", "Turn off sharing…"]);
+    expect(focused).toEqual([expect.stringContaining("settings-card-title")]);
+  });
+
+  it("#5995: Make a code's sheet follows the engine's reason while it is open", async () => {
+    const { says } = await page({}, UNREAD);
+    await press("Make a code");
+    expect(alerts()).toEqual([KEY_UNREADABLE]);
+    expect(choices()).toContain("*Try again");
+    await says(TAKEN);
+    expect(alerts()).toEqual([expect.stringContaining(IN_THE_WAY)]);
+    expect(text()).not.toContain("Make a new key");
+    await says(ON);
+    expect(alerts()).toEqual([]);
+    expect(choices().filter((label) => label === "*Make a code")).toHaveLength(2);
+  });
+
+  it("#5752: a device's and a computer's code on this Mac's bots have Try again, and Make a new key under it", async () => {
+    const background: ConnectionState = {
+      ...theirs,
+      backgroundEngine: { state: "open", app: "on" },
+    };
+    const phone = createElement(OtherPhone, { other: { name: "this Mac" }, ask: 0, onAsked() {} });
+    const add = createElement(AddPage, { home: "this Mac", homeAtStart: "This Mac", onSsh() {} });
+    for (const [page, asks, answer, asking] of [
+      // The device's button keeps its words while it asks (#5146).
+      [phone, "otherComputerPhoneCode", made, "Try again"],
+      [add, "workCode", code, "Making a code…"],
+    ] as const) {
+      const second = later();
+      await mount(page, { [asks]: [unreadable, second.promise, answer] }, background);
+      await press("Make a code");
+      expect(alerts()).toEqual([KEY_UNREADABLE]);
+      expect(choices()).toEqual(["*Try again", "Make a new key"]);
+      await press("Try again");
+      expect(choices()).toEqual([`*${asking}`]);
+      expect(alerts()).toEqual([]);
+      await press(asking);
+      await second.answer(unreadable);
+      expect(asked).toEqual([asks, asks]);
+      expect(alerts()).toEqual([AGAIN]);
+      await press("Make a new key");
+      expect(text()).toContain("Make a new key?");
+      await press("Cancel");
+      await press("Try again");
+      expect(asked).toEqual([asks, asks, asks]);
+      expect(text()).toContain("MADEUPCODEABCDEFGHIJ");
+      if (page === phone) await act(() => shown.unmount());
+    }
   });
 });

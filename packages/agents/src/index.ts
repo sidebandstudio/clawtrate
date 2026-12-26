@@ -5,6 +5,7 @@ export {
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
   STOP_TASKS_WAIT_MS,
+  UnansweredError,
 } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";
@@ -23,7 +24,7 @@ export {
 } from "./commands.ts";
 export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
-export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
+export { isFileInside, pathFacts, type PathFacts, steadyPathFacts, walkedFolder } from "./paths.ts";
 export {
   LOADED_BELOW,
   LOADED_FILES,

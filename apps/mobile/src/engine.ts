@@ -199,7 +199,7 @@ export function engineClient(
       }));
     });
   }
-  const engineSession = createEngineSession(engine, { attachments });
+  const engineSession = createEngineSession(engine, { attachments, retryRoutineStarts: true });
   const elsewhere = (command: BridgeCommand) =>
     (command.type === "connect" && command.url !== url) || PHONE_NO_CALLS.has(command.type);
   const session: BridgeSession = {

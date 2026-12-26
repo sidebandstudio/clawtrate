@@ -2,7 +2,8 @@
 // with scripted agents: when the bot moves to another agent, when the program's stored
 // conversation is gone, and when a setting change opens a session that cannot resume. The person's
 // newest message comes last, the task says in one line what happened, and `read_task` with no id
-// reads the bot's own task.
+// reads the bot's own task. A new session waits for the step on the bot's skills before it opens,
+// which a stand-in around the engine's own step holds.
 
 import {
   ScriptedAgent,
@@ -14,11 +15,14 @@ import {
   type ScriptStep,
   type TurnFailure,
 } from "@clawtrate/agents";
-import { join } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type * as Bots from "../src/bots/index.ts";
 import {
+  addSkillFile,
   carriedOnLine,
   type EngineRecord,
   FRESH_CONVERSATION_LINE,
@@ -40,6 +44,46 @@ import {
 } from "../src/turns/handoff.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+/** While `held`, each step on a bot's skills waits until the test lets it go or the engine closes. */
+const skillSteps = vi.hoisted(() => ({
+  held: false,
+  planned: false,
+  waiting: [] as (() => void)[],
+}));
+vi.mock("../src/bots/index.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof Bots>();
+  return {
+    ...original,
+    linkAfterSkillEdit(...args: Parameters<typeof original.linkAfterSkillEdit>) {
+      // The helper has its list. A settings edit cannot start a second helper for this bot.
+      if (!skillSteps.planned) original.linkAfterSkillEdit(...args);
+    },
+    async linkBotSkills(...args: Parameters<typeof original.linkBotSkills>) {
+      const signal = args[3];
+      const planned = skillSteps.planned ? await original.linkBotSkills(...args) : undefined;
+      if (skillSteps.held && signal?.aborted !== true) {
+        await new Promise<void>((resolve) => {
+          skillSteps.waiting.push(resolve);
+          signal?.addEventListener("abort", () => resolve(), { once: true });
+        });
+      }
+      return planned ?? original.linkBotSkills(...args);
+    },
+  };
+});
+
+/** Lets every held step go on, and holds no more. */
+const letGo = () => {
+  skillSteps.held = false;
+  skillSteps.planned = false;
+  for (const go of skillSteps.waiting.splice(0)) go();
+};
+/** Holds each step on a bot's skills from now on, until `letGo`. */
+const hold = () => {
+  skillSteps.held = true;
+  onTestFinished(letGo);
+};
 
 const say = (text: string): ScriptStep => ({ type: "say", pieces: [text] });
 
@@ -177,10 +221,15 @@ async function engine(agents: Record<string, AgentAdapter>, botAgent = "codex") 
     peer.send({ t: "unfollow", stream: "task", taskId: id });
     return frame;
   };
-  /** Sends `text` and waits for its turn to end. */
-  const send = async (text: string, quotes?: Frame[]): Promise<Frame> => {
+  /** Sends `text`, runs `during`, and waits for its turn to end. */
+  const send = async (
+    text: string,
+    quotes?: Frame[],
+    during?: () => Promise<void>,
+  ): Promise<Frame> => {
     const before = ((await shown()).turns as Frame[]).length;
     await command(peer, "message.send", { taskId, text, quotes });
+    await during?.();
     for (;;) {
       const now = await shown();
       const turns = now.turns as Frame[];
@@ -480,6 +529,223 @@ describe("a task's new agent conversation", () => {
     );
     expect(handed.length).toBeLessThanOrEqual(24_000);
     expect(claude.prompts[0]?.endsWith("try again")).toBe(true);
+  });
+
+  it("F-723: the new agent reads the bot's skill at session open and gets the conversation once", async () => {
+    const codex = agent("codex", [[say("Here is the stats page.")]], { capabilities: RESUMES });
+    const claude = agent("claude", [[say("Redoing the chart now.")], [say("Added the legend.")]], {
+      capabilities: RESUMES,
+    });
+    let skillAtOpen: string | undefined;
+    const e = await engine({
+      codex: codex.adapter,
+      claude: {
+        ...claude.adapter,
+        async openSession(input) {
+          skillAtOpen = readFileSync(join(input.cwd, ".claude/skills/chart/SKILL.md"), "utf8");
+          return claude.adapter.openSession(input);
+        },
+      },
+    });
+    await e.send("Make a stats page for the team");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+
+    const root = dirname(codex.opened[0]!.cwd);
+    addSkillFile(root, e.botId, ["skills", "chart", "SKILL.md"], Buffer.from("Label each axis."));
+    hold();
+    await e.send("try again", undefined, async () => {
+      await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
+      // While the new session's step waits, no session opens and nothing is said.
+      expect(claude.opened).toEqual([]);
+      expect(await e.lines()).toEqual([]);
+      // Only the pending step can link this skill before the new agent opens.
+      expect(existsSync(join(root, e.botId, ".claude/skills/chart"))).toBe(false);
+      letGo();
+    });
+
+    expect(skillAtOpen).toBe("Label each axis.");
+    expect(claude.opened).toHaveLength(1);
+    expect(claude.opened[0]).not.toHaveProperty("resumeSessionId");
+    const prompt = claude.prompts[0]!;
+    const handed = handedIn(prompt)!;
+    expect(handed).toBeDefined();
+    const asked = handed.indexOf("Make a stats page for the team");
+    expect(asked).toBeGreaterThan(-1);
+    expect(handed.indexOf("Here is the stats page.")).toBeGreaterThan(asked);
+    expect(handed).not.toContain("try again");
+    expect(prompt.endsWith("try again")).toBe(true);
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+
+    // The conversation goes on: nothing is handed over again.
+    await e.send("Add a legend");
+    expect(claude.opened).toHaveLength(1);
+    expect(handedIn(claude.prompts[1])).toBeUndefined();
+    expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+  });
+
+  it.each([
+    ["agent", "linking"],
+    ["subscription", "linking"],
+    ["agent", "opening"],
+    ["agent", "a refused open"],
+  ])(
+    "#2112: only the new %s gets a message after a switch during %s before the turn starts",
+    async (change, during) => {
+      const opening = Promise.withResolvers<void>();
+      onTestFinished(() => opening.resolve());
+      const first = agent("first", [[say("Previous.")]], {
+        open: async () => {
+          if (during === "linking") throw new Error("Previous program unavailable.");
+          await opening.promise;
+          if (during === "a refused open") throw new Error("Previous program unavailable.");
+        },
+      });
+      const next = agent("next", [[say("Current.")]]);
+      const home = realpathSync(tempDir("other-subscription-"));
+      const closed = vi.fn();
+      const e = await engine({
+        codex: {
+          ...first.adapter,
+          async openSession(input) {
+            if (input.home === home) return next.adapter.openSession(input);
+            const session = await first.adapter.openSession(input);
+            return {
+              ...session,
+              close() {
+                closed();
+                return session.close();
+              },
+            };
+          },
+        },
+        claude: next.adapter,
+      });
+      const add = { agent: "codex", name: "Other", home };
+      const update =
+        change === "agent"
+          ? { agent: "claude" }
+          : { subscription: made(await command(e.peer, "subscription.add", add)) };
+      if (during === "linking") hold();
+      await e.send("Make a chart", undefined, async () => {
+        const waiting = during === "linking" ? skillSteps.waiting : first.opened;
+        await vi.waitFor(() => expect(waiting).toHaveLength(1));
+        await command(e.peer, "bot.update", { botId: e.botId, ...update });
+        letGo();
+        opening.resolve();
+      });
+      expect(first.opened).toHaveLength(during === "linking" ? 0 : 1);
+      expect(first.prompts).toEqual([]);
+      expect(closed).toHaveBeenCalledTimes(during === "opening" ? 1 : 0);
+      expect(next.prompts).toHaveLength(1);
+      expect(next.prompts[0]).toContain("Make a chart");
+    },
+  );
+
+  describe.each(["linking", "opening"])("while %s", (during) => {
+    const rules = { deny: ["web"] };
+    const askFirst = ["mcp__clawtrate__message_bot"];
+    it.each([
+      { change: "asking on", set: { permissions: "ask" }, want: { permissionMode: "ask" } },
+      { change: "new rules", set: { rules }, want: { rules } },
+      { change: "tools to ask about", set: { askFirst }, want: { askFirst } },
+      {
+        change: "asking off with new rules",
+        set: { permissions: "full", rules },
+        want: { permissionMode: "full-access", rules },
+      },
+      { change: "asking off alone", set: { permissions: "full" }, want: { permissionMode: "ask" } },
+    ])(
+      "#2112: the session gets the right settings after switching $change",
+      async ({ set, want }) => {
+        const opening = Promise.withResolvers<void>();
+        onTestFinished(() => opening.resolve());
+        const codex = agent("codex", [[say("Done.")]], {
+          open: async () => {
+            if (during === "opening") await opening.promise;
+          },
+        });
+        const e = await engine({ codex: codex.adapter });
+        const permissions = "permissions" in set && set.permissions === "full" ? "ask" : "full";
+        await command(e.peer, "bot.update", { botId: e.botId, permissions });
+        if (during === "linking") hold();
+        await e.send("Make a chart", undefined, async () => {
+          const waiting = during === "linking" ? skillSteps.waiting : codex.opened;
+          await vi.waitFor(() => expect(waiting).toHaveLength(1));
+          await command(e.peer, "bot.update", { botId: e.botId, ...set });
+          letGo();
+          opening.resolve();
+        });
+        const { permissionMode, rules: activeRules, askFirst: tools } = codex.opened.at(-1)!;
+        expect({ permissionMode, rules: activeRules, askFirst: tools }).toMatchObject(want);
+        expect(codex.prompts).toHaveLength(1);
+        expect(codex.prompts[0]).toContain("Make a chart");
+      },
+    );
+  });
+
+  it("#2112: a skill added in Settings during linking reaches the next session once", async () => {
+    const atOpen: boolean[] = [];
+    const codex = agent("codex", [[say("Done.")], [say("Again.")]], { capabilities: RESUMES });
+    const e = await engine({
+      codex: {
+        ...codex.adapter,
+        async openSession(input) {
+          atOpen.push(existsSync(join(input.cwd, ".agents/skills/chart/SKILL.md")));
+          return codex.adapter.openSession(input);
+        },
+      },
+    });
+    hold();
+    skillSteps.planned = true;
+    await e.send("Make a chart", undefined, async () => {
+      await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
+      const added = await e.peer.call("bot.skill.add", {
+        botId: e.botId,
+        name: "chart",
+        description: "Label a chart",
+        text: "Label each axis.",
+      });
+      expect(added.ok).toBe(true);
+      expect(atOpen).toEqual([]);
+      letGo();
+    });
+    expect(atOpen).toEqual([false]);
+    await e.send("Label the axes");
+    expect(atOpen).toEqual([false, true]);
+    expect(codex.opened[1]?.resumeSessionId).toBe("codex-1");
+    await e.send("Add a legend");
+    expect(atOpen).toEqual([false, true]);
+  });
+
+  it("F-723: opens nothing and says nothing for a turn stopped while that step waits, and the next new conversation is handed what was said", async () => {
+    const codex = agent("codex", [[say("Here is the stats page.")]], { capabilities: RESUMES });
+    const claude = agent("claude", [[say("On it.")]], { capabilities: RESUMES });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    await e.send("Make a stats page for the team");
+    await command(e.peer, "bot.update", { botId: e.botId, agent: "claude" });
+
+    hold();
+    const stopped = await e.send("try again", undefined, async () => {
+      await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
+      const turnId = ((await e.shown()).turns as Frame[]).at(-1)?.id;
+      await command(e.peer, "turn.stop", { turnId });
+      // The step ends after the Stop: its turn goes no further.
+      letGo();
+    });
+    expect((stopped.turns as Frame[]).at(-1)?.status).toBe("stopped");
+    expect(claude.opened).toEqual([]);
+    expect(await e.lines()).not.toContain(carriedOnLine("claude"));
+
+    await e.send("try once more");
+    expect(claude.opened).toHaveLength(1);
+    const prompt = claude.prompts[0]!;
+    const handed = handedIn(prompt)!;
+    expect(handed).toContain("Make a stats page for the team");
+    expect(handed).toContain("Here is the stats page.");
+    // The stopped turn's message was never given to a program, so it is no part of what was said.
+    expect(handed).not.toContain("try again");
+    expect(prompt.endsWith("try once more")).toBe(true);
+    expect((await e.lines()).filter((line) => line === carriedOnLine("claude"))).toHaveLength(1);
   });
 });
 

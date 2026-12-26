@@ -14,6 +14,7 @@ import {
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
   onlyOthers,
+  randomId,
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
@@ -24,6 +25,7 @@ import {
   type RoutineFields,
   type RoutineHistoryRun,
   type RoutineRun,
+  type RoutineRunNow,
   type RoutineFailure,
   type RoutineSkip,
   type RoutineSchedule,
@@ -109,6 +111,7 @@ interface CheckInRun {
   slot?: number;
   firedAt: number;
   taskId: string | null;
+  turnId: string | null;
   status: string;
   reason: string | null;
   turn: Turn;
@@ -298,6 +301,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     sessionKey: run.taskId,
     manual: false,
     ...(state === undefined ? {} : { turn: state }),
+    ...(run.turnId === null ? {} : { turnId: run.turnId }),
     ...waitOf(run.turn),
     ...(run.turn?.waiting ? { waiting: true } : {}),
   };
@@ -919,17 +923,43 @@ export const ROUTINE_COMMANDS = {
       return failed(error);
     }
   },
-  async runRoutineNow(command, { client }) {
+  async runRoutineNow(command, { client, routineStarts }) {
     const held = notSent(client, command.stamp, "canOperate", command.listedOn);
     if (held !== null) return held;
-    try {
-      const past = command.pastWeekLimit && { pastWeekLimit: true as const };
-      await client.command("checkin.run", { checkInId: command.id, ...past });
-      await refresh(client);
-      return { status: "started", runId: null };
-    } catch (error) {
-      return failed(error);
-    }
+    const past = command.pastWeekLimit && { pastWeekLimit: true as const };
+    const payload = { checkInId: command.id, ...past };
+    // A run may finish before the phone reconnects. Only another press sends the command
+    // again, under the original id so the engine can return its first answer.
+    const key = JSON.stringify([command.stamp.gatewayId, command.id, !!past]);
+    const previous = routineStarts?.get(key);
+    if (previous?.pending) return previous.pending;
+    if (routineStarts && !previous && routineStarts.size >= MAX_ROUTINES)
+      return { status: "refused", error: "Too many routine starts are still unconfirmed." };
+    const start = async (id?: string): Promise<RoutineRunNow> => {
+      try {
+        if (id) await client.commandOnce("checkin.run", payload, id);
+        else await client.command("checkin.run", payload);
+        await refresh(client);
+        routineStarts?.delete(key);
+        return { status: "started", runId: null, ...(previous && { retried: true }) };
+      } catch (error) {
+        const result = failed(error);
+        // A retry that never left the phone says nothing about the first press.
+        if (
+          id &&
+          routineStarts?.has(key) &&
+          (result.status === "unknown" || (previous && result.status === "not-sent"))
+        )
+          routineStarts.set(key, { id });
+        else routineStarts?.delete(key);
+        return result;
+      }
+    };
+    if (!routineStarts) return start();
+    const id = previous?.id ?? `run:${randomId()}`;
+    const pending = start(id);
+    routineStarts.set(key, { id, pending });
+    return pending;
   },
   async removeRoutine(command, { client }) {
     const held = notSent(client, command.stamp, "canManage", command.listedOn);

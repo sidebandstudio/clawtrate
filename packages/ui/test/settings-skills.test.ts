@@ -16,6 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SkillsSection } from "../src/bots/BotSkills.tsx";
 import { setBotSettingsOpener, settlement } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { botsNamed, followerIds, foundBy, skillRows } from "../src/settings/skills-list.ts";
@@ -60,6 +61,7 @@ function stateOf(bots: Bot[], more: Partial<ClawtrateState["connection"]> = {}):
       engine: true,
       library: true,
       gatewayId: "engine-1",
+      canOperate: true,
       canManage: true,
       ...more,
     },
@@ -73,6 +75,52 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+it.each([true, false])(
+  "#2112: the bot shows both reasons once under the old skill name, with a local copy %s",
+  async (local) => {
+    const name = "notes";
+    const renamed = "The old copy couldn't be renamed.";
+    const taken = "A folder already has this name.";
+    const state = stateOf(BOTS);
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async () => ({
+        own: local ? [{ name, editable: true, shared: true }] : [],
+        agent: [],
+        left: [renamed, taken, renamed].map((why) => ({ name, why })),
+      }),
+    } as unknown as ClawtrateBridge;
+    const children = createElement(SkillsSection, {
+      botId: "wren",
+      name: "Wren",
+      agent: "Codex",
+      unused: [],
+      commandsRev: 0,
+      runs: "",
+      admin: true,
+      connection: state.connection,
+      removed: null,
+      changes: { by: () => null, gone: () => [] },
+      onOpen: vi.fn(),
+      onAdd: vi.fn(),
+      onUndo: vi.fn(),
+      onUndone: vi.fn(),
+      onReread: vi.fn(),
+      announce: vi.fn(),
+    });
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children }));
+    });
+    opened = tree;
+    const rows = tree.root.findAll((node) => node.props.className === "b-row-main");
+    expect(rows).toHaveLength(1);
+    const reasons = tree.root.findAll((node) => node.type === "small");
+    expect(reasons.map((node) => node.children.join(""))).toEqual([renamed, taken]);
+  },
+);
 
 /** The page as in a window; `answer` is the stand-in's to each command that isn't a plain read. */
 async function mount(
@@ -278,6 +326,50 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain("What for.");
   });
 
+  it("#2112: Off and Delete identify the bot that still has the skill, and clear the warning after a successful run", async () => {
+    const left =
+      "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.";
+    const failed = stands("otto", { on: false, left });
+    const skill = shared("tide", stands("wren"), failed);
+    const library = {
+      shared: [skill],
+      own: [],
+      deleted: [
+        { id: "old", name: "wind", wasOn: ["pip"], bots: [stands("pip", { on: false, left })] },
+      ],
+    };
+    const page = await mount(library);
+    expect(page.shown()).toContain("On Wren");
+    expect(page.shown()).toContain(`Otto ${left}`);
+    expect(page.shown()).toContain(`Pip ${left}`);
+    await page.open("shared:s-tide");
+    expect(page.row("otto")).toContain(left);
+    expect(page.row("otto")).not.toContain(W.offNextRun);
+    expect(page.row("wren")).not.toContain(left);
+    skill.bots.pop();
+    await page.focus();
+    expect(page.row("otto")).not.toContain(left);
+  });
+
+  it("#2112: a reader sees a failed removal instead of Off and gets no deleted skill details", async () => {
+    const left =
+      "Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.";
+    const page = await mount(
+      {
+        shared: [shared("tide", stands("otto", { on: false, left }))],
+        own: [],
+        deleted: [
+          { id: "old", name: "wind", wasOn: ["pip"], bots: [stands("pip", { on: false, left })] },
+        ],
+      },
+      { state: stateOf(BOTS, { canManage: false }) },
+    );
+    expect(page.shown()).not.toContain("wind");
+    expect(page.shown()).not.toContain("Not on any bot");
+    await page.open("shared:s-tide");
+    expect(page.row("otto")).toBe(`Otto${left}`);
+  });
+
   it("#4860: a bot a skill didn't reach says the engine's sentence for why, and the usual again once a run brought it, with the page open", async () => {
     const why = "This computer's disk is full.";
     const library = {
@@ -311,6 +403,15 @@ describe("Settings › Skills", () => {
     const tasksByBot = { otto: [{ key: "t-1", status: "running" }] };
     await page.become({ ...stateOf(BOTS), tasksByBot } as unknown as ClawtrateState);
     expect(page.row("otto")).toBe("Otto");
+  });
+
+  it("#5506: a bot's own skill shows its short description under the bot's name", async () => {
+    const page = await mount(
+      { shared: [], own: [own("wren", "tide")] },
+      { state: stateOf([bot("wren", { theme: "weather" }), bot("otto")]) },
+    );
+    await page.open("own:wren:tide");
+    expect(page.row("wren")).toBe(`Wrenweather${W.itsOwn}`);
   });
 
   it("#4321: turning a bot's own skill on for another bot shares it, and the page goes on as the shared one's", async () => {
@@ -1001,7 +1102,7 @@ describe("Settings › Skills", () => {
     expect(page.text(foot)).toContain("It changed again.");
   });
 
-  it("#4321: a device that only reads sees what's different and nothing to press; an engine from before offers none of it", async () => {
+  it("#4321: a Member sees what's different and nothing to press; an engine from before offers none of it", async () => {
     const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
     const reading = await mount(library, {
       state: stateOf(BOTS, { libraryOwn: true, canManage: false }),
@@ -1014,6 +1115,28 @@ describe("Settings › Skills", () => {
     const before = await mount(library);
     await before.open("shared:s-tide");
     expect(before.shown()).not.toContain(W.see);
+  });
+
+  it("#2112: a device that may only read is told in a sentence that it can't open a bot's files; nothing is asked of the engine and nothing failed", async () => {
+    const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
+    const only = { libraryOwn: true, canOperate: false, canManage: false };
+    const files = vi.fn(() => filesOf("Ask.", "a"));
+    const page = await mount(library, { state: stateOf(BOTS, only), files });
+    await page.open("shared:s-tide");
+    await page.press(`${W.see}: Wren`);
+    expect(page.shown()).toContain(W.different);
+    expect(page.shown()).toContain(
+      "This device can't open a bot's files, so it can't show what's different.",
+    );
+    expect(files).not.toHaveBeenCalled();
+    expect(page.shown()).not.toContain(W.comparing);
+    expect(page.shown()).not.toContain(W.again);
+    expect(page.all((node) => node.props.role === "alert")).toEqual([]);
+    // Once it may, the page it is on compares them.
+    await page.become(stateOf(BOTS, { ...only, canOperate: true }));
+    expect(files).toHaveBeenCalledTimes(2);
+    expect(page.shown()).not.toContain(W.cantOpen);
+    expect(page.shown()).toContain(W.nothing);
   });
 
   it("#4321: the same skill on several bots is joined from its row, with Undo; not where one of them can't be shared", async () => {
@@ -1188,6 +1311,31 @@ describe("Settings › Skills", () => {
       expect(page.shown(), how).not.toContain(W.which("tide", "Otto"));
       expect(page.sent, how).toHaveLength(sent);
     }
+  });
+
+  it("#2112: a failed removal stays visible without Bring back or Undo once the deleted files expire", async () => {
+    const tide = shared("tide", stands("wren"));
+    const library: SkillLibrary = { shared: [tide], own: [] };
+    const page = await mount(library, { state: giving, answer: deletes(library, tide) });
+    await page.open("shared:s-tide");
+    await page.press(W.delete);
+    await page.press(W.deleteIt);
+    expect(page.button(W.bringBackOf("tide"))).toBeDefined();
+    expect(page.button(W.undo)).toBeDefined();
+    const left = "The bot can still use this skill.";
+    library.deleted = [
+      {
+        ...library.deleted![0]!,
+        canRestore: false,
+        bots: [stands("wren", { on: false, left })],
+      },
+    ];
+    await page.focus();
+    expect(page.shown()).toContain(`Wren ${left}`);
+    expect(
+      page.all((node) => [W.undo, W.bringBack].includes(String(node.props.children))),
+    ).toHaveLength(0);
+    expect(page.shown()).not.toContain(W.keptFor);
   });
 
   it("#4321: a deleted skill whose name another shared one has now says so in place of Bring back and Undo; one on no bot here says that", async () => {

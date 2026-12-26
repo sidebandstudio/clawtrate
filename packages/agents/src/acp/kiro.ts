@@ -18,8 +18,13 @@
 // - `kiro-cli login --use-device-flow` prints "Code: …" and "Open this URL: …", then waits.
 // - Nothing it offers holds "asks first" in a way the folder it works in can't undo, so it is
 //   given no permission mode and asks as its own settings say.
+// - Its Windows installer puts it at `%LOCALAPPDATA%\Kiro-Cli\kiro-cli.exe` and adds that folder to
+//   the person's PATH. The script it comes with (cli.kiro.dev/install.ps1) prints another folder,
+//   in Program Files, but Kiro's own diagnostics name this one (kirodotdev/Kiro#12776).
 
+import { win32 } from "node:path";
 import type { AgentModel } from "../adapter.ts";
+import { isQualified } from "../find.ts";
 import type { AcpAgent } from "./launch.ts";
 
 /** A terminal's escape sequence, taken out whole. */
@@ -56,10 +61,27 @@ export function kiroModels(
   return ids.map((id) => ({ id, name: id, isDefault: id === current, efforts: [], fast: false }));
 }
 
+/**
+ * Where Kiro's Windows installer puts its program: `Kiro-Cli\kiro-cli.exe` in the person's local
+ * app data, or in the profile's own when `env` names none. Undefined when that isn't a path with its
+ * drive or share, since any other could lead to a bot's folder.
+ */
+export function kiroWindowsInstall(env: Readonly<Record<string, string>>): string | undefined {
+  const variable = (name: string) =>
+    Object.entries(env)
+      .findLast(([key]) => key.toUpperCase() === name)?.[1]
+      .trim() || undefined;
+  const profile = variable("USERPROFILE");
+  const local =
+    variable("LOCALAPPDATA") ?? (profile && win32.join(profile, "AppData", "Local")) ?? "";
+  return isQualified(local) ? win32.join(local, "Kiro-Cli", "kiro-cli.exe") : undefined;
+}
+
 export const KIRO: AcpAgent = {
   kind: "kiro",
   name: "Kiro",
   program: "kiro-cli",
+  windowsInstall: kiroWindowsInstall,
   ownCommands: "words",
   // Its V3 engine whatever the person's `acp.agentEngine` says; a Kiro older than 2.36, which has
   // no such flag, does not start.

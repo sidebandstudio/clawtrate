@@ -486,9 +486,14 @@ describe("a listed skill's source, and a bot's own skill read", () => {
     e.scripts.push([[offers([NOTES, MADE, PDF, VIA, HARD]), SAY]]);
     await turn(e.peer, taskId, 1);
     // The engine linked the bot's skill into the place it was free in, and the agent's into the other.
-    expect(readlinkSync(join(folder, ".claude", "skills", "notes"))).toBe("../../skills/notes");
+    // On Windows the link is a junction, which holds the whole path its target resolves to.
+    const linked = (link: string, target: string) =>
+      process.platform === "win32" ? join(folder, link, "..", target) : target;
+    expect(readlinkSync(join(folder, ".claude", "skills", "notes"))).toBe(
+      linked(".claude/skills/notes", "../../skills/notes"),
+    );
     expect(readlinkSync(join(folder, ".agents", "skills", "made"))).toBe(
-      "../../.claude/skills/made",
+      linked(".agents/skills/made", "../../.claude/skills/made"),
     );
     expect(await read(e.peer, "bot.commands", { botId })).toEqual({
       commands: [

@@ -8,8 +8,8 @@ import { join } from "node:path";
 /** The lock a run holds in `<root>`: a file made only if none is there, holding the run's pid. */
 export const UPDATE_LOCK = ".update.lock";
 /**
- * A lock older than this is taken over whatever pid it holds: no run lasts so long, as its steps'
- * waits come to under 30 minutes together, so a pid the system has given to another program since
+ * A lock older than this is taken over whatever pid it holds: a run that waits long marks its own as
+ * new meanwhile (`renewLock` in `update.ts`), so a pid the system has given to another program since
  * keeps an update out for this long at most.
  */
 export const LOCK_STALE_MS = 60 * 60_000;

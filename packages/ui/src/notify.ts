@@ -20,7 +20,7 @@ import {
   type Task,
   type TaskNotify,
 } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { liveRead } from "./TaskModel.tsx";
 
 /** The host's switches and the system's answer, once read; null before, and where there are none. */
@@ -123,7 +123,10 @@ export function notificationsNote(
   snapshot: Pick<NotificationsSnapshot, "system" | "platform"> & { enabled?: boolean },
   kept = "Kept on this device.",
 ) {
-  return snapshot.enabled !== false && snapshot.system === "off"
+  if (snapshot.enabled === false) return kept;
+  if (snapshot.system === "failed")
+    return `Windows couldn't show the last notification. If none show, look ${SYSTEM_PLACE.win32}. ${kept}`;
+  return snapshot.system === "off"
     ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
     : kept;
 }
@@ -142,8 +145,66 @@ export const QUIET_HOURS_NOTE =
 /** What the "i" beside a task's own Notifications says. */
 export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";
 
-/** A change of quiet hours or of a task's own setting the host didn't keep. */
+/** A notification setting the host didn't keep. */
 export const NOT_KEPT = "Couldn't keep this on this device.";
+
+/** Show only the bot limit from a host error, which may also contain file or IPC details. */
+export function botRefusal(failure: unknown, name?: string): string {
+  const limit = "Too many bots have notifications off on this device.";
+  const text = failure instanceof Error ? failure.message : String(failure);
+  const full = text.endsWith(limit);
+  if (name === undefined) return full ? limit : NOT_KEPT;
+  return `Couldn't keep this for ${name}.${full ? ` ${limit}` : ""}`;
+}
+
+// Settings can open over a bot's own settings. A retry in either retires the other's earlier save.
+const botSaveStarts = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
+
+/** The switch and "Off for a while" change the same setting. Only its latest save speaks. */
+export function useBotNotificationSaves(
+  host: DesktopNotifications | undefined,
+  refused: (id: string) => void,
+) {
+  const pending = useRef(new Map<string, Promise<NotificationsSnapshot>>());
+  const [errors, setErrors] = useState(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!host) return;
+    const listeners = botSaveStarts.get(host) ?? new Set<(id: string) => void>();
+    botSaveStarts.set(host, listeners);
+    const requests = pending.current;
+    const clear = (id: string) => {
+      requests.delete(id);
+      setErrors((was) => {
+        if (!was.has(id)) return was;
+        const next = new Map(was);
+        next.delete(id);
+        return next;
+      });
+    };
+    listeners.add(clear);
+    return () => {
+      listeners.delete(clear);
+      requests.clear();
+    };
+  }, [host]);
+  const save = async (id: string, request: Promise<NotificationsSnapshot>, name?: string) => {
+    if (host) for (const clear of botSaveStarts.get(host) ?? []) clear(id);
+    pending.current.set(id, request);
+    try {
+      const kept = await request;
+      return pending.current.get(id) === request ? kept : null;
+    } catch (failure) {
+      if (pending.current.get(id) === request) {
+        refused(id);
+        setErrors((was) => new Map(was).set(id, botRefusal(failure, name)));
+      }
+      return null;
+    } finally {
+      if (pending.current.get(id) === request) pending.current.delete(id);
+    }
+  };
+  return { errors, save };
+}
 
 /** A task's own setting refused at the bound. */
 export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have their own notification setting on this device.`;

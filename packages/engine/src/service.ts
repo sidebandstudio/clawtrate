@@ -235,7 +235,12 @@ interface System {
   ended(run: ServiceRun): number | undefined;
   /** Whether the system's answer to `state` says the service is not loaded or not active. */
   gone(run: ServiceRun): boolean;
+  /** The service's process, from `state`'s answer. */
+  process(run: ServiceRun): ServiceProcess;
 }
+
+/** The id of the service's process; `none` while none runs; `unread` for an answer that doesn't say. */
+export type ServiceProcess = number | "none" | "unread";
 
 /** Loaded and running; loaded and not running; not loaded; or the system did not say. */
 export type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
@@ -383,6 +388,13 @@ function macSystem(folder: string, uid: number): System {
         ? codeOf(/^\s*last exit code = (\d+)(?:: [^\n]*)?\s*$/m.exec(run.stdout)?.[1])
         : undefined,
     gone: (run) => run.code === LAUNCHCTL_NOT_FOUND,
+    process(run) {
+      if (run.code !== 0) return run.code === LAUNCHCTL_NOT_FOUND ? "none" : "unread";
+      const pid = /^\s*pid = (\d+)\s*$/m.exec(run.stdout)?.[1];
+      if (pid !== undefined) return Number(pid);
+      const state = /^\s*state = (.+?)\s*$/m.exec(run.stdout)?.[1];
+      return state === undefined || state === "running" ? "unread" : "none";
+    },
   };
 }
 
@@ -461,6 +473,7 @@ function linuxSystem(folder: string): System {
       "--property=UnitFileState",
       "--property=ExecMainCode",
       "--property=ExecMainStatus",
+      "--property=MainPID",
     ),
     stateOf(run) {
       const said = systemdSaid(run);
@@ -480,6 +493,11 @@ function linuxSystem(folder: string): System {
     gone(run) {
       const said = systemdSaid(run);
       return said?.get("LoadState") === "not-found" || said?.get("ActiveState") === "inactive";
+    },
+    process(run) {
+      const pid = systemdSaid(run)?.get("MainPID");
+      if (pid === undefined || !/^\d+$/.test(pid)) return "unread";
+      return pid === "0" ? "none" : Number(pid);
     },
   };
 }
@@ -647,7 +665,14 @@ export interface PackagedService {
    * not loaded is loaded, as `install` would.
    */
   restart(): Promise<void>;
+  /** Its process now, as the service manager says; nothing of the engine is asked. */
+  process(): Promise<ServiceProcess>;
+  /** Adds a line to its log, where it has one; what stands in the way is not said. */
+  log(line: string): void;
 }
+
+/** How long the service manager has to say which process the service runs. */
+const PROCESS_LOOK_MS = 5_000;
 
 /**
  * The service installed for the packaged engine at `root`: a unit of ours whose program is
@@ -665,8 +690,23 @@ export function packagedService(
   if (program === undefined || program[0] !== join(root, CURRENT_LINK, "lib", "node")) {
     return undefined;
   }
+  const home = program.at(-1)!;
   return {
-    home: program.at(-1)!,
+    home,
+    process: async () => system.process(await starter(system.state, PROCESS_LOOK_MS)),
+    log(line) {
+      try {
+        const { O_WRONLY, O_APPEND, O_NOFOLLOW, O_NONBLOCK } = constants;
+        const fd = openSync(join(home, SERVICE_LOG), O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK);
+        try {
+          writeSync(fd, `${line}\n`);
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        // No log, or none it can write to.
+      }
+    },
     restart: async () => {
       const ran = await starter(system.again[0]!);
       // Not loaded, so not running: loaded and started, never stopped first.

@@ -75,6 +75,8 @@ export const ACCESS_WORDS = {
   googleOffLine: "Bots can't use this account.",
   chooseNeedsUpdate: "Update the engine to choose which bots can use this account.",
   noBots: "No bots yet. A new bot starts with all access off.",
+  /** In the permissions' place once the bot chosen is gone. */
+  botGone: "That bot is gone. Choose another.",
   notConnected: "An account that isn't connected",
   notConnectedIn: "an account that isn't connected",
   noActivity: "No activity today",

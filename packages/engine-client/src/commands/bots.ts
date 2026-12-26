@@ -30,6 +30,7 @@ import {
   type KeptRules,
   type ReferenceNow,
   type SharedSkill,
+  type DeletedSkill,
   type MemoryEntry,
   type MemoryItems,
   type MemoryUnread,
@@ -54,7 +55,7 @@ import { DEFAULT_MODEL } from "../fold/accounts.ts";
 import { hiddenIn } from "../fold/record.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers } from "../session.ts";
-import { sharedSkills } from "./shared-skills.ts";
+import { deletedSkills, sharedSkills } from "./shared-skills.ts";
 
 /** A write refused because the file changed since it was read, in the words screens look for. */
 export const CHANGED_SINCE_READ = "This file changed since it was read.";
@@ -584,21 +585,23 @@ export const BOT_COMMANDS = {
   async listBotSkills(command, { client }) {
     const { botId } = command;
     const { library } = client.state.connection;
-    const [{ files }, { commands, at }, shared, its] = (await Promise.all([
+    const [{ files }, { commands, at }, shared, deleted, its] = (await Promise.all([
       client.read("bot.files", { botId }),
       client.read("bot.commands", { botId }),
       // Beside the list, which is shown without them when they can't be read.
       library ? sharedSkills(client, botId).catch(() => []) : [],
+      library ? deletedSkills(client, botId).catch(() => []) : [],
       library ? client.read("library.own", { botId }).catch(() => null) : null,
     ])) as [
       { files: FileEntry[] },
       BotCommands,
       SharedSkill[],
+      DeletedSkill[],
       { skills: { name: string }[] } | null,
     ];
-    const left = shared.flatMap(({ name, bots }) => {
-      const why = bots.find((each) => each.botId === botId)?.left;
-      return why === undefined ? [] : [{ name, why }];
+    const left = [...shared, ...deleted].flatMap(({ name, bots }) => {
+      const bot = bots?.find((each) => each.botId === botId);
+      return bot?.left === undefined ? [] : [{ name: bot.copyName ?? name, why: bot.left }];
     });
     const own = new Map<string, boolean>();
     for (const { name } of files) {

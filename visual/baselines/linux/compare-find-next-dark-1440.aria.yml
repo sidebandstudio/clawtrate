@@ -1,0 +1,91 @@
+- tabpanel "Library":
+  - button "Back to this task's files"
+  - heading "trail-notes.md" [level=3]
+  - button "About trail-notes.md"
+  - button "Find in this file"
+  - button "Compare trail-notes.md with another file"
+  - button "Save trail-notes.md"
+  - button "Copy the text of trail-notes.md"
+  - button "Show in the whole window"
+  - paragraph:
+    - button "Show in chat"
+  - button "Previous file"
+  - text: File 7 of 9
+  - button "Next file"
+  - search:
+    - textbox "Find in this file": lane
+    - status: 2 of 2
+    - button "Previous match"
+    - button "Next match"
+    - button "Close find"
+  - paragraph: − trail-notes.md, sent Today 5:22 PM
+  - paragraph: + trail-notes.md, sent Today 5:25 PM
+  - status: 9 added, 4 removed . Lines only in the first file are marked −, lines only in the second +.
+  - button "Wrap lines"
+  - button "Swap"
+  - button "Close comparison"
+  - list:
+    - listitem: "# Ridge loop: trail notes"
+    - listitem
+    - listitem: "## Getting there"
+    - listitem
+    - listitem:
+      - text: "Only in the first file: Start before"
+      - deletion: "7"
+      - text: ":"
+      - deletion: "00"
+      - text: to have the ridge to yourselves.
+    - listitem:
+      - text: "Only in the first file: Park at the lower car park; the upper one fills by eight on a dry weekend, and the lane to it is single track with few places to pass, so leave room by the gate for the"
+      - deletion: farm
+      - text: "'s"
+      - deletion: trailer
+      - text: .
+    - listitem:
+      - text: "Only in the second file: Start before"
+      - insertion: "6"
+      - text: ":"
+      - insertion: "30"
+      - text: to have the ridge to yourselves.
+    - listitem:
+      - text: "Only in the second file: Park at the lower car park; the upper one fills by eight on a dry weekend, and the lane to it is single track with few places to pass, so leave room by the gate for the"
+      - insertion: farmer
+      - text: "'s"
+      - insertion: tractor
+      - text: .
+    - listitem
+    - listitem: "## The climb"
+    - listitem
+    - listitem:
+      - button "13 unchanged lines"
+    - listitem: "## The descent"
+    - listitem
+    - listitem: Follow the fence line down to the shepherd's hut.
+    - listitem:
+      - text: "Only in the first file:"
+      - deletion: The stepping stones below the hut are slippery after rain.
+    - listitem: "Only in the second file:"
+    - listitem: "Only in the second file: ## River crossing"
+    - listitem: "Only in the second file:"
+    - listitem: "Only in the second file: Cross at the ford below the hut only while the water is below the knee."
+    - listitem: "Only in the second file: After heavy rain, use the bridge two kilometres downstream instead."
+    - listitem: "Only in the second file:"
+    - listitem: From the hut, the track runs back along the valley floor to the car park.
+    - listitem
+    - listitem: "## Times"
+    - listitem
+    - listitem:
+      - text: "Only in the first file: Up: 2 hours"
+      - deletion: "45"
+      - text: "minutes. Down:"
+      - deletion: "1"
+      - deletion: hour 45 minutes
+      - text: .
+    - listitem:
+      - text: "Only in the second file: Up: 2 hours"
+      - insertion: "30"
+      - text: "minutes. Down:"
+      - insertion: "2"
+      - insertion: hours
+      - text: .
+    - listitem: Allow an hour for stops.

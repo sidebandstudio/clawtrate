@@ -9,6 +9,7 @@ import {
   fromBase64,
   gatewayStamp,
   isDecodableSize,
+  isJobDocument,
   CHANGED_WHILE_CHOOSING,
   GIVEN_FILES_UNSHOWN,
   MAX_BOT_FILE_INSTRUCTION_BYTES,
@@ -96,6 +97,12 @@ const FILES: InstructionFile[] = ["AGENTS.md", "SOUL.md"];
 const lineCount = (text: string) => (text === "" ? 0 : text.replace(/\n$/, "").split("\n").length);
 /** A bot's job is its `SOUL.md`, as a job is kept: one paragraph; null when there is none. */
 const jobOf = (soul: string | null) => (soul === null ? null : cleanJob(soul) || null);
+/**
+ * The job a bot's file holds: that one paragraph. A longer Personality goes only when the person
+ * ticks it, whole.
+ */
+const jobInFile = (soul: string | null) =>
+  isJobDocument(soul?.replace(/\n$/, "") ?? null) ? null : jobOf(soul);
 /** The bytes text takes in a frame, as JSON writes it, without its quotes (the engine's count). */
 const onWire = (text: string | undefined) =>
   text === undefined ? 0 : utf8Bytes(JSON.stringify(text)).length - 2;
@@ -490,7 +497,7 @@ export const BOT_COPY_COMMANDS = {
       // What a bot with no model of its own runs on, as the screens name it.
       defaultModel: defaultModelName(bot.agent),
       files,
-      job: jobOf(soul),
+      job: jobInFile(soul),
       references: await givenFiles(client, botId),
     };
     // A view that takes less goes without a large picture, then gets the files' line counts in

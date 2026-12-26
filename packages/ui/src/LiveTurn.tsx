@@ -1165,6 +1165,8 @@ function RunEndingCard({
         onClick={() => toggle(false)}
       >
         {title}
+        {/* Put away, its message still goes at the reset. */}
+        {waits !== null && ` · ${RUNS_ON_WORDS.tryingAt(untilWords(waits, Math.min(waits, now)))}`}
       </button>
     );
   }
@@ -1261,23 +1263,8 @@ function RunEndingCard({
         data-variant="quiet"
         aria-label="Dismiss this error"
         title="Dismiss this error"
-        onClick={() => {
-          toggle(true);
-          // On the engine, a message that never ran is removed with its card.
-          if (
-            notRun &&
-            !othersChat &&
-            !runNow &&
-            (again !== null || retry?.kind === "retained" || retry?.kind === "again")
-          )
-            void bridge.send({
-              type: "dismissNotRun",
-              key: taskKey,
-              runId: run.id,
-              // Held to the engine the card was drawn from, as its other writes are.
-              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
-            });
-        }}
+        // Only the card is put away: its message stays in the chat, also one that never ran.
+        onClick={() => toggle(true)}
       >
         <CloseIcon />
       </button>

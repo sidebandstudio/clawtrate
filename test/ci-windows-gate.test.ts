@@ -2,7 +2,7 @@
 // it reads from disk. Follow their imports to check the job's path list.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { plan, WINDOWS_PATHS, WINDOWS_PACKAGE_PATHS } from "../.github/scripts/ci-plan.ts";
@@ -286,6 +286,16 @@ function windowsOnly(file: string, text: string): { line: number; name: string }
   return gates;
 }
 
+/** The test files that `file` opens by a path of its own, `new URL("./x", import.meta.url)`. */
+const opened = (file: string): string[] =>
+  [
+    ...readFileSync(join(ROOT, file), "utf8").matchAll(
+      /new URL\(\s*"(\.{1,2}\/[^"]+)",\s*import\.meta\.url,?\s*\)/g,
+    ),
+  ]
+    .map(([, path]) => posix.join(posix.dirname(file), path!))
+    .filter((path) => /(^|\/)test\//.test(path));
+
 describe("the windows job's gate", () => {
   it("runs the job when the changes job says so", () => {
     for (const [name] of jobs)
@@ -475,6 +485,27 @@ describe("the windows job's gate", () => {
       [...reached(files, { packages: true })]
         .filter((file) => /(^|\/)test\//.test(file))
         .filter((file) => !starts(file)),
+      "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
+    ).toEqual([]);
+  });
+
+  it("#2110: the windows job starts for each test file that a *.windows.test.ts file opens by its path", () => {
+    const starts = (file: string) =>
+      ["pull_request", "merge_group"].every((event) => plan({ event, files: [file] }).plan.windows);
+    const read = reached(tracked(":(glob)**/*.windows.test.ts"), { packages: true });
+    const found = new Set<string>();
+    // What a file opened so opens is walked too, and what a TypeScript one imports: the loop goes on
+    // with what it adds. A path put together at run time isn't seen.
+    for (const file of read) {
+      if (!/(^|\/)test\//.test(file)) continue;
+      for (const path of opened(file)) {
+        found.add(path);
+        for (const each of reached([path], { packages: true })) read.add(each);
+      }
+    }
+    expect([...found]).toContain("packages/agents/test/acp/fake-kiro.mjs");
+    expect(
+      [...read].filter((file) => /(^|\/)test\//.test(file) && !starts(file)),
       "A change to these doesn't start the windows job. Add them to WINDOWS_PATHS in .github/scripts/ci-plan.ts",
     ).toEqual([]);
   });

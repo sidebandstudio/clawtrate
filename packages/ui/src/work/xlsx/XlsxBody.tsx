@@ -48,7 +48,7 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
   const sheet = workbook.sheets[chosen] ?? workbook.sheets[0];
   const left = XLSX_WORDS.left(workbook.left);
   // Save gives the whole workbook; Copy has no whole file to give.
-  const cut = sheet ? ARTIFACT_WORDS.tableCut(sheet.table, null, false) : null;
+  const cut = sheet?.table.rows.length ? ARTIFACT_WORDS.tableCut(sheet.table, null, false) : null;
   // The sheets are tabs of one panel: each tab names the panel, and the panel its tab.
   const ids = useId();
   const tabId = (index: number) => `${ids}-sheet-${index}`;
@@ -107,9 +107,9 @@ export function XlsxBody({ workbook, name }: { workbook: Workbook; name: string 
           ? { role: "tabpanel", id: `${ids}-panel`, "aria-labelledby": tabId(chosen) }
           : {})}
       >
-        {!sheet || sheet.empty ? (
+        {!sheet || !sheet.table.rows.length ? (
           <p className="reader-why" data-testid="xlsx-empty">
-            {XLSX_WORDS.empty}
+            {!sheet || sheet.empty ? XLSX_WORDS.empty : XLSX_WORDS.blankPreview}
           </p>
         ) : (
           <TableView

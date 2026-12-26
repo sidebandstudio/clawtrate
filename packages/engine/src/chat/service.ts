@@ -149,8 +149,8 @@ export interface ChatServicesOptions {
   db: DatabaseSync;
   clock: ServerClock;
   onlyAnswers: (agent: string) => boolean;
-  /** Whether an agent, by its id, can do real work from a private chat (`chat/work.ts`). */
-  works: (agent: string) => ChatWorks;
+  /** `ChatOptions.works`. */
+  works?: (agent: string) => ChatWorks;
   uploads: ChatFilesOptions["uploads"];
   /** The bytes of a file in a task. */
   bytes: ChatFilesOptions["bytes"];
@@ -365,7 +365,7 @@ export class ChatServices {
       record,
       db,
       onlyAnswers: options.onlyAnswers,
-      works: options.works,
+      ...(options.works && { works: options.works }),
       offer: (turnId, line) => this.offerNewChat(turnId, line),
       // What became of it is in the record a moment after: the thread's sign goes then.
       post: (reply, how) =>
@@ -684,7 +684,7 @@ export class ChatServices {
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
         const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
-        return taken ? "running" : "duplicate";
+        return taken;
       }
       case "message":
       case "ask": {
@@ -1019,7 +1019,7 @@ export class ChatServices {
     const shown =
       asked &&
       this.#db.prepare("SELECT 1 FROM chat_cards WHERE seq = ? AND gone = 0").get(asked.seq);
-    if (asked === undefined || shown === undefined) return "duplicate";
+    if (asked === undefined || shown === undefined) return this.chat.stale(linkId, card);
     if (reply === undefined || reply.until <= this.#options.clock.now()) return "refused";
     const { link, seq } = asked;
     this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), reply]);

@@ -57,6 +57,7 @@ import {
   type WebSocketConstructor,
 } from "../src/host/socket.ts";
 import type { IosHost } from "../src/host/index.ts";
+import type { Pickers } from "../src/host/pickers.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { keepMachine, keptMachine } from "../src/kept-machine.ts";
@@ -78,6 +79,8 @@ const host = vi.hoisted(() => ({
   settings: new Map<string, unknown>(),
   /** The Keychain items the runtime keeps of its own: a joined session's drafts. */
   keychain: new Map<string, string>(),
+  /** While set, the Keychain refuses those items, as iOS does while the phone is locked. */
+  keychainLocked: false,
 }));
 
 vi.mock("react-native", () => ({
@@ -90,6 +93,8 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
+    // A joined session's drafts keep their files' copies in a folder: none here.
+    pickers: { kept: () => [], keptFolders: () => {} } as Partial<Pickers> as Pickers,
     createWebSocket: (url) => {
       host.opened.push(url);
       return new WebSocket(url) as unknown as WebSocketLike;
@@ -97,8 +102,14 @@ vi.mock("../src/host/index.ts", () => {
     randomId: randomUUID,
     devEngine: null,
     keychain: {
-      get: async (key) => host.keychain.get(key) ?? null,
-      set: async (key, value) => void host.keychain.set(key, value),
+      get: async (key) => {
+        if (host.keychainLocked) throw new Error("The phone is locked.");
+        return host.keychain.get(key) ?? null;
+      },
+      set: async (key, value) => {
+        if (host.keychainLocked) throw new Error("The phone is locked.");
+        host.keychain.set(key, value);
+      },
       delete: async (key) => void host.keychain.delete(key),
     },
     engineSessions: {
@@ -798,6 +809,49 @@ describe("joining an engine by its link", () => {
     }
   });
 
+  it("#5919: drafts the Keychain refused while the phone was locked are read and saved once the app comes to the front", async () => {
+    const pair = codes();
+    expect(await redeem(pair.setup, await newLink())).toBe("paired");
+    host.session = pair.joined[0]!;
+    const item = `engine.drafts.${pair.joined[0]!.id}`;
+    const launch = async () => (await import("../src/runtime.ts")).startRuntime();
+    let runtime = await launch();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.drafts.ready;
+      const { key } = runtime.drafts.place(runtime.client.state.connection, "walk");
+      runtime.drafts.set(key, "Coast weekend");
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Coast weekend"));
+      runtime.client.stop();
+      vi.resetModules();
+      host.keychainLocked = true;
+      runtime = await launch();
+      await runtime.drafts.ready;
+      expect(runtime.drafts.get(key)).toBe("");
+      host.keychainLocked = false;
+      runtime.away!(false);
+      await vi.waitFor(() => expect(runtime.drafts.get(key)).toBe("Coast weekend"));
+      host.keychainLocked = true;
+      runtime.drafts.set(key, "Coast weekend, with the dog");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(host.keychain.get(item)).not.toContain("with the dog");
+      host.keychainLocked = false;
+      runtime.away!(false);
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("with the dog"));
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.engineSession!.forget();
+      (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.keychain.clear();
+      host.keychainLocked = false;
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
   it("F-704: a paired phone restores an answer on launch and removes it on Forget", async () => {
     const pair = codes();
     expect(await redeem(pair.setup, await newLink())).toBe("paired");
@@ -1359,31 +1413,38 @@ describe("letting go of a session", () => {
       order.push(`dials ${left}`);
       return null;
     });
-    await forgetEngine(engine, "device-1", async () => void order.push("drop"), dials);
+    const untold = vi.fn();
+    await forgetEngine(engine, "device-1", async () => void order.push("drop"), dials, untold);
     expect(order).toEqual(["dials 0", "drop"]);
-    await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(untold).toHaveBeenCalledOnce());
+    expect(engine.stop).toHaveBeenCalledTimes(1);
   });
 
   it("asks the engine to revoke its own id when it is connected", async () => {
     const { engine, dials, call } = client("connected");
-    await forgetEngine(engine, "device-1", async () => {}, dials);
+    const untold = vi.fn();
+    await forgetEngine(engine, "device-1", async () => {}, dials, untold);
     await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
     expect(call).toHaveBeenCalledWith("device.revoke", { deviceId: "device-1" });
+    expect(untold).not.toHaveBeenCalled();
   });
 
   it("dials once more to revoke while reconnecting, and gives up after its wait", async () => {
     const reached = client("reconnecting");
-    await forgetEngine(reached.engine, "device-1", async () => {}, reached.dials, 1_000);
+    const heard = vi.fn();
+    await forgetEngine(reached.engine, "device-1", async () => {}, reached.dials, heard, 1_000);
     expect(reached.dials).toHaveBeenCalledWith(1);
     expect(reached.engine.retry).toHaveBeenCalledTimes(1);
     connect(reached.engine.store);
     await vi.waitFor(() => expect(reached.engine.stop).toHaveBeenCalledTimes(1));
     expect(reached.call).toHaveBeenCalledWith("device.revoke", { deviceId: "device-1" });
+    expect(heard).not.toHaveBeenCalled();
 
     const lost = client("connecting");
-    await forgetEngine(lost.engine, "device-1", async () => {}, lost.dials, 50);
+    const untold = vi.fn(() => expect(lost.engine.stop).toHaveBeenCalledTimes(1));
+    await forgetEngine(lost.engine, "device-1", async () => {}, lost.dials, untold, 50);
     expect(lost.dials).toHaveBeenCalledWith(0);
-    await vi.waitFor(() => expect(lost.engine.stop).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(untold).toHaveBeenCalledOnce());
     expect(lost.call).not.toHaveBeenCalled();
   });
 
@@ -1398,6 +1459,7 @@ describe("letting go of a session", () => {
       const { engine, dials, call, left } = client(status);
       dials(limit);
       const refused = new Error("The Keychain refused the delete.");
+      const untold = vi.fn();
       await expect(
         forgetEngine(
           engine,
@@ -1406,17 +1468,19 @@ describe("letting go of a session", () => {
             throw refused;
           },
           dials,
+          untold,
         ),
       ).rejects.toBe(refused);
       expect(left()).toBe(limit);
       expect(engine.stop).not.toHaveBeenCalled();
       expect(call).not.toHaveBeenCalled();
+      expect(untold).not.toHaveBeenCalled();
     },
   );
 
   it("sends nothing for a session that already ended", async () => {
     const { engine, dials, call } = client("error");
-    await forgetEngine(engine, "device-1", async () => {}, dials);
+    await forgetEngine(engine, "device-1", async () => {}, dials, vi.fn());
     expect(engine.stop).toHaveBeenCalledTimes(1);
     expect(call).not.toHaveBeenCalled();
   });

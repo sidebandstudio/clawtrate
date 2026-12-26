@@ -1,0 +1,23 @@
+- status
+- region "proofread":
+  - button "Back to Skills": Skills
+  - heading "proofread" [level=3]
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper
+    - switch "Juniper"
+    - text: Marlow editing Its own Otto
+    - switch "Otto"
+    - text: Pip
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands"
+    - paragraph: Turn on another bot and both follow this text.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - button "Edit proofread": Edit
+    - paragraph: Reads a text once more before it goes out
+    - paragraph: Read it aloud. Fix, then list.
+  - button "Delete skill"
+  - status
+- status

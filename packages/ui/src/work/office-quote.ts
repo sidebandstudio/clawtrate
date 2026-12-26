@@ -11,11 +11,13 @@ import { headingWhere, slidesWhere } from "@clawtrate/core";
 /** The text nodes the range selects something other than space in, in document order. */
 function selectedTexts(root: Element, range: Range): Text[] {
   const texts: Text[] = [];
-  // Only what the selection spans is walked, never the whole of a long document.
+  // Select All in the reading view spans the preview around the document. Stay inside the
+  // document then, and walk just the common ancestor for a selection within it.
   const common = range.commonAncestorContainer;
   const top = common instanceof Element ? common : common.parentElement;
-  if (!top || !root.contains(top)) return texts;
-  const walk = root.ownerDocument.createTreeWalker(top, NodeFilter.SHOW_TEXT);
+  if (!top || !range.intersectsNode(root)) return texts;
+  const scope = root.contains(top) ? top : root;
+  const walk = root.ownerDocument.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   for (let node = walk.nextNode(); node; node = walk.nextNode()) {
     const text = node as Text;
     if (!range.intersectsNode(text)) continue;

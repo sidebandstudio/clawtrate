@@ -3,7 +3,8 @@
 // shows at once, in the raised fill until the gateway accepts it and in your colour then, with a
 // line under it while its delivery needs saying; once history holds it, core takes it out of the
 // outbox as the history row comes in, so it shows exactly once. Messages that wait (queued, held,
-// not sent after a Stop) come last, where the desktop's shelf is, with its actions: Sends when
+// not sent after a Stop) come last, where the desktop's shelf is, with its actions. One the engine
+// client holds for the connection says Sends when reconnected, with Take back. Sends when
 // it's done, Edit on the engine, Tell it now (not while the run stops or a question is pending, nor on the engine while
 // the running turn takes no message) and Cancel; Held, Edit and Cancel; Not
 // sent, Send or Send again and Remove; Couldn't start, Try again and Delete. With a team, a waiting
@@ -122,6 +123,9 @@ export const outboxWords = (on?: string) =>
         checkingTask: `No answer from ${on} yet. Checking whether the task was made…`,
       };
 
+/** Back to the composer it came from, by the engine client, whatever became of the connection. */
+const TAKE_BACK: OutgoingAction = { label: "Take back", command: "cancelQueued" };
+
 const RESEND: OutgoingAction[] = [
   { label: "Resend", command: "retryMessage" },
   { label: "Delete", command: "deleteMessage" },
@@ -153,10 +157,10 @@ export function outgoingRow(
         ? `${W.held}. ${answersHere ? W.answerAbove : W.answerElsewhere}`
         : (row.caption ?? W.sending),
     // On its way, the engine has never seen its id: Edit and Cancel would fail. One still waiting
-    // here behind the last one (`queued`) is the engine client's to act on.
+    // here behind the last one (`queued`), and Take back, are the engine client's to act on.
     actions:
       message.onItsWay && message.status !== "queued"
-        ? []
+        ? row.actions.filter((action) => action === TAKE_BACK)
         : writes
           ? row.actions
           : row.actions.filter((a) => takesAway(a.command)),
@@ -205,7 +209,12 @@ function drawnRow(
     case "sending":
       // Only one that waits for the connection: one the engine never answered is not sent again.
       if (message.unanswered) return row;
-      return { ...row, caption: connected ? W.sending : W.reconnect };
+      if (connected && message.carried !== "waiting") return { ...row, caption: W.sending };
+      return {
+        ...row,
+        caption: W.reconnect,
+        actions: message.onItsWay && message.status === "sending" ? [TAKE_BACK] : [],
+      };
     case "checking":
       return { ...row, caption: W.checking };
     case "unknown":

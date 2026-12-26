@@ -252,7 +252,7 @@ describe("a failed turn's card on the engine, on iPhone: its presses", () => {
     expect(sent).toEqual([{ type: "retryNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
   });
 
-  it("Dismiss removes a message that never ran, held to the engine the chat was opened on", async () => {
+  it("Dismiss of a message that never ran is held to the engine the chat was opened on", async () => {
     const { sent, press } = await drawn(false);
     await press("turn-error-dismiss");
     expect(sent).toEqual([{ type: "dismissNotRun", key: KEY, runId: "u1", stamp: OPENED }]);
