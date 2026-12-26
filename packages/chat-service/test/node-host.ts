@@ -145,10 +145,14 @@ export async function startNodeHost(options: {
     const told = report.finally(() => working.delete(told));
     working.add(told);
   };
-  /** Each room's own, by its name. */
+  /**
+   * Each room's own, by its name. By the real clock: a test moves `now` on by days in no time, and a
+   * room that is still at work then wasn't awake for them.
+   */
   const awakes = new Map<string, Awake>();
   const awake = (room: string): Awake => {
-    const found = awakes.get(room) ?? new Awake(now, (seconds) => meter.count("awake", seconds));
+    const found =
+      awakes.get(room) ?? new Awake(Date.now, (seconds) => meter.count("awake", seconds));
     awakes.set(room, found);
     return found;
   };
