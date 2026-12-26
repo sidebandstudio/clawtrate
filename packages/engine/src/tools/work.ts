@@ -124,7 +124,7 @@ export async function allowedAccounts(
     refusedAccess(record, botId, tool.name, input, id);
     throw error;
   };
-  const stillOpen = () => heldToOpenChat(tool, input, context, turnId, id);
+  const stillOpen = () => heldToOpenChat(tool, input, context, turnId);
   const requestId = `${ACCOUNT_CARD}${id}`;
   const card = () => record.view((state) => state.request(turnId, requestId));
   if (!mayAsk) return;
