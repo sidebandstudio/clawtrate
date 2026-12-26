@@ -682,12 +682,14 @@ export type BridgeCommand =
       /** "Turn it back on": a new write of `true` when the card has no Put back. */
       turnOn?: boolean;
     }
-  /** A new task under a bot with its first message. The viewer then has it open. */
+  /** A new task under a bot with its first message, opened unless made in the background. */
   | {
       type: "createTask";
       botId: string;
       text: string;
       label: string | null;
+      /** Start as new task leaves the viewer in the original chat. */
+      background?: true;
       /** As for `sendMessage`. */
       linkKeys?: string[];
       pastWeekLimit?: true;
@@ -5645,6 +5647,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         botId: command.botId,
         text: messageText(command.text),
         label: label ?? null,
+        ...(command.background === true && { background: true as const }),
         ...linkKeysOf(command.linkKeys),
         ...pastWeekLimitOf(command.pastWeekLimit),
       };

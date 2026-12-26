@@ -78,8 +78,12 @@ export interface Viewer {
    */
   open(key: string, preview?: boolean, spare?: boolean): void;
   close(key: string): void;
-  /** A task this viewer creates counts against its limit from the start, and is open once made. */
-  created(make: () => Promise<string>): Promise<{ key: string }>;
+  /** A new task counts from the start. In the background only its first send holds it. */
+  created(
+    make: () => Promise<string>,
+    background?: boolean,
+    first?: (key: string) => Promise<void>,
+  ): Promise<{ key: string }>;
   /** The engine's id of each file put for a message and not sent yet, by the host's attachment id. */
   put: Map<string, string>;
   /**
@@ -152,6 +156,11 @@ export function createEngineSession(
   recovery?: StartRecovery,
 ): BridgeSession {
   const opened = new Set<string>();
+  /** First sends hold their own unseen follow, even when the viewer also opens the chat. */
+  const sending = new Set<string>();
+  const release = (key: string) => {
+    if (sending.delete(key)) client.unfollow(key, true);
+  };
   /** Of the tasks opened, those only a preview holds. */
   const previews = new Set<string>();
   /** The open tasks held only while there is room, the oldest first. */
@@ -167,11 +176,9 @@ export function createEngineSession(
   const gone = new AbortController();
 
   const checkRoom = () => {
-    const [spare] = spares;
-    if (spare !== undefined && opened.size + creating >= limit) viewer.close(spare);
-    if (opened.size + creating >= limit) {
-      throw new Error(`A view can hold ${limit} tasks open at once.`);
-    }
+    if (new Set([...opened, ...sending]).size + creating < limit) return;
+    for (const spare of spares) if (!sending.has(spare)) return viewer.close(spare);
+    throw new Error(`A view can hold ${limit} tasks open at once.`);
   };
   const viewer: Viewer = {
     client,
@@ -184,7 +191,7 @@ export function createEngineSession(
     },
     open(key, preview = false, spare = false) {
       if (!opened.has(key)) {
-        checkRoom();
+        if (!sending.has(key)) checkRoom();
         opened.add(key);
         if (preview) previews.add(key);
         client.follow(key, preview || away);
@@ -208,7 +215,7 @@ export function createEngineSession(
       if (viewer.mac?.key === key) viewer.mac.leave();
       client.unfollow(key, previews.delete(key) || away);
     },
-    async created(make) {
+    async created(make, background = false, first) {
       checkRoom();
       creating += 1;
       let key: string;
@@ -217,9 +224,20 @@ export function createEngineSession(
       } finally {
         creating -= 1;
       }
-      if (!disposed && !opened.has(key)) {
+      if (!disposed && !background && !opened.has(key)) {
         opened.add(key);
         client.follow(key, away);
+      }
+      if (first) {
+        try {
+          if (background && !disposed) {
+            sending.add(key);
+            client.follow(key, true);
+          }
+          await first(key);
+        } finally {
+          if (background) release(key);
+        }
       }
       return { key };
     },
@@ -271,6 +289,7 @@ export function createEngineSession(
       viewer.call?.leave();
       viewer.mac?.leave();
       for (const key of opened) client.unfollow(key, previews.has(key) || away);
+      for (const key of sending) release(key);
       opened.clear();
       previews.clear();
       spares.clear();

@@ -1,5 +1,5 @@
 // Bots, tasks and chat through the session, against a real engine in this process.
-import type { ClawtrateState, Transcript } from "@clawtrate/core";
+import { withThreadLinks, type ClawtrateState, type Transcript } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { endingOf } from "../../ui/src/live.ts";
 import { ONE_ANSWER, TASK_COMMANDS } from "../src/commands/tasks.ts";
@@ -239,6 +239,45 @@ describe("chat on the engine", () => {
 });
 
 describe("a chat held open out of sight", () => {
+  it("#5888: a task made with a linked first message leaves only the original chat open", async () => {
+    const { address } = await engine([[]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, label: "Beds", text: "" });
+    const links = await me.apply({ type: "linkTasks", keys: [key] });
+    await me.apply({
+      type: "createTask",
+      background: true,
+      botId,
+      label: null,
+      text: withThreadLinks("Plan", links),
+      linkKeys: [key],
+    });
+    expect(me.session.openTasks()).toEqual(new Set([key]));
+  });
+
+  it("#5888: a background first send frees its place on refusal and on success", async () => {
+    const { address } = await engine([[]]);
+    const me = await peer(address, { policy: { maxOpenTasks: 1 } });
+    const botId = await bot(me);
+    const start = {
+      type: "createTask" as const,
+      botId,
+      label: null,
+      text: "First",
+      background: true as const,
+    };
+    vi.spyOn(me.client, "sending").mockRejectedValueOnce(new Error("Refused"));
+    await expect(me.apply(start)).rejects.toThrow("Refused");
+    expect(me.session.openTasks().size).toBe(0);
+    expect(me.client.state.transcripts).toEqual({});
+    const { key } = await me.apply(start);
+    expect(me.session.openTasks().size).toBe(0);
+    expect(me.client.state.transcripts[key]).toBeUndefined();
+    await me.apply({ type: "openSession", key });
+    await until(me.client, (state) => state.transcripts[key]?.items[0]);
+  });
+
   /** Ada's main chat held as `opens` opens it, its first request sent there and answered. */
   async function answered(opens: (me: Peer, key: string) => Promise<void>) {
     const { address } = await engine([[{ type: "say", pieces: ["On it."] }]]);

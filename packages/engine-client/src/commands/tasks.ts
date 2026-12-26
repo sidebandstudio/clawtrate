@@ -171,7 +171,7 @@ export const TASK_COMMANDS = {
   // link or a limit that refuses it makes nothing; one that went and whose answer was lost is never
   // given back, as any send's isn't: it may be in its task.
   async createTask(command, { client, created }) {
-    const { botId, text, label } = command;
+    const { botId, text, label, background } = command;
     const links = await checkedLinks(client, botId, command.linkKeys);
     const limited = Boolean(client.bot(botId)?.weekLimit) || command.pastWeekLimit;
     if (text !== "" && (limited || links.links !== undefined)) {
@@ -179,17 +179,21 @@ export const TASK_COMMANDS = {
         const past = command.pastWeekLimit && { pastWeekLimit: true as const };
         const payload = { botId, title: label ?? "", text, ...links, ...past };
         return (await client.sendingNew("task.create", payload)).made[0]!;
-      });
+      }, background);
     }
-    const task = await givenBack(created(() => newTask(client, botId, label)));
-    if (text === "") return task;
     // The task is made, by the engine's answer: only its message's own answer may be lost. One
     // whose message the task holds, by the command that sent it, started as it should.
-    await send(client, task.key, text).catch((error: unknown) => {
-      if (arrivedSend(error)) return;
-      throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
-    });
-    return task;
+    const first = async (key: string) => {
+      await send(client, key, text).catch((error: unknown) => {
+        if (arrivedSend(error)) return;
+        throw unansweredSend(error) ? Object.assign(error as Error, { taskMade: true }) : error;
+      });
+    };
+    return created(
+      () => givenBack(newTask(client, botId, label)),
+      background,
+      text === "" ? undefined : first,
+    );
   },
   async newTask(command, { client }) {
     return { key: await newTask(client, command.botId, command.label) };

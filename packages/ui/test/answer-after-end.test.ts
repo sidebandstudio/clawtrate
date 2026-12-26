@@ -1,7 +1,8 @@
 // The message box under a question whose run has ended (#5356), on the engine client's fold of the
-// task's events and in the real composer. No engine; the bridge is a stand-in.
+// task's events and in the real composer. The bridge can pass commands through to a test engine.
 import {
   initialState,
+  parseBridgeCommand,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -12,6 +13,7 @@ import { createElement, type ComponentProps } from "react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
+import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
 import { composerFor } from "../src/live.ts";
@@ -165,7 +167,7 @@ type Props = {
 const none = () => {};
 
 /** The real composer over `first`, on a bridge that keeps what is sent, or refuses it. */
-async function box(first: Transcript) {
+async function box(first: Transcript, apply?: (command: BridgeCommand) => Promise<unknown>) {
   const sent: BridgeCommand[] = [];
   let refuses = false;
   const on = { gatewayId: "e1", target: 1, connectedAt: 9 };
@@ -177,6 +179,7 @@ async function box(first: Transcript) {
     if (command.type === "readComposerMenu") return [];
     sent.push(command);
     if (refuses) throw new Error("Not now.");
+    if (apply) return apply(command);
     return command.type === "createTask" ? { key: "t2" } : null;
   };
   const bridge = {
@@ -234,6 +237,46 @@ async function box(first: Transcript) {
   };
 }
 const types = (sent: BridgeCommand[]) => sent.map(({ type }) => type);
+
+it("#5888: opening a new task before its first send finishes keeps the reply in view", async () => {
+  const { address } = await engine([[{ type: "say", pieces: ["Watered."] }]]);
+  const me = await peer(address, { policy: { maxOpenTasks: 1 } });
+  const botId = await bot(me);
+  const held = Promise.withResolvers<void>();
+  me.hold.onHeld = held.resolve;
+  me.hold.when = (frame) =>
+    frame.t === "result" &&
+    me.sockets[0]!.sent.some((sent) => sent.kind === "message.send" && sent.id === frame.id);
+  let creating!: Promise<unknown>;
+  const at = await box(chat(ends("finished")), (command) => {
+    if (command.type !== "createTask") return me.apply(command);
+    creating = me.apply(parseBridgeCommand({ ...command, botId }));
+    return creating;
+  });
+  await at.type("Water the ferns.");
+  await at.enter({ shiftKey: true, metaKey: true, ctrlKey: true });
+  await held.promise;
+  const { key } = await until(me.client, (state) =>
+    state.tasksByBot[botId]?.find((task) => !task.isMain),
+  );
+  // The send holds one place. Reading the same task twice needs no more room.
+  await expect(me.apply({ type: "openSession", key: "other" })).rejects.toThrow(/1 tasks/);
+  await me.apply({ type: "openSession", key });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, (state) => state.transcripts[key]?.runs[0]?.state === "completed");
+  await act(async () => {
+    me.hold.frames[0]!.deliver();
+    await creating;
+  });
+  expect(me.client.state.transcripts[key]?.items.at(-1)?.blocks[0]).toMatchObject({
+    kind: "text",
+    text: "Watered.",
+  });
+  expect(types(at.sent)).toEqual(["createTask"]);
+  await me.apply({ type: "closeSession", key });
+  expect(me.client.state.transcripts[key]).toBeUndefined();
+  await at.close();
+});
 
 it("#5356: Enter answers the question of an ended run, and Send as message sends one message instead", async () => {
   const ended = chat(asks("q1"), ends("stopped"));
