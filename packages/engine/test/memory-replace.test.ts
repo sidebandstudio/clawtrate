@@ -393,3 +393,25 @@ describe("a correction in a conversation", () => {
     expect((await memory(e.peer, ada)).map((each) => each.text)).toEqual([SATURDAY]);
   });
 });
+
+describe("a copy of a bot that doesn't read About you", () => {
+  it("isn't given the profile in its first run either, and a copy of one that reads it is", async () => {
+    const e = await setUp();
+    const ada = await bot(e.peer, "Ada");
+    await turn(e.peer, await task(e.peer, ada, "Plan"), "remember about me: I live in Lisbon.");
+    const firstRun = async (name: string) => {
+      const made = (await ask(e.peer, "command", "bot.duplicate", { botId: ada, name })).made;
+      const [botId, mainTask] = made as string[];
+      await until(
+        e.peer,
+        (frame) =>
+          frame.t === "shell" &&
+          (frame.bots as Frame[]).some((each) => each.id === botId && each.status === "ready"),
+      );
+      return (await given(e, mainTask!, "Where do I live?")).text;
+    };
+    expect(await firstRun("Bo")).toContain("I live in Lisbon.");
+    await ask(e.peer, "command", "bot.update", { botId: ada, usesProfile: false });
+    expect(await firstRun("Cy")).not.toContain("Lisbon");
+  });
+});

@@ -42,11 +42,7 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
     const payload = { botId: source.id, name };
     const created = duplicateBot(state, { ...command, payload }, newId, turn.id);
     if ("refused" in created) return created;
-    const [reserved, ...others] = created.events;
-    const copy = reserved!.payload.bot as Bot;
-    // A bot can't make one that reads About you out of one that doesn't.
-    const kept = source.usesProfile ? {} : { usesProfile: false };
-    const events = [{ ...reserved!, payload: { ...reserved!.payload, ...kept } }, ...others];
+    const copy = created.events[0]!.payload.bot as Bot;
     const of = nameInLine(source.name);
     const words = {
       said: `${maker.name} made a copy of ${of}, called ${copy.name}.`,
@@ -54,7 +50,7 @@ export const ASKED_BOT_DECIDERS: Record<string, Decider> = {
       line: { job: `A copy of ${of}`, jobCut: false, copyOf: of },
     };
     const by = { maker, taskId: task.id, turnId: turn.id };
-    return madeBy(state, by, { ...created, events }, words, newId);
+    return madeBy(state, by, created, words, newId);
   },
 
   /**
