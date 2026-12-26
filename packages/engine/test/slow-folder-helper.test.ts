@@ -160,6 +160,88 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     expect(Helper.all).toHaveLength(2);
   });
 
+  it("#6099: a close ends a helper that still starts, so a folder and a preview answer at once and start none after it", async () => {
+    const opened = helper.prepareFolderReads();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const close = await opened;
+    const folder = helper.holdFolder([top]);
+    const held = () => helper.holdPath([top], { name: "plan.md", entry });
+    const preview = helper.afterFolderRequests(held);
+    expect(await settled(folder)).toBe(false);
+    // The rest of the engine waits for both before it is closed.
+    const closed = close(Promise.all([folder, preview]));
+    expect(await settled(closed)).toBe(true);
+    expect([await folder, await preview]).toEqual([undefined, undefined]);
+    expect(Helper.all[0]).toMatchObject({ asked: [], stopped: true });
+    // Nor does a read or a run that comes later start one.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await helper.holdFolder([top])).toBeUndefined();
+    expect(await helper.afterFolderRequests(held)).toBeUndefined();
+    (await helper.prepareReports())();
+    expect(Helper.all).toHaveLength(1);
+    // The next engine in this process has its own.
+    const next = helper.prepareFolderReads();
+    Helper.all[1]!.ready();
+    await (
+      await next
+    )();
+    expect(Helper.all[1]!.stopped).toBe(true);
+  });
+
+  it("#6099: a close leaves a ready helper until the rest has ended, and one engine's close leaves another's", async () => {
+    const first = helper.prepareFolderReads();
+    Helper.all[0]!.ready();
+    const close = await first;
+    const closeOther = await helper.prepareFolderReads();
+    await close();
+    expect(Helper.all[0]!.stopped).toBe(false);
+    const rest = Promise.withResolvers<void>();
+    const closed = closeOther(rest.promise);
+    const end = await helper.holdFolder([top]);
+    expect(await end!()).toBe(true);
+    expect(Helper.all[0]!.stopped).toBe(false);
+    rest.resolve();
+    await closed;
+    expect(Helper.all[0]!.stopped).toBe(true);
+    expect(Helper.all).toHaveLength(1);
+  });
+
+  it("#6099: an engine opened during another's close keeps a helper that was ready", async () => {
+    const first = helper.prepareFolderReads();
+    Helper.all[0]!.ready();
+    const close = await first;
+    const rest = Promise.withResolvers<void>();
+    const closed = close(rest.promise);
+    const closeNext = await helper.prepareFolderReads();
+    const end = await helper.holdFolder([top]);
+    expect(end).toBeDefined();
+    rest.resolve();
+    await closed;
+    expect(Helper.all[0]!.stopped).toBe(false);
+    expect(await end!()).toBe(true);
+    await closeNext();
+    expect(Helper.all[0]!.stopped).toBe(true);
+    expect(Helper.all).toHaveLength(1);
+  });
+
+  it("#6099: an engine opened during another's close keeps the helper it started", async () => {
+    const first = helper.prepareFolderReads();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const close = await first;
+    const rest = Promise.withResolvers<void>();
+    const closed = close(rest.promise);
+    const next = helper.prepareFolderReads();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(Helper.all).toHaveLength(2);
+    Helper.all[1]!.ready();
+    const closeNext = await next;
+    rest.resolve();
+    await closed;
+    expect(Helper.all[1]!.stopped).toBe(false);
+    await closeNext();
+    expect(Helper.all[1]!.stopped).toBe(true);
+  });
+
   it("#6068: a start that never comes ends after thirty seconds, allows nothing and is not repeated for each file", async () => {
     const folder = helper.holdFolder([top]);
     await vi.advanceTimersByTimeAsync(29_999);

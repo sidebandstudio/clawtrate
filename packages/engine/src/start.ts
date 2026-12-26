@@ -597,13 +597,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   /** A port only suggested, given way to a free one when a closed start found it taken. */
   let suggested = options.port;
   const folderReads = new Map<AbortSignal, Promise<unknown>>();
-  let closeFolderReads: (() => Promise<void>) | undefined;
+  let closeFolderReads: Awaited<ReturnType<typeof prepareFolderReads>> | undefined;
 
   const shutDown = async (): Promise<void> => {
     running = false;
     stopLooking();
     stopWaiting();
     asked?.close();
+    // From here no folder read waits for a helper to start.
+    const rest = Promise.withResolvers<void>();
+    const folderReadsClosed = closeFolderReads?.(rest.promise);
     try {
       // No check-in fires once the close has begun.
       scheduler?.stop();
@@ -650,7 +653,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
-      if (closeFolderReads) await closeFolderReads();
+      rest.resolve();
+      await folderReadsClosed;
       record?.close();
       homeLock?.release();
     }
