@@ -1,5 +1,6 @@
 // A message that came back and waits for its box to be free stands in its chat (#5864), with why, and
 // can be copied, sent again or deleted there. The real rows; the bridge is a stand-in.
+import { randomUUID } from "node:crypto";
 import {
   initialState,
   type BridgeCommand,
@@ -13,7 +14,7 @@ import type { Notice } from "../src/Composer.tsx";
 import { forgetWords } from "../src/kept-drafts.ts";
 import type { KeptSend } from "../src/kept-sends.ts";
 import { useWaitingSends, WaitingSends } from "../src/WaitingSends.tsx";
-import { act, create, setUpRailWorld } from "./rail-harness.ts";
+import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
 const kept = new Map<string, string>();
@@ -38,8 +39,8 @@ const sendings = () =>
   [...kept].flatMap(([name, value]) =>
     name.startsWith(SENDING) ? [JSON.parse(value) as KeptSend] : [],
   );
-let engines = 0;
-const engineId = () => `waiting-${++engines}`;
+/** An engine of the test's own, by the id a linked chat's address takes. */
+const engineId = () => randomUUID();
 const JUNIPER = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
 const WHY = {
   title: "Couldn't send this message.",
@@ -98,8 +99,8 @@ async function rows(
   const buttons = () =>
     tree.root
       .findAllByProps({ type: "button", className: "link-button" })
-      .map((each) => ({ each, name: JSON.stringify(each.props.children) }));
-  const named = (name: string) => buttons().find((each) => each.name.includes(`"${name}"`))?.each;
+      .map((each) => ({ each, name: textOf(each) }));
+  const named = (name: string) => buttons().find((each) => each.name === name)?.each;
   return {
     sent,
     said,
