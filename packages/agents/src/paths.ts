@@ -30,6 +30,8 @@ export interface PathFacts {
    * the folder.
    */
   unsure?: true;
+  /** Nothing the walk saw is wrong, but the native check gave no answer, so `unsure` for now. */
+  unchecked?: true;
 }
 
 /**
@@ -38,8 +40,11 @@ export interface PathFacts {
  */
 type SeenFolder = Pick<BigIntStats, "dev" | "ino">;
 
-/** A native check of each entry reached, including the first missing name. */
-type Verify = (names: readonly string[], entries: readonly (SeenFolder | undefined)[]) => boolean;
+/** A native check of each entry reached, including the first missing name; undefined: no answer. */
+type Verify = (
+  names: readonly string[],
+  entries: readonly (SeenFolder | undefined)[],
+) => boolean | undefined;
 
 const NONE: PathFacts = { size: null, linked: false };
 
@@ -104,14 +109,15 @@ function walkPast(
  * nothing is looked at. Throws when a part cannot be looked at for any reason but being absent,
  * unless a folder on the way changed. With `seen`, `folder` is looked at before the walk and
  * again first once it ends: when it is not that real folder, a link in its place included, or
- * cannot be looked at, the walk is `unsure` and nothing past it is looked at.
+ * cannot be looked at, the walk is `unsure` and nothing past it is looked at. A walk that `verify`
+ * alone could not answer for is `unchecked`.
  */
 function walkTo(
   folder: string,
   parts: readonly string[],
   seen?: SeenFolder,
   verify?: Verify,
-): BigIntStats | "linked" | "unsure" | undefined {
+): BigIntStats | "linked" | "unsure" | "unchecked" | undefined {
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";
   const folders: { path: string; entry: BigIntStats }[] = [];
   let reached: BigIntStats | "linked" | "unsure" | undefined;
@@ -122,7 +128,7 @@ function walkTo(
     failed = { error };
   }
   if (reached === "linked") return reached;
-  let verified = true;
+  let verified: boolean | undefined = true;
   if (verify && !failed && reached !== "unsure") {
     const entries: (SeenFolder | undefined)[] = folders.map(({ entry }) => entry);
     if (folders.at(-1)?.entry.isDirectory() !== false) entries.push(reached);
@@ -140,6 +146,7 @@ function walkTo(
     if (now === undefined || now.dev !== entry.dev || now.ino !== entry.ino) return "unsure";
   }
   if (failed !== undefined) throw failed.error;
+  if (verified === undefined) return "unchecked";
   return verified ? reached : "unsure";
 }
 
@@ -161,6 +168,7 @@ export function pathFacts(
 function factsOf(entry: ReturnType<typeof walkTo>): PathFacts {
   if (entry === "linked") return { size: null, linked: true };
   if (entry === "unsure") return { size: null, linked: false, unsure: true };
+  if (entry === "unchecked") return { size: null, linked: false, unsure: true, unchecked: true };
   if (entry === undefined) return NONE;
   // A hard link's size is the other file's, which a read refuses as it refuses the file.
   return { size: entry.isFile() && entry.nlink === 1n ? Number(entry.size) : null, linked: false };

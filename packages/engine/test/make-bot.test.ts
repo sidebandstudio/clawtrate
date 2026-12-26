@@ -399,7 +399,7 @@ describe("make_bot", () => {
     await e.finish();
     expect(e.bot("scout")?.status).toBe("failed");
 
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(e.bot("scout")?.status).toBe("ready");
     const texts = e.record.snapshot(main).messages.map((each) => each.text);
     expect(texts.filter((text) => text.includes("Scout"))).toEqual([

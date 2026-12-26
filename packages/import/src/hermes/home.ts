@@ -4,7 +4,6 @@
 // everything else in a profile is reported in `skipped`, and the sign-ins and keys that list
 // leaves out are never opened. Which profile is active follows OpenClaw's Hermes importer
 // (extensions/migrate-hermes/source.ts).
-import { createHash } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -21,6 +20,7 @@ import {
   skipUnlessMissing,
   type SeenFolder,
 } from "../files.ts";
+import { homeId as homeIdOf } from "../home-ids.ts";
 import type {
   OpenClawBot,
   OpenClawFile,
@@ -122,7 +122,7 @@ export function whyCantReadHermesHome(dir: string): UnreadableHome | undefined {
  * skills and past chats, and its schedules, with everything it left behind in `skipped`.
  */
 export function readHermesHome(dir: string, options: HermesReadOptions = {}): OpenClawHome {
-  const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
+  const homeId = homeIdOf(dir);
   const context: Context = { homeId, skipped: [], schedules: [], gaveUp: new Set() };
   // Each with its folder as it was found: what is read there later has to be in that one.
   const own = rootFolder(dir);

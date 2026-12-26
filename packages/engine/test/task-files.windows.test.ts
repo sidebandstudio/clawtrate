@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { basename, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type * as Threads from "node:worker_threads";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -25,6 +26,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import * as helper from "../src/bots/hold-windows.ts";
 import { FILE_GONE, FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { changeNamer } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
@@ -85,7 +87,7 @@ const changed = (id: string, changes: ChangedFile[], status = "completed"): Scri
  * An engine in a new home in `parent` whose agent plays, in each session it opens, the scripts
  * `plan` gives for the bot's folder; and the owner connected to it.
  */
-async function engine(parent = tempDir("engine-task-files-")) {
+async function engine(parent = tempDir("engine-task-files-"), start = startEngine) {
   const home = join(parent, "home");
   let plan: (folder: string) => ScriptStep[][] = () => [SAY];
   const adapter: AgentAdapter = {
@@ -93,7 +95,7 @@ async function engine(parent = tempDir("engine-task-files-")) {
     capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
     openSession: (input) => new ScriptedAgent({ turns: plan(input.cwd) }).openSession(input),
   };
-  const started = await startEngine({
+  const started = await start({
     home,
     ownerSecret: SECRET,
     agents: new Map([["codex", adapter]]),
@@ -304,8 +306,41 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
     expect((await readAll(e.peer, taskId, path, 3)).bytes).toBe(NOTES);
   });
 
+  it("#6099: an engine closes within five seconds while a folder waits for a helper that hasn't started", async () => {
+    vi.resetModules();
+    const starts: string[] = [];
+    vi.doMock("node:worker_threads", async (load) => {
+      const threads = await load<typeof Threads>();
+      return {
+        ...threads,
+        Worker: class extends threads.Worker {
+          constructor(code: string, options: Threads.WorkerOptions) {
+            // A real PowerShell that never says it is ready.
+            const script = Buffer.from("[Threading.Thread]::Sleep(60000)", "utf16le");
+            super(code, { ...options, workerData: script.toString("base64") });
+            starts.push("helper");
+          }
+        },
+      };
+    });
+    onTestFinished(() => {
+      vi.doUnmock("node:worker_threads");
+      vi.resetModules();
+    });
+    const { startEngine: start } = await import("../src/index.ts");
+    const e = await engine(undefined, start);
+    const { botId } = await newBot(e);
+    e.peer.send({ t: "read", id: "waits", kind: "bot.workspace", payload: { botId } });
+    // A read answered after it says that the folder is being read.
+    await read(e.peer, "devices.list", {});
+    const from = performance.now();
+    await e.started.close();
+    expect(performance.now() - from).toBeLessThan(5_000);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(starts).toEqual(["helper"]);
+  }, 40_000);
+
   it("#2111: a turn prepares file reports before opening the session and releases them at the end", async () => {
-    const helper = await import("../src/bots/hold-windows.ts");
     const { prepareReports } = helper;
     const calls: string[] = [];
     const prepare = vi.spyOn(helper, "prepareReports").mockImplementation(async () => {

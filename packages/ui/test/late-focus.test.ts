@@ -1,15 +1,14 @@
-// A focus move after a press never takes the keyboard from where a key or a link put it straight
-// after (#531): the always-allow form of a card, a thread closing in the chat, and Settings' Back to
-// its list where a section stands alone. Each frame asked for waits until the test lets it go; a
-// drawn control takes the keyboard as the page would. Every name and text is invented.
+// A delayed focus move leaves the keyboard where a key or link put it (#531). Each frame waits
+// until the test lets it go. Every name and text is invented.
 import { createRequire } from "node:module";
-import { createElement } from "react";
+import { createElement, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   admitApproval,
   initialAccountsState,
   initialState,
   parseExecApproval,
+  USAGE_RANGES,
   type Bot,
   type ClawtrateBridge,
   type ClawtrateState,
@@ -104,6 +103,8 @@ const { ApprovalCardView } = await import("../src/cards/ApprovalCard.tsx");
 const { CardEnvContext } = await import("../src/cards/context.tsx");
 const { Conversation } = await import("../src/Conversation.tsx");
 const { Settings } = await import("../src/Settings.tsx");
+const { BotSettings } = await import("../src/bots/BotSettings.tsx");
+const { Choice } = await import("../src/usage/parts.tsx");
 
 /** A control on the page: focusing it gives it the keyboard. */
 type Control = Drawn & { isConnected: true; focus(): void; closest(): null };
@@ -322,7 +323,56 @@ describe("#531: a thread in the chat", () => {
   });
 });
 
-describe("#531: Settings' Back to its list where a section stands alone", () => {
+it("#531: arrows focus the chosen Usage range unless the person has already tabbed away", async () => {
+  function Range() {
+    const [value, setValue] = useState("7d");
+    return createElement(Choice, {
+      label: "Usage range",
+      name: "usage-range",
+      value,
+      options: USAGE_RANGES.map((range) => [range, range] as const),
+      onChange: setValue,
+    });
+  }
+  await show(createElement(Range), (drawn) =>
+    drawn.props.role === "radiogroup"
+      ? {
+          ...element(),
+          querySelector: (selector: string) => {
+            const radio = tree!.root.findAll(
+              (node) =>
+                node.props.role === "radio" &&
+                (selector === `[data-value="${node.props["data-value"]}"]` ||
+                  (selector === '[aria-checked="true"]' && node.props["aria-checked"] === true)),
+            )[0];
+            return radio ? control({ type: "button", props: radio.props }) : null;
+          },
+        }
+      : null,
+  );
+  const arrow = (key: string) =>
+    act(() => {
+      const group = tree!.root.findAll((node) => node.props.role === "radiogroup")[0]!;
+      (group.props.onKeyDown as (event: object) => void)({ key, preventDefault() {} });
+    });
+  control({ type: "button", props: button("7d").props }).focus();
+  await arrow("ArrowLeft");
+  nextFrames();
+  expect(words(page.activeElement)).toBe("24h");
+
+  await arrow("ArrowRight");
+  await arrow("ArrowRight");
+  nextFrames();
+  expect(words(page.activeElement)).toBe("30d");
+
+  await arrow("ArrowLeft");
+  elsewhere.focus();
+  nextFrames();
+  expect(button("7d").props["aria-checked"]).toBe(true);
+  expect(page.activeElement).toBe(elsewhere);
+});
+
+describe("#531: Back in Settings", () => {
   const connection = {
     ...initialState.connection,
     status: "connected",
@@ -339,6 +389,51 @@ describe("#531: Settings' Back to its list where a section stands alone", () => 
     send: async () => {},
     invoke: () => new Promise(() => {}),
   } as unknown as ClawtrateBridge;
+
+  it("#531: Back from Knowledge focuses its row unless focus has already moved", async () => {
+    const heading = control({ type: "h3", props: { "data-bs-focus": "" } });
+    const row = control({ type: "button", props: { "data-bs": "knowledge" } });
+    await show(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(BotSettings, {
+          bot: otto,
+          bots: [otto],
+          accounts: initialAccountsState,
+          tasks: [],
+          transcripts: {},
+          connection,
+          visible: true,
+          announce: () => {},
+        }),
+      }),
+      (drawn) =>
+        drawn.props["data-testid"] === "bot-settings"
+          ? {
+              ...element(),
+              querySelector: (selector: string) =>
+                selector === "[data-bs-focus]"
+                  ? heading
+                  : selector === "[data-bs='knowledge']"
+                    ? row
+                    : null,
+            }
+          : drawnOf(drawn),
+    );
+    for (const moved of [false, true]) {
+      await press("Knowledge");
+      await act(nextFrames);
+      expect(page.activeElement).toBe(heading);
+      control({ type: "button", props: button("Back to settings").props }).focus();
+      await press("Back to settings");
+      // The Back button went away with the page.
+      page.activeElement = page.body;
+      if (moved) elsewhere.focus();
+      await act(nextFrames);
+      expect(page.activeElement).toBe(moved ? elsewhere : row);
+    }
+  });
+
   /** The list's item of the section that was open. */
   const item = control({ type: "a", props: { className: "b-nav-item" } });
   const mock = (drawn: Drawn) =>

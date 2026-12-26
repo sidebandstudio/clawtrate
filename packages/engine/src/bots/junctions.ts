@@ -64,7 +64,7 @@ export interface Made {
 
 /**
  * How long the script may take. The first start of Windows PowerShell on a computer can take
- * seconds; past this it is stopped, the places are said, and the next step tries again.
+ * seconds; past this it is stopped, the places are said, and the caller can defer its next try.
  */
 export const JUNCTIONS_TIMEOUT_MS = 30_000;
 
@@ -400,6 +400,7 @@ export function makeJunctions(
   id: SeenId,
   places: readonly Lacking[],
   signal?: AbortSignal,
+  timedOut?: () => void,
 ): Promise<Made[]> {
   const lines = [`${id.dev} ${id.ino}`];
   let links = 0;
@@ -465,7 +466,10 @@ export function makeJunctions(
       // run until it has ended.
       letGo ??= setTimeout(() => done(undefined), JUNCTIONS_END_WAIT_MS);
     };
-    const timer = setTimeout(stop, JUNCTIONS_TIMEOUT_MS);
+    const timer = setTimeout(() => {
+      if (whole) timedOut?.();
+      stop();
+    }, JUNCTIONS_TIMEOUT_MS);
     signal?.addEventListener("abort", stop, { once: true });
     child.on("error", () => {
       whole = false;

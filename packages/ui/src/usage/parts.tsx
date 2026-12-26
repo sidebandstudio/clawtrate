@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
 import { EyeIcon } from "../icons.tsx";
 import {
   barRows,
@@ -137,10 +138,12 @@ export function Choice<T extends string>({
               : null;
     if (to === null) return;
     event.preventDefault();
+    const unmoved = focusUnmoved();
     onChange(options[to]![0]);
-    requestAnimationFrame(() =>
-      ref.current?.querySelector<HTMLElement>(`[data-value="${options[to]![0]}"]`)?.focus(),
-    );
+    requestAnimationFrame(() => {
+      // Several arrow presses can land before the same frame.
+      if (unmoved()) ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    });
   };
   return (
     <div

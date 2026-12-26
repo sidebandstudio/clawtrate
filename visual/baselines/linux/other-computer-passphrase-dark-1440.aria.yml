@@ -1,0 +1,26 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "studio, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - text: Your SSH key for studio needs its passphrase.
+  - button "About Your SSH key for studio needs its passphrase."
+  - text: Run the command below in PowerShell as an administrator. Then run
+  - code: ssh-add
+  - text: in a normal PowerShell window, type the passphrase and press Try again.
+- code: Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent
+- button "Copy command"
+- status
+- button "Try again"
+- status

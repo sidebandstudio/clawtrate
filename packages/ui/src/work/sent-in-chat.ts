@@ -10,11 +10,10 @@ import {
   type ChatFile,
   type HandedFileList,
   type Transcript,
-  type TranscriptItem,
 } from "@clawtrate/core";
 import { isKind, type LibraryFilter } from "./library.ts";
 import { isDocument, sentEntries, type SentDocumentOf } from "./sent-documents.ts";
-import { opens, pictureFile, type Handed } from "./reader-steps.ts";
+import { opens, pictureFile, placeIn, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
 export type SentRow = Handed & { opens: boolean };
@@ -39,7 +38,15 @@ export function sentList(
 ): SentList {
   if (!transcript) return { rows: [], total: 0 };
   const held: SentRow[] = [];
+  const newest = listed?.files[0]?.seq;
+  let added: number | undefined;
   for (const item of [...transcript.items].reverse()) {
+    // Send now can put a newer delivery below an older one in the conversation. Each
+    // file message has one ordinal, the same one the engine lists as seq.
+    if (newest !== undefined && item.handedOrdinal !== undefined) {
+      added ??= 0;
+      if (item.handedOrdinal > newest) added += 1;
+    }
     for (const file of item.files ?? []) held.push(row(file, item.timestamp));
     for (const picture of item.pictures ?? []) {
       if (picture.lookedAt) continue;
@@ -47,10 +54,9 @@ export function sentList(
     }
   }
   const older: SentRow[] = [];
-  let olderTotal = 0;
+  let total = 0;
   if (listed && transcript.hasMore) {
     const ids = new Set(held.map((each) => each.file.artifactId));
-    const known = listed.files.filter((entry) => ids.has(entry.artifactId)).length;
     for (const entry of listed.files)
       if (!ids.has(entry.artifactId))
         older.push(
@@ -65,15 +71,34 @@ export function sentList(
             null,
           ),
         );
-    olderTotal = Math.max(older.length, listed.total - known);
+    // Keep the overlap count for transcripts without engine ordinals.
+    if (added === undefined) {
+      const listedIds = new Set(listed.files.map((entry) => entry.artifactId));
+      const first = held.findIndex(
+        ({ file }) => file.artifactId !== null && listedIds.has(file.artifactId),
+      );
+      added = first < 0 ? held.length : first;
+    }
+    total = listed.total + added;
   }
   const all = [...held, ...older];
-  return { rows: all.slice(0, MAX_HANDED_FILES), total: held.length + olderTotal };
+  return { rows: all.slice(0, MAX_HANDED_FILES), total: Math.max(total, all.length) };
 }
 
-/** The key of a file's row in the group, for Back to come back to it. */
+/** Back follows the file's id even when loading older messages adds its message id. */
 export const sentRowKey = (file: ChatFile) =>
-  `sent:${file.messageId ?? ""}:${file.artifactId ?? `name:${file.name}`}`;
+  file.artifactId === null
+    ? `sent:${file.messageId ?? ""}:name:${file.name}`
+    : `sent:id:${file.artifactId}`;
+
+/** A file opened before its message loaded now has that message's row in the list. */
+export function sentPlace(rows: SentRow[], file: ChatFile) {
+  const current =
+    file.messageId === undefined && file.artifactId !== null
+      ? rows.find((row) => row.file.artifactId === file.artifactId)?.file
+      : undefined;
+  return placeIn(rows, current ?? file);
+}
 
 /** The line under a group that shows only part of the task's files. */
 export const sentCut = (list: SentList): string | null =>
@@ -151,32 +176,7 @@ export function deliveryParts(files: readonly ChatFile[]): DeliveryPart[] {
 /** A document of several formats in the conversation: its formats in the order they came. */
 export type ChatDocumentGroup = { id: string; name: string; files: ChatFile[] };
 
-/**
- * The documents of several formats in a conversation's loaded messages, by each of their files:
- * the files the record says are one document (`ChatFile.document`) within one turn, in the order
- * they came, each message its own when it has no turn. A bot hands each format over as a message
- * of its own, so a document's formats are gathered across the turn's messages; the card sits at
- * the first. A format on an earlier page not loaded yet joins once it loads. Pictures draw where
- * they are and are never a format here; a document left with one file is that file.
- */
-export function chatDocuments(
-  items: readonly TranscriptItem[],
-): ReadonlyMap<ChatFile, ChatDocumentGroup> {
-  const groups = new Map<string, ChatDocumentGroup>();
-  for (const item of items)
-    for (const file of item.files ?? []) {
-      const document = file.document;
-      if (!document) continue;
-      const key = `${item.runId ?? `message:${item.id}`}\0${document.id}`;
-      const group = groups.get(key);
-      if (group) group.files.push(file);
-      else groups.set(key, { id: document.id, name: document.name, files: [file] });
-    }
-  const byFile = new Map<ChatFile, ChatDocumentGroup>();
-  for (const group of groups.values())
-    if (group.files.length > 1) for (const file of group.files) byFile.set(file, group);
-  return byFile;
-}
+export { chatDocuments } from "./reader-steps.ts";
 
 /**
  * One delivery's files as the conversation draws them, given its documents (`chatDocuments`): a
