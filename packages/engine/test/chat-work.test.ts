@@ -822,6 +822,39 @@ it("#4187: the first use of an account in a request asks, once, and Allow for th
   expect(read(f)).toBe(2);
 });
 
+it("#5924: a calendar read whose times are wrong asks for no account, and one put right does", async () => {
+  const { f, linked } = await atWork();
+  const day = { account: DESK, from: "2026-12-22", to: "2026-12-23" };
+  const { turnId } = f.ask(linked, [tool("read_calendar", day), calendar("again")]);
+  expect((await f.press(turnId, "allow_request")).id).toBe(f.asked);
+  await f.over(turnId);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed", "completed"]);
+  expect(f.calls(turnId)[0]!.detail).toContain("Give from and to as ISO 8601 times");
+  expect([f.requests(turnId).length, read(f)]).toEqual([1, 1]);
+});
+
+it.each(["decline", "allow_request"])(
+  "#5924: an account answered %s once its address is another's is refused, in its own history",
+  async (option) => {
+    const { f, linked } = await atWork();
+    const home = await f.connect(HOME);
+    f.grant("calendar-read", "allow", home);
+    const { turnId } = f.ask(linked, [calendar()]);
+    await f.card(turnId);
+    const rename = f.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+    rename.run("nobody@example.com", f.desk);
+    rename.run(DESK, home);
+    await f.press(turnId, option);
+    await f.over(turnId);
+    expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed"]);
+    expect(read(f)).toBe(0);
+    const history = (connectionId: string) =>
+      f.record.readers()["connection.log"]!({ connectionId });
+    expect(history(f.desk)).toMatchObject({ value: { entries: [{ outcome: "blocked" }] } });
+    expect(history(home)).toMatchObject({ value: { entries: [] } });
+  },
+);
+
 it("#5135: a call that names no account asks for the one open to the bot, by its address", async () => {
   const { f, linked } = await atWork();
   const { turnId } = f.ask(linked, [tool("read_calendar"), say("Lunch.")]);
