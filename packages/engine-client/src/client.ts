@@ -133,7 +133,10 @@ export type Outgoing = { readonly id: string; readonly now?: true };
  * off may still go again by itself. After it, it comes back to the composer.
  */
 export const SENDS_ITSELF_MS = 10 * 60_000;
-/** One whose connection ended later than that is still looked for in its task this long. */
+/**
+ * One whose connection ended later than that is still looked for in its task this long. An engine
+ * asked what became of a message has as long to answer.
+ */
 const LAST_LOOK_MS = 30_000;
 /** How many messages that ended here this client remembers the end of (`ended`). */
 const MAX_ENDS = 64;
@@ -400,14 +403,14 @@ export interface EngineClient extends HostClient {
    * Closes the id a message was sent under, so it can't come any more once its words are back: the
    * id of the message its engine had taken already, or false once it is closed. Null when that
    * can't be known: an engine from before it could say, or an id it can't close. Throws when its
-   * connection ends first, or there is none.
+   * connection ends first, when there is none, or when the engine doesn't answer in 30 seconds.
    */
   settleSend(taskId: string, id: string): Promise<string | false | null>;
   /**
-   * Whether a task holds the message the command `id` sent, read from the engine again once this
-   * client is connected. `after`: the newest message it held before that send. Null when what the
-   * engine sends can't say: it names no commands, or its newest messages don't reach back to
-   * `after`; or when this client stops first.
+   * Whether a task holds the message the command `id` sent, read from the engine again. `after`:
+   * the newest message it held before that send. Null when what the engine sends can't say: it
+   * names no commands, or its newest messages don't reach back to `after`; or when this client
+   * stops first. Throws when it isn't read within 30 seconds.
    */
   holds(taskId: string, id: string, after?: string): Promise<boolean | null>;
   /**
@@ -1569,6 +1572,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       },
     };
     let cancel = () => {};
+    let lastLook = false;
     // One still uploading its files hasn't gone: it has all the time that takes.
     const arm = (ms: number) => {
       cancel();
@@ -1589,7 +1593,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       },
       settled: () => cancel(),
       lost() {
-        if (clock.now() - sent.at >= SENDS_ITSELF_MS) arm(LAST_LOOK_MS);
+        // Once, however often the connection ends from then on.
+        if (lastLook || clock.now() - sent.at < SENDS_ITSELF_MS) return;
+        lastLook = true;
+        arm(LAST_LOOK_MS);
       },
     };
     arm(SENDS_ITSELF_MS);
@@ -1598,13 +1605,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
 
   const settleSend: EngineClient["settleSend"] = async (taskId, id) => {
     if (!isMessageSendId(id)) return null;
+    const late = new AbortController();
+    const cancel = clock.after(LAST_LOOK_MS, () => late.abort());
     try {
-      const payload = { taskId, commandId: id };
-      const { made } = await client.commandOnce("message.settle", payload, messageSettleIdOf(id));
+      const [payload, settleId] = [{ taskId, commandId: id }, messageSettleIdOf(id)];
+      const { made } = await client.commandOnce("message.settle", payload, settleId, late.signal);
       return made[0] ?? false;
     } catch (error) {
       if (error instanceof OutcomeUnknownError || !client.sendsNow()) throw error;
       return null;
+    } finally {
+      cancel();
     }
   };
 
@@ -1871,10 +1882,13 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       // Its answer names the message it made: the row goes once the record holds that one.
       if (going !== undefined) {
         asked.then(
-          ({ made }) => {
+          ({ made, sequence }) => {
             going.messageId = made[0] ?? null;
             const held = records.get(going.taskId);
-            if (held !== undefined && arrived(going.taskId, held)) show(going.taskId);
+            // Found there, not answered (`lookAgain`): it may stand further up than is read here.
+            const found = sequence === 0 && sendings.delete(going.went.id);
+            if (found) going.arrived = true;
+            if (found || (held !== undefined && arrived(going.taskId, held))) show(going.taskId);
           },
           () => {},
         );
@@ -2126,9 +2140,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         stop = store.subscribe(check);
         check();
       });
-      const record = await Promise.race([read, stopped]);
-      stop();
-      client.unfollow(taskId, true);
+      let cancel = () => {};
+      const late = new Promise<never>((_resolve, fail) => {
+        cancel = clock.after(LAST_LOOK_MS, () => fail(new OutcomeUnknownError()));
+      });
+      const record = await Promise.race([read, stopped, late]).finally(() => {
+        cancel();
+        stop();
+        client.unfollow(taskId, true);
+      });
       if (record === null) return null;
       const { messages, earlier } = record;
       if (messages.some((message) => message.commandId === id)) return true;

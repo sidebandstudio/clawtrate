@@ -334,6 +334,8 @@ describe("a message whose connection is lost before its answer", () => {
       me.client.reload(key);
       await back(me);
       expect((await ended)?.message).toBe(arrives ? undefined : BACK.lost);
+      // Also one that stands further up than is read here has no row of its own any more.
+      expect(rows(me, key)).toEqual([]);
       expect(sends(me)[1]).toEqual([]);
       expect(await letThrough(server.address, held)).toMatchObject({ ok: arrives });
     }
@@ -358,6 +360,26 @@ describe("a message whose connection is lost before its answer", () => {
     expect((await ended)?.message).toBe(BACK.old);
     const [first, again] = settles(me);
     expect(again).toEqual(first);
+  });
+
+  it("#5864: older than ten minutes it is looked for half a minute and no more, however often the connection ends", async () => {
+    const { me, key, line } = await idle({ withhold: (frame) => frame.kind === "message.settle" });
+    line.dead = true;
+    const { ended } = await press(me, key, "Next");
+    me.clock.step(SENDS_ITSELF_MS);
+    await drop(me);
+    line.dead = false;
+    let left = 30_000;
+    for (const asked of [1, 2, 3]) {
+      me.clock.advance(RETRY_FIRST_MS);
+      left -= RETRY_FIRST_MS;
+      await expect.poll(() => settles(me).length, { interval: 5 }).toBe(asked);
+      await drop(me);
+    }
+    expect(rows(me, key)).toHaveLength(1);
+    me.clock.advance(left);
+    expect((await ended)?.message).toBe(BACK.unsure);
+    expect(rows(me, key)).toEqual([]);
   });
 
   it("#5864: an engine that can't close what was sent, or an older id, comes back as one that may have arrived", async () => {
@@ -766,6 +788,35 @@ describe("what became of a message sent before", () => {
     const answer = await me.apply({ type: "findSent", key, sendId: refused });
     expect(answer).toEqual({ found: "not-sent", reason: NOT_CONNECTED });
   });
+
+  it.each([
+    ["settle", "not-sent"],
+    ["chat", "unsure"],
+  ])(
+    "#5864: when the engine leaves the question of a message's %s open for half a minute, it can be asked again",
+    async (what, then) => {
+      let asked: number | null = null;
+      const { me, key } = await idle({
+        rewrite: (frame) => {
+          if (what === "chat" && frame.kind === "message.settle") frame.kind = "message.unknown";
+        },
+        withhold: (frame) => {
+          const asks = what === "chat" ? frame.t === "follow" : frame.kind === "message.settle";
+          if (asked === null || !asks) return false;
+          asked += 1;
+          return true;
+        },
+      });
+      const id = newSendId();
+      asked = 0;
+      const found = endOf(find(me, key, id));
+      await expect.poll(() => asked, { interval: 5 }).toBeGreaterThan(0);
+      me.clock.advance(30_000);
+      expect(await found).toBeInstanceOf(Error);
+      asked = null;
+      expect(await find(me, key, id)).toBe(then);
+    },
+  );
 
   it("#5864: one still on its way here is waited for", async () => {
     let lost = true;

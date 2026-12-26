@@ -2441,6 +2441,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
+      if (kind === "message.send" && isMessageSendId(id) && !committed) {
+        // Sent before under this id: said of the chat it stands in alone, as a settle says it.
+        const there = record.view((state) => state.message(made[0]!)?.taskId);
+        if (there !== undefined && there !== payload.taskId)
+          return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       return { t: "result", id, ok: true, committed, sequence, made, at };
     } catch (error) {
       lastError = error;

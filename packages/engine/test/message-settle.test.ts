@@ -93,6 +93,16 @@ it("#5864: a message is settled in its own chat alone, also once it was settled 
   expect(await settle(id, "no such chat")).toEqual(NOT);
 });
 
+it("#5864: a message sent once more under its id is answered in its own chat alone", async () => {
+  const { send, other, texts } = await setup();
+  const id = sendId();
+  const made = await send(id);
+  expect(await send(id, "Hi", other)).toEqual(NOT);
+  expect(texts(other)).toEqual([]);
+  expect(await send(id)).toEqual(made);
+  expect(texts()).toEqual(["Hi"]);
+});
+
 it("#5864: in an archived or a deleted chat nothing is settled", async () => {
   const { ask, settle, taskId, receipt } = await setup();
   const id = sendId();
