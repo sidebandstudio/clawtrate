@@ -102,7 +102,7 @@ import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
-import { SHEET_TURNS } from "./ui.tsx";
+import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
 export type RoutineEditorTarget =
   | { mode: "new"; botId: string }
@@ -544,7 +544,7 @@ export function RoutineEditor({
   };
 
   const rows = [listRowBackground(c["bg-bubble"])];
-  const look = [scrollContentBackground("hidden"), background(c.bg), tint(c.accent)];
+  const look = [scrollContentBackground("hidden"), background(c.bg), tint(NATIVE_ACCENT)];
   const muted = [foregroundStyle(c["text-muted"])];
   const danger = [foregroundStyle(c.danger)];
   const strong = [bold()];
