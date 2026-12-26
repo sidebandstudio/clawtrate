@@ -143,7 +143,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         connectedAt: data.connectedAt,
         scopes: data.scopes,
         ...(data.scopeLoss?.length && { scopeLoss: data.scopeLoss }),
-        ...(previous ? { id: previous.id, ifChange: previous.reported } : { connectedBy: created }),
+        ...(previous ? { id: previous.id, ifChange: account(previous.id).reported } : { connectedBy: created }),
         ...(waiting.length && {
           closes: waiting.map(({ turnId, id }) => ({ turnId, requestId: id })),
         }),
