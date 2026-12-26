@@ -946,6 +946,58 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(title(page)).toHaveText("Advanced");
       });
 
+      test("#5506: Change bot shows descriptions unless a bot is unavailable or already answers", async ({
+        page,
+      }) => {
+        await connections(page, "linked", theme);
+        await service(page, "discord", "Discord");
+        await page.getByRole("button", { name: "Change bot, #rota" }).click();
+        const pick = page.getByTestId("link-pick");
+        await expect(pick.getByRole("radio", { name: /^Otto/ })).toHaveAccessibleName(
+          "Otto home server operations",
+        );
+        await expect(pick.getByRole("radio", { name: /^Pip/ })).toHaveAccessibleName(
+          "Pip answers now",
+        );
+        await expect(pick.getByRole("radio", { name: /^Marlow/ })).toHaveAccessibleName(
+          "Marlow Runs on Codex. Not available here yet.",
+        );
+      });
+
+      if (size.phone)
+        test("#5506: swiping the Change bot list reaches the last bot and a tap chooses it", async ({
+          page,
+        }) => {
+          await openFixture(page, `scene=bots-16&${OTTO_DISK}&panel=closed&services=linked`, theme);
+          await openConnections(page);
+          await service(page, "slack:T0HARBOUR", "Slack");
+          await page
+            .getByRole("button", { name: "Change bot, Your direct messages with Clawtrate" })
+            .tap();
+          const list = page.getByTestId("link-pick").getByRole("radiogroup");
+          const last = list.getByRole("radio").last();
+          await expect(last).toHaveAccessibleName("Kit inbox");
+          await expect(last).not.toBeInViewport();
+          const box = (await list.boundingBox())!;
+          const cdp = await page.context().newCDPSession(page);
+          const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+            cdp.send("Input.dispatchTouchEvent", {
+              type,
+              touchPoints: y === undefined ? [] : [{ x: box.x + box.width / 2, y: box.y + y }],
+            });
+          for (let i = 0; i < 3; i++) {
+            await touch("touchStart", box.height - 20);
+            await touch("touchMove", box.height / 2);
+            await touch("touchMove", 20);
+            await touch("touchEnd");
+          }
+          await expect(last).toBeInViewport({ ratio: 1 });
+          await last.tap();
+          await expect(page.getByTestId("link-move").getByRole("heading")).toHaveText(
+            "Move your Slack messages from Otto to Kit?",
+          );
+        });
+
       test("#4187: Change bot asks which bot, then confirms the move before it is made", async ({
         page,
       }) => {
