@@ -72,6 +72,7 @@ import {
   SIGN_IN_LIMIT_MS,
   LOOK_DEADLINE_MS,
   ownEnvironment,
+  SIGN_IN_FIND_MS,
   SIGN_IN_LOOK_MS,
   startEngine,
   homeChangedLine,
@@ -3414,6 +3415,92 @@ describe("a sign-in on Windows", () => {
     expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
     expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
       value: { result: "started" },
+    });
+  });
+
+  const LATE = "Couldn't check Codex in time. Try again.";
+
+  /** Codex on a made-up Windows computer whose first `answers` searches answer, and no later one. */
+  async function searches(answers: number) {
+    const there = windowsComputer({ codex: CODEX_EXE });
+    const search = { asked: 0, answers, signals: [] as AbortSignal[] };
+    const windows: WindowsPrograms = {
+      ...there,
+      find: (agent, env, signal) => {
+        search.asked += 1;
+        if (signal !== undefined) search.signals.push(signal);
+        return search.asked > search.answers ? new Promise(() => {}) : there.find(agent, env);
+      },
+    };
+    const agents = new Map<string, AgentAdapter>([["codex", windowsAgent("codex", windows)]]);
+    const set = setUpWork({ platform: "win32", windows, agents });
+    await set.work.lookAll();
+    expect(set.entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    return { ...set, search };
+  }
+
+  // The look at every start searched once. A press looks, asks for what to start, and checks it.
+  it.each([
+    ["its look", 1, LOOK_DEADLINE_MS],
+    ["what it starts", 2, SIGN_IN_FIND_MS],
+    ["the check before its start", 3, SIGN_IN_FIND_MS],
+  ])(
+    "#5623: Sign in says so when the search for %s doesn't answer in time, and the next press starts",
+    async (_, answers, deadline) => {
+      const { work, clock, call, entry, stand, search } = await searches(answers);
+      for (const bot of [false, true]) {
+        const asked = search.asked;
+        const pressed = bot
+          ? work.signInUntilEnded("codex", new AbortController().signal)
+          : call("agent.sign-in", { agent: "codex" });
+        await until(() => expect(search.asked).toBe(asked + answers));
+        clock.advance(deadline);
+        expect(await pressed).toEqual(
+          bot
+            ? { line: LATE }
+            : { value: { result: "failed", reason: "could-not-start", line: LATE } },
+        );
+        // The search is told that nobody waits for it, and nothing holds the sign-in's place.
+        if (answers !== 2) expect(search.signals.at(-1)?.aborted).toBe(true);
+        expect(entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
+        search.answers = search.asked + answers - 1;
+      }
+      expect(stand.launches).toEqual([]);
+      search.answers = Infinity;
+      expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+        value: { result: "started" },
+      });
+    },
+  );
+
+  it.each([
+    ["what it starts", 2],
+    ["the check before its start", 3],
+  ])(
+    "#5623: a Stop ends a sign-in whose search for %s doesn't answer, at once",
+    async (_, answers) => {
+      const { call, entry, stand, search } = await searches(answers);
+      const pressed = call("agent.sign-in", { agent: "codex" });
+      await until(() => expect(search.asked).toBe(answers + 1));
+      expect(await call("agent.sign-in.stop", { agent: "codex" })).toEqual({
+        value: { result: "stopped" },
+      });
+      // No time passes on the engine's clock. A person's own Stop needs no reason.
+      expect(await pressed).toEqual({ value: { result: "failed", reason: "could-not-start" } });
+      expect(stand.launches).toEqual([]);
+      expect(entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
+    },
+  );
+
+  it("#5623: a sign-in with a code whose search for Codex took too long says so", async () => {
+    const adapter = {
+      kind: "codex",
+      look: async () => ({ found: true, signedIn: false }),
+      deviceSignIn: async () => ({ failed: "find-late" }),
+    } as unknown as AgentAdapter;
+    const { call } = setUpWork({ agents: new Map([["codex", adapter]]) });
+    expect(await call("agent.sign-in.away", { agent: "codex" })).toEqual({
+      value: { result: "failed", reason: "could-not-start", line: LATE },
     });
   });
 
