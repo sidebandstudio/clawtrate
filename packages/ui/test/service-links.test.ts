@@ -359,6 +359,8 @@ describe("#4187: Slack and Discord in Connections", () => {
     const fine = [link({})];
     expect(groupNeeds(state({}), fine)).toBeNull();
     expect(groupNeeds(state({ reachable: false }), fine)).toBe("unreachable");
+    const old = groupNeeds(state({ reachable: false, outdated: true }), fine);
+    expect(old && needsWords(old)).toBe("Needs an update");
     // Once every link there has ended nothing is left to reach, so the row says what ended it.
     const over = link({ trouble: "sign-in-ended" });
     expect(groupNeeds(state({ reachable: false }), [over])).toBe("sign-in-ended");

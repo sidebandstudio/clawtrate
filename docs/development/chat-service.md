@@ -44,7 +44,7 @@ The service has no public address of its own. A page at Cloudflare Pages stands 
 
 The service answers only at `CHAT_ORIGIN`. The page also has addresses at `pages.dev`, one for each time it was put up, and nothing gets through at those.
 
-When `CHAT_PROTOCOL` went up, put up the service first, then the releases: it can tell an older engine to update, and an older service can't tell a newer engine anything.
+When `CHAT_PROTOCOL` went up, put up the service first, then the releases: it can tell an older engine to update, and an older service can't tell a newer engine anything. Until that release is out, every engine is an older one. So either both go out together, or the service goes on taking the version before it for a while (`takes` in [`engine-room.ts`](../../packages/chat-service/src/engine-room.ts)).
 
 ### Stopping it
 
