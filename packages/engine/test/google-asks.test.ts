@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { DatabaseSync } from "node:sqlite";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { googleAccounts } from "../src/connections/accounts.ts";
@@ -1788,3 +1788,135 @@ it("#5392: a calendar read the person says no to never reaches Google and isn't 
   expect(await asksToRead()).toBe(true);
   expect(JSON.parse(String(counted()!.value))).toMatchObject({ 1: 1 });
 });
+
+/** Sets the clock alone, on a computer in New York: timers and the network go on. */
+const inNewYork = (time: string) => {
+  vi.stubEnv("TZ", "America/New_York");
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
+  onTestFinished(() => void (vi.useRealTimers(), vi.unstubAllEnvs()));
+};
+const SUNDAY = { from: "2026-11-01T00:00:00-04:00", to: "2026-11-02T00:00:00-05:00" };
+const sunday = { startTime: "2026-11-01T04:00:00+00:00", endTime: "2026-11-02T05:00:00+00:00" };
+
+it.each([
+  {
+    of: "a day",
+    input: SUNDAY,
+    says: "Events from Nov 1 at 12:00 AM to Nov 2 at 12:00 AM.",
+    sent: sunday,
+  },
+  {
+    of: "the events a search finds",
+    input: { ...SUNDAY, query: "dentist" },
+    says: "Events from Nov 1 at 12:00 AM to Nov 2 at 12:00 AM. Only those that match a search.",
+    sent: { ...sunday, fullText: "dentist" },
+  },
+  {
+    of: "the next 7 days",
+    input: {},
+    says: "Events from Dec 28 at 10:30 AM to Jan 4, 2027 at 10:30 AM.",
+    sent: { startTime: "2026-12-28T15:30:20+00:00", endTime: "2027-01-04T15:30:20+00:00" },
+  },
+  {
+    of: "one event",
+    input: { event_id: "ev1", from: "whenever", query: "dentist" },
+    says: "One event, with its description and guests.",
+    sent: { eventId: "ev1" },
+  },
+])(
+  "#5924: the card for a calendar read of $of says what the yes covers, and that is what is read",
+  async ({ input, says, sent }) => {
+    inNewYork("2026-12-28T15:30:20.700Z");
+    const s = await setup();
+    // Several people use the engine, so each read asks.
+    addPerson(s.db);
+    s.grant("calendar-read");
+    const { call, card, cards, answer } = await s.chat();
+    const opened = card();
+    const reply = call("read_calendar", input, " DESK@example.com ");
+    const requestId = await opened;
+    expect(cards()[0]!.prompt).toBe(`Read calendar: ${DESK}. ${says}`);
+    // The words it looks for and the event's id are the bot's own.
+    expect(JSON.stringify(cards())).not.toMatch(/dentist|ev1|whenever/);
+    expect(s.fake.api).toEqual([]);
+    vi.setSystemTime(new Date("2026-12-28T19:00:00Z"));
+    answer(requestId, "allow_once");
+    expect(await reply).toMatchObject({ refused: false });
+    expect(s.fake.calendarInputs).toEqual([expect.objectContaining(sent)]);
+    expect("fullText" in s.fake.calendarInputs[0]!).toBe("fullText" in sent);
+  },
+);
+
+it("#5924: the card names the whole address, where two accounts' begin alike", async () => {
+  const s = await setup();
+  addPerson(s.db);
+  const long = `${"a".repeat(60)}@${"b".repeat(60)}`;
+  const rename = s.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+  for (const [address, to] of [
+    [DESK, `${long}.one.example`],
+    [CLUB, `${long}.two.example`],
+  ] as const) {
+    s.grant("calendar-read", "allow", address);
+    rename.run(to, s.idOf(address));
+    const { call, card, cards, answer } = await s.chat();
+    const opened = card();
+    const reply = call("read_calendar", { event_id: "ev1" }, to);
+    const requestId = await opened;
+    const { prompt, ...rest } = cards()[0]!;
+    expect(prompt).toBe(`Read calendar: ${to}. One event, with its description and guests.`);
+    expect(JSON.stringify(rest)).not.toContain(long);
+    answer(requestId, "allow_once");
+    expect(await reply).toMatchObject({ refused: false });
+  }
+});
+
+it.each([
+  ["a date alone", { from: "2026-11-01", to: "2026-11-02" }],
+  ["no offset at the start", { ...SUNDAY, from: "2026-11-01T00:00:00" }],
+  ["no offset at the end", { ...SUNDAY, to: "2026-11-02T00:00:00" }],
+  ["a day that doesn't exist", { from: "2026-02-30T00:00:00Z" }],
+  ["the end first", { from: SUNDAY.to, to: SUNDAY.from }],
+  ["one second", { from: "2026-11-01T04:00:00.100Z", to: "2026-11-01T04:00:00.900Z" }],
+])("#5924: a calendar read with %s is refused with no card", async (_, input) => {
+  const s = await setup();
+  addPerson(s.db);
+  s.grant("calendar-read");
+  const { call, cards } = await s.chat();
+  expect(await call("read_calendar", input)).toEqual({
+    refused: true,
+    text: "Give from and to as ISO 8601 times with Z or an offset from UTC, with from before to.",
+  });
+  expect(cards()).toEqual([]);
+  expect(s.fake.api).toEqual([]);
+  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+});
+
+it.each(
+  READS.flatMap((read) => [
+    { ...read, then: "is declined", option: "decline", renamed: false },
+    { ...read, then: "is declined once its account has another address", renamed: true },
+    { ...read, then: "is allowed once its address is another account's", option: "allow_once" },
+  ]),
+)(
+  "#5924: $tool that $then is in the history of the account its card named",
+  async ({ tool, capability, option = "decline", renamed = true }) => {
+    const s = await setup();
+    addPerson(s.db);
+    for (const address of [DESK, CLUB]) s.grant(capability, "allow", address);
+    const { call, card, answer } = await s.chat();
+    const opened = card();
+    const reply = call(tool);
+    const requestId = await opened;
+    const [desk, club] = [s.idOf(DESK), s.idOf(CLUB)];
+    const rename = s.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
+    if (renamed) {
+      rename.run(NOBODY, desk);
+      rename.run(DESK, club);
+    }
+    answer(requestId, option);
+    expect((await reply).refused).toBe(true);
+    expect(s.fake.api).toEqual([]);
+    expect(s.history(renamed ? NOBODY : DESK)).toEqual([[capability, "blocked"]]);
+    expect([s.history(renamed ? DESK : CLUB), s.guesses()]).toEqual([[], []]);
+  },
+);
