@@ -209,6 +209,132 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     await expect(edge(page)).toHaveAttribute("aria-valuenow", "400");
   });
 
+  test("#1410: a held sidebar fits a shrinking window before the pointer moves or lets go", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}`);
+    await railOnEngine(page);
+    await press(page, 312);
+    await page.mouse.up();
+    await press(page, 380);
+    await expect.poll(() => railWidth(page)).toBe(380);
+    await page.setViewportSize({ width: 800, height: 700 });
+    await expect(edge(page)).toHaveAttribute("aria-valuemax", "360");
+    await expect.poll(() => railWidth(page)).toBe(360);
+    await expect(edge(page)).toHaveAttribute("aria-valuenow", "360");
+    await expect(edge(page)).toHaveAttribute("aria-valuetext", "360 pixels");
+    expect(await kept(page)).toBe("312");
+    // The pointer hasn't moved. Widening gives the drag its width back until Escape.
+    await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
+    await expect.poll(() => railWidth(page)).toBe(380);
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    expect(await railWidth(page)).toBe(312);
+    expect(await kept(page)).toBe("312");
+    await press(page, 380);
+    await expect.poll(() => railWidth(page)).toBe(380);
+    await page.setViewportSize({ width: 800, height: 700 });
+    await expect.poll(() => railWidth(page)).toBe(360);
+    await page.mouse.up();
+    expect(await kept(page)).toBe("360");
+  });
+
+  test("#1410: dragging past the width where Work docks cancels the drag before release", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
+    await press(page, 304);
+    await page.mouse.up();
+    expect(await kept(page)).toBe("304");
+    const y = await press(page, 320);
+    await expect.poll(() => railWidth(page)).toBe(320);
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    await page.mouse.move(360, y);
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    await expect(rail(page)).not.toHaveAttribute("inert");
+    expect(await liveRail(page)).toBe("");
+    expect(await railWidth(page)).toBe(304);
+    await watchMoves(page);
+    await page.mouse.move(600, y, { steps: 4 });
+    expect(await moves(page)).not.toContain("edge");
+    await page.mouse.up();
+    expect(await kept(page)).toBe("304");
+    await page.reload();
+    await page.locator(".app").waitFor();
+    await railOnEngine(page);
+    expect(await railWidth(page)).toBe(304);
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+  });
+
+  test("#1410: a window resize that undocks Work cancels the held sidebar without saving it", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
+    await press(page, 360);
+    await expect.poll(() => railWidth(page)).toBe(360);
+    await page.setViewportSize({ width: 1200, height: 800 });
+    await expect(page.getByRole("dialog", { name: "Work" })).toBeVisible();
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    expect(await liveRail(page)).toBe("");
+    await page.mouse.up();
+    expect(await kept(page)).toBeNull();
+    await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    expect(await railWidth(page)).toBe(280);
+  });
+
+  test("#1410: a cancelled drag out of pictures preserves the width the fold key brings back", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
+    await press(page, 312);
+    await page.mouse.up();
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(72);
+    await expect(page.locator("[data-folding]")).toHaveCount(0);
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    const y = await press(page, 72);
+    await expect(page.locator(".shell")).toHaveAttribute("data-resizing", "true");
+    await page.mouse.move(240, y, { steps: 8 });
+    await expect(page.locator(".shell")).not.toHaveAttribute("data-resizing");
+    await page.mouse.up();
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    expect(await kept(page)).toBe("72");
+    expect(await liveRail(page)).toBe("");
+    await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(312);
+    expect(await kept(page)).toBe("312");
+  });
+
+  test("#1410: a fractional release at the fold threshold keeps Work docked with reduced motion", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.addInitScript(() => {
+      localStorage.setItem("clawtrate.railWidth", "72");
+      localStorage.setItem("clawtrate.railWidthUnfolded", "312");
+    });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    // 139.75 rounds to 140, where letting go unfolds to 208 and Work would cover the rail.
+    await press(page, 139.75);
+    await page.mouse.up();
+    expect(await kept(page)).toBe("72");
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(312);
+  });
+
   test("#1410: on the Work pane's edge too, Escape after the window narrowed mid-drag says the width the pane has now", async ({
     page,
   }) => {

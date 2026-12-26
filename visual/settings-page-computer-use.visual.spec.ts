@@ -4,6 +4,7 @@
 // macOS, and nothing here reads or asks for a real permission.
 
 import { test, type Page } from "@playwright/test";
+import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import {
   contextFor,
   expect,
@@ -521,7 +522,9 @@ for (const size of [SIZES[0]!, SIZES.find((each) => each.phone)!])
         .locator(".sp-line")
         .textContent();
       await section.getByRole("button", { name: "Watch" }).focus();
+      await holdFrames(page);
       await page.keyboard.press("Enter");
+      await releaseFrames(page);
       await expect(settingsPage(page)).toHaveCount(0);
       const tab = page.getByRole("tab", { name: "Computer" });
       await expect(tab).toHaveAttribute("aria-selected", "true");
@@ -532,6 +535,24 @@ for (const size of [SIZES[0]!, SIZES.find((each) => each.phone)!])
         await expect(page.locator('[data-testid="task"][aria-current="true"]')).toContainText(
           title!,
         );
+    });
+
+    test("#531: after Watch opens Computer, Tab into its panel keeps focus there through the next frame", async ({
+      page,
+    }) => {
+      const section = await computerUse(page, "dark");
+      await session(page);
+      await section.getByRole("button", { name: "Watch" }).focus();
+      await holdFrames(page);
+      await page.keyboard.press("Enter");
+      const tab = page.getByRole("tab", { name: "Computer" });
+      await expect(tab).toHaveAttribute("aria-selected", "true");
+      await tab.focus();
+      await page.keyboard.press("Tab");
+      const panel = page.getByRole("tabpanel", { name: "Computer" });
+      await expect(panel).toBeFocused();
+      await releaseFrames(page);
+      await expect(panel).toBeFocused();
     });
   });
 
