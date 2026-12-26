@@ -1,7 +1,6 @@
 // Earlier messages the engine finds too large to send in one answer, read in smaller pages
 // through the session, against a real engine in this process.
-import { join } from "node:path";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { SQLInputValue } from "node:sqlite";
 import type { ScriptStep } from "@clawtrate/agents";
 import type { TranscriptItem } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
@@ -32,24 +31,28 @@ const works = (kib: number): readonly ScriptStep[] => [
 const times = (count: number, turn: readonly ScriptStep[]) =>
   Array.from({ length: count }, () => turn);
 
-/** A chat whose runs are done: its key, its engine and the id of each of its messages, in order. */
+/**
+ * A chat whose runs are done: its key, its engine and the id of each of its messages, in order. Each
+ * run ends before the next message goes, so every message stands right above its answer. The ids are
+ * those the device that wrote it was sent as each came, which reads no earlier page.
+ */
 async function chat(turns: (readonly ScriptStep[])[]) {
-  const started = await engine(turns);
-  const writer = await peer(started.address);
+  const { address } = await engine(turns);
+  const writer = await peer(address);
   const botId = await bot(writer);
   const { key } = await writer.apply({ type: "createTask", botId, text: "Note 1", label: null });
-  for (let n = 2; n <= turns.length; n += 1) {
+  for (let n = 1; n <= turns.length; n += 1) {
     const text = `Note ${n}`;
-    await writer.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    if (n > 1)
+      await writer.apply({ type: "sendMessage", key, text, mode: "auto", attachmentIds: [] });
+    await until(writer.client, (state) => {
+      const runs = state.transcripts[key]?.runs ?? [];
+      return runs.length === n && runs.at(-1)!.state === "completed";
+    });
   }
-  await until(writer.client, (state) => {
-    const runs = state.transcripts[key]?.runs ?? [];
-    return runs.length === turns.length && runs.every((run) => run.state === "completed");
-  });
-  const db = new DatabaseSync(join(started.home, "record.sqlite"), { readOnly: true });
-  const rows = db.prepare("SELECT id FROM messages WHERE task_id = ? ORDER BY ordinal").all(key);
-  db.close();
-  return { key, address: started.address, ids: rows.map((row) => String(row.id)) };
+  const ids = shown(writer, key);
+  expect(ids).toHaveLength(2 * turns.length);
+  return { key, address, ids };
 }
 
 /** A device that opens the chat fresh, with its newest page. */
@@ -94,7 +97,6 @@ async function readAll(me: Peer, key: string) {
 describe("an earlier page too large to send", () => {
   it("#5905: long replies come in smaller pages, each message once and in order", async () => {
     const { key, address, ids } = await chat([...times(50, answers(84)), ...times(50, answers())]);
-    expect(ids).toHaveLength(200);
     const me = await reader(address, key);
     expect(shown(me, key)).toEqual(ids.slice(100));
 
