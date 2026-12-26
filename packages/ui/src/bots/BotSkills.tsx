@@ -138,9 +138,16 @@ export function SkillsSection({
 
   const own = skills?.own ?? [];
   const theirs = skills?.agent ?? [];
-  const left = skills?.left ?? [];
-  const whyOf = (skill: string) => left.find((each) => each.name === skill)?.why;
-  const missing = left.filter((each) => !own.some((skill) => skill.name === each.name));
+  // A renamed copy and a new shared skill can both be waiting on the old name.
+  const reasons = new Map<string, Set<string>>();
+  for (const { name, why } of skills?.left ?? []) {
+    const lines = reasons.get(name) ?? new Set<string>();
+    lines.add(why);
+    reasons.set(name, lines);
+  }
+  const warnings = (skill: string) =>
+    [...(reasons.get(skill) ?? [])].map((line) => <small key={line}>{line}</small>);
+  const missing = [...reasons.keys()].filter((name) => !own.some((skill) => skill.name === name));
   return (
     // A heading and its rows, as More and Manage are: not one of the six sections.
     <div className="b-skills" data-testid="bot-skills">
@@ -161,7 +168,7 @@ export function SkillsSection({
                 <span className="b-open-body">
                   <span className="b-row-main">
                     <span>{nameInWords(skill.name)}</span>
-                    {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
+                    {warnings(skill.name)}
                     {unused.includes(skill.name) && <small>{unusedLine(name)}</small>}
                     {changes.by("skill", skill.name) && (
                       <small>{changes.by("skill", skill.name)}</small>
@@ -176,10 +183,10 @@ export function SkillsSection({
             </div>
           ))}
           {missing.map((skill) => (
-            <div key={`left-${skill.name}`} className="b-row" data-skill-source="shared">
+            <div key={`left-${skill}`} className="b-row" data-skill-source="shared">
               <dt className="b-row-main">
-                <span>{skill.name}</span>
-                <small>{skill.why}</small>
+                <span>{skill}</span>
+                {warnings(skill)}
               </dt>
               <dd>{SKILLS_WORDS.shared}</dd>
             </div>

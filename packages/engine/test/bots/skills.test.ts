@@ -137,7 +137,7 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
   "node:path": ["isAbsolute", "join", "resolve"],
   "./files.ts": ["BotError", "codeOf", "isOwnName"],
   "./junctions.ts": ["makeJunctions", "type Lacking", "type LinkFrom", "type Made", "type SeenId"],
-  "./scan.ts": ["scanPlaces", "scanPlacesSync", "type LinkRead", "type PlaceRead"],
+  "./scan.ts": ["scanPlaces", "type LinkRead", "type PlaceRead"],
 };
 
 /**
@@ -309,9 +309,9 @@ function scanHelperSource(source: string): string[] {
 
 const SCAN = readFileSync(new URL("../../src/bots/scan.ts", import.meta.url), "utf8");
 
-/** What the places script's code may import: two ways to start a program, a real path, a join. */
+/** What the places script's code may import: one way to start a program, a real path, a join. */
 const SCAN_IMPORTS: Record<string, string[]> = {
-  "node:child_process": ["spawn", "spawnSync"],
+  "node:child_process": ["spawn"],
   "node:fs": ["realpathSync"],
   "node:path": ["join"],
   "./junctions.ts": ["type SeenId"],
@@ -345,7 +345,7 @@ function scanPlacesSource(source: string): string[] {
     args.replace(/\s+/g, " "),
   );
   const start = "path, ARGS, { env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot },";
-  if (starts.length !== 2 || !starts.every((args) => args.startsWith(start))) {
+  if (starts.length !== 1 || !starts.every((args) => args.startsWith(start))) {
     problems.push(`starts: ${starts.join(" | ")}`);
   }
   if (!flat.includes('join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")')) {
@@ -1237,7 +1237,11 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-type LinkStep = (botId: string, signal?: AbortSignal) => ReturnType<typeof linkBotSkills>;
+type LinkStep = (
+  botId: string,
+  signal: AbortSignal,
+  incomplete: NonNullable<SkillCalls["incomplete"]>,
+) => ReturnType<typeof linkBotSkills>;
 
 /** Long enough for a step on Windows, which starts Windows PowerShell, the first time slowly. */
 const STEP_WAIT = { timeout: 30_000 };
@@ -1292,7 +1296,8 @@ function runnerWith(
     live: new Live(),
     clock,
     skills: {
-      link: link ?? ((botId, signal) => linkBotSkills(root, botId, {}, signal)),
+      link:
+        link ?? ((botId, signal, incomplete) => linkBotSkills(root, botId, { incomplete }, signal)),
       read: (botId) => readSkills(root, botId),
     },
     ...(tools === undefined ? {} : { tools }),
@@ -1375,6 +1380,47 @@ describe("the turn runner and a bot's skills", () => {
     );
     await turn();
     expect(lines()).toHaveLength(1);
+  });
+
+  it("#2112: a link made after a turn opens one fresh session for an unchanged skill", async () => {
+    const { folder, turn, opened, lines } = runnerWith(["alpha"]);
+    const place = join(folder, ".agents", "skills");
+    mkdirSync(dirname(place), { recursive: true });
+    writeFileSync(place, "occupied");
+    await turn();
+    await turn(() => rmSync(place));
+    expect(opened).toHaveLength(1);
+    await turn();
+    expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
+    expect(opened).toHaveLength(2);
+    await turn();
+    expect(opened).toHaveLength(2);
+    expect(lines()).toHaveLength(1);
+  });
+
+  it("#2112: a partial junction repair refreshes the session once while the place stays blocked", async () => {
+    let delivered = false;
+    const link: LinkStep = (id) => {
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      try {
+        return linkBotSkills(dirname(folder), id, {
+          junctions: async (_bot, _id, places) =>
+            places.map(() => ({ made: delivered ? ["alpha"] : [], taken: [], stopped: true })),
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    const { folder, turn, opened, lines } = runnerWith(["alpha", "beta"], link);
+    await turn(() => {
+      expect(lines()).toHaveLength(2);
+      delivered = true;
+    });
+    await turn();
+    expect(opened).toHaveLength(2);
+    await turn();
+    expect(opened).toHaveLength(2);
+    expect(lines()).toHaveLength(2);
   });
 
   it("#2112: a skill clash with a large file ID is not reported again after an update", async () => {
@@ -1557,21 +1603,32 @@ describe("the turn runner and a bot's skills", () => {
     });
   }
 
-  /**
-   * Hold each step. The first leaves a link missing, so the step after the turn has work
-   * to do even though the skill itself is unchanged and the session can be kept.
-   */
-  async function afterATurn(wrap?: (handlers: Handlers) => Handlers) {
+  /** Hold each step. Windows can leave a link missing when the target has changed. */
+  async function afterATurn(wrap?: (handlers: Handlers) => Handlers, changed = true) {
     const steps: { end: () => void }[] = [];
     const at = { root: "", folder: "" };
-    const link: LinkStep = async (botId, signal) => {
+    const link: LinkStep = async (botId, signal, incomplete) => {
       const first = steps.length === 0;
       await new Promise<void>((resolve) => {
         steps.push({ end: resolve });
         // The runner's close stops a step still waiting.
         signal?.addEventListener("abort", () => resolve());
       });
-      return first ? [] : linkBotSkills(at.root, botId, {}, signal);
+      if (!first || !changed) return linkBotSkills(at.root, botId, { incomplete }, signal);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      try {
+        return linkBotSkills(at.root, botId, {
+          incomplete,
+          junctions: async (_bot, _id, places) => {
+            const replies = places.flatMap((place, index) =>
+              place.links.map(({ name }) => `changed ${index} ${name}`),
+            );
+            return readAnswer([...replies, "done", ""].join("\r\n"), places)!;
+          },
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
     };
     // Whether the agent's skill had its link in the other place as each turn reached the agent.
     const linked: boolean[] = [];
@@ -1592,16 +1649,38 @@ describe("the turn runner and a bot's skills", () => {
     return { ...runner, steps, linked, second };
   }
 
+  it("#2112: a link made after a changed target opens one fresh session without a warning", async () => {
+    const { steps, linked, send, second, held, opened, finished, lines } = await afterATurn();
+    send();
+    await vi.waitFor(() => expect(second()?.status).toBe("running"));
+    expect(held).toHaveLength(0);
+    steps[1]?.end();
+    // A stale session would take the message without waiting for a new opening step.
+    await vi.waitFor(() => expect(steps[2] || held[0]).toBeDefined(), STEP_WAIT);
+    const waiting = held.length === 0;
+    steps[2]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
+    held.shift()?.();
+    await vi.waitFor(() => expect(finished()).toHaveLength(2));
+    expect(linked).toEqual([false, true]);
+    expect(opened).toHaveLength(2);
+    expect(waiting).toBe(true);
+    expect(lines()).toEqual([]);
+  });
+
   it("gives a kept session the next message only once the step after the last turn has linked", async () => {
-    const { steps, linked, send, second, held, opened, finished } = await afterATurn();
+    const { steps, linked, send, second, held, opened, finished } = await afterATurn(
+      undefined,
+      false,
+    );
     send();
     await vi.waitFor(() => expect(second()?.status).toBe("running"));
     // Its session is kept, and the step after the last turn has not ended: the agent waits.
     expect(held).toHaveLength(0);
     steps[1]?.end();
     await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
-    // When the second turn reached the agent, the agent's skill was linked where its program looks.
-    expect(linked).toEqual([false, true]);
+    // Both turns saw the same link.
+    expect(linked).toEqual([true, true]);
     expect(opened).toHaveLength(1);
     expect(steps).toHaveLength(2);
     held.shift()?.();
