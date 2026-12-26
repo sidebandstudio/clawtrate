@@ -18,6 +18,8 @@ export interface Box {
   /** This account's home, where the transport gives it. */
   readonly home: string | undefined;
   run(command: string, options: RunOptions): Promise<Answer>;
+  /** Null where the transport has none. */
+  triedKeys(command: string, options: RunOptions): Promise<Answer> | null;
   resolve(options: CallOptions): Promise<Answer>;
   known(
     hostName: string,
@@ -36,6 +38,7 @@ export function boxNamed(transport: Transport, name: string): Box | null {
     name,
     home: transport.localHome,
     run: (command, options) => transport.run(name, command, options),
+    triedKeys: (command, options) => transport.triedKeys?.(name, command, options) ?? null,
     resolve: (options) => transport.resolve(name, options),
     known: (hostName, port, files, options) => transport.known(hostName, port, files, options),
     newKey: (host, options) => transport.newKey(name, host, options),

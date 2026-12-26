@@ -139,6 +139,25 @@ export const MACHINE_WORDS = {
   checkOn: (name: string) => `Check that ${name} is on and online.`,
   checkTailscale: (name: string) => `Check that ${name} is on and connected to Tailscale.`,
   sshFailed: "Clawtrate couldn't use your SSH setup.",
+  // Two reasons `ssh` can't be used on Windows, the only system the package gives them on.
+  // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_install_firstuse
+  noSsh: (here: string) => `Clawtrate couldn't find OpenSSH on ${here}.`,
+  noSshLine:
+    "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
+  noSshInfo: (here: string) =>
+    `Clawtrate reaches other computers with OpenSSH, an optional part of Windows. Adding it takes an administrator of ${here}.`,
+  // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_keymanagement
+  keyLocked: (name: string) => `Your SSH key for ${name} needs its passphrase.`,
+  keyLockedLine: [
+    "Clawtrate can't ask for it, so the key has to be in Windows' SSH agent, which is off until an administrator turns it on. First run the command below in PowerShell as an administrator. Then run ",
+    { command: "ssh-add" },
+    " in a normal Terminal window, type the passphrase and press Try again.",
+  ],
+  agentOn: "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+  keyLockedInfo: [
+    { command: "ssh-add" },
+    " finds a key with a usual name, like id_ed25519. For any other key, add its file's path after it.",
+  ],
   rootTitle: "Clawtrate doesn't run bots as root.",
   rootLine: (name: string) => `Sign in to ${name} as your own user, or add one.`,
   keyNotKept: (name: string) => `Can't check ${name}'s key`,
@@ -322,6 +341,14 @@ export function stopWords(
       return { title: W.keyUnread(name), line: [W.keyUnreadLine], ...tryAgain };
     }
     case "sign-in-failed":
+      if ((result as { why?: unknown }).why === "passphrase")
+        return {
+          title: W.keyLocked(name),
+          line: [...W.keyLockedLine],
+          code: W.agentOn,
+          info: [...W.keyLockedInfo],
+          ...tryAgain,
+        };
       return { title: W.signInFailed(name), line: [W.check, ssh, W.worksThen], ...tryAgain };
     case "unreachable": {
       const online = added ? W.checkOn(name) : W.checkOnline(run.name);
@@ -347,6 +374,13 @@ export function stopWords(
           ...tryAgain,
         };
       }
+      if ((result as { why?: unknown }).why === "no-ssh")
+        return {
+          title: W.noSsh(here),
+          line: [W.noSshLine],
+          info: [W.noSshInfo(here)],
+          ...tryAgain,
+        };
       return { title: W.sshFailed, line: [W.check, ssh, W.worksThen], ...tryAgain };
     case "key-not-kept":
       return {

@@ -17,6 +17,7 @@ import {
   PEERS_LIMIT_BYTES,
   SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
+  SSH_KEYS_OPTIONS,
   SSH_NEW_KEY_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
@@ -26,6 +27,7 @@ import {
   type CallOptions,
   type Forward,
   type ForwardFailed,
+  type RunOptions,
   type SettingsFile,
   type ShownText,
   type StopSignal,
@@ -96,14 +98,14 @@ export function machineTransport(options: MachineTransportOptions): Transport {
     return path;
   };
 
-  return {
-    ...(options.localUser === undefined ? {} : { localUser: options.localUser }),
-    localHome: home,
-    async run(name, command, call) {
+  /** `run`, with `first` before the rest of its options. */
+  const runWith =
+    (first: (call: RunOptions) => readonly string[]): Transport["run"] =>
+    async (name, command, call) => {
       throwIfAborted(call.signal);
       if (badName(name)) return notStarted();
       const args = [
-        ...(call.onCheck ? SSH_CHECK_OPTIONS : []),
+        ...first(call),
         ...SSH_SAFE_OPTIONS,
         ...SSH_QUIET_OPTIONS,
         ...SSH_RUN_OPTIONS,
@@ -114,7 +116,13 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       return answerOf(
         await callProgram("ssh", args, here, call, call.input, ANSWER_LIMIT_BYTES, checkWaitMs),
       );
-    },
+    };
+
+  return {
+    ...(options.localUser === undefined ? {} : { localUser: options.localUser }),
+    localHome: home,
+    run: runWith((call) => (call.onCheck ? SSH_CHECK_OPTIONS : [])),
+    ...(here.windows && { triedKeys: runWith(() => SSH_KEYS_OPTIONS) }),
 
     async resolve(name, call) {
       if (badName(name)) return notStarted();
@@ -201,7 +209,7 @@ export function machineTransport(options: MachineTransportOptions): Transport {
       // Missing, or there but failing (a CLI without its own daemon, beside the app): the app's own
       // program is asked. One that answered too much or too late is not asked again.
       const failed = ran.code !== 0 && !ran.cut && !ran.timedOut;
-      if (tailscaleApp !== null && (ran.missing || failed)) {
+      if (tailscaleApp !== null && failed) {
         ran = await callProgram(tailscaleApp, args, here, call, undefined, PEERS_LIMIT_BYTES);
       }
       return ran.code === 0 && !ran.cut && !ran.timedOut ? ran.stdout : null;
@@ -213,8 +221,6 @@ export function machineTransport(options: MachineTransportOptions): Transport {
 // Programs.
 
 interface Outcome extends Answer {
-  /** The program is not there (`ENOENT`). */
-  readonly missing: boolean;
   /** The call's signal aborted it. */
   readonly aborted: boolean;
 }
@@ -233,24 +239,24 @@ interface Started {
 const badName = (name: string) => name.startsWith("-");
 const isPort = (port: number) => Number.isInteger(port) && port >= 1 && port <= 65535;
 
-function notStarted(missing = false): Outcome {
+function notStarted(): Outcome {
   return {
     code: null,
     stdout: "",
     stderr: "",
     timedOut: false,
     cut: false,
-    missing,
     aborted: false,
   };
 }
 
-const answerOf = ({ code, stdout, stderr, timedOut, cut }: Answer): Answer => ({
+const answerOf = ({ code, stdout, stderr, timedOut, cut, missing }: Answer): Answer => ({
   code,
   stdout,
   stderr,
   timedOut,
   cut,
+  ...(missing && { missing }),
 });
 
 function abortReason(signal: StopSignal | undefined): unknown {
@@ -336,7 +342,9 @@ function start(
 ): Started {
   const child = spawned(file, args, here);
   if (child === null) {
-    const failed = Promise.resolve(notStarted(here.windows));
+    // One that is there and can't be started isn't missing.
+    const missing = here.windows && !isAbsolute(file) && windowsProgram(file, here.env) === null;
+    const failed = Promise.resolve({ ...notStarted(), ...(missing && { missing }) });
     return { ended: failed, done: () => true, end: async () => {}, drain: () => {} };
   }
   let closed = false;
@@ -400,11 +408,11 @@ function start(
       }),
   );
   const ended = new Promise<Outcome>((resolve) => {
-    child.once("error", (error: NodeJS.ErrnoException) => {
+    child.once("error", () => {
       // A program that never started may never close.
       if (child.pid !== undefined) return;
       closed = true;
-      resolve(notStarted(error.code === "ENOENT"));
+      resolve(notStarted());
     });
     child.once("close", (code) => {
       closed = true;
@@ -415,7 +423,6 @@ function start(
         stderr: stderr(),
         timedOut,
         cut,
-        missing: false,
         aborted,
       });
     });

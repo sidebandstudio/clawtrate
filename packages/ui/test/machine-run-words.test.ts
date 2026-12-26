@@ -38,9 +38,9 @@ const stopped = (results: MachineRun["results"]): MachineRun => ({
   results,
 });
 
-const page = (run: MachineRun) => {
+const page = (run: MachineRun, here = "this Mac") => {
   const stop = stoppedAt(run);
-  const words = stop ? stopWords(run, stop, "this Mac", false) : unknownStop(run.name);
+  const words = stop ? stopWords(run, stop, here, false) : unknownStop(run.name);
   return text(createElement(RunStopped, { words, titleId: "t", onAgain: () => {} }));
 };
 
@@ -52,6 +52,48 @@ describe("a run's results on the page", () => {
     expect(shown).toContain(W.signInFailed("homelab"));
     expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
     expect(shown).not.toContain(FREE);
+  });
+
+  it("#5657: says OpenSSH isn't on the PC, and how to add it in Windows' settings", () => {
+    const shown = page(
+      stopped({ reach: { state: "ssh-failed", why: "no-ssh" } as never }),
+      "this PC",
+    );
+    expect(shown).toContain("Clawtrate couldn't find OpenSSH on this PC.");
+    expect(shown).toContain(
+      "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
+    );
+    expect(shown).toContain("Adding it takes an administrator of this PC.");
+    expect(shown).not.toContain("Terminal");
+  });
+
+  it("#5657: says a key needs its passphrase, and how to put it in Windows' SSH agent", () => {
+    const shown = page(
+      stopped({ reach: { state: "sign-in-failed", why: "passphrase", at: FREE } as never }),
+      "this PC",
+    );
+    expect(shown).toContain("Your SSH key for homelab needs its passphrase.");
+    expect(shown).toContain("which is off until an administrator turns it on");
+    expect(shown).toContain("run the command below in PowerShell as an administrator");
+    expect(shown).toContain(
+      "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+    );
+    expect(shown).toContain("Then run ssh-add in a normal Terminal window, type the passphrase");
+    expect(shown).not.toContain("ssh homelab works");
+    expect(shown).not.toContain(FREE);
+  });
+
+  it("#5657: claims neither where the reason isn't known, on any computer", () => {
+    for (const here of ["this PC", "this Mac", "this computer"])
+      for (const [state, title] of [
+        ["sign-in-failed", W.signInFailed("homelab")],
+        ["ssh-failed", W.sshFailed],
+      ] as const) {
+        const shown = page(stopped({ reach: { state } }), here);
+        expect(shown).toContain(title);
+        expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
+        expect(shown).not.toMatch(/OpenSSH|passphrase|agent/);
+      }
   });
 
   it("#5442: says each end of a new computer's key in the app's own words, a step for Terminal only behind Other ways", () => {

@@ -9,7 +9,7 @@ import {
   portOf,
   USER_PATTERN,
 } from "./checks.ts";
-import type { ReachFailure, ReachResult, StopSignal, Transport } from "./transport.ts";
+import type { Answer, ReachFailure, ReachResult, StopSignal, Transport } from "./transport.ts";
 import { type NewKey, readNewKey } from "./trust.ts";
 
 /** The command that proves the sign-in: it does nothing. */
@@ -84,9 +84,11 @@ export async function settingsOf(
   box: Box,
   signal: StopSignal | undefined,
 ): Promise<Resolved | null> {
-  const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
-  return isWhole(resolved) && resolved.code === 0 ? readResolved(resolved.stdout, box.home) : null;
+  return settingsIn(await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal)), box);
 }
+
+const settingsIn = (resolved: Answer, box: Box): Resolved | null =>
+  isWhole(resolved) && resolved.code === 0 ? readResolved(resolved.stdout, box.home) : null;
 
 /** Where `ssh` goes for a name, as the person's settings have it. */
 export type SshPlace = Pick<Resolved, "user" | "hostName" | "port">;
@@ -112,7 +114,9 @@ export async function reach(
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
 
-  const settings = await settingsOf(box, signal);
+  const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
+  if (resolved.missing) return { state: "ssh-failed", why: "no-ssh" };
+  const settings = settingsIn(resolved, box);
   if (settings === null) return { state: "ssh-failed" };
   const { user, hostName, port } = settings;
   if (user === "root") return { state: "root" };
@@ -151,6 +155,12 @@ export async function reach(
   }
   if (!refused || known.code === 0) {
     const failure = sshFailure(proof.stderr);
+    if (failure.state === "sign-in-failed") {
+      const tried = await box.triedKeys(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
+      const locked =
+        tried !== null && isWhole(tried) && tried.code === SSH_FAILED && keyLocked(tried.stderr);
+      return locked ? { ...failure, why: "passphrase" } : failure;
+    }
     if (failure.state !== "ssh-failed" || !failure.hostKey) return failure;
     if (revoked) return { ...failure, ...revoked };
     const forget = await forgetLine(box, settings, signal);
@@ -242,6 +252,30 @@ export function sshFailure(stderr: string): ReachFailure {
   const found = SSH_PHRASES.find(({ phrase }) => lines.includes(phrase));
   if (found) return { state: found.state };
   return { state: "ssh-failed", ...(lines.includes(SSH_KEY_REFUSED) && { hostKey: true }) };
+}
+
+const KEY_ACCEPTED = "debug1: Server accepts key: ";
+/** `ssh` going on to its next key, or its next way of signing in, with nothing sent for the last. */
+const NEXT_TRY =
+  /^debug1: (?:Offering public key: |Trying private key: |Next authentication method: |No more authentication methods to try\.)/;
+/** The key's file isn't there. */
+const KEY_GONE = /no such identity: |Load key "/;
+
+/**
+ * Whether the box takes a key that `ssh` couldn't open for want of its passphrase, by what `ssh` says
+ * at `SSH_KEYS_OPTIONS`. It has no words for that: with `BatchMode` it goes on to the next key in
+ * silence, where every other reason not to use a key the box takes has a line of its own.
+ */
+function keyLocked(stderr: string): boolean {
+  const lines = sshLines(stderr).split(/\r*\n/);
+  return lines.some((line, at) => {
+    if (!line.startsWith(KEY_ACCEPTED)) return false;
+    const after = lines.slice(at + 1);
+    const next = after.findIndex((each) => !/^debug[23]: /.test(each));
+    return (
+      NEXT_TRY.test(after[next] ?? "") && !after.slice(0, next).some((each) => KEY_GONE.test(each))
+    );
+  });
 }
 
 /**

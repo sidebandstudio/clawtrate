@@ -26,6 +26,8 @@ export interface Table {
   keepKey?: boolean;
   /** Answers to `run`, by command. */
   run?: Readonly<Record<string, Partial<Answer>>>;
+  /** What `triedKeys` gives, as on Windows; without it the transport has none. */
+  triedKeys?: Partial<Answer>;
   /** What `forward` gives: held at a made-up socket (or the path given), as streams, or failed. */
   forward?: "held" | "streams" | "failed" | { socketPath: string };
 }
@@ -72,6 +74,12 @@ export function fakeTransport(
       const found = table.run?.[command];
       return found === undefined ? missing(`run ${command}`) : answer(found);
     },
+    ...(table.triedKeys && {
+      async triedKeys(...args: readonly unknown[]) {
+        record("triedKeys", args);
+        return answer(table.triedKeys);
+      },
+    }),
     async resolve(name, options) {
       record("resolve", [name, options]);
       return table.resolve === undefined ? missing("resolve") : answer(table.resolve);
