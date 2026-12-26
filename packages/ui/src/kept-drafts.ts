@@ -41,7 +41,7 @@ export function offerSuggestion(key: string, text: string): void {
   if (readDraft(key) && !drafts.get(key)?.suggested) return;
   const offer = { key, text };
   offering = offer;
-  queueMicrotask(() => {
+  void Promise.resolve().then(() => {
     if (offering === offer) offering = null;
   });
 }

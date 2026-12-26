@@ -27,6 +27,7 @@ export {
   STALL_MS,
   type EngineClock,
 } from "./clock.ts";
+export { RESTART_WAIT_MS } from "@clawtrate/core";
 export { botsAtWork, chatsReadNow, updateFailure } from "./engine-update.ts";
 export {
   EngineRefusal,

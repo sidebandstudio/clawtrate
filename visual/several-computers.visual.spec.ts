@@ -2053,6 +2053,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card(page)).toHaveCount(0);
 
       await editor.getByRole("button", { name: "Close", exact: true }).click();
+      await page.getByRole("button", { name: "Discard", exact: true }).click();
       await expect(editor).toHaveCount(0);
       await expect(card(page)).toBeInViewport({ ratio: 1 });
       expect(await calls(page)).toEqual([]);

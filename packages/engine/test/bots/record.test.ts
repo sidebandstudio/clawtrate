@@ -469,6 +469,8 @@ describe("bots in the record", () => {
       "runsADay",
       "status",
       "subscription",
+      "taskChoices",
+      "tasksAtReset",
       "usesProfile",
       "weekLimit",
     ]);

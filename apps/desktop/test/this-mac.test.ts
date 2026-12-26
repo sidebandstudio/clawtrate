@@ -167,7 +167,7 @@ async function background(
     ...(!existsSync(join(home, "record.sqlite")) && { port: await portOfItsOwn() }),
     ...more,
   });
-  const owner = createEngineClient({ credential: SECRET, open: dial });
+  const owner = createEngineClient({ credential: SECRET, open: (url) => dial(url) });
   const close = async () => {
     owner.stop();
     await engine.close();

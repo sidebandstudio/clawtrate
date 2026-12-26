@@ -10,7 +10,7 @@ import {
   macPermissionsOf,
   thermalStateOf,
 } from "@clawtrate/core";
-import { isNotAvailable } from "../../../../packages/ui/src/NotAvailable.tsx";
+import { isNotAvailable } from "../../../../packages/ui/src/not-available.ts";
 import type { DesktopHostApi } from "../preload/index.ts";
 
 declare global {

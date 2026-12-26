@@ -459,6 +459,20 @@ export function Editor({
     setSave({ status: "idle" });
   };
 
+  // Where the editor goes once the person discards: closed, or the routine's page.
+  const [asking, setAsking] = useState<(() => void) | null>(null);
+  // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
+  const leave = (then: () => void) => {
+    if (saving) return;
+    if (asking) setAsking(null);
+    else if (dirty)
+      setAsking(() => () => {
+        forget();
+        then();
+      });
+    else then();
+  };
+  const close = () => leave(onClose);
   const notes: ReactNode[] = [];
   if (save.status === "refused")
     notes.push(
@@ -870,25 +884,11 @@ export function Editor({
   }, [noteKeys]);
 
   // What was typed is never dropped by a stray Escape or click outside: a changed draft asks first.
-  // Where the editor goes once the person discards: closed, or the routine's page.
-  const [asking, setAsking] = useState<(() => void) | null>(null);
   useEffect(() => {
     if (!dirty) return;
     onUnsaved?.(true);
     return () => onUnsaved?.(false);
   }, [dirty, onUnsaved]);
-  // While a save is in flight its dialog stays: Cancel, Close and Escape wait for the answer.
-  const leave = (then: () => void) => {
-    if (saving) return;
-    if (asking) setAsking(null);
-    else if (dirty)
-      setAsking(() => () => {
-        forget();
-        then();
-      });
-    else then();
-  };
-  const close = () => leave(onClose);
   const title = mode.mode === "new" ? "New routine" : readOnly ? "Routine" : "Edit routine";
   if (asking)
     return (

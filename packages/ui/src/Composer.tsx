@@ -1525,7 +1525,7 @@ export function Composer({
         const back = files.filter(({ info }) => !info || !held.has(info.id));
         return inOrder(home, send.at, back, current, ({ key }) => key);
       });
-      const chips = send.chips.map((chip) => ({ ...chip, description: null }));
+      const chips = send.chips.map((chip): MenuRow => ({ ...chip, description: null }));
       setTokens((current) => {
         const back = chips.filter(({ insert }) => !current.some((chip) => chip.insert === insert));
         return inOrder(home, send.at, back, current, ({ insert }) => insert);
