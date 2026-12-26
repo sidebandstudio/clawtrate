@@ -172,7 +172,7 @@ export async function allowedAccounts(
   const { optionId } = (card()?.answer ?? {}) as { optionId?: unknown };
   if (optionId !== ALLOW_REQUEST && optionId !== ANSWER_FIRST)
     return refuse(new NotAllowed(NOT_ALLOWED));
-  if (record.view((state) => state.connectionFor(address)?.id) !== id)
+  if (record.view((state) => state.connectionFor(address)?.id) === undefined)
     return refuse(new NotAllowed(CHANGED));
   // Anything can have changed while the card waited: a web page read meanwhile closes the accounts.
   held();
