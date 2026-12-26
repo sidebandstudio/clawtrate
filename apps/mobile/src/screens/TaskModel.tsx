@@ -5,6 +5,7 @@ import {
   FAST_MODE_LABEL,
   fastModeFailure,
   isFast,
+  modelsThere,
   offersFastMode,
   parseModelRef,
   taskFastAnnouncement,
@@ -62,7 +63,9 @@ import {
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
+  afterLast,
   liveRead,
+  modelChangeFailed,
   modelChangeWords,
   rowAfter,
   unconfirmed,
@@ -79,7 +82,6 @@ import {
 } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
@@ -183,22 +185,23 @@ export function TaskModel({
           receipt.patch,
           read,
         );
-        if (!confirmed) throw new Error(unconfirmed(engineMachine(client.store.get().connection)));
+        // The engine's answer is its yes: a reconnect or a newer change may keep the row from showing it.
+        if (!confirmed && !engine) throw new Error(unconfirmed());
+        const mode = confirmed ? (confirmed.fast?.mode ?? null) : (receipt.patch.fastMode ?? null);
         const after = client.store.get().transcripts[key]?.runs ?? [];
         const text = modelChangeWords(
           receipt.patch,
           bot.name,
           receipt.previousEffort,
-          confirmed.effort ?? null,
+          confirmed?.effort ?? null,
           waits && after.some((run) => !before.has(run.id)),
-          confirmed.fast?.mode ?? null,
+          mode,
         );
         rememberModelChange(runtime, target, opened, receipt, text);
         if (shown.current && here())
-          AccessibilityInfo.announceForAccessibilityWithOptions(
-            taskFastAnnouncement(confirmed.fast?.mode),
-            { queue: true },
-          );
+          AccessibilityInfo.announceForAccessibilityWithOptions(taskFastAnnouncement(mode), {
+            queue: true,
+          });
       } else {
         const effort = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.effort;
         const text = engine
@@ -218,8 +221,20 @@ export function TaskModel({
         onSaved();
       }
     } catch (error) {
-      if (!shown.current || !here()) return;
       const reason = refusalWords(error, redactExcerpt);
+      // Nobody sees this page now: the chat, whose messages keep the old model, says it.
+      if (!shown.current || !here()) {
+        const at = afterLast(client.store.get(), target);
+        const receipt = { at, patch, previousEffort: null };
+        rememberModelChange(
+          runtime,
+          target,
+          opened,
+          receipt,
+          modelChangeFailed(patch, error, reason),
+        );
+        return;
+      }
       setFailure({ patch, reason });
       if (!fast) AccessibilityInfo.announceForAccessibilityWithOptions(reason, { queue: true });
     } finally {
@@ -357,9 +372,9 @@ export function TaskModel({
 
 /**
  * A bot's own model on the engine, as the model menu of its settings on the Mac (`BotSettings`):
- * the models of the subscription it runs on, its effort kept where the model chosen offers it. One
- * that doesn't count where the bot runs is shown as none chosen, and the agent's own pick is no
- * choice there (#5230). `shown` null: the person may not change bots, and nothing can be pressed.
+ * the models of the machine or the subscription it runs on, its effort kept where the model chosen
+ * offers it. One that doesn't count where the bot runs is shown as none chosen, and the agent's own
+ * pick is no choice there (#5230). `shown` null: the person may not change bots, and nothing can be pressed.
  */
 export function BotModel({
   bot,
@@ -377,8 +392,10 @@ export function BotModel({
   const [failure, setFailure] = useState<{ model: CatalogModel; reason: string } | null>(null);
   const pressing = useRef(false);
   const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  // Its program's models on the machine it works on, once known; else its own subscription's.
+  const there = modelsThere(state.workMachines, bot.worksOn, binding?.provider);
   const models = binding?.provider
-    ? modelsOf(withModelsOf(state.accounts, binding.account), binding.provider).filter(
+    ? modelsOf(withModelsOf(state.accounts, binding.account, there), binding.provider).filter(
         (model) => binding.modelChoice === undefined || model.id !== DEFAULT_MODEL,
       )
     : [];

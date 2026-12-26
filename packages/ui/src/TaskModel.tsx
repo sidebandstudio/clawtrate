@@ -33,12 +33,15 @@ import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
 import { EFFORT_LABEL, levelWord, modelNote, modelsOf, noFastLine } from "./bots/words.ts";
 import {
+  afterLast,
   liveRead,
+  modelChangeFailed,
   modelChangeWords,
   nextMade,
   rememberModelChange,
   rowAfter,
   unconfirmed,
+  unsure,
   type PaneRead,
 } from "./task-model.ts";
 import { TASK_TURN_UNREAD } from "@clawtrate/core";
@@ -102,15 +105,12 @@ export function scopeOf(target: TaskModelTarget, read: PaneRead | null): string 
   ]);
 }
 
+const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
 /** The words of a change that failed: the gateway's reason, or that its answer didn't come. */
 export function failedWords(error: unknown, on?: string): string {
-  const message = error instanceof Error ? error.message : String(error);
-  if (
-    (error instanceof Error && error.name === "OutcomeUnknownError") ||
-    /didn't confirm/.test(message)
-  )
-    return unconfirmed(on);
-  return `Couldn't change the model: ${message}`;
+  if (unsure(error)) return unconfirmed(on);
+  return `Couldn't change the model: ${messageOf(error)}`;
 }
 
 /**
@@ -176,13 +176,17 @@ export function TaskModel({
   const read = paneRead(target, discovery.tasksRead, connection);
   const scope = scopeOf(target, read);
   // A pending choice and its status belong to their scope: drawn only there, and an answer that
-  // comes back after it changed marks nothing.
-  const [kept, setStatusIn] = useState<{ scope: string; status: Status } | null>(null);
-  const status: Status = kept?.scope === scope ? kept.status : { kind: "idle" };
-  const scopeNow = useRef(scope);
+  // comes back after it changed settles only its own.
+  const [kept, setKept] = useState<ReadonlyMap<string, Status>>(new Map());
+  const status: Status = kept.get(scope) ?? { kind: "idle" };
+  // What a person sees here now: null once the pane is closed.
+  const shownNow = useRef<{ scope: string; visible: boolean } | null>(null);
   useEffect(() => {
-    scopeNow.current = scope;
-  }, [scope]);
+    shownNow.current = { scope, visible };
+    return () => {
+      shownNow.current = null;
+    };
+  }, [scope, visible]);
   // The catalog is the bot's agent's, subscription's and machine's as well: a move of the bot, or
   // other models there, reads it again.
   const readKey = JSON.stringify([
@@ -218,16 +222,25 @@ export function TaskModel({
     if (read === null) return;
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     const mine = scope;
-    const setStatus = (next: Status) => {
-      // Only while the pane still shows the task, session and connection the choice was made in.
-      if (scopeNow.current === mine) setStatusIn({ scope: mine, status: next });
+    const settle = (next: Status) => setKept((now) => new Map(now).set(mine, next));
+    // A change that didn't go through is said here, or in its chat once this isn't in view.
+    const fail = (error: unknown) => {
+      if (shownNow.current?.scope === mine && shownNow.current.visible) {
+        settle({ kind: "failed", text: failedWords(error, engineMachine(connection)) });
+        return;
+      }
+      settle({ kind: "idle" });
+      rememberModelChange({
+        ...{ made: order, target, stamp, at: afterLast(bridge.getState(), target) },
+        text: modelChangeFailed(patch, error, messageOf(error)),
+      });
     };
     const held = running(transcript);
     // The turns there are now: one that starts before the change is written ran on the old model.
     const before = new Set((transcript?.runs ?? []).map((run) => run.id));
     // On the engine nothing waits: the change lands at once and the running turn keeps its model.
     const waits = held && !engine;
-    setStatus({ kind: "saving", held: waits, patch, order });
+    settle({ kind: "saving", held: waits, patch, order });
     if (waits) announce(`Held until ${bot.name}'s turn ends`);
     try {
       const receipt = await bridge.invoke({
@@ -239,11 +252,11 @@ export function TaskModel({
       });
       // The row as core read it back after the change, on the same connection, task and session.
       const now = await rowAfter(bridge, target, patch, read);
-      if (scopeNow.current !== mine) return;
-      if (!now) {
-        setStatus({ kind: "failed", text: unconfirmed(engineMachine(connection)) });
-        return;
-      }
+      // The engine's answer is its yes: a reconnect or a newer change may keep the row from showing it.
+      if (!now && !engine) return fail(new Error(unconfirmed()));
+      const { thinkingLevel = receipt.previousEffort, fastMode = null } = patch;
+      const effort = now ? (now.effort ?? null) : thinkingLevel;
+      const fast = now ? (now.fast?.mode ?? null) : fastMode;
       const after = bridge.getState().transcripts[target.key]?.runs ?? [];
       const overtaken = held && after.some((run) => !before.has(run.id));
       rememberModelChange({
@@ -256,24 +269,26 @@ export function TaskModel({
           engine && patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
           bot.name,
           receipt.previousEffort,
-          now.effort ?? null,
+          effort,
           overtaken,
-          now.fast?.mode ?? null,
+          fast,
         ),
       });
-      setStatus({ kind: "idle" });
+      settle({ kind: "idle" });
+      // Never said over another task, or after a reconnect.
+      if (shownNow.current && shownNow.current.scope !== mine) return;
       announce(
         patch.model !== undefined
           ? "Model changed for this task"
           : patch.fastMode !== undefined
-            ? taskFastAnnouncement(now.fast?.mode)
+            ? taskFastAnnouncement(fast)
             : `${EFFORT_LABEL} changed for this task`,
       );
     } catch (error) {
       // The gateway couldn't say whether a turn runs: the change waits for the next list read.
       if (error instanceof Error && error.message === TASK_TURN_UNREAD)
-        setStatus({ kind: "saving", held: true, unread: true, patch, order });
-      else setStatus({ kind: "failed", text: failedWords(error, engineMachine(connection)) });
+        settle({ kind: "saving", held: true, unread: true, patch, order });
+      else fail(error);
     }
   };
 

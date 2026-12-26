@@ -20,10 +20,13 @@ export class OutcomeUnknownError extends Error {
    * lost: the command was taken, and these are what it made.
    */
   readonly made: readonly string[] | undefined;
-  constructor(message = "The engine didn't confirm it.", made?: readonly string[]) {
+  /** When the engine took it, where its answer came and said so (`Committed.at`). */
+  readonly at: number | undefined;
+  constructor(message = "The engine didn't confirm it.", made?: readonly string[], at?: number) {
     super(message);
     this.name = "OutcomeUnknownError";
     this.made = made;
+    this.at = at;
   }
 }
 

@@ -90,6 +90,7 @@ import {
 } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
+import { changesDue } from "../../../packages/ui/src/task-model.ts";
 import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";
 
 /** In the transcript a gateway image keeps its description and dimensions for the inline view. */
@@ -762,11 +763,9 @@ export function chatRows(
   ends: Ends = {},
 ): ChatRow[] {
   const rows: ChatRow[] = [];
-  const changes = ends.modelChanges ?? [];
-  let changeIndex = 0;
+  const changes = [...(ends.modelChanges ?? [])];
   const changesBefore = (at: number) => {
-    while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
-      const change = changes[changeIndex++]!;
+    for (const change of changesDue(changes, at)) {
       rows.push({
         kind: "note",
         id: `model-change:${change.id}`,

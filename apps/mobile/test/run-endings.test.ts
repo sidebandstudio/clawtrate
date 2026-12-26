@@ -526,6 +526,24 @@ it("F-045: a confirmed change sits between the preceding message and the next tu
   ).toEqual(["Before", "Model changed to scripted/dev-2", "Next"]);
 });
 
+it("#1383: a change still ahead of the messages holds back none made after it", () => {
+  const change = (id: number, at: number, text: string) => ({
+    ...{ id, target: TASK, stamp: { target: 1, gatewayId: "gateway" }, at, text },
+    ...{ patch: { model: "scripted/dev-2" }, previousEffort: null },
+  });
+  const item = (id: string, timestamp: number) => ({
+    ...{ id, role: "user" as const, timestamp, model: null },
+    blocks: [{ kind: "text" as const, text: id }],
+  });
+  const items = [item("Before", 1), item("Next", 3)];
+  const rows = chatRows(TASK, blank({ items }), BOT.name, 5, LINK, undefined, {
+    modelChanges: [change(1, 9, "ahead"), change(2, 2, "changed")],
+  });
+  expect(
+    rows.flatMap((row) => (row.kind === "user" || row.kind === "note" ? [row.text] : [])),
+  ).toEqual(["Before", "changed", "Next", "ahead"]);
+});
+
 // On the engine ---------------------------------------------------------------------------------
 
 // A turn on a real engine in this process (fixtures/engine-chat.ts), its agent playing the test's
