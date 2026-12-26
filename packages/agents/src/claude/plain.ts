@@ -12,7 +12,7 @@ import { lstat, open, readdir, readFile, readlink, realpath, stat } from "node:f
 import { existsSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FOLDER_PARTS, type FolderPart } from "../adapter.ts";
-import { homeOf } from "../paths.ts";
+import { homeOf, near } from "../paths.ts";
 import { folderInstructions, givenRules, rulesTogether, type GivenRules } from "./given.ts";
 
 /** What `.claude` may hold: words for the bot, and what Claude Code writes there and doesn't load. */
@@ -120,6 +120,8 @@ async function namesIn(folder: string, look: Look): Promise<string[]> {
 
 /** Where `path` leads, when that is inside the bot's folder; throws for one that leads nowhere. */
 async function inside(path: string, look: Look): Promise<string | undefined> {
+  // One on another computer isn't, and isn't looked at.
+  if (near(look.root).leads(path) !== undefined) return undefined;
   const real = await realpath(path);
   return isWithin(look.root, real) ? real : undefined;
 }
@@ -256,6 +258,8 @@ export async function folderLook(
   again = true,
 ): Promise<FolderLook> {
   try {
+    // What another computer has set up isn't looked at.
+    if (near(folder).leads(cwd) !== undefined) return "set-up";
     const homes = await homesOf(env);
     const all = new Set<string>();
     for (const start of new Set([folder, cwd]))
@@ -275,6 +279,7 @@ export async function inWorktree(
   env: Readonly<Record<string, string>>,
   cwd: string,
 ): Promise<boolean> {
+  if (near(folder).leads(cwd) !== undefined) return false;
   const homes = await homesOf(env);
   for (const start of new Set([folder, cwd]))
     for (const each of await upFrom(start, homes)) if (await leadsToCheckout(each)) return true;
@@ -716,7 +721,10 @@ export async function isFolderSkill(
   if (!/^[\p{L}\p{N}_][\p{L}\p{N}_. -]*$/u.test(own)) return false;
   try {
     const folders = await upFrom(folder, await homesOf(env));
-    return [...folders].some((at) => existsSync(join(at, ".claude", "skills", own, "SKILL.md")));
+    const { leads } = near(folder);
+    return [...folders]
+      .map((at) => join(at, ".claude", "skills", own, "SKILL.md"))
+      .some((path) => leads(path) === undefined && existsSync(path));
   } catch {
     return false;
   }

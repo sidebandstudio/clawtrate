@@ -55,6 +55,20 @@ export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string 
 }
 
 /**
+ * A name or path a call gives, as it is where it is made of `plain` characters, else in quotes with
+ * what can't be seen as its code; none for a blank one.
+ */
+export const plainly = (name: unknown, plain = /^[\p{L}\p{N}_./@ -]+$/u): string | undefined =>
+  typeof name !== "string" || name.trim() === ""
+    ? undefined
+    : plain.test(name)
+      ? name
+      : JSON.stringify(name).replace(
+          /[\p{C}\p{Zl}\p{Zp}]/gu,
+          (sign) => `\\u{${sign.codePointAt(0)!.toString(16)}}`,
+        );
+
+/**
  * What an approval says is asked of the tool server `server` for what it offers: the list of it,
  * or with an `address` that one thing. The address is made one line, and a long one is cut in the
  * middle, as a path is; none where nothing of it is left to show.

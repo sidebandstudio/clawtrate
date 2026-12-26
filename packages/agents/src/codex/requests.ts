@@ -7,10 +7,14 @@ import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
 import {
   fromFolder,
   OWN_SETTINGS_REFUSAL,
+  OWN_SETTINGS_RULE,
   WORK_SETTINGS_REFUSAL,
   type OwnSettings,
+  type Reaching,
+  SETTINGS_UNKNOWN,
 } from "../settings-files.ts";
 import { isPathInside } from "../paths.ts";
+import { otherComputerWords } from "../other-computers.ts";
 import { shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
@@ -43,7 +47,7 @@ export interface CodexAsk {
   /** The item the request is about, when it names one. */
   readonly itemId?: string;
   readonly parts: readonly AskPart[];
-  /** Codex's reply, from one answer a part; null declines that part. */
+  /** Codex's reply, or what will be, from one answer a part; null declines that part. */
   reply(answers: readonly (RequestAnswer | null)[]): unknown;
 }
 
@@ -114,48 +118,140 @@ export function ownSettingsRefusal(
   folder: string,
   changed: (itemId: string) => readonly string[] | undefined,
 ): unknown {
-  const declined = { decision: DECLINE };
-  const denied = {
-    decision: { denied: { rejection: own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL } },
-  };
-  const listed = (paths: readonly string[]) => paths.some((path) => own.path(path, folder));
-  const named = (command: string, cwd: string | null | undefined) => {
-    const found = own.command(
-      command,
-      cwd === null || cwd === undefined ? [folder] : [folder, cwd],
-    );
-    return found === "named" || (own.working && found === "unchecked");
-  };
+  if (method === "item/permissions/requestApproval") {
+    const p = params as PermissionsRequestApprovalParams;
+    if (!grantsOwnSettings(p.permissions, p.cwd || folder, own)) return undefined;
+    return refusing(method, own);
+  }
+  const refused = reaching(method, params, folder, changed).some((what) => {
+    const { found } = own.check(what);
+    return found === "named" || ("command" in what && own.working && found === "unchecked");
+  });
+  return refused ? refusing(method, own) : undefined;
+}
+
+/** What a request would write or run, each with the folders it is read from. */
+function reaching(
+  method: string,
+  params: unknown,
+  folder: string,
+  changed: (itemId: string) => readonly string[] | undefined,
+): Reaching[] {
+  const written = (paths: readonly string[]) => paths.map((path) => ({ path, cwds: [folder] }));
+  const run = (command: string, cwd: string | null | undefined) => [
+    { command, cwds: cwd === null || cwd === undefined ? [folder] : [folder, cwd] },
+  ];
   switch (method) {
-    case "item/fileChange/requestApproval": {
-      const { itemId } = params as FileChangeRequestApprovalParams;
-      return listed(changed(itemId) ?? []) ? declined : undefined;
-    }
-    case "applyPatchApproval": {
-      const paths = Object.entries((params as ApplyPatchApprovalParams).fileChanges).flatMap(
-        ([path, change]) =>
+    case "item/fileChange/requestApproval":
+      return written(changed((params as FileChangeRequestApprovalParams).itemId) ?? []);
+    case "applyPatchApproval":
+      return written(
+        Object.entries((params as ApplyPatchApprovalParams).fileChanges).flatMap(([path, change]) =>
           change?.type === "update" && change.move_path !== null
             ? [path, change.move_path]
             : [path],
+        ),
       );
-      return listed(paths) ? denied : undefined;
-    }
     case "item/commandExecution/requestApproval": {
       const { command, cwd } = params as CommandExecutionRequestApprovalParams;
-      return typeof command === "string" && named(command, cwd) ? declined : undefined;
+      return typeof command === "string" ? run(command, cwd) : [];
     }
     case "execCommandApproval": {
       const { command, cwd } = params as ExecCommandApprovalParams;
-      return named(command.join(" "), cwd) ? denied : undefined;
-    }
-    case "item/permissions/requestApproval": {
-      const p = params as PermissionsRequestApprovalParams;
-      if (!grantsOwnSettings(p.permissions, p.cwd || folder, own)) return undefined;
-      return { permissions: {}, scope: "turn" } satisfies PermissionsRequestApprovalResponse;
+      return run(command.join(" "), cwd);
     }
     default:
-      return undefined;
+      return [];
   }
+}
+
+/** The places a request for more access names, each to read or to write. */
+function granted(p: PermissionsRequestApprovalParams, folder: string): Reaching[] {
+  const { fileSystem } = p.permissions;
+  const to = writes(p.permissions).flatMap(({ path }) => path ?? []);
+  const from = [
+    ...(fileSystem?.read ?? []),
+    ...(fileSystem?.entries ?? []).flatMap(({ path: at }) =>
+      at.type === "path" ? at.path : at.type === "glob_pattern" ? at.pattern : [],
+    ),
+  ];
+  const cwds = [p.cwd || folder];
+  return [
+    ...to.map((path) => ({ path, cwds, grant: true as const })),
+    ...from.filter((path) => !to.includes(path)).map((path) => ({ path, cwds })),
+  ];
+}
+
+/** Codex's reply that refuses such a request, with why where it takes that. */
+const refusing = (method: string, own: OwnSettings, why?: string): object =>
+  method === "item/permissions/requestApproval"
+    ? ({ permissions: {}, scope: "turn" } satisfies PermissionsRequestApprovalResponse)
+    : method === "applyPatchApproval" || method === "execCommandApproval"
+      ? {
+          decision: {
+            denied: {
+              rejection: why ?? (own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_REFUSAL),
+            },
+          },
+        }
+      : { decision: DECLINE };
+
+/**
+ * `ask`, the request `method`, as it is put to the person where it would reach another computer
+ * than the bot's folder is on: its card names that one in place of Codex's own reason, a yes is for
+ * this one alone, and after it the bot's settings files are looked for there too before Codex has
+ * its reply. As it is for any other request. `hook`: our own hook asks, which is told why not.
+ */
+export function askThere(
+  ask: CodexAsk,
+  method: string,
+  params: unknown,
+  own: OwnSettings,
+  {
+    folder,
+    changed,
+    hook,
+  }: {
+    readonly folder: string;
+    readonly changed: (itemId: string) => readonly string[] | undefined;
+    readonly hook: boolean;
+  },
+): CodexAsk {
+  const whats =
+    method === "item/permissions/requestApproval"
+      ? granted(params as PermissionsRequestApprovalParams, folder)
+      : reaching(method, params, folder, changed);
+  const asked = whats.map((what) => ({ what, other: own.check(what).other }));
+  const other = asked.flatMap((each) => each.other);
+  if (other.length === 0) return ask;
+  const reason = otherComputerWords([...new Set(other)]);
+  const because = reason === undefined ? {} : { reason };
+  const said = describeAsk(method, { ...(params as object), ...because }, own, undefined, changed);
+  const parts = (said ?? ask).parts.map(({ action, ...part }) => {
+    const { exact: _, ...does } = action ?? { kind: "command" as const };
+    return {
+      ...part,
+      options: part.options.filter(notForSession),
+      action: { ...does, ...because },
+    };
+  });
+  const no = (why?: string) => ({
+    ...refusing(method, own, why),
+    ...(hook && { why: why ?? (own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_RULE) }),
+  });
+  const checked = async (answers: readonly (RequestAnswer | null)[]): Promise<unknown> => {
+    for (const each of asked) {
+      const found = await own.checkThere(each.what, each.other);
+      if (found === "silent") return no(SETTINGS_UNKNOWN);
+      if (found === "named" || (own.working && found === "unchecked")) return no();
+    }
+    return ask.reply(answers);
+  };
+  const reply = (answers: readonly (RequestAnswer | null)[]): unknown =>
+    ["accept", "approved"].includes(chosen(answers[0], DECLINE))
+      ? checked(answers).catch(() => no(SETTINGS_UNKNOWN))
+      : ask.reply(answers);
+  return { ...ask, parts, reply };
 }
 
 /**

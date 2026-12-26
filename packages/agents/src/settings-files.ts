@@ -4,19 +4,27 @@
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
 import { basename, dirname, isAbsolute, join, normalize, parse, sep } from "node:path";
+import { sharesIn, withoutWritten } from "./other-computers.ts";
 import {
   type Lookups,
+  type Near,
+  near,
   pathReadings,
+  remembered,
   SYSTEM_LOOKUPS,
   sameEntry,
   systemPath,
   windowsReadings,
 } from "./paths.ts";
+import { lookedAtThere, type Reach } from "./there.ts";
 
 /** What the bot is told when it tries. */
 export const OWN_SETTINGS_RULE = "In asks-first mode you can't change your own settings files.";
 /** What a refused write or command is answered: the rule, and where a look at one still works. */
 export const OWN_SETTINGS_REFUSAL = `${OWN_SETTINGS_RULE} Use your read tool to look at one.`;
+/** The same where a path is on another computer, and that one didn't answer in time. */
+export const SETTINGS_UNKNOWN =
+  "The other computer didn't answer in time, so this couldn't be checked for a change to your own settings files. Try it again once that computer answers.";
 export const WORK_SETTINGS_REFUSAL =
   "This computer couldn't rule out a change to its work settings.";
 
@@ -173,6 +181,17 @@ const PATH_MAX_CHARS = sep === "\\" ? 512 : process.platform === "darwin" ? 1_02
 /** What a command's check found: a word naming a listed place, none, or too much to look into. */
 export type CommandCheck = "named" | "none" | "unchecked";
 
+/**
+ * One thing a bot would do that could reach its settings files, read from each of `cwds`. `grant`:
+ * whatever is in the path as well.
+ */
+export type Reaching = (
+  | { readonly path: string; readonly grant?: true }
+  | { readonly command: string }
+) & {
+  readonly cwds: readonly string[];
+};
+
 /** A name as compared: one Unicode form, one case. */
 const folded = (name: string): string => name.normalize("NFC").toLowerCase();
 
@@ -215,33 +234,37 @@ function spelledAs(path: string, place: string, look: Lookups): string {
   }
 }
 
-/** `look`, each path looked at once: what it gave the first time is given again. */
-function remembered(look: Lookups): Lookups {
-  const entries = new Map<string, ReturnType<Lookups["entry"]>>();
-  const targets = new Map<string, string>();
-  return {
-    entry: (path) => {
-      if (!entries.has(path)) entries.set(path, look.entry(path));
-      return entries.get(path);
-    },
-    target: (path) => {
-      const target = targets.get(path) ?? look.target(path);
-      targets.set(path, target);
-      return target;
-    },
-  };
-}
-
 /** A listed folder's place: as `systemPath` gave it, and as written from the bot's folder. */
 interface Whole {
   readonly place: string;
   readonly written: string;
 }
 
+/** `look`, with `SPENT` thrown at the look-up past the `most` that may be made. */
+function bounded(look: Lookups, most: number): Lookups {
+  let used = 0;
+  const spend = () => {
+    used += 1;
+    if (used > most) throw SPENT;
+  };
+  return {
+    ...look,
+    entry: (path) => {
+      spend();
+      return look.entry(path);
+    },
+    target: (path) => {
+      spend();
+      return look.target(path);
+    },
+  };
+}
+
 /**
  * The listed places of one bot's folder, looked up once and checked against paths and commands.
  * The places are looked up again by `refresh`, which each adapter calls at a turn's first check: a
- * command allowed in an earlier turn may have moved a link on the way to one.
+ * command allowed in an earlier turn may have moved a link on the way to one. Nothing on another
+ * computer than the folder's is looked at (`near`), but by `checkThere`.
  */
 export class OwnSettings {
   readonly #folder: string;
@@ -295,16 +318,22 @@ export class OwnSettings {
     return this.#working;
   }
 
+  /** The look-ups of one check, `far` those on other computers. */
+  #near(look: Lookups = this.#look, far?: Lookups): Near {
+    return near(this.#folder, look, far);
+  }
+
   refresh(): void {
-    this.#home = systemPath(this.#folder, this.#look);
-    this.#places = this.#files.map((file) => systemPath(file, this.#look));
+    const look = this.#near();
+    this.#home = systemPath(this.#folder, look);
+    this.#places = this.#files.map((file) => systemPath(file, look));
     this.#wholes = this.#wholeParts.map((parts) => {
       const written = join(this.#folder, ...parts);
-      return { place: systemPath(written, this.#look), written };
+      return { place: systemPath(written, look), written };
     });
     this.#ids = new Set(
       [...this.#places, ...this.#wholes.map(({ place }) => place)].flatMap((place) => {
-        const entry = this.#look.entry(place);
+        const entry = look.entry(place);
         return entry === undefined ? [] : [`${entry.dev}:${entry.ino}`];
       }),
     );
@@ -322,7 +351,7 @@ export class OwnSettings {
    * every place the path can mean there (`pathReadings`). One that starts with a name of the user's
    * home (`~`) is read there and as written. A reading over `PATH_MAX_CHARS` is left out.
    */
-  path(given: string, cwd = this.#folder, look: Lookups = this.#look): boolean {
+  path(given: string, cwd = this.#folder, look: Lookups = this.#near()): boolean {
     const longest = Math.max(this.#folder.length, this.#home.length) + PATH_MAX_CHARS;
     const readings = this.#homed(given)
       .flatMap((path) => pathReadings(path, cwd))
@@ -344,14 +373,14 @@ export class OwnSettings {
    * Whether a write granted at `path`, read from the bot's folder, would reach a listed place: the
    * path is one, or is the bot's folder or a folder above it.
    */
-  covers(path: string): boolean {
-    if (this.path(path)) return true;
+  covers(path: string, look: Lookups = this.#near()): boolean {
+    if (this.path(path, this.#folder, look)) return true;
     const ats = [
       normalize(fromFolder(this.#folder, path, this.#userHome)),
       ...windowsReadings(atHome(path, this.#userHome), this.#folder),
-    ].map((reading) => systemPath(reading, this.#look));
+    ].map((reading) => systemPath(reading, look));
     for (let up = this.#home; ; up = dirname(up)) {
-      if (ats.some((at) => sameEntry(at, up, this.#look))) return true;
+      if (ats.some((at) => sameEntry(at, up, look))) return true;
       if (dirname(up) === up) return false;
     }
   }
@@ -369,24 +398,8 @@ export class OwnSettings {
    * is, or runs for a bot that doesn't ask. A working computer's check reads more of each word
    * (`#reaches`).
    */
-  command(command: string, cwds: readonly string[]): CommandCheck {
+  command(command: string, cwds: readonly string[], look = this.#nearIn()): CommandCheck {
     if (command.length > COMMAND_MAX_CHARS) return "unchecked";
-    const most = this.#wholes.length === 0 ? COMMAND_LOOKUPS_UNASKED : COMMAND_LOOKUPS;
-    let used = 0;
-    const spend = () => {
-      used += 1;
-      if (used > most) throw SPENT;
-    };
-    const look = remembered({
-      entry: (path) => {
-        spend();
-        return this.#look.entry(path);
-      },
-      target: (path) => {
-        spend();
-        return this.#look.target(path);
-      },
-    });
     try {
       if (this.#working) return this.#workCommand(command, cwds, look);
       const folders = new Set(cwds);
@@ -401,6 +414,59 @@ export class OwnSettings {
       if (error === SPENT) return "unchecked";
       throw error;
     }
+  }
+
+  /** The look-ups of one command's check, no more than it may make on this computer. */
+  #nearIn(look: Lookups = this.#look, far?: Lookups): Near {
+    const most = this.#wholes.length === 0 ? COMMAND_LOOKUPS_UNASKED : COMMAND_LOOKUPS;
+    return this.#near(bounded(look, most), far);
+  }
+
+  /**
+   * What the check finds of a path to write or a command, and the names of the `other` computers it
+   * would reach, "" for a place with no computer's name. Nothing there is looked at.
+   */
+  check(what: Reaching): { found: CommandCheck; other: readonly string[] } {
+    if ("path" in what) {
+      const look = this.#near();
+      const other = what.cwds
+        .flatMap((cwd) => this.#homed(what.path).map((path) => pathReadings(path, cwd)))
+        .flatMap(look.others);
+      return { found: this.#found(what, look), other: [...new Set(other)] };
+    }
+    const look = this.#nearIn();
+    const found = this.#found(what, look);
+    // One too long to look into is asked about, or refused, as it is.
+    if (what.command.length > COMMAND_MAX_CHARS) return { found, other: [] };
+    const { other, leads } = this.#near();
+    const words = sharesIn(commandWords(withoutWritten(what.command), "kept"));
+    const named = [...words.map(other), ...what.cwds.map(leads)].flatMap((name) => name ?? []);
+    return { found, other: [...new Set([...named, ...look.met])] };
+  }
+
+  #found(what: Reaching, look: Near): CommandCheck {
+    if ("command" in what) return this.command(what.command, what.cwds, look);
+    const reaches = (cwd: string) =>
+      what.grant ? this.covers(fromFolder(cwd, what.path), look) : this.path(what.path, cwd, look);
+    return what.cwds.some(reaches) ? "named" : "none";
+  }
+
+  /**
+   * What the check finds with the computers named in `other` looked at too, as the person's yes to
+   * the call allows; "silent" when one of them didn't answer in time.
+   */
+  async checkThere(
+    what: Reaching,
+    other: readonly string[],
+    reach?: Reach,
+  ): Promise<CommandCheck | "silent"> {
+    const here = remembered(this.#look);
+    const { other: named } = this.#near();
+    return lookedAtThere(
+      (far) => this.#found(what, "path" in what ? this.#near(here, far) : this.#nearIn(here, far)),
+      (path) => other.find((name) => name === (named(path) ?? "")),
+      reach,
+    );
   }
 
   /**
@@ -578,6 +644,9 @@ const QUOTED_DEPTH = 2;
 /** The option in front of the path it is given, as in `-Path:notes.txt`. */
 const OPTION = /^[-/]{1,2}[\w-]+:(?=.)/su;
 
+/** Stands for a `\` while a command is read, so that it escapes nothing. */
+const KEPT = "\u{f8ff}";
+
 /** What Windows' shells escape with, and a `^` that joins two lines. */
 const ESCAPES = /\^\r?\n|[`^]/gu;
 
@@ -590,18 +659,24 @@ const ESCAPES = /\^\r?\n|[`^]/gu;
  * a `^` joining two lines. And read once more with each `\` as part of a path, as its shells take
  * it, so a folder's last `\` holds neither the space nor the quote behind it; there a quote behind a
  * backtick is no quote. Nothing is expanded or understood: a word is only a spelling to look up.
+ * `slashes`: each `\` stays one in every reading, where it matters which slash a word is written with.
  */
-export function commandWords(command: string): string[] {
+export function commandWords(command: string, slashes: "any" | "kept" = "any"): string[] {
   const words = shellWords(command).flat();
   if (!WINDOWS) return [...new Set(words)];
-  const plain = slashed(command).replace(/`["']/gu, "");
-  const readings = [command.replace(ESCAPES, ""), plain, plain.replace(ESCAPES, "")];
+  const kept = slashes === "kept";
+  const same = kept ? (word: string) => word : slashed;
+  const plain = (kept ? command.replaceAll("\\", KEPT) : slashed(command)).replace(/`["']/gu, "");
+  const readings = [plain, plain.replace(ESCAPES, "")];
+  // Not with the slashes kept: what one shell escapes with a `^`, no other does with a `\`.
+  if (!kept) readings.unshift(command.replace(ESCAPES, ""));
   // What each reading adds comes after the words before it, so it takes no look-up from them. One
   // that differs in its slashes alone is the same path.
-  const known = new Set(words.map(slashed));
-  for (const word of [...new Set(readings)].flatMap((each) => shellWords(each).flat())) {
-    if (known.has(slashed(word))) continue;
-    known.add(slashed(word));
+  const known = new Set(words.map(same));
+  for (const read of [...new Set(readings)].flatMap((each) => shellWords(each).flat())) {
+    const word = kept ? read.replaceAll(KEPT, "\\") : read;
+    if (known.has(same(word))) continue;
+    known.add(same(word));
     words.push(word);
   }
   const listed = words.flatMap((word) => [word, ...word.split(",")]);
