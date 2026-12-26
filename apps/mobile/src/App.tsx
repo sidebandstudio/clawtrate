@@ -1222,7 +1222,15 @@ function Screens({
           nav.dispatch(StackActions.replace("routines", { ...allRoutines, id }));
         else push({ ...allRoutines, id });
       }}
-      onTask={(task) => push({ name: "task", ...task, from: "routines", routine: allRoutines })}
+      onTask={(task, runId) =>
+        push({
+          name: "task",
+          ...task,
+          from: "routines",
+          routine: allRoutines,
+          arrive: runId ? { key: task.key, runId } : null,
+        })
+      }
     />
   ) : (
     <VerticalBarScope active={listBarActive && !settingsInline}>
@@ -1702,13 +1710,14 @@ function Screens({
                           onRoutine={(id, botId) =>
                             push({ ...place, id, ...(botId ? { botId } : {}) })
                           }
-                          onTask={(task) =>
+                          onTask={(task, runId) =>
                             push({
                               name: "task",
                               botId: task.botId,
                               key: task.key,
                               from: "routines",
                               routine: place,
+                              arrive: runId ? { key: task.key, runId } : null,
                             })
                           }
                         />
