@@ -417,6 +417,7 @@ type TurnView = Pick<
   | "mailAsked"
   | "sendingMail"
   | "unfinishedTurns"
+  | "givingAtStop"
   | "attempt"
   | "firstAttempt"
   | "recoveriesSince"
@@ -798,6 +799,16 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId, taskId)
           .map((row) => String(row.id)),
       ),
+    givingAtStop: () =>
+      db
+        .prepare(
+          `SELECT payload_json FROM effects WHERE status = 'running' AND dies_with_agent = 0
+             AND kind IN ('turn.steer', 'request.respond') ORDER BY rowid`,
+        )
+        .all()
+        .map(
+          (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
+        ),
     turnStart(turnId) {
       const row = db
         .prepare(
