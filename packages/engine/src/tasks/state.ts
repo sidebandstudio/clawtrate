@@ -162,8 +162,19 @@ export function searchPage(db: DatabaseSync, botId: string | null): string {
 /** Claude Code's tool that opens a web page: its request says the tool, then the address. */
 const WEB_PAGE_TOOL = "WebFetch";
 
-/** One line of an agent's words, cut at a word: what an `asking` carries of them. */
-const cutLine = (text: unknown, max: number): string => cutAtWord(oneLine(String(text)), max);
+/**
+ * One line of an agent's words, cut at a word: what an `asking` or a chat's preview carries of them.
+ * The shell asks it of every open chat, so a long text is made one line only as far as that takes.
+ */
+export function cutLine(text: unknown, max: number): string {
+  const whole = String(text);
+  for (let read = max * 4; read < whole.length; read *= 4) {
+    const line = oneLine(whole.slice(0, read));
+    // One more character than is looked at: the last here may be half of one.
+    if (graphemes(line, max + 2).length > max + 1) return cutAtWord(line, max);
+  }
+  return cutAtWord(oneLine(whole), max);
+}
 
 /** The engine's own question: what is asked on one line, and on the next what a yes does. */
 function ownersQuestion(prompt: string): string {
@@ -484,10 +495,7 @@ export function shellTasks(db: DatabaseSync, computer = false): ShellTask[] {
       ...(row.missed_id != null
         ? { preview: String(row.last_text), previewPlain: true as const }
         : {
-            preview:
-              row.last_text === null
-                ? ""
-                : cutAtWord(oneLine(String(row.last_text)), PREVIEW_MAX_CHARS),
+            preview: row.last_text === null ? "" : cutLine(row.last_text, PREVIEW_MAX_CHARS),
           }),
       changedFiles: Number(row.changed_files),
       filesRev: Number(row.files_rev),
