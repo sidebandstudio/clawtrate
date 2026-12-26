@@ -393,6 +393,7 @@ test.describe("a proposed bot team, one size", () => {
     await expect(close).toBeFocused();
     await picture(page, "bot-team-proposal-team-removed-dark-1440.png");
     await close.click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(sheet).toHaveCount(0);
     await expect(cardOf(page)).toContainText("This bot team was removed.");
   });
@@ -498,7 +499,21 @@ test.describe("a proposed bot team, one size", () => {
     await expect(sheet.getByRole("checkbox", { name: "Pip" })).toBeVisible();
   });
 
-  test("#4322: the keyboard goes through Review team in its order, and Escape closes it with nothing saved", async ({
+  test("#5912: cancelling discard on Review team keeps both the goal and the role", async ({
+    page,
+  }) => {
+    await open(page, "none");
+    await put(page, NEW);
+    const sheet = await review(page);
+    await sheet.getByLabel("Shared goal").fill("Find a house");
+    await sheet.getByRole("textbox", { name: "Otto" }).fill("Book tours");
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(sheet.getByLabel("Shared goal")).toHaveValue("Find a house");
+    await expect(sheet.getByRole("textbox", { name: "Otto" })).toHaveValue("Book tours");
+  });
+
+  test("#4322: the keyboard goes through Review team in its order, and Escape asks before closing with nothing saved", async ({
     page,
   }) => {
     await open(page, "none");
@@ -521,6 +536,7 @@ test.describe("a proposed bot team, one size", () => {
     }
     await sheet.getByLabel("Team name").fill("Homes");
     await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(sheet).toHaveCount(0);
     const button = cardOf(page).getByRole("button", { name: "Review" });
     await expect(button).toBeFocused();

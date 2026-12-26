@@ -59,6 +59,7 @@ import {
   notMadeStill,
   openFrom,
   openSuggested,
+  leaveSuggestion,
   type HeldAsk,
   type HeldDraft,
   type Listing,
@@ -610,6 +611,26 @@ describe("New bot's first request", () => {
     expect(openedDraft()).toBeNull();
   });
 
+  it("#5912: an interrupted suggestion keeps its edits only for that card on that engine", () => {
+    const own = { draft: { job: "My own bot" }, step: "look" };
+    remember("new-bot", own);
+    const proposal = { messageId: "m1", proposalId: "p1" };
+    const card = { name: "Maple", job: "Plan trips", proposal, on: ON };
+    openSuggested(card);
+    const draft = { suggested: card, name: "Maple", job: "Compare fares", request: "Tuesday" };
+    remember("new-bot", { draft, step: "account" });
+    leaveSuggestion(card);
+    expect(openedDraft()).toBe(own);
+    openSuggested({ ...card, on: "another" });
+    expect(openedDraft()).toMatchObject({ draft: { job: card.job } });
+    openSuggested({ ...card, proposal: { ...proposal, messageId: "m2" } });
+    expect(openedDraft()).toMatchObject({ draft: { job: card.job } });
+    openSuggested(card);
+    expect(openedDraft()).toMatchObject({ draft });
+    remember("new-bot", null);
+    expect(openedDraft()).toBe(own);
+  });
+
   it("#5686: New bot opened from a bot's suggestion has its name and job, and the person's own draft comes back after", () => {
     const own = { draft: { name: "Ada", request: "Plan my week." }, step: "account" };
     remember("new-bot", own);
@@ -618,7 +639,11 @@ describe("New bot's first request", () => {
     expect(isSuggested(own)).toBe(false);
     expect(isSuggested(recall("new-bot"))).toBe(true);
     expect(openedDraft()).toEqual({
-      draft: { name: "Maple", job: "Plans the week.", suggested: { proposal, on: ON } },
+      draft: {
+        name: "Maple",
+        job: "Plans the week.",
+        suggested: { name: "Maple", job: "Plans the week.", proposal, on: ON },
+      },
       step: "look",
     });
     // Another suggestion takes its place, and the card has the first one's words.
