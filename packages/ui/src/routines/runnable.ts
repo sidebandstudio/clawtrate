@@ -5,8 +5,10 @@ import {
   listedBots,
   type ClawtrateState,
   type ConnectionState,
+  type MissedRun,
   type Routine,
   type Task,
+  type Transcript,
 } from "@clawtrate/core";
 
 export function canManage(connection: ConnectionState): boolean {
@@ -49,6 +51,30 @@ export function failedRunOffer(
   // A run skipped since did nothing the failed one was for.
   const ranSince = routine?.lastStatus !== "skipped" && (routine?.lastRunAt ?? 0) > at;
   return ranSince ? null : routine;
+}
+
+/** The routine `line` offers to run, or null: gone, another person's, run since, or a later line. */
+export function runsMissed(
+  line: MissedRun,
+  { taskKey, items }: { taskKey: string; items: Transcript["items"] },
+  routines: readonly Routine[],
+  /** Its bot's chats. */
+  tasks: readonly Task[],
+  connection: ConnectionState,
+): Routine | null {
+  const routine = runnable(line.routineId, routines, connection);
+  // Its last run is still one of those, of either kind: a run skipped for a used-up plan after a
+  // missed one leaves no line of its own. Not one skipped at a limit after it ran.
+  if (routine?.lastStatus !== "skipped") return null;
+  if (routine.lastSkip !== "missed" && routine.lastSkip !== "plan-out") return null;
+  const newest = items.findLast((item) => item.missedRun?.routineId === line.routineId);
+  if (newest?.missedRun !== line) return null;
+  // A chat one of its later runs made holds the later line, if that was missed too.
+  const later = tasks.some(
+    ({ key, routine: made }) =>
+      key !== taskKey && made?.id === line.routineId && made.at > (line.dueAt ?? 0),
+  );
+  return later ? null : routine;
 }
 
 /** The chat of a run Run now started: the routine's own, or one of its bot's `chats` not there before. */

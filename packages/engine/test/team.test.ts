@@ -2351,6 +2351,7 @@ describe("#3617: what each role may ask for", () => {
     const members = [
       "task.create",
       "message.send",
+      "message.settle",
       "task.handTo",
       "turn.stop",
       "turn.retry.cancel",

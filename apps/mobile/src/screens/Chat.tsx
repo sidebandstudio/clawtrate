@@ -192,7 +192,13 @@ import {
 import { TASK_ACTION_WORDS } from "../presentation/task-actions.ts";
 import { StatusLine, useRunAnnouncement } from "../components/StatusLine.tsx";
 import { MemoryReceipt } from "../components/MemoryReceipt.tsx";
-import { RunRecord, StopNote, TurnError, type EndingEnv } from "../components/RunEnd.tsx";
+import {
+  RunRecord,
+  SkippedRoutine,
+  StopNote,
+  TurnError,
+  type EndingEnv,
+} from "../components/RunEnd.tsx";
 import { RunActivity } from "../components/RunActivity.tsx";
 import { ThoughtLine } from "../components/ThoughtLine.tsx";
 import { Button, EmptyPane, Txt } from "../components/ui.tsx";
@@ -908,7 +914,11 @@ function RowView({
     case "bot-line":
       return <BotLine line={row.line} maker={row.maker} makerId={row.makerId} />;
     case "event":
-      return <SystemLine line={row.text} />;
+      return row.missedRun && ending ? (
+        <SkippedRoutine line={row.missedRun} fallback={row.text} env={ending.env} />
+      ) : (
+        <SystemLine line={row.text} />
+      );
     case "running":
       return line ? <StatusLine line={row} bot={line.bot} onScreen={line.onScreen} /> : null;
   }
@@ -2554,7 +2564,11 @@ export function Chat({
               ringed === key,
               found,
               reduce,
-              row.kind === "turn-error" || row.kind === "run-line" ? ending : null,
+              row.kind === "turn-error" ||
+              row.kind === "run-line" ||
+              (row.kind === "event" && row.missedRun)
+                ? ending
+                : null,
               row.kind === "outgoing" ? shelf.notes : null,
               row.kind === "bot-proposal" && may.writes,
               view,

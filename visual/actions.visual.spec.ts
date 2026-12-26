@@ -8,6 +8,7 @@ import { test, type Locator, type Page } from "@playwright/test";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import type { WorkItem } from "../packages/engine/src/wire/frames.ts";
 import { EXTRA_COMMANDS } from "../packages/engine-client/src/commands/extras.ts";
+import { holdFrames, releaseFrames } from "./bots-helpers.ts";
 import {
   contextFor,
   expect,
@@ -954,6 +955,29 @@ test.describe("action cards", () => {
     await expect(view).toContainText("An app from coder");
     await expect(view).toContainText('{"threads":2}');
     await expect(page.getByRole("button", { name: /open app/i })).toHaveCount(0);
+  });
+
+  test("#531: switching an action to Raw leaves focus where Shift+Tab moved it before the next frame", async ({
+    page,
+  }) => {
+    await open(page, "actions-short");
+    const command = cards(page).nth(1);
+    await line(command).click();
+    const readable = command.getByRole("tab", { name: "Readable" });
+    const raw = command.getByRole("tab", { name: "Raw" });
+    await readable.focus();
+    await holdFrames(page);
+    await page.keyboard.press("ArrowRight");
+    await expect(raw).toHaveAttribute("aria-selected", "true");
+    await expect(raw).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(line(command)).toBeFocused();
+    await releaseFrames(page);
+    await expect(line(command)).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(raw).toBeFocused();
+    await page.keyboard.press("ArrowLeft");
+    await expect(readable).toBeFocused();
   });
 
   test("F-093: Raw shows the tool, arguments, result, timing and ids, each copyable; the tabs are one tab stop", async ({

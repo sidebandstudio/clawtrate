@@ -1,20 +1,23 @@
 /* Settings › Connections: the list of accounts, an account's page with a tab for each bot, the
    cards over it, and Activity. Sizes come from their own container; colours from the theme. */
 
-.cx-activity-button .icon {
+.cx-activity-button .icon,
+.sp-title-action > .cx-more-button .icon {
   width: 16px;
   height: 16px;
 }
 
 .cx-more-button.icon-button {
-  width: 34px;
-  height: 34px;
+  position: relative;
+  width: 36px;
+  height: 36px;
   background: var(--button-fill);
 }
 
-.cx-more-button .icon {
-  width: 18px;
-  height: 18px;
+[data-input="touch"] .cx-more-button::after {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 22px);
 }
 
 /* A choice in the title row or in a row of a card, no taller than the row's words need. */
@@ -523,6 +526,11 @@ ul.cx-rows {
 /* At phone width: Activity is its icon alone, the faces overlap more, each tab stands its name
    under its face, and the permissions come closer to the card's edge. */
 @media (max-width: 687px) {
+  .cx-more-button.icon-button {
+    width: 33px;
+    height: 33px;
+  }
+
   .sp-title-action > .cx-activity-button.button {
     width: 33px;
     padding: 0;
