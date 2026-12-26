@@ -109,19 +109,22 @@ describe("a long Hermes chat", () => {
   it.each([
     ["with no slots", false],
     ["with slots", true],
-  ])("#6094: %s, a message keeps its place and its number once Hermes shows a newer copy of it", async (_, slotted) => {
-    const { path, chat } = longChat(slotted);
-    const before = await allOf(chat.messages());
-    hermesWrites(
-      path,
-      `INSERT INTO messages (session_id, role, content, timestamp, display_identity, display_order)
+  ])(
+    "#6094: %s, a message keeps its place and its number once Hermes shows a newer copy of it",
+    async (_, slotted) => {
+      const { path, chat } = longChat(slotted);
+      const before = await allOf(chat.messages());
+      hermesWrites(
+        path,
+        `INSERT INTO messages (session_id, role, content, timestamp, display_identity, display_order)
          SELECT session_id, role, content, timestamp, display_identity, display_order FROM messages WHERE id = 301;
        UPDATE messages SET active = 0, compacted = 1 WHERE id = 301`,
-    );
-    const after = await allOf(chat.messages());
-    expect(after.map(({ text, source }) => [text, source.seq])).toEqual(
-      before.map(({ text, source }) => [text, source.seq]),
-    );
-    expect(after[300]?.source.seq).toBe(301);
-  });
+      );
+      const after = await allOf(chat.messages());
+      expect(after.map(({ text, source }) => [text, source.seq])).toEqual(
+        before.map(({ text, source }) => [text, source.seq]),
+      );
+      expect(after[300]?.source.seq).toBe(301);
+    },
+  );
 });
