@@ -17,6 +17,7 @@ import { DECOY, makeHome, treeHash, write } from "../../import/test/make-home.ts
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import { AGENT_TABLES } from "../../import/test/openclaw-tables.ts";
 import { startEngine, type ImportFrom, type ImportRow } from "../src/index.ts";
+import type * as Keys from "../src/key-files/index.ts";
 import { databaseOf, keyBlock, madeUp, zipOf, zipOfOne } from "./key-files-made-up.ts";
 import { owner, SECRET } from "./socket.ts";
 
@@ -64,6 +65,19 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     },
   };
 });
+// What the check for a key said of each file named rows.yaml, in order.
+const checked = vi.hoisted(() => [] as unknown[]);
+vi.mock("../src/key-files/index.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof Keys>();
+  return {
+    ...original,
+    async keyKindOf(...args: Parameters<typeof original.keyKindOf>) {
+      const said = await original.keyKindOf(...args);
+      if (args[0].at(-1) === "rows.yaml") checked.push(said);
+      return said;
+    },
+  };
+});
 vi.mock("@clawtrate/import", async (importOriginal) => {
   const original = await importOriginal<typeof Import>();
   return {
@@ -79,7 +93,7 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
 });
 afterEach(() => {
   during.read = during.first = during.open = undefined;
-  opened.length = listed.length = 0;
+  opened.length = listed.length = checked.length = 0;
 });
 
 /** An engine that finds the made-up home, and a run of its import to the end. */
@@ -415,17 +429,25 @@ describe("a skill's file that can't be checked", () => {
     expect(row.bots[0]?.came.skills).toBe(3);
   });
 
-  it("#2112: an import stopped while it checks a file ends, and the next one brings the skill", async () => {
-    const e = await withBrew({ "rows.yaml": rows });
+  it("#2112: Stop ends an import in the middle of checking a file, which stays behind until the next import checks it whole", async () => {
+    // Its key is on the last line, far past where the check is as it stops.
+    const long = `${rows.slice(0, rows.length / 4)}token: ${DECOY}\n`;
+    const e = await withBrew({ "rows.yaml": long });
     const importId = await e.start();
     await vi.waitFor(() => expect(opened).toContain(join(e.brew, "rows.yaml")), 10_000);
     await e.stop(importId);
     const row = await e.ended(importId, "stopped");
+    expect(checked).toEqual(["stopped"]);
     expect(row.bots[0]?.came.skills).toBeUndefined();
     expect(left(row)).toEqual([]);
+    for (const file of filesUnder(e.home)) expect(file).not.toMatch(/rows\.yaml$/);
+
     const next = await e.bringOver();
+    expect(checked).toEqual(["stopped", expect.any(String)]);
+    expect(checked[1]).not.toBe("stopped");
     expect(next.bots[0]?.came.skills).toBe(3);
-    expect(e.copied(next)).toEqual(["SKILL.md", "rows.yaml"]);
+    expect(left(next)).toEqual(["skillSecretFiles workspace/skills/brew/rows.yaml"]);
+    expect(e.copied(next)).toEqual(["SKILL.md"]);
   });
 });
 
