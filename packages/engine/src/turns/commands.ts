@@ -2360,9 +2360,6 @@ const RUNNER: Record<string, Decider> = {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn?.status !== "running") return NOTHING;
     const { requestId, kind, prompt, options, status, action, itemId } = command.payload;
-    // Its archive closed what it had asked: one the record never had is not asked after it.
-    const archived = state.task(turn.taskId)?.archivedAt !== null;
-    if (archived && state.request(turn.id, String(requestId)) === undefined) return NOTHING;
     const { text: given, textCut, ownerOnly, byOwner, t3Code, stopAsking, files } = command.payload;
     const { address } = command.payload;
     if (stopAsking === "asked" && status === "open") {
@@ -2373,6 +2370,10 @@ const RUNNER: Record<string, Decider> = {
       const why = macControlRefusal(state, turn);
       if (why !== undefined) return { refused: why };
     }
+    // Asked to stop, it asks nothing new: its task may have been archived and restored since. What
+    // comes of one it asked before is still kept.
+    if (turn.stopRequested && state.request(turn.id, String(requestId)) === undefined)
+      return NOTHING;
     const work = workIn(state, turn.id) !== undefined;
     const standing = standingAnswer(state, turn, command.payload);
     const asked = action as RequestAction | undefined;

@@ -379,6 +379,47 @@ describe("archiving and deleting", () => {
     });
   });
 
+  it("#6144: a run asked to stop opens no new question, its task restored at once or only stopped, and one nobody stopped does", () => {
+    const record = testRecord();
+    const asks = (turnId: string, requestId: string, more: object = {}) =>
+      run(record, "turn.request", {
+        ...{ turnId, requestId, kind: "question", prompt: "Which one?", options: [] },
+        ...{ status: "open", ...more },
+      });
+    const working = () => {
+      const taskId = newTask(record);
+      const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+      run(record, "turn.begin", { turnId, canSteer: false });
+      return { taskId, turnId };
+    };
+    const settled = working();
+    run(record, "task.archive", { taskId: settled.taskId, stop: true });
+    run(record, "task.restore", { taskId: settled.taskId });
+    expect(asks(settled.turnId, "late").events).toEqual([]);
+    expect(record.snapshot(settled.taskId)).toMatchObject({
+      task: { archivedAt: null, status: "running" },
+      requests: [],
+    });
+
+    // Stopped with an approval open: that one still closes as its agent says, and no other opens.
+    const stopped = working();
+    const approval = { kind: "approval", options: [{ id: "once", label: "Allow" }] };
+    asks(stopped.turnId, "before", approval);
+    run(record, "turn.stop", { turnId: stopped.turnId });
+    asks(stopped.turnId, "after");
+    asks(stopped.turnId, "after-too", approval);
+    asks(stopped.turnId, "before", { ...approval, status: "dismissed" });
+    const { requests } = record.snapshot(stopped.taskId);
+    expect(requests).toMatchObject([{ id: "before", status: "closed" }]);
+
+    // The restored task's next run asks as any does.
+    run(record, "turn.end", { turnId: settled.turnId, status: "stopped" });
+    const next = String(say(record, settled.taskId, "Again").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId: next, canSteer: false });
+    asks(next, "new");
+    expect(record.snapshot(settled.taskId).requests).toMatchObject([{ id: "new", status: "open" }]);
+  });
+
   it.each([
     ["", false],
     [", the engine restarting in between", true],
