@@ -16,6 +16,7 @@ import { modifierOf } from "./expo-ui-modifiers.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { Routines } from "../src/screens/Routines.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
+import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import type { WindowShape } from "../src/presentation/panes.ts";
 
@@ -489,6 +490,15 @@ it("F-189: offers the Bot as a system choice even with a single bot", async () =
   expect(modifierOf(byId(`routine-bot-${alder.id}`).props, "tag")).toBe(alder.id);
 });
 
+it("#6033: the form tints its pickers with an accent iOS draws in light or dark itself, not the look it opened in", async () => {
+  send.mockResolvedValue(EMPTY_RUNS);
+  await render(fixture({ admin: true }), null);
+  await press("new-routine");
+  expect(modifierOf(byId("routine-editor").props, "tint")).toEqual({
+    dynamic: { light: themeFor("light").c.accent, dark: themeFor("dark").c.accent },
+  });
+});
+
 it("#3473: New and Edit open as a system sheet with its own bar, titled for what they do, with their fields", async () => {
   send.mockResolvedValue(EMPTY_RUNS);
   await render(fixture({ admin: true }), null);
@@ -507,7 +517,7 @@ it("#3473: New and Edit open as a system sheet with its own bar, titled for what
   // The form keeps the app's page colour and tint; Cancel takes the label colour and Save the accent.
   const dark = themeFor("dark").c;
   expect(modifierOf(byId("routine-editor").props, "background")).toBe(dark.bg);
-  expect(modifierOf(byId("routine-editor").props, "tint")).toBe(dark.accent);
+  expect(modifierOf(byId("routine-editor").props, "tint")).toBe(NATIVE_ACCENT);
   expect(modifierOf(stack().props, "tint")).toBe(dark.text);
   expect(modifierOf(byId("routine-editor-save").props, "tint")).toBe(dark.accent);
   expect(byId("routine-name").props.placeholder).toBe("Morning check-in");

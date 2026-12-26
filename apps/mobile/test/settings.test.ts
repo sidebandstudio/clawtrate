@@ -62,6 +62,7 @@ import {
 } from "../../../packages/ui/src/setup/first-run-words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
+import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
@@ -4071,7 +4072,7 @@ describe("#3453: Settings as a system grouped list", () => {
     expect(form.type).toBe("Form");
     expect(modifierOf(form.props, "scrollContentBackground")).toBe("hidden");
     expect(modifierOf(form.props, "background")).toBe(c.bg);
-    expect(modifierOf(form.props, "tint")).toBe(c.accent);
+    expect(modifierOf(form.props, "tint")).toBe(NATIVE_ACCENT);
     expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
     expect(groups(renderer)).toEqual([
       { title: "Gateway", rows: ["gateway-details-open"] },
@@ -4184,7 +4185,7 @@ describe("#3453: Settings as a system grouped list", () => {
         (node) => typeof node.type === "string" && node.props.testID === "recent-on-home",
       );
       expect(tinted(close), scheme).toBe(theme.c.text);
-      expect(tinted(toggle), scheme).toBe(theme.c.accent);
+      expect(tinted(toggle), scheme).toBe(NATIVE_ACCENT);
       expect(theme.c.text).not.toBe(theme.c.accent);
       act(() => renderer.unmount());
     }
