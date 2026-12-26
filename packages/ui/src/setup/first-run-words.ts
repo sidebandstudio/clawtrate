@@ -70,7 +70,10 @@ export const FIRST_RUN_WORDS = {
   welcome: "Welcome to Clawtrate",
   lead: "Your bots run on an agent on your computer, with your own plan or free models.",
   /** While none of the programs is on the computer, and until the first one set up is ready. */
-  leadNone: "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
+  leadNone: (agents: readonly { agent: EngineAgentKind }[], folded: readonly EngineAgentKind[]) =>
+    agents.some(({ agent }) => agent === "opencode")
+      ? `Use your Claude or ChatGPT plan, or choose a free model${folded.includes("opencode") ? " under More agents" : ""}.`
+      : "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
   part: "What your bots run on",
   /** The row the agents that aren't on the computer fold under. */
   moreAgents: "More agents",

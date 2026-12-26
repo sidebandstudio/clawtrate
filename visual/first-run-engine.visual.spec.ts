@@ -139,6 +139,29 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's first run at ${size.name}`, () => {
     test.use(contextFor(size));
 
+    test("the welcome points to More agents for a free model until OpenCode moves up", async ({
+      page,
+    }) => {
+      const plans = [row("claude", "not-found"), row("codex", "not-found")];
+      const shown = await firstRun(page, [
+        ...plans,
+        row("opencode", "not-found", { canSignIn: false }),
+      ]);
+      const offer = "Use your Claude or ChatGPT plan, or choose a free model";
+      const more = shown.getByRole("button", { name: "More agents" });
+      await expect(more).toHaveAttribute("aria-expanded", "false");
+      await expect(shown.getByText(`${offer} under More agents.`, { exact: true })).toBeVisible();
+      await picture(page, "free-model-welcome", size.name);
+
+      await agents(page, [
+        ...plans,
+        row("opencode", "unknown", { canSignIn: false, freeModels: "offered" }),
+      ]);
+      await expect(agentRow(page, "opencode")).toBeVisible();
+      await expect(more).toHaveCount(0);
+      await expect(shown.getByText(`${offer}.`, { exact: true })).toBeVisible();
+    });
+
     test("one is ready: Start is the one white button", async ({ page }) => {
       const shown = await firstRun(page, [row("claude", "ready"), row("codex", "not-found")]);
       await expect(agentRow(page, "claude")).toContainText("Ready");
