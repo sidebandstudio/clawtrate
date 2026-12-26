@@ -457,6 +457,37 @@ describe("the program that makes a bot's skill junctions", () => {
     },
   );
 
+  it("#2112: a retry after a timeout leaves the current destination for a returning skill free", async () => {
+    const root = tempDir("junction-waiting-");
+    createBot(root, { id: "one", name: "One", agent: "codex" });
+    addSkillFile(root, "one", ["skills", "alpha", "SKILL.md"], Buffer.from("# Alpha"));
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    let waiting = [".agents/skills/alpha"];
+    const link = () => linkBotSkills(root, "one", {}, undefined, () => waiting);
+    const first = link();
+    const slow = last();
+    vi.advanceTimersByTime(JUNCTIONS_TIMEOUT_MS);
+    end(slow);
+    expect(await first).toMatchObject([{ path: ".claude/skills" }]);
+
+    waiting = [".claude/skills/alpha"];
+    expect(await link()).toMatchObject([{ path: ".agents/skills" }]);
+    expect(last()).toBe(slow);
+    vi.advanceTimersByTime(10 * 60_000);
+    const retry = link();
+    expect(last()).not.toBe(slow);
+    const request = String(last().stdin.read());
+    expect(request).toContain("place .agents ");
+    expect(request).not.toContain("place .claude ");
+    await answer(last(), ["made 0 alpha", "done"]);
+    expect(await retry).toEqual([]);
+  });
+
   it("#2112: a one-time routine stays due without repeating a timed-out scan each tick", async () => {
     const botsRoot = tempDir("junction-once-");
     const record = testRecord(recordPath(), { botsRoot });
