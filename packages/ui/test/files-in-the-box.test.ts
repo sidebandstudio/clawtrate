@@ -78,6 +78,8 @@ function hostOf() {
     handed: 0,
     /** What the host waits for before it takes a file. */
     wait: undefined as Promise<unknown> | undefined,
+    /** What the engine waits for before it says which chats a message links. */
+    linking: undefined as Promise<unknown> | undefined,
     /** What the engine makes of a message. */
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
     /** The files it still holds. */
@@ -86,7 +88,11 @@ function hostOf() {
   };
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
     if (command.type === "listArchived") return { tasks: [], more: false };
-    if (command.type === "readComposerMenu" || command.type === "linkTasks") return [];
+    if (command.type === "readComposerMenu") return [];
+    if (command.type === "linkTasks") {
+      await host.linking;
+      return command.keys.map((key) => ({ link: { gateway: "", key }, title: "Beds" }));
+    }
     sent.push(command);
     if (command.type === "keepAttachments") return store.renew(command.attachmentIds);
     if (command.type === "releaseAttachments") return store.release(command.attachmentIds);
@@ -104,6 +110,8 @@ function hostOf() {
   return Object.assign(host, { invoke, attach });
 }
 
+/** The other chat a message may link. */
+const TASKS = [{ key: "t9", title: "Beds" }];
 /** The real composer of the chat `t1` of `engine`, on `host`. */
 async function box(engine: string, host: ReturnType<typeof hostOf>) {
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
@@ -123,7 +131,7 @@ async function box(engine: string, host: ReturnType<typeof hostOf>) {
         createElement(BridgeProvider, {
           bridge,
           children: createElement(ThreadLinksContext, {
-            value: { engine: true, gatewayId: engine, tasks: [], bot: none } as never,
+            value: { engine: true, gatewayId: engine, tasks: TASKS, bot: none } as never,
             children: createElement(Composer, {
               ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
               ...{ gatewayId: engine, taskKey: "t1", transcript, connected: true, canAnswer: true },
@@ -329,5 +337,31 @@ it("#6052: a message refused after its chat was deleted leaves no file behind", 
   await act(async () => answer.reject(new Error("That chat is gone.")));
   await settled();
   expect(host.holds()).toEqual([]);
+  await at.close();
+});
+
+it("#6052: a file found lost while its message is made ready goes with it, and is back once", async () => {
+  const [engine, host] = [engineId(), hostOf()];
+  kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const read = Promise.withResolvers<void>();
+  host.linking = read.promise;
+  const answer = Promise.withResolvers<unknown>();
+  host.answer = () => answer.promise;
+  const at = await box(engine, host);
+  const stop = followHeldFiles(at.bridge);
+  await at.add("plan.txt");
+  await at.press();
+  expect(host.messages()).toEqual([]);
+  host.store.release(host.holds());
+  await minutes(1);
+  expect(at.chips().filter((chip) => chip.includes("plan.txt"))).toHaveLength(1);
+  await act(async () => read.resolve());
+  await settled();
+  expect(host.messages()).toHaveLength(1);
+  expect(at.chips().filter((chip) => chip.includes("plan.txt"))).toEqual([]);
+  await act(async () => answer.reject(new Error("A file is no longer available; add it again.")));
+  await settled();
+  expect(at.chips().filter((chip) => chip.includes("plan.txt"))).toHaveLength(1);
+  stop();
   await at.close();
 });

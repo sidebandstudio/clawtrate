@@ -2239,7 +2239,9 @@ export function Composer({
       tookOut.current = { text: was, files: taken, chips, tasks: sentKeys };
       setText(left, { answers: null, sent: words, at: { from: 0, to: 0 } });
       setQueueFor(null);
-      changeFiles((current) => current.filter((file) => !taken.includes(file)));
+      // By its key: its thumbnail, or that it was lost, may have come since the press.
+      const isTaken = ({ key }: Attached) => taken.some((each) => each.key === key);
+      changeFiles((current) => current.filter((file) => !isTaken(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
       // Another bot chosen since is for what is typed there now.
       if (toSame) setHandTo(null);
@@ -2300,7 +2302,7 @@ export function Composer({
         } else if (words !== "") restoreMeant({ text: words, handTo: goingTo }, "failed send");
         if (queuedOn !== null) queueAgain(queuedOn);
         changeFiles((current) => {
-          const others = current.filter((file) => !taken.includes(file));
+          const others = current.filter((file) => !isTaken(file));
           return inOrder(home, pressed, back, others, ({ key }) => key);
         });
         if (missingFiles.length) setMissingFiles(missingFiles);
