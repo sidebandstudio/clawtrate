@@ -33,7 +33,7 @@ import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
-import { debuggingPort } from "./desktop-driver.ts";
+import { debuggingPort, ownWindow } from "./desktop-driver.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
@@ -52,7 +52,7 @@ import {
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
-import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
+import { exitOf, overlayEvidence, reportedExit, type OverlayStep } from "./overlay-diagnostics.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const APP = process.env.CLAWTRATE_PACKAGED_APP!;
@@ -128,10 +128,7 @@ test.describe.configure({ mode: "serial", retries: 0 });
 
 test.beforeAll(async () => {
   browser = await chromium.connectOverCDP(process.env.CLAWTRATE_PACKAGED_CDP!);
-  await expect
-    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  page = browser.contexts().flatMap((context) => context.pages())[0]!;
+  page = await ownWindow(browser, () => reportedExit(APP_EXIT));
 });
 
 test.afterAll(async () => {
@@ -1284,10 +1281,7 @@ async function withCopy(
   let left: number[];
   try {
     view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
-    await expect
-      .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
-      .toBeGreaterThan(0);
-    const shown = view.contexts().flatMap((context) => context.pages())[0]!;
+    const shown = await ownWindow(view, () => exitOf(copy));
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
     await check(shown, copy.pid!);
