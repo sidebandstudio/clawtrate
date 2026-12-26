@@ -23,7 +23,6 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   botNotifyOff,
   botOffUntil,
-  botRefusal,
   deviceNotifyOff,
   listenTaskSaves,
   notificationsNote,
@@ -36,6 +35,7 @@ import {
   taskNotifyChoice,
   taskOffUntil,
   TASK_NOTIFY_NOTE,
+  useBotNotificationSaves,
   useNotificationsSnapshot,
   type TaskChoice,
 } from "../notify.ts";
@@ -164,46 +164,37 @@ export function NotificationsRow({
 }) {
   const host = useBridge().notifications;
   const snapshot = useNotificationsSnapshot(host);
-  const [error, setError] = useState<{ botId: string; text: string } | null>(null);
   const field = useUntilField((whose) =>
     whose === botId ? snapshot && botOffUntil(snapshot, botId) : undefined,
   );
+  const { errors, save } = useBotNotificationSaves(field.refused);
   if (!host || !snapshot) return null;
-  const refused = (failure: unknown) => {
-    field.refused();
-    setError({ botId, text: botRefusal(failure) });
-  };
   const speak = (until: number) =>
     announce(offUntilAnnouncement(`for ${name}`, until, snapshot.clock));
-  const pause = (offFor: OffFor) => {
-    setError(null);
-    return host.setOffFor({ botId }, offFor);
-  };
+  const pause = (offFor: OffFor) => save(botId, host.setOffFor({ botId }, offFor));
   return (
     <NotificationsSwitch
       botId={botId}
       snapshot={snapshot}
-      error={error?.botId === botId ? error.text : null}
+      error={errors.get(botId) ?? null}
       field={field.isOf(botId) ? field : null}
       onPause={(offFor, timed) => {
         if (timed) field.open(botId);
         else field.close();
         void pause(offFor).then((kept) => {
           // With its time field open it is said on leaving that.
-          if (!timed) speak(botOffUntil(kept, botId)!);
-        }, refused);
+          if (!timed && kept) speak(botOffUntil(kept, botId)!);
+        });
       }}
-      onTime={(time) => pause(time).then(() => {}, refused)}
+      onTime={async (time) => {
+        await pause(time);
+      }}
       speak={speak}
       onToggle={(on) => {
-        setError(null);
         field.close();
-        void host
-          .setBot(botId, on)
-          .then(
-            () => announce(on ? `Notifications on for ${name}` : `Notifications off for ${name}`),
-            refused,
-          );
+        void save(botId, host.setBot(botId, on)).then((kept) => {
+          if (kept) announce(on ? `Notifications on for ${name}` : `Notifications off for ${name}`);
+        });
       }}
     />
   );
@@ -246,7 +237,7 @@ export function TaskNotificationsRow({
       redraw();
       if (end === null || end.task !== shown) return;
       if (end.refused !== null) {
-        refused();
+        refused(end.task);
         setError({ task: end.task, text: end.refused });
       } else if (typeof end.choice === "object") {
         // With its time field open it is said on leaving that.

@@ -20,7 +20,7 @@ import {
   type Task,
   type TaskNotify,
 } from "@clawtrate/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { liveRead } from "./TaskModel.tsx";
 
 /** The host's switches and the system's answer, once read; null before, and where there are none. */
@@ -155,6 +155,34 @@ export function botRefusal(failure: unknown, name?: string): string {
   const full = text.endsWith(limit);
   if (name === undefined) return full ? limit : NOT_KEPT;
   return `Couldn't keep this for ${name}.${full ? ` ${limit}` : ""}`;
+}
+
+/** The switch and "Off for a while" change the same setting. Only its latest save speaks. */
+export function useBotNotificationSaves(refused: (id: string) => void) {
+  const pending = useRef(new Map<string, Promise<NotificationsSnapshot>>());
+  const [errors, setErrors] = useState(new Map<string, string>());
+  const save = async (id: string, request: Promise<NotificationsSnapshot>, name?: string) => {
+    pending.current.set(id, request);
+    setErrors((was) => {
+      if (!was.has(id)) return was;
+      const next = new Map(was);
+      next.delete(id);
+      return next;
+    });
+    try {
+      const kept = await request;
+      return pending.current.get(id) === request ? kept : null;
+    } catch (failure) {
+      if (pending.current.get(id) === request) {
+        refused(id);
+        setErrors((was) => new Map(was).set(id, botRefusal(failure, name)));
+      }
+      return null;
+    } finally {
+      if (pending.current.get(id) === request) pending.current.delete(id);
+    }
+  };
+  return { errors, save };
 }
 
 /** A task's own setting refused at the bound. */

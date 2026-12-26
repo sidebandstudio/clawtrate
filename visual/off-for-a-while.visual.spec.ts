@@ -2,6 +2,10 @@
 // line that says until when, the time "Until…" opens, and a task's own in its Details. The fixture's
 // host is a stand-in (`notify=`): no system notification is shown. Its clock stands at 5:40 PM.
 import { test, type Page } from "@playwright/test";
+import type {
+  DesktopNotifications,
+  NotificationsSnapshot,
+} from "../packages/core/src/notifications.ts";
 import { onEngine } from "./bots-helpers.ts";
 import {
   contextFor,
@@ -70,8 +74,77 @@ const connection = (page: Page, status: "reconnecting" | "connected") =>
 
 const said = (page: Page) => page.getByTestId("b-announcer").filter({ hasText: /./ });
 
+/** The first save fails only once the next has been sent. The fixture keeps the rest. */
+const holdFirstSave = (page: Page) =>
+  page.evaluate(() => {
+    const host = (window as unknown as { clawtrateNotifications: DesktopNotifications })
+      .clawtrateNotifications;
+    const first = Promise.withResolvers<NotificationsSnapshot>();
+    let sent = 0;
+    const hold =
+      <Args extends unknown[]>(write: (...args: Args) => Promise<NotificationsSnapshot>) =>
+      (...args: Args) => {
+        if (++sent === 1) return first.promise;
+        if (sent === 2) first.reject(new Error("not kept"));
+        return write(...args);
+      };
+    host.setBot = hold(host.setBot);
+    host.setOffFor = hold(host.setOffFor);
+  });
+
 test.describe("notifications off for a while", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  for (const view of ["Settings", "the bot's own settings"])
+    for (const retry of ["switch", "pause"])
+      test(`#1414: retrying a ${retry} in ${view} keeps focus and leaves no earlier error`, async ({
+        page,
+      }) => {
+        const settings = view === "Settings";
+        if (settings) await notificationsPage(page, "bot-off");
+        else {
+          await openFixture(
+            page,
+            `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=bot-off`,
+          );
+          await onEngine(page);
+        }
+        await holdFirstSave(page);
+        const name = settings ? "Otto" : "Notifications";
+        const toggle = page.getByRole("switch", { name, exact: true });
+        if (retry === "switch") {
+          await toggle.click();
+          await toggle.click();
+          await expect(toggle).toHaveAttribute("aria-checked", "true");
+          await expect(toggle).toBeFocused();
+        } else {
+          const menu = page.getByRole("button", { name: `${name}: Off for a while` });
+          for (const choice of ["For an hour", "Until…"]) {
+            await menu.click();
+            await page.getByRole("menuitem", { name: choice }).click();
+          }
+          await expect(toggle).toHaveAccessibleDescription(/^Off until 7 PM/);
+          await expect(page.getByTestId("off-until-time")).toBeFocused();
+        }
+        await expect(page.getByRole("alert")).toHaveCount(0);
+      });
+
+  test("#1414: saving another bot's switch or pause keeps the first bot's error", async ({
+    page,
+  }) => {
+    const shown = await notificationsPage(page, "bot-off");
+    await holdFirstSave(page);
+    await shown.getByRole("switch", { name: "Pip" }).click();
+    await shown.getByRole("button", { name: "Otto: Off for a while" }).click();
+    await page.getByRole("menuitem", { name: "Until…" }).click();
+    const otto = shown.getByRole("switch", { name: "Otto" });
+    await expect(otto).toHaveAccessibleDescription("Off until 7 PM");
+    await expect(shown.getByTestId("off-until-time")).toBeFocused();
+    await expect(shown.getByRole("alert")).toHaveText("Couldn't keep this for Pip.");
+    await otto.click();
+    await expect(otto).toHaveAttribute("aria-checked", "true");
+    await expect(shown.getByRole("alert")).toHaveText("Couldn't keep this for Pip.");
+  });
 
   test("#5081: a bot's switch off, then an hour by keyboard: the row says until when, and one press turns it on", async ({
     page,
