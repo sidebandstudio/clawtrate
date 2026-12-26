@@ -149,18 +149,36 @@ export function forgetSkillEdit(engineId: string | null, botId: string, skill: s
   dropDrafts((key) => key === at);
 }
 
-/**
- * Whether the skill read now is another one than the change was begun on, made since under the same
- * name: a change is kept by the name alone. One alike in its text takes the change as well.
- */
+/** A skill's text as read, with what a save of it names: a version, or a bot's file's hash. */
+export type SkillRead = {
+  revision: string;
+  description: string;
+  text: string;
+  made?: string | undefined;
+};
+/** What a person typed over a skill's text, and that text as it was when they began. */
+export type SkillEdit = { base: SkillRead; description: string; text: string };
+/** A change being typed on a skill's page, kept as a new skill is; null while it is only read. */
+export const SKILL_EDIT: DraftKind<SkillEdit | null> = {
+  page: "skill-edit",
+  blank: null,
+  typed: (edit) =>
+    edit !== null && (edit.text !== edit.base.text || edit.description !== edit.base.description),
+  parse: ({ base, description, text }) => {
+    const was = (typeof base === "object" && base !== null ? base : {}) as Record<string, unknown>;
+    return [was.revision, was.description, was.text, description, text].every(
+      (each) => typeof each === "string",
+    )
+      ? ({ base: was, description, text } as SkillEdit)
+      : null;
+  },
+};
+
+/** A recreated skill can have the same name and text. Its folder says which skill it is. */
 export const anotherSkill = (
   began: { made?: string | undefined; revision: string },
   now: { made?: string | undefined; revision: string },
-): boolean =>
-  began.made !== undefined &&
-  now.made !== undefined &&
-  now.made !== began.made &&
-  now.revision !== began.revision;
+): boolean => began.made !== undefined && now.made !== undefined && now.made !== began.made;
 
 /** Drops the changes typed over skills of `engineId` that aren't there: `there` is asked of each key. */
 export function forgetSkillEdits(engineId: string, there: (of: string) => boolean): void {

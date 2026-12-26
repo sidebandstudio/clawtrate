@@ -24,7 +24,9 @@ import {
   forgetSkillEdits,
   movePageDraft,
   usePageDraft,
-  type DraftKind,
+  SKILL_EDIT as EDIT_DRAFT,
+  type SkillEdit as Edit,
+  type SkillRead as Read,
 } from "../bots/page-drafts.ts";
 import { requestBotSettings } from "../bots/settings-request.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
@@ -84,10 +86,6 @@ type At =
   /** With `diff`, What's different: between the skill and that bot's own. */
   | { page: "skill"; row: SkillRow; diff?: string | undefined };
 const pageKey = (at: At) => (at.page === "skill" ? at.row.key : at.page);
-/** A skill's text as read, with what a save of it names: a version, or a bot's file's hash. */
-type Read = { revision: string; description: string; text: string; made?: string | undefined };
-/** What a person typed over a skill's text, and that text as it was when they began. */
-type Edit = { base: Read; description: string; text: string };
 /** Where on which page something is said: `of` is the page, with its engine. */
 type Place = { of: string; at: "list" | "top" | "bots" | "text" | "ask" | "diff" };
 /** What a press just did, until the next press on that page. `undo` answers the page it leaves. */
@@ -1661,21 +1659,6 @@ const pick = ({ description, text }: Typed): Typed => ({ description, text });
 /** The same text; what is around it is the file's. */
 const sameWords = (a: Typed, b: Typed) =>
   a.description.trim() === b.description.trim() && a.text.trim() === b.text.trim();
-/** A change being typed on a skill's page, kept as a new skill is; null while it is only read. */
-const EDIT_DRAFT: DraftKind<Edit | null> = {
-  page: "skill-edit",
-  blank: null,
-  typed: (edit) =>
-    edit !== null && (edit.text !== edit.base.text || edit.description !== edit.base.description),
-  parse: ({ base, description, text }) => {
-    const was = (typeof base === "object" && base !== null ? base : {}) as Record<string, unknown>;
-    return [was.revision, was.description, was.text, description, text].every(
-      (each) => typeof each === "string",
-    )
-      ? ({ base: was, description, text } as Edit)
-      : null;
-  },
-};
 /** The engines whose skills this start has listed. */
 const listedOnce = new Set<string>();
 /**
