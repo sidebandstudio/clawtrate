@@ -647,6 +647,90 @@ test.describe("pdf viewer behaviour", () => {
     expect(await ends()).toEqual(["0", "39"]);
   });
 
+  test("#1546: copying right after Select all includes undrawn PDF pages in order", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    const layers = reader(page).locator(".pdf-text");
+    await expect(layers.first()).toContainText("trailhead");
+    await expect(layers.last()).toBeEmpty();
+    await page.keyboard.press("ControlOrMeta+a");
+    const copied = await page.evaluate(async () => {
+      // Stand in for the clipboard, whether Copy has the text now or hands it a promise.
+      let pending: Promise<string> | undefined;
+      navigator.clipboard.write = async (items) => {
+        pending = items[0]!.getType("text/plain").then((blob) => blob.text());
+        await pending;
+      };
+      const data = new DataTransfer();
+      const copy = new ClipboardEvent("copy", { clipboardData: data, cancelable: true });
+      document.dispatchEvent(copy);
+      if (!copy.defaultPrevented) return getSelection()!.toString();
+      return pending ?? data.getData("text/plain");
+    });
+    expect(copied.match(/^\d+\. /gm)).toEqual(Array.from({ length: 40 }, (_, i) => `${i + 1}. `));
+    expect(copied).toContain("Hang the lantern at the old shelter.");
+    expect(copied.trimEnd()).toMatch(/Getting back down[\s\S]*40$/);
+    await expect(layers.last()).toBeEmpty();
+  });
+
+  test("#1546: a newer copy or leaving the document cancels a pending PDF copy", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
+    const back = reader(page).getByRole("button", { name: /^Back/ }).first();
+    for (const action of ["copy", "back"]) {
+      const result = await back.evaluate(async (button, action) => {
+        let pending: Promise<string> | undefined;
+        navigator.clipboard.write = async (items) => {
+          pending = items[0]!.getType("text/plain").then(
+            () => "stale",
+            () => "cancelled",
+          );
+          await pending;
+        };
+        // Start and interrupt the copy before the worker can return a page.
+        const scroll = document.querySelector<HTMLElement>(".pdf-scroll")!;
+        scroll.dispatchEvent(
+          new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+        );
+        document.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
+        );
+        if (action === "copy") document.dispatchEvent(new ClipboardEvent("copy"));
+        else (button as HTMLElement).click();
+        return pending;
+      }, action);
+      expect(result).toBe("cancelled");
+    }
+    await expect(viewer(page)).toHaveCount(0);
+  });
+
+  test("#1546: a pending PDF copy without clipboard access prompts for a second Copy", async ({
+    page,
+  }) => {
+    await openGuide(page);
+    await expect(reader(page).locator(".pdf-text").first()).toContainText("trailhead");
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, "clipboard", { value: undefined });
+      const scroll = document.querySelector<HTMLElement>(".pdf-scroll")!;
+      scroll.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+      );
+      document.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: new DataTransfer(), cancelable: true }),
+      );
+    });
+    await expect(reader(page).getByText("The PDF text is ready. Copy again.")).toBeVisible();
+    const copied = await page.evaluate(() => {
+      const data = new DataTransfer();
+      document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: data, cancelable: true }));
+      return data.getData("text/plain");
+    });
+    expect(copied).toContain("40. Getting back down");
+  });
+
   test("F-307: the view stays where it is put while Find is still reading pages", async ({
     page,
   }) => {

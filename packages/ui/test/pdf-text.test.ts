@@ -6,7 +6,13 @@ import { describe, expect, it } from "vitest";
 import { MAX_PDF_HELD_TEXT_CHARS, MAX_PDF_TEXT_CHARS } from "@clawtrate/core";
 import { ARTIFACT_WORDS } from "../src/work/artifact.ts";
 import { copiedChars } from "../src/work/pdf.ts";
-import { heldCopy, heldPages, selectedPages, textGoes } from "../src/work/pdf-selection.ts";
+import {
+  heldCopy,
+  heldPages,
+  readSelection,
+  selectedPages,
+  textGoes,
+} from "../src/work/pdf-selection.ts";
 import { pageTurn, textLayerTransform, textScaleFactor } from "../src/work/pdf-view.ts";
 
 type Point = { x: number; y: number };
@@ -198,5 +204,63 @@ describe("#1370 F-307: a selection keeps its pages' text", () => {
     const copied = heldCopy(pieces, held, MAX_PDF_HELD_TEXT_CHARS);
     expect(copied).toBe(Array.from({ length: 7 }, () => text).join("\n"));
     expect(copied.length).toBeLessThanOrEqual(MAX_PDF_HELD_TEXT_CHARS);
+  });
+});
+
+describe("#1546: Select all reads PDF text without drawing pages", () => {
+  it("#1546: a long copy keeps whole pages nearest the end, including line and page breaks", async () => {
+    const reads: number[] = [];
+    const file = {
+      page: async (number: number) => {
+        reads.push(number);
+        const items = [{ str: String(number), hasEOL: true }, { str: "end" }];
+        if (number === 4) items.push({ str: "x".repeat(MAX_PDF_TEXT_CHARS) });
+        return {
+          streamTextContent: () =>
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue({ items, styles: {} });
+                controller.close();
+              },
+            }),
+        };
+      },
+    };
+    const signal = new AbortController().signal;
+    const expected = "3\nend\n4\nend";
+    expect(await readSelection(file, 4, signal, expected.length)).toEqual({
+      text: expected,
+      from: 3,
+      cut: [4],
+    });
+    expect(reads).toEqual([4, 3, 2]);
+    expect(await readSelection(file, 4, signal, expected.length - 1)).toEqual({
+      text: "4\nend",
+      from: 4,
+      cut: [4],
+    });
+  });
+
+  it("#1546: clearing Select all stops the pending page and reads no further", async () => {
+    const stop = new AbortController();
+    const reads: number[] = [];
+    let cancelled = false;
+    const file = {
+      page: async (number: number) => {
+        reads.push(number);
+        return {
+          streamTextContent: () =>
+            new ReadableStream<never>({
+              pull: () => stop.abort(),
+              cancel: () => {
+                cancelled = true;
+              },
+            }),
+        };
+      },
+    };
+    await expect(readSelection(file, 40, stop.signal)).rejects.toThrow();
+    expect(cancelled).toBe(true);
+    expect(reads).toEqual([40]);
   });
 });

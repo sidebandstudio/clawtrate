@@ -1,10 +1,61 @@
 // A selection in a PDF's text in the Work pane (#1370): the pages it runs over keep their text
 // while it lasts, even when they are far from the view and give their pixels back, so selecting
 // on and scrolling away (or Shift with the arrow keys, or Page Down) never loses or shortens it,
-// and copying gives the whole passage. What is held is the pages' own text in the page, nothing
-// copied out of it; it goes as soon as the selection leaves those pages. All of them together hold
+// and copying gives the whole passage. Select all reads plain text instead when some pages have
+// no text layer drawn. The text goes as soon as the selection leaves. All the pages together hold
 // at most `MAX_PDF_HELD_TEXT_CHARS`: past it, the pages furthest from where the selection ends
 // give their text back first.
+
+import { MAX_PDF_HELD_TEXT_CHARS } from "@clawtrate/core";
+import { readText } from "./pdf.ts";
+
+/** The exact boundaries Select all sets around the text layers, never a passage inside them. */
+export function allLayers(range: Range, scroller: Element): boolean {
+  const first = range.startContainer.childNodes[range.startOffset];
+  if (!(first instanceof Element) || !first.matches(".pdf-text")) return false;
+  const layers = scroller.querySelectorAll(".pdf-text");
+  return (
+    first === layers[0] &&
+    range.endContainer.childNodes[range.endOffset - 1] === layers[layers.length - 1]
+  );
+}
+
+/**
+ * Select all can span pages with no drawn text. Read one page at a time without drawing it.
+ * As in heldPages, start at the focus (the last page) and stop before the first page that
+ * won't fit. Page numbers here are from 1.
+ */
+export async function readSelection(
+  file: { page: (number: number) => Promise<Parameters<typeof readText>[0]> },
+  shown: number,
+  signal: AbortSignal,
+  budget = MAX_PDF_HELD_TEXT_CHARS,
+) {
+  const pieces: string[] = [];
+  const cut: number[] = [];
+  let left = budget;
+  for (let number = shown; number > 0; number--) {
+    signal.throwIfAborted();
+    const page = await file.page(number);
+    signal.throwIfAborted();
+    const reading = readText(page);
+    signal.addEventListener("abort", reading.cancel, { once: true });
+    const text = await reading.done.finally(() =>
+      signal.removeEventListener("abort", reading.cancel),
+    );
+    signal.throwIfAborted();
+    let piece = "";
+    for (const item of text.content.items as Array<{ str?: string; hasEOL?: boolean }>) {
+      piece += item.str ?? "";
+      if (item.hasEOL) piece += "\n";
+    }
+    left -= piece.length + (pieces.length ? 1 : 0);
+    if (left < 0) break;
+    if (text.cut) cut.push(number);
+    pieces.push(piece);
+  }
+  return { text: pieces.reverse().join("\n"), from: shown - pieces.length + 1, cut: cut.reverse() };
+}
 
 /** Pages from 0, `from` to `to`; `focus` is the page where the selection ends, the person's end. */
 export type Selected = { from: number; to: number; focus: number };
