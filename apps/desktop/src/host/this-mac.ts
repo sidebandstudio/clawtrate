@@ -5,7 +5,6 @@
 // doesn't: the session is a device's, never the owner's, and nothing marks it as the person's own.
 
 import {
-  AttachmentStore,
   BACKGROUND_ENGINE_SAYS,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
@@ -23,7 +22,6 @@ import {
   createEngineClient,
   createStartRecovery,
   DEVICE_SESSION_ENDED,
-  ENGINE_ATTACHMENTS,
   ENGINE_SEND_LIMITS,
   engineLink,
   EngineRefusal,
@@ -43,7 +41,6 @@ import {
   type ControlRequest,
 } from "@clawtrate/engine/control";
 import { compareVersions, VERSION_PATTERN } from "@clawtrate/engine/version";
-import { randomUUID } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
@@ -76,6 +73,7 @@ import {
 import { tunnelHost, wifiProblem } from "./phone-wifi.ts";
 import type { EngineHostRuntime } from "./runtime.ts";
 import { isEngineFolder, LOOK_MS } from "./same-computer.ts";
+import { windowFiles } from "./waiting-files.ts";
 
 /**
  * How long the engine has to turn each way in for phones on, to make a new key or to turn sharing
@@ -1922,7 +1920,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       },
       client,
       info: { kind: "desktop", version, deviceName: "Clawtrate Desktop", engine: true },
-      policy: { attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }) },
+      policy: { attachments: windowFiles() },
       session: (policy, recovery = createStartRecovery()) =>
         windowSession(
           client,

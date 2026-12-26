@@ -118,7 +118,7 @@ export function tasksGone(engineId: string, keys: readonly string[]): void {
 }
 
 /** Whether the person can still open the chat of a draft: only then does it hold anything back. */
-const reachable = (key: string): boolean => {
+export const reachable = (key: string): boolean => {
   const engineId = /^(?:kept\/)?engine:([^|]*)\|/.exec(key)?.[1];
   if ([...deleted.keys(), ...gone].some((task) => under(key, task))) return false;
   return engineId === undefined || listed === null || listed.has(engineId);
