@@ -1962,8 +1962,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           sent = false;
           opened.send = (data) => {
             // Its first words are the code, on each connection: an engine from before the wait is
-            // told them twice.
-            if (!sent && Date.now() >= sendBy) return opened.close();
+            // told them twice. Once paired they sign in, which has no such end.
+            if (!sent && paired === null && Date.now() >= sendBy) return opened.close();
             sent = true;
             if (given) given.sent = true;
             send(data);

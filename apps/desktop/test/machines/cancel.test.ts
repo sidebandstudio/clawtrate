@@ -7,7 +7,7 @@ import { type AddressInfo, connect, createServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 
-import { chat, until } from "./engine-box.ts";
+import { answering, chat, until } from "./engine-box.ts";
 import { added, pc } from "./stream-pc.ts";
 
 type Made = Awaited<ReturnType<typeof pc>>;
@@ -281,5 +281,44 @@ it.each(["true", "look", "install", "service", "tunnel-on", "status", "forward",
     expect(fake.calls.filter((call) => call !== "close")).toEqual(calls);
     expect(fake.codes).toEqual([]);
     expect(await box.devices()).toEqual([]);
+  },
+);
+
+it.each(systems)(
+  "#6008: a yes that crosses a Cancel on %s after the code's time is over leaves no device there",
+  async (_, streams) => {
+    const { box, runtime } = await pc(
+      { streams, pair: "door" },
+      {
+        boxed: {
+          waitForYes: "always",
+          administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair",
+          control: { platform: process.platform },
+        },
+      },
+    );
+    const tablet = await answering(box.owner, box.engine.port);
+    runtime.add("box");
+    await until(box.owner.store, (state) => state.joining?.requests.length === 1);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(Date.now() + 4.6 * 60_000);
+    // The yes is given before the app's own close gets there.
+    const { close } = WebSocket.prototype;
+    const says = vi.fn(() => tablet.says(true));
+    const closes = vi.spyOn(WebSocket.prototype, "close").mockImplementation(function (
+      this: WebSocket,
+      ...given
+    ) {
+      if (this.url !== "ws://engine/ws" || says.mock.calls.length > 0)
+        return close.apply(this, given);
+      void says().finally(() => close.apply(this, given));
+    });
+    onTestFinished(() => closes.mockRestore());
+    runtime.setup.cancel();
+    // What a quit waits for.
+    await runtime.close();
+    expect(says.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+    expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
   },
 );
