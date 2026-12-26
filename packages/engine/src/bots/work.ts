@@ -477,8 +477,15 @@ export function recheckFolder(
   if (row?.status !== "ready" && row?.failure !== "missing") return;
   const back = row.failure === "missing" && process.platform === "win32";
   const folder = join(botsRoot, botId);
-  const seen = back ? folderSeen(folder) : undefined;
+  let seen: ReturnType<typeof folderSeen>;
   if (back) {
+    try {
+      seen = folderSeen(folder);
+    } catch (error) {
+      // A file or link at its path still leaves the bot missing. Let the scheduler decide the slot.
+      if (error instanceof BotError && error.code === "invalid") return;
+      throw error;
+    }
     if (seen === undefined) return;
     if (signal !== undefined) {
       return carriesLinksOut(folder, false, seen).then((unsafe) => {
