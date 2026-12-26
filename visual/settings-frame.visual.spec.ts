@@ -122,6 +122,13 @@ for (const size of [WIDE, PHONE])
       const settings = await open(page, "dark");
       const title = settings.locator("#b-section-title");
       const list = page.getByRole("navigation", { name: "Settings" });
+      if (size.phone) {
+        const back = list.getByRole("button", { name: "Back to chats" });
+        const heading = list.getByRole("heading", { name: "Settings" });
+        await expect(back).toBeInViewport();
+        const over = (await back.boundingBox())!;
+        expect(over.y + over.height).toBeLessThanOrEqual((await heading.boundingBox())!.y);
+      }
       /** The way back's words, and that it ends above where the title begins. */
       const above = async (label: string, name: string) => {
         const back = settings.getByRole("button", { name: label });
