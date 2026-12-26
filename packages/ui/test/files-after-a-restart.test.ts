@@ -112,12 +112,9 @@ async function start(engine: string, dir: string | null) {
   const { useUnsentHere } = await import("../src/unsent-here.ts");
   const files = new WindowFiles();
   if (dir !== null) files.keepIn(dir);
-  const asked: BridgeCommand[] = [];
   /** Each message that went, with its files as the engine got them. */
   const sent: { text: string; files: string[] }[] = [];
   const app = {
-    files,
-    asked,
     sent,
     /** What the engine makes of a message. */
     answer: async (): Promise<unknown> => ({ messageId: "m2" }),
@@ -132,7 +129,6 @@ async function start(engine: string, dir: string | null) {
     quit,
   };
   const invoke = async (command: BridgeCommand): Promise<unknown> => {
-    asked.push(command);
     const waiting = answerWaitingFiles(command, files, () => false);
     if (waiting) return waiting.answer;
     switch (command.type) {
@@ -427,9 +423,6 @@ for (const what of ["chat", "bot", "computer"] as const)
 
 it("#6052: a message that waits for its box keeps its file, which is back with it once the box is free", async () => {
   const [engine, dir] = [engineId(), folder()];
-  // It goes to another bot, so its words never stand in one box with those for this one.
-  const juniper = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
-  kept.set(`clawtrate.draft-hand-to.engine:${engine}|t1`, JSON.stringify(juniper));
   const first = await start(engine, dir);
   const answer = Promise.withResolvers<unknown>();
   first.answer = () => answer.promise;
@@ -437,18 +430,22 @@ it("#6052: a message that waits for its box keeps its file, which is back with i
   await at.add("plan.txt", "Rows one to four");
   await at.type("Water the beds");
   await at.press();
-  await at.type("And the ferns");
+  // The box is for the answer to a secret now, which nothing else goes in with.
+  await at.ask(asking(true));
   await act(async () => answer.reject(new Error("Not now.")));
   await settled();
-  expect([at.words(), at.chips()]).toEqual(["And the ferns", []]);
+  expect([at.words(), at.chips()]).toEqual(["", []]);
   expect(inFolder(dir)).toHaveLength(1);
   await first.quit();
 
   const later = await start(engine, dir);
+  const still = await later.chat("t1", asking(true));
+  expect([still.words(), still.chips()]).toEqual(["", []]);
+  expect(inFolder(dir)).toHaveLength(1);
+  await still.close();
   const back = await later.chat();
-  expect([back.words(), back.chips()]).toEqual(["And the ferns", []]);
-  await back.type("");
-  await waitUntil(() => back.chips().length > 0, "the message in its box");
+  expect(back.words()).toBe("Water the beds");
+  expect(back.chips()).toHaveLength(1);
   expect(back.chips()[0]).not.toContain(LOST);
   await back.press();
   expect(later.sent).toEqual([{ text: "Water the beds", files: ["Rows one to four"] }]);

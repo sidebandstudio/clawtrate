@@ -5777,8 +5777,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       const ids = command.attachmentIds;
       const most =
         command.type === "sweepAttachments" ? MAX_SWEPT_ATTACHMENTS : MAX_PENDING_ATTACHMENTS;
-      if (!Array.isArray(ids) || ids.length > most)
-        throw new Error("invalid attachments");
+      if (!Array.isArray(ids) || ids.length > most) throw new Error("invalid attachments");
       return {
         type: command.type,
         attachmentIds: ids.map((each) => id(each, "attachment id")),
