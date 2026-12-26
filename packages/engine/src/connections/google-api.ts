@@ -600,7 +600,7 @@ export function googleApi(testOrigin?: string) {
       record(each.guestPermissions).guestsCanSeeGuests === false &&
       record(each.organizer).self !== true;
     const attendees = guests
-      .slice(0, MAX_ADDRESSES)
+      .slice(-MAX_ADDRESSES)
       .map((one) => cut(record(one).email, FIELD_CHARS))
       .filter(Boolean);
     return {
