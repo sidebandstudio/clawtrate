@@ -381,7 +381,9 @@ export function useBotActions({
             : section === null
               ? layout.list
               : layout.sections.find((s) => s.name === section)?.bots;
-        if (!bots || !from.every((id) => bots.some((bot) => bot.id === id)))
+        // `from` is the whole group as the editor opened on it: a bot shown since would slot into
+        // the new order at a place nobody chose.
+        if (bots?.length !== from.length || bots.some((bot, i) => bot.id !== from[i]))
           throw new Error(W.changed);
       }
       const shown = [...layout.list, ...layout.sections.flatMap((s) => s.bots)].map(

@@ -5,16 +5,38 @@
 // The reading is written from T3 Code's (packages/provider-acp-registry/src/server/opencodeAcp.ts,
 // commit c1c461d0, MIT): the same form it recognises, and the same content it sends back.
 
-import { userInfo } from "node:os";
-import { posix, win32 } from "node:path";
-import type { AgentModel, PermissionMode, RequestAnswer, RequestOption } from "../adapter.ts";
+import { realpathSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { posix, resolve, win32 } from "node:path";
+import type {
+  AskPart,
+  AgentModel,
+  PermissionMode,
+  ProgramLaunch,
+  RequestAnswer,
+  RequestOption,
+} from "../adapter.ts";
 import type { LaunchHost } from "../codex/launch.ts";
 import { OWN_TOOLS, TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { pathOf } from "../find.ts";
-import { cleanText, NOT_ONE_LINE } from "../text.ts";
-import { ASK_LABEL_MAX_CHARS, type FormQuestion, type QuestionForm } from "./asks.ts";
+import { cleanText, NOT_ONE_LINE, shownPath } from "../text.ts";
+import { TRIED } from "../tried.ts";
+import {
+  ASK_LABEL_MAX_CHARS,
+  type AskedFor,
+  type FormQuestion,
+  type QuestionForm,
+} from "./asks.ts";
 import { setsForNpm, type AcpAgent, type FreeLimit } from "./launch.ts";
 import { LOCAL_HOST, LOCAL_USER } from "./local-access.ts";
+import {
+  chatAgents,
+  endsWith,
+  theirNo,
+  withTheirNo,
+  type OpenCodeRule,
+  type OpenCodeRules,
+} from "./opencode-rules.ts";
 import { isRecord, text } from "./protocol.ts";
 
 const QUESTION_ID = /^q\d+$/;
@@ -105,6 +127,79 @@ export function openCodeQuestions(request: unknown): QuestionForm | undefined {
   };
 }
 
+/**
+ * What a permission request is for, from its own details: the whole command, the files a change is
+ * of, or the address or search. Its title can be the tool's name alone.
+ */
+export function openCodeAskedFor({ kind, rawInput }: Record<string, unknown>): AskedFor {
+  if (!isRecord(rawInput)) return {};
+  const command = nonEmpty(rawInput.command) && text(rawInput.command);
+  if (command) return { prompt: command, action: { kind: "command", command } };
+  const [online] = [rawInput.url, rawInput.query].flatMap((said) => nonEmpty(said) ?? []);
+  if (online) {
+    const prompt = cleanText(online, online.length);
+    return prompt === "" ? {} : { prompt };
+  }
+  const files: unknown[] = Array.isArray(rawInput.files) ? rawInput.files : [];
+  const places = files.map((file) => {
+    const { filePath, movePath } = isRecord(file) ? file : {};
+    return movePath === undefined ? [filePath] : [filePath, movePath];
+  });
+  if (places.length === 0) places.push([rawInput.filepath]);
+  const shown = places.map((place) => place.flatMap((path) => shownPath(path) ?? []));
+  const whole = shown.every((place, index) => place.length === places[index]!.length);
+  // One it can't show as it is: the card says that files change, and not a part of them.
+  if (!whole) return kind === "edit" ? { action: { kind: "file_change" } } : {};
+  const prompt = shown.map((place) => place.join(" → ")).join(", ");
+  if (kind !== "edit") return { prompt };
+  return { prompt, action: { kind: "file_change", paths: [...new Set(shown.flat())] } };
+}
+
+/**
+ * What `asked`, one of the questions OpenCode lists as open, wants to read: its one pattern, from
+ * the root it is relative to, or as it stands for what a tool server offers. None for one that
+ * can't be shown whole.
+ */
+function openCodeReads(asked: Record<string, unknown>, place: unknown, cwd: string) {
+  const { permission, patterns, metadata } = asked;
+  if (permission !== "read" || !Array.isArray(patterns) || patterns.length !== 1) return undefined;
+  const pattern = text(patterns[0]);
+  const root = isRecord(place) ? text(place.worktree) : undefined;
+  if (pattern === undefined || root === undefined) return undefined;
+  const offered = isRecord(metadata) && text(metadata.server) !== undefined;
+  const file = offered ? pattern : resolve(cwd, root, pattern);
+  return shownPath(file) === file ? `Read ${file}` : undefined;
+}
+
+/** OpenCode's question about reading a file names the tool alone; its list has the file. */
+const OPEN_QUESTION: AcpAgent["openQuestion"] = {
+  needed: ({ kind }) => kind === "read",
+  paths: (cwd) =>
+    ["/permission", "/path"].map((path) => `${path}?directory=${encodeURIComponent(cwd)}`),
+  read: ([list, place], cwd, id, callId) => {
+    const asked = (Array.isArray(list) ? list : []).filter(
+      (each): each is Record<string, unknown> =>
+        isRecord(each) &&
+        each.sessionID === id &&
+        isRecord(each.tool) &&
+        each.tool.callID === callId,
+    );
+    const says = asked.length === 1 ? openCodeReads(asked[0]!, place, cwd) : undefined;
+    if (says !== undefined) return { says };
+    const requestId = text(asked[0]?.id);
+    if (requestId === undefined) return {};
+    const directory = encodeURIComponent(cwd);
+    return {
+      refuse: `/permission/${encodeURIComponent(requestId)}/reply?directory=${directory}`,
+    };
+  },
+  refusal: {
+    reply: "reject",
+    message:
+      "It couldn't be told which file this is, so it wasn't read. Tell the person which file you need: they can name it in the chat or attach it.",
+  },
+};
+
 /** The variable OpenCode reads a configuration from, merged over the person's own files. */
 export const OPENCODE_BINDING_VARIABLE = "OPENCODE_CONFIG_CONTENT";
 
@@ -131,15 +226,36 @@ export const OPENCODE_AGENTS: readonly string[] = [
   "summary",
 ];
 
+/** Those a person's own chat can run on. */
+const OPENCODE_CHAT_AGENTS: readonly string[] = ["build", "plan"];
+/** Those that only write a chat's title or sum it up. */
+const OPENCODE_SILENT_AGENTS: readonly string[] = ["compaction", "title", "summary"];
+
+/**
+ * The agent a bot that asks first runs as: one the binding makes itself, by the bot's rules in the
+ * bot's order, whatever agents the person set up.
+ */
+export const OPENCODE_ASKING_AGENT = "clawtrate-asks-first";
+/** The agents that have rules of the binding's for such a bot. */
+const OPENCODE_HELD_AGENTS = [
+  OPENCODE_ASKING_AGENT,
+  ...OPENCODE_AGENTS.filter((name) => !OPENCODE_CHAT_AGENTS.includes(name)),
+];
+
 /**
  * Every model call of this OpenCode process on `model` ("provider/model"): the main and the small
  * model, each of its own agents, only that provider, and only that model of it, so an agent of the
  * person's that names another model finds none. Nothing in the person's files changes.
+ *
+ * For a bot that asks first only its own agent has its rules, with `theirs`, what the person
+ * forbids, behind them: the person's own agents and the rules for every agent stay as they are, so
+ * OpenCode still says what those are. What it runs for itself beside a chat has no tools.
  */
 export function openCodeBinding(
   model: string,
   permissionMode?: PermissionMode,
   engineAsks: readonly string[] = [],
+  theirs: readonly OpenCodeRule[] = [],
 ): Record<string, string> | undefined {
   // OpenCode reads `{env:…}` and `{file:…}` in its configuration, this one included: an id is
   // untrusted text, and one with a brace (or a character that is not one line) is not bound.
@@ -154,31 +270,213 @@ export function openCodeBinding(
   // engine's name is always the engine's: as a session opens, OpenCode puts the one it is given in
   // place of any it has by that name, and when it can't reach it, it has no tools of that name.
   const own = engineAsks.map((tool) => [`${TOOL_SERVER_NAME}_${tool}`, "allow"]);
-  const permission = offered && { ...offered, ...Object.fromEntries(own) };
-  const held = { model, ...(permission === undefined ? {} : { permission }) };
-  const agent = Object.fromEntries(OPENCODE_AGENTS.map((name) => [name, held]));
+  const asks = permissionMode === "ask";
+  const ours: OpenCodeRules | undefined = offered && { ...offered, ...Object.fromEntries(own) };
+  const permission = ours && withTheirNo(ours, theirs, isEngineTool);
+  const all = { model, ...(permission === undefined ? {} : { permission }) };
+  const heldOf = (name: string) =>
+    !asks
+      ? all
+      : OPENCODE_CHAT_AGENTS.includes(name)
+        ? { model }
+        : OPENCODE_SILENT_AGENTS.includes(name)
+          ? { model, permission: { "*": "deny" } }
+          : all;
+  const agent: Record<string, object> = Object.fromEntries(
+    OPENCODE_AGENTS.map((name) => [name, heldOf(name)]),
+  );
+  if (asks) agent[OPENCODE_ASKING_AGENT] = { ...all, mode: "primary" };
   // OpenCode merges an older `mode` table into its agents after this binding: its own primary
   // agents are named there too, so a person's `mode` entry for one of them keeps the model.
-  const mode = Object.fromEntries(OPENCODE_PRIMARY_AGENTS.map((name) => [name, held]));
+  const mode = Object.fromEntries(OPENCODE_PRIMARY_AGENTS.map((name) => [name, heldOf(name)]));
   const binding = {
     model,
     small_model: model,
+    share: "disabled",
     enabled_providers: [provider],
     provider: { [provider]: { whitelist: [model.slice(slash + 1)] } },
-    ...(permission === undefined ? {} : { permission }),
+    ...(asks || permission === undefined ? {} : { permission }),
     agent,
     mode,
   };
   return {
-    [OPENCODE_BINDING_VARIABLE]: JSON.stringify(binding),
+    [OPENCODE_BINDING_VARIABLE]: inert(binding),
     // Nothing in the folder it works in is read as its setup: not its settings, agents, commands
     // or plugins, which could undo the binding or what it asks.
     [OPENCODE_NO_FOLDER_SETUP]: "1",
+    ...(asks && { [OPENCODE_NO_PLUGINS]: "1" }),
   };
 }
 
+/** The binding as text in which OpenCode finds nothing to fill in, whatever a person's rule says. */
+function inert(binding: object): string {
+  const braces = (value: unknown): unknown =>
+    typeof value === "string"
+      ? value.replaceAll("{", BRACE)
+      : isRecord(value)
+        ? Object.fromEntries(
+            Object.entries(value).map(([key, each]) => [key.replaceAll("{", BRACE), braces(each)]),
+          )
+        : Array.isArray(value)
+          ? value.map(braces)
+          : value;
+  return JSON.stringify(braces(binding)).replaceAll(BRACE, "\\u007b");
+}
+/** Stands for a brace until the text around it is written. */
+const BRACE = "\u{e000}";
+
+/** A folder with its links resolved, as OpenCode keeps a conversation's; as it is when it is gone. */
+function realFolder(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return path;
+  }
+}
+
+/** Whether OpenCode's name for a tool is one of the engine's own server. */
+const isEngineTool = (name: string) => name.startsWith(`${TOOL_SERVER_NAME}_`);
+
+/** Where a conversation is asked for. */
+const conversationPath = (cwd: string, id: string) =>
+  `/session/${encodeURIComponent(id)}?directory=${encodeURIComponent(cwd)}`;
+
+/**
+ * Whether the conversation in `answer` is of another folder than `cwd`: a newer OpenCode works on
+ * it in the folder it began in, whichever it is opened for. Undefined when it names none.
+ */
+export function openCodeOtherFolder(answer: unknown, cwd: string): boolean | undefined {
+  const folder = isRecord(answer) ? text(answer.directory) : undefined;
+  return folder === undefined ? undefined : realFolder(folder) !== realFolder(cwd);
+}
+
+/** Whether `answer` is OpenCode's own for a conversation it doesn't have. */
+export const openCodeGone = (answer: unknown): boolean =>
+  isRecord(answer) && answer.name === "NotFoundError";
+
+/**
+ * `/agent`, the conversation, `/config` and the tools it lists, read: whether the agent a bot that
+ * asks first runs as has the binding's rules, all of them, in their order and with none after them
+ * but what OpenCode adds itself: that it may reach the files it cuts long output into. A
+ * conversation's own rules count after its agent's, so it has none, and it is of the folder that was
+ * asked about (`openCodeOtherFolder`). OpenCode reads the person's settings once a start: when they
+ * forbid something else than the binding was made with, `theirs`, what they forbid, and each tool
+ * that isn't OpenCode's own after it: the bot does without those. One under a name of OpenCode's
+ * own can't be left out: that name, `toolTwice`. Undefined when an answer isn't what was asked.
+ */
+export function openCodeRulesInForce(
+  [answer, conversation, config, listed]: readonly unknown[],
+  { cwd, env }: Pick<ProgramLaunch, "cwd" | "env">,
+  theirs: readonly OpenCodeRule[] = [],
+): ReturnType<NonNullable<AcpAgent["rulesInForce"]>["read"]> {
+  if (!Array.isArray(answer) || !isRecord(conversation) || !text(conversation.id)) return undefined;
+  if (!isRecord(config) || !isRecord(config.agent)) return undefined;
+  if (!Array.isArray(listed) || !listed.every((name) => typeof name === "string")) return undefined;
+  if (openCodeOtherFolder(conversation, cwd) !== false) return false;
+  const toolTwice = ownNameTwice(listed);
+  if (toolTwice !== undefined) return { toolTwice };
+  const hidden = hiddenTools(listed);
+  if (hidden === undefined) return false;
+  const chats = chatAgents(answer, OPENCODE_HELD_AGENTS, config.default_agent);
+  const homes = [env.HOME ?? "", homedir()];
+  const no = theirNo(config, answer, chats, homes);
+  if (no === undefined) return undefined;
+  const now = [
+    ...no,
+    ...hidden.map((permission) => ({ permission, pattern: "*", action: "deny" })),
+  ];
+  if (JSON.stringify(now) !== JSON.stringify(theirs)) return { theirs: now };
+  const more = conversation.permission ?? [];
+  if (!Array.isArray(more) || more.length > 0) return false;
+  const { agent } = JSON.parse(env[OPENCODE_BINDING_VARIABLE] ?? "{}") as {
+    agent?: Record<string, { permission?: OpenCodeRules }>;
+  };
+  const given = agent?.[OPENCODE_ASKING_AGENT]?.permission;
+  const own = answer.find((each) => isRecord(each) && each.name === OPENCODE_ASKING_AGENT);
+  const rules: unknown = isRecord(own) ? own.permission : undefined;
+  if (given === undefined || !Array.isArray(rules) || !rules.every(isRecord)) return false;
+  const last = rules.findLastIndex(
+    ({ permission, action }) => permission !== "external_directory" || action !== "allow",
+  );
+  return (
+    endsWith(rules.slice(0, last + 1), given, homes) && {
+      without: withoutParts(chats[0], hidden, config.plugin),
+    }
+  );
+}
+
+/** The variable that keeps OpenCode from sharing a chat, whatever else says to. */
+export const OPENCODE_NO_SHARING = "OPENCODE_DISABLE_SHARE";
+
 /** The variable that keeps OpenCode from reading any setup from the folder it works in. */
 export const OPENCODE_NO_FOLDER_SETUP = "OPENCODE_DISABLE_PROJECT_CONFIG";
+
+/**
+ * OpenCode's own tools, by the names it lists them under (`/experimental/tool/ids`). A bot that
+ * asks first has these and the engine's; every other one it lists is hidden from it.
+ */
+const OPENCODE_OWN_TOOLS: ReadonlySet<string> = new Set([
+  "invalid",
+  "bash",
+  "read",
+  "glob",
+  "grep",
+  "edit",
+  "write",
+  "task",
+  "webfetch",
+  "todowrite",
+  "websearch",
+  "skill",
+  "apply_patch",
+]);
+/** Those of its own that only some versions or settings have: hidden too, and never said to be the person's. */
+const OPENCODE_SOMETIMES = new Set([
+  "execute",
+  "lsp",
+  "plan_exit",
+  "question",
+  "scout",
+  "task_status",
+]);
+/** Names OpenCode decides by its rule for reading, so none of them can be hidden alone. */
+const OPENCODE_READING = new Set([
+  "list_mcp_resources",
+  "list_mcp_resource_templates",
+  "read_mcp_resource",
+]);
+
+/**
+ * The tools of `listed` that a bot that asks first does without. Undefined when that can't be kept,
+ * as one can't be hidden alone.
+ */
+function hiddenTools(listed: readonly string[]): readonly string[] | undefined {
+  const others = listed.filter((name) => !OPENCODE_OWN_TOOLS.has(name));
+  return others.some((name) => OPENCODE_READING.has(name))
+    ? undefined
+    : [...new Set(others)].toSorted();
+}
+
+/** The first of `listed` that stands twice under a name of OpenCode's own: one is the person's. */
+const ownNameTwice = (listed: readonly string[]): string | undefined =>
+  listed.find((name, index) => OPENCODE_OWN_TOOLS.has(name) && listed.indexOf(name) < index);
+
+/** What a bot that asks first does without: helpers, and what the person has of the rest. */
+function withoutParts(
+  first: string | undefined,
+  hidden: readonly string[],
+  plugins: unknown,
+): readonly AskPart[] {
+  return [
+    "helpers",
+    ...(first === undefined || OPENCODE_CHAT_AGENTS.includes(first) ? [] : ["agent" as const]),
+    ...(hidden.every((name) => OPENCODE_SOMETIMES.has(name)) ? [] : ["tools" as const]),
+    ...(Array.isArray(plugins) && plugins.length > 0 ? ["plugins" as const] : []),
+  ];
+}
+
+/** The variable that keeps OpenCode from loading the person's plugins; its own ones stay. */
+export const OPENCODE_NO_PLUGINS = "OPENCODE_PURE";
 
 /**
  * The tools that change something, or reach out, each named so that a person's own rule for it
@@ -200,13 +498,19 @@ const OPENCODE_ACTING_TOOLS = [
 /**
  * What OpenCode asks, for each mode it is given. Its rules are read in order and the last that
  * matches decides. `ask`: everything asks but reading and its own lists, as the engine's asks-first
- * mode says. `full-access`: nothing asks.
+ * mode says, and a file that keeps secrets by its name, as OpenCode itself has it; the bot has no
+ * helpers. `full-access`: nothing asks.
  */
-export const OPENCODE_PERMISSIONS: Partial<Record<PermissionMode, Record<string, string>>> = {
+export const OPENCODE_PERMISSIONS: Partial<Record<PermissionMode, OpenCodeRules>> = {
   ask: {
     "*": "ask",
     ...Object.fromEntries(OPENCODE_ACTING_TOOLS.map((tool) => [tool, "ask"])),
-    read: "allow",
+    // OpenCode says nothing over ACP of a question a helper asks, so the bot does the work itself.
+    task: "deny",
+    // It stays the agent it is for the whole of its work.
+    plan_enter: "deny",
+    plan_exit: "deny",
+    read: { "*": "allow", "*.env": "ask", "*.env.*": "ask", "*.env.example": "allow" },
     glob: "allow",
     grep: "allow",
     list: "allow",
@@ -376,10 +680,12 @@ const openCodeStart: NonNullable<AcpAgent["ownStart"]> = ({
   env,
   file,
 }) => ({
+  // Each value is a word of its own, which every version reads the same way.
   args: [
-    `--hostname=${LOCAL_HOST}`,
+    "--hostname",
+    LOCAL_HOST,
     "--no-mdns",
-    ...(port === undefined ? [] : [`--port=${port}`]),
+    ...(port === undefined ? [] : ["--port", String(port)]),
   ],
   env: {
     ...withShell(env, file),
@@ -444,14 +750,31 @@ export const OPENCODE: AcpAgent = {
   // On its first start OpenCode installs a package of its own, and npm's check of it can keep
   // OpenCode from answering for minutes.
   npmSettings: { [NPM_AUDIT]: "false" },
+  // No chat is put on a page of OpenCode's, also when the person's own OpenCode shares every chat.
+  // The binding says so too, for a version from before the variable (1.1.26).
+  everyStart: { [OPENCODE_NO_SHARING]: "1" },
   canResumeAfterRestart: true,
   // The binding and everything else here were proven on OpenCode 1.x; 2.x shares its name.
-  majors: [1],
+  majors: [TRIED.opencode],
   bind: openCodeBinding,
   permissionModes: ["ask", "full-access"],
+  sessionModes: { ask: OPENCODE_ASKING_AGENT },
+  rulesInForce: {
+    paths: (cwd, id) => [
+      `/agent?directory=${encodeURIComponent(cwd)}`,
+      conversationPath(cwd, id),
+      `/config?directory=${encodeURIComponent(cwd)}`,
+    ],
+    loaded: (cwd) => `/experimental/tool/ids?directory=${encodeURIComponent(cwd)}`,
+    read: openCodeRulesInForce,
+  },
+  otherFolder: { path: conversationPath, read: openCodeOtherFolder },
+  gone: { path: conversationPath, read: openCodeGone },
   // Its "Always allow" answers later asks until OpenCode ends, and nobody could see or end that
   // here: only the one-time choices are offered.
   permissionKinds: ["allow_once", "reject_once"],
+  askedFor: openCodeAskedFor,
+  openQuestion: OPEN_QUESTION,
   bindingOverride: openCodeOverride,
   questionForm: openCodeQuestions,
   freeLimit: {
@@ -459,8 +782,10 @@ export const OPENCODE: AcpAgent = {
     path: (cwd) => `/session/status?directory=${encodeURIComponent(cwd)}`,
     read: openCodeFreeLimit,
   },
+  ownCommands: "words",
   ownStart: openCodeStart,
-  from: { runs: "1.0.216", asks: "1.14.34" },
+  // The first whose question about a command holds the command.
+  from: { runs: "1.0.216", asks: "1.16.0" },
   ownFile: openCodeShell,
   waitsForAnswer: true,
   signInList: { args: ["auth", "list"], read: openCodeSignedIn },

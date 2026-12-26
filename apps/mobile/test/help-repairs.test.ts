@@ -26,6 +26,8 @@ import { RUNS_ON_WORDS } from "../../../packages/ui/src/bots/runs-on-words.ts";
 import { HELP_ASK_WORDS } from "../../../packages/ui/src/help-ask.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
 import {
+  DEVICE_LINE,
+  DEVICE_START,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
 } from "../../../packages/ui/src/setup/first-run-words.ts";
@@ -34,7 +36,14 @@ import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
 import { sleep } from "./fixtures/waits.ts";
 
-const native = vi.hoisted(() => ({ opened: [] as string[], announced: [] as string[] }));
+const native = vi.hoisted(() => ({
+  opened: [] as string[],
+  announced: [] as string[],
+  sheet:
+    vi.fn<
+      (options: { title: string; options: string[] }, choose: (index: number) => void) => void
+    >(),
+}));
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -43,6 +52,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   Modal: "Modal",
+  ActionSheetIOS: { showActionSheetWithOptions: native.sheet, dismissActionSheet: () => {} },
   Linking: {
     openURL: async (url: string) => void native.opened.push(url),
   },
@@ -167,6 +177,7 @@ afterEach(async () => {
   onModel.mockReset();
   native.opened.length = 0;
   native.announced.length = 0;
+  native.sheet.mockReset();
 });
 
 async function open(checks: HelpCheck[], connection: Partial<ClawtrateState["connection"]> = {}) {
@@ -416,6 +427,8 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(textOf(byId("help-sign-in-code"))).toBe("WXYZ-1234");
     expect(textOf(view!.root)).toContain(W.deviceLine);
     expect(textOf(view!.root)).toContain(W.waitingForEntry);
+    // As on the Mac, Codex's code has no Cancel: only closing stops it.
+    expect(all("help-sign-in-cancel")).toHaveLength(0);
     await press("help-sign-in-open");
     expect(native.opened).toEqual([page]);
 
@@ -483,6 +496,57 @@ describe("#1649: Get help's repairs, on iPhone", () => {
     expect(textOf(view!.root)).not.toContain(W.expired);
     expect(native.announced).toEqual([]);
     expect(sent("stopAgentSignIn")).toEqual([]);
+  });
+
+  it("#5776: on iPhone, the agent's own sign-in the engine records as not finished says to try again and press the button that opens its page, not to sign in inside the agent", async () => {
+    let started: unknown = {
+      result: "started",
+      id: "s-6",
+      way: "device",
+      url: "https://auth.example.invalid/device",
+      code: "WXYZ-1234",
+      expiresAt: Date.now() + 600_000,
+    };
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? started : undefined,
+    );
+    await open(
+      engineHelpChecks(
+        { ...notSignedIn(), bot: { id: "pip", folderMissing: false, subscription: null } },
+        PHONE,
+      ),
+    );
+    const row = { agent: "codex", signingIn: false, lastSignIn: null } as EngineAgent;
+    const ended = (id: string) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          engineAgents: [{ ...row, lastSignIn: "not-finished", lastSignInId: id }],
+        })),
+      );
+    await act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+    await press("help-program-fix");
+    await ended("s-6");
+    const byCode =
+      "Sign-in didn't finish. Try again, then press Open the page and sign in with your ChatGPT account.";
+    expect(textOf(view!.root)).toContain(byCode);
+    expect(native.announced).toEqual([byCode]);
+    expect(textOf(view!.root)).not.toContain("inside Codex itself");
+
+    // By a code pasted back, the page opens from the sign-in's own button.
+    started = {
+      result: "started",
+      id: "s-7",
+      way: "paste",
+      url: "https://auth.example.invalid/",
+      expiresAt: Date.now() + 600_000,
+    };
+    await press("help-program-fix");
+    expect(byId("help-sign-in-open").props.label).toBe(W.openSignInPage);
+    await ended("s-7");
+    expect(textOf(view!.root)).toContain(
+      `${W.signInDidnt} ${W.signInDidntPress(W.openSignInPage, "ChatGPT account")}`,
+    );
   });
 
   it("#1649: on iPhone, a pasted code the engine records as refused is said and spoken, and Sign in is offered again; an earlier sign-in's end is not taken for it", async () => {
@@ -680,5 +744,132 @@ describe("#1649: Get help asks a bot to fix the problem, on iPhone", () => {
     );
     expect(byId("help-ask").props.label).toBe(HELP_ASK_WORDS.ask("Otto"));
     expect(modifierOf(byId("help-ask").props, "buttonStyle")).toBe("bordered");
+  });
+});
+
+describe("#5615: Get help signs in to Kiro on iPhone", () => {
+  /** Kiro's row as an engine that starts its sign-in from the phone gives it. */
+  const KIRO = {
+    agent: "kiro",
+    state: "not-signed-in",
+    canInstall: false,
+    canSignIn: false,
+    signsInBy: "code",
+    signInAccounts: ["google", "github", "builder-id"],
+    signInCommand: "kiro-cli login",
+  } as EngineAgent;
+  const kiroChecks = () =>
+    engineHelpChecks(
+      answer({
+        agents: [{ agent: "kiro", state: "not-signed-in", signInCommand: "kiro-cli login" }],
+        bot: { id: "pip", folderMissing: false, subscription: null },
+      }),
+      PHONE,
+    );
+  const page = "https://device.example.invalid/kiro";
+  const started = () => ({
+    result: "started",
+    id: "s-k",
+    way: "device",
+    url: page,
+    code: "KIRO-2468",
+    expiresAt: Date.now() + 600_000,
+  });
+  const withKiro = (row: EngineAgent) =>
+    act(async () => store.update((state) => ({ ...state, engineAgents: [row] })));
+  /** The system sheet's choice, by its button's words. */
+  const choose = (words: string) => {
+    const [options, chosen] = native.sheet.mock.calls[0]!;
+    return act(async () => chosen(options.options.indexOf(words)));
+  };
+
+  it("#5615: on iPhone, Sign in asks how the person signs in to Kiro, sends the account chosen, and shows the code for Amazon's page; Cancel starts nothing", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? started() : undefined,
+    );
+    await open(kiroChecks());
+    await withKiro(KIRO);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+    await press("help-program-fix");
+    expect(native.sheet).toHaveBeenCalledOnce();
+    expect(native.sheet.mock.calls[0]![0]).toMatchObject({
+      title: "How do you sign in to Kiro?",
+      message: DEVICE_START.kiro,
+      options: ["Google", "GitHub", "AWS Builder ID", "Cancel"],
+      cancelButtonIndex: 3,
+    });
+    expect(sent("signInAgent")).toEqual([]);
+    await choose("Cancel");
+    expect(sent("signInAgent")).toEqual([]);
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+
+    native.sheet.mockReset();
+    await press("help-program-fix");
+    await choose("AWS Builder ID");
+    expect(sent("signInAgent")).toEqual([
+      { type: "signInAgent", agent: "kiro", away: true, account: "builder-id" },
+    ]);
+    expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
+    expect(textOf(view!.root)).toContain(DEVICE_LINE.kiro);
+    expect(textOf(view!.root)).toContain(W.waitingForEntry);
+    expect(all("help-program-fix")).toHaveLength(0);
+    await press("help-sign-in-open");
+    expect(native.opened).toEqual([page]);
+  });
+
+  it("#5615: on iPhone, Cancel beside Kiro's code stops its sign-in, and Sign in comes back once the engine has stopped it", async () => {
+    const stopped = Promise.withResolvers<undefined>();
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent"
+        ? started()
+        : command.type === "stopAgentSignIn"
+          ? stopped.promise
+          : undefined,
+    );
+    await open(kiroChecks());
+    await withKiro(KIRO);
+    await press("help-program-fix");
+    await choose("GitHub");
+    expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
+    expect(byId("help-sign-in-cancel").props.label).toBe(W.cancel);
+
+    await press("help-sign-in-cancel");
+    expect(sent("stopAgentSignIn")).toEqual([
+      { type: "stopAgentSignIn", agent: "kiro", away: true },
+    ]);
+    expect(all("help-sign-in-code")).toHaveLength(0);
+    // Another starts only once that one is stopped.
+    expect(off("help-program-fix")).toBe(true);
+    await act(async () => stopped.resolve(undefined));
+    expect(byId("help-program-fix").props.label).toBe("Sign in");
+    expect(off("help-program-fix")).toBe(false);
+
+    // Stopped already: closing stops nothing more.
+    await press("help-close");
+    expect(sent("stopAgentSignIn")).toHaveLength(1);
+  });
+
+  it("#5615: on iPhone, Sign in asks nothing where the engine's row lists no accounts, and sends none", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? started() : undefined,
+    );
+    await open(kiroChecks());
+    const { signInAccounts: _, ...none } = KIRO;
+    await withKiro(none);
+    await press("help-program-fix");
+    expect(native.sheet).not.toHaveBeenCalled();
+    expect(sent("signInAgent")).toEqual([{ type: "signInAgent", agent: "kiro", away: true }]);
+    expect(textOf(byId("help-sign-in-code"))).toBe("KIRO-2468");
+  });
+
+  it("#5776: on iPhone, a Kiro sign-in that didn't start keeps saying to sign in inside Kiro, which it starts by a code", async () => {
+    send.mockImplementation(async (command) =>
+      command.type === "signInAgent" ? { result: "failed", reason: "failed" } : undefined,
+    );
+    await open(kiroChecks());
+    const { signInAccounts: _, ...none } = KIRO;
+    await withKiro(none);
+    await press("help-program-fix");
+    expect(textOf(view!.root)).toContain(`${W.signInDidnt} ${W.signInDidntLine("Kiro")}`);
   });
 });

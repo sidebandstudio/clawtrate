@@ -4,9 +4,9 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
-import type { PermissionMode, ProgramLaunch } from "../../src/index.ts";
+import { ProgramNeedsError, type PermissionMode, type ProgramLaunch } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { COPILOT } from "../../src/acp/copilot.ts";
 import { KIRO } from "../../src/acp/kiro.ts";
@@ -19,11 +19,14 @@ const INPUT = { cwd: "/work", instructions: "", env: { PATH: "/usr/bin" }, model
 const SET = "session/set_config_option";
 const ANSWER_WAIT_MS = 30_000;
 
-/** Sessions of `agent`, with each launch and the scripted program it started. */
+/**
+ * Sessions of `agent`, with each launch and the scripted program it started. `version` is what it
+ * prints of its own: none when it says nothing, null when that run never ends.
+ */
 function starts(
   agent: AcpAgent = OPENCODE,
   make: (acp: ScriptedAcp, index: number) => void = () => {},
-  version?: (call: ProgramCall) => string | undefined,
+  version?: (call: ProgramCall) => string | null | undefined,
 ) {
   const launches: ProgramLaunch[] = [];
   const programs: ScriptedAcp[] = [];
@@ -43,7 +46,10 @@ function starts(
       startProgram: (call: ProgramCall) => {
         const stdout = version(call);
         return {
-          ended: Promise.resolve({ code: stdout ? 0 : 1, stdout: stdout ?? "" }),
+          ended:
+            stdout === null
+              ? new Promise<never>(() => {})
+              : Promise.resolve({ code: stdout ? 0 : 1, stdout: stdout ?? "" }),
           stop() {},
         };
       },
@@ -67,9 +73,11 @@ describe("#5467: each OpenCode run", () => {
     for (const { args, env } of launches) {
       expect(args).toEqual([
         "acp",
-        "--hostname=127.0.0.1",
+        "--hostname",
+        "127.0.0.1",
         "--no-mdns",
-        expect.stringMatching(/^--port=[23]\d{4}$/u),
+        "--port",
+        expect.stringMatching(/^[23]\d{4}$/u),
       ]);
       expect(env).toMatchObject({ PATH: "/usr/bin", OPENCODE_SERVER_USERNAME: "opencode" });
     }
@@ -270,8 +278,8 @@ describe("#5467: npm's check of what OpenCode installs for itself", () => {
 });
 
 describe("#5467: OpenCode's version, read before each start", () => {
-  const OWN = expect.stringMatching(/^--port=[23]\d{4}$/u);
-  const LOCAL = ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN];
+  const OWN = expect.stringMatching(/^[23]\d{4}$/u);
+  const LOCAL = ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN];
   const opening = async (version: string | undefined, permissionMode: PermissionMode) => {
     const calls: ProgramCall[] = [];
     const { adapter, launches } = starts(OPENCODE, undefined, (call) => {
@@ -288,7 +296,7 @@ describe("#5467: OpenCode's version, read before each start", () => {
     return { opened, launches };
   };
 
-  it.each(["1.14.34\n", "1.14.100", "1.15.0", "v1.19.6", "2.0.0"])(
+  it.each(["1.16.0\n", "1.16.100", "1.17.0", "v1.19.6", "1.99.0", "opencode v1.19.6"])(
     "#5467: %s runs a bot in either mode, with all of a start's own",
     async (version) => {
       for (const mode of ["ask", "full-access"] as const) {
@@ -300,7 +308,7 @@ describe("#5467: OpenCode's version, read before each start", () => {
     },
   );
 
-  it.each(["1.0.216", "1.1.14", "1.9.40", "1.14.33"])(
+  it.each(["1.0.216", "1.1.14", "1.9.40", "1.15.13"])(
     "#5467: %s runs a bot with full access, and asks for an update before one that asks",
     async (version) => {
       const full = await opening(version, "full-access");
@@ -338,6 +346,46 @@ describe("#5467: OpenCode's version, read before each start", () => {
     },
   );
 
+  it.each([
+    "2.0.0",
+    "2.5.1",
+    "2.6.7",
+    "opencode v2.5.1\n",
+    "\u001b[1mopencode\u001b[0m v2.5.1",
+    "2.0.0-beta.1",
+  ])("#5467: %j, not tried yet, runs no bot, and says so before it is started", async (version) => {
+    for (const mode of ["ask", "full-access"] as const) {
+      const { opened, launches } = await opening(version, mode);
+      expect(opened).toBe(
+        "This bot can't run on OpenCode 2 yet. Let this bot run on something else.",
+      );
+      expect(launches).toEqual([]);
+    }
+  });
+
+  it("#5467: one that doesn't come in time runs a bot with full access, and asks to try again for one that asks", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { adapter, launches } = starts(OPENCODE, undefined, () => null);
+    const opening = async (permissionMode: PermissionMode) => {
+      const opened = adapter.openSession({ ...INPUT, permissionMode }).then(
+        () => "opened",
+        (error: unknown) => error,
+      );
+      await vi.advanceTimersByTimeAsync(30_000);
+      return opened;
+    };
+    const error = await opening("ask");
+    expect(error).toBeInstanceOf(ProgramNeedsError);
+    expect(error).toMatchObject({
+      needs: "version",
+      message: "Couldn't check OpenCode's version. Try again.",
+    });
+    expect(launches).toEqual([]);
+    expect(await opening("full-access")).toBe("opened");
+    expect(launches[0]!.args).toEqual(["acp"]);
+  });
+
   it("#5467: is read again for the next bot, so an update counts at once", async () => {
     let version = "1.4.11";
     const { adapter, launches } = starts(OPENCODE, undefined, () => version);
@@ -359,9 +407,9 @@ describe("#5467: OpenCode's version, read before each start", () => {
     );
 
   it.each([
-    ["1.4.11", "1.19.6", ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN], true],
-    ["", "1.19.6", ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN], true],
-    ["1.19.6", "1.4.11", ["acp", "--hostname=127.0.0.1", "--no-mdns", OWN], false],
+    ["1.4.11", "1.19.6", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], true],
+    ["", "1.19.6", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], true],
+    ["1.19.6", "1.4.11", ["acp", "--hostname", "127.0.0.1", "--no-mdns", "--port", OWN], false],
   ])(
     "#5467: read as %s and reported as %s, it is started again as the reported one takes it",
     async (read, reported, args, secret) => {

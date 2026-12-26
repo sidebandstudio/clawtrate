@@ -22,13 +22,19 @@ type Read = {
   accounts: Pick<ClawtrateState["accounts"], "bindings">;
 };
 
+/** The agent the bot runs on, where that one decides by itself when it asks. */
+export const decidesThere = (state: Read, bot: Pick<Bot, "id">): string | undefined => {
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  return agent && decidesItself(state.engineAgents, agent) ? agent : undefined;
+};
+
 /** Whether the bot asks before changes where it runs now. */
 export const asksFirstNow = (state: Read, bot: Pick<Bot, "id" | "permissions">): boolean =>
-  bot.permissions === "ask" &&
-  !decidesItself(
-    state.engineAgents,
-    state.accounts.bindings.find((each) => each.botId === bot.id)?.provider,
-  );
+  bot.permissions === "ask" && decidesThere(state, bot) === undefined;
+
+/** Whether the bot never asks where it runs now. One made on an agent that decides that is kept as "full". */
+export const neverAsksNow = (state: Read, bot: Pick<Bot, "id" | "permissions">): boolean =>
+  bot.permissions === "full" && decidesThere(state, bot) === undefined;
 
 /** Whether changing the bot to `agent` needs the person's yes: it is set to ask first, and `agent` decides that. */
 export const needsYes = (

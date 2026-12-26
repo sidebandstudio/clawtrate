@@ -178,3 +178,15 @@ export function sameEntry(one: string, other: string, look: Lookups = SYSTEM_LOO
     here !== undefined && there !== undefined && here.dev === there.dev && here.ino === there.ino
   );
 }
+
+/** Whether `path`, read from `from`, may lead out of `folder`. */
+export function leadsOut(folder: string, from: string, path: string): boolean {
+  const root = systemPath(folder);
+  return (
+    path.startsWith("~") ||
+    [resolve(from, path), isAbsolute(path) ? path : `${from}${sep}${path}`].some((each) => {
+      const to = systemPath(each);
+      return to !== root && !isPathInside(root, to);
+    })
+  );
+}

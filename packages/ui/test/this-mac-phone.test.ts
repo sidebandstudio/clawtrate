@@ -21,7 +21,7 @@ import {
   PHONE_SHEET_WORDS,
   type ShownPhoneCode,
 } from "../src/PhoneCodeSheet.tsx";
-import { keyLine } from "../src/EngineKey.tsx";
+import { KEY_WORDS, keyLine } from "../src/EngineKey.tsx";
 import {
   computerName,
   joinedWith,
@@ -570,14 +570,14 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
     }
   });
 
-  it("opens on why the engine's last look says it can't, and only when the look has ended", () => {
+  it("opens on why the engine's last look says it can't, also while it looks again", () => {
     expect(knownTailscale({ ...idle, available: false, reason: "not-running" })).toEqual({
       kind: "problem",
       reason: "not-running",
     });
     expect(
       knownTailscale({ ...idle, looking: true, available: false, reason: "not-found" }),
-    ).toEqual({ kind: "idle" });
+    ).toEqual({ kind: "problem", reason: "not-found" });
     expect(knownTailscale({ ...idle, available: false })).toEqual({ kind: "idle" });
     expect(knownTailscale(idle)).toEqual({ kind: "idle" });
     expect(knownTailscale(undefined)).toEqual({ kind: "idle" });
@@ -678,4 +678,51 @@ describe("#2112: a phone With Tailscale, on This PC and This Mac", () => {
       TAILSCALE_WORDS.turnOffFailed,
     );
   });
+
+  it("#2112: never says off while Tailscale may still add the address after Turn off: the card, the sheet and the question", () => {
+    const line =
+      "Tailscale may still add the address. If it does within two minutes of you turning it on, Clawtrate removes it.";
+    const pending: TunnelState = { ...idle, offPending: true };
+    const card = render(createElement(ThisMacSharing, { connection: pc(pending) }), pc(pending));
+    expect(card).toContain("Turning off Tailscale…");
+    expect(card).toContain(line);
+    expect(card).not.toContain("Reachable with Tailscale");
+    expect(card).not.toContain("Turn off Tailscale…");
+    expect(card).toContain(">Turn off sharing…</button>");
+    // The sheet says so in the row's line, and Turn on, the newer wish, stays.
+    const sheet = withTailscale({ kind: "idle" }, pending);
+    expect(sheet).toContain(line);
+    expect(sheet).not.toContain("Connects from anywhere when it uses Tailscale too.");
+    expect(button(sheet, "Turn on")).toBeDefined();
+    // The question says so, with Close alone.
+    const asked = render(
+      createElement(TurnOffTailscaleBody, {
+        here: "this PC",
+        step: { kind: "ended", answer: { kind: "pending" } },
+        onCancel() {},
+        onTurnOff() {},
+      }),
+    );
+    expect(asked).toContain(line);
+    expect(button(asked, "Close")).toBeDefined();
+    expect(asked).not.toContain("Try again");
+    expect(asked).not.toContain(">Turn off</button>");
+  });
+
+  it("#2112: says behind its i that the address stays in Tailscale after Clawtrate quits", () => {
+    expect(withTailscale({ kind: "idle" })).toContain(
+      "The address stays in Tailscale after you quit Clawtrate, until you turn it off.",
+    );
+  });
+
+  it.each(["gone", "unreadable"] as const)(
+    "#2112: says on, and that no code can be made, while the engine's key is %s, with why under it",
+    (why) => {
+      const html = withTailscale({ kind: "no-key", answer: { kind: "no-key", why } }, tunnelOn);
+      const line = html.indexOf("It's on, but Clawtrate can't make a code without its key.");
+      expect(line).toBeGreaterThan(-1);
+      expect(html.indexOf(KEY_WORDS.here[why])).toBeGreaterThan(line);
+      expect(html).not.toContain("so your devices can connect from anywhere");
+    },
+  );
 });

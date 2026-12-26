@@ -22,7 +22,9 @@ import {
   refusedLinkState,
   refusedTaskId,
   refusedWeekLimit,
+  takenBackSend,
   unansweredSend,
+  unsureSend,
   type AttachmentInfo,
   type LinkedThread,
   type Bot,
@@ -46,6 +48,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
@@ -231,6 +234,17 @@ const draftWritten = (key: string): void => {
   for (const read of [...(draftReaders.get(key) ?? [])]) read();
 };
 
+/** Whether a chat's message field holds no words, followed as they are typed or put there. */
+export function useFieldEmpty(scope: string | null, taskKey: string): boolean {
+  const key = draftHome(`${scope ?? ""}|${taskKey}`);
+  const isEmpty = () => readDraft(key) === "";
+  return useSyncExternalStore(
+    useCallback((changed) => onDraftWritten(key, changed), [key]),
+    isEmpty,
+    isEmpty,
+  );
+}
+
 /**
  * Two drafts for one chat as one: the shown one's words, a blank line, then the other's. Words that
  * are in both go in once, also where the other is the end of the shown one, typed on.
@@ -279,8 +293,12 @@ export function followDraft(
   const [box, there] = [draftAt(was, from), draftAt(now, to)];
   // With what another window keeps there, unless storage didn't take this one's own.
   if (!unkeptDrafts().has(now)) there.text = joined(there.text, keptDraft(now));
-  // Another window may have taken what is held here to the conversation already.
-  if (draftArrived(was) || !(holds(box) || quotesKeptAt(gatewayId, from))) {
+  // Another window may have taken what is held here to the conversation already, and then left
+  // nothing kept at the stand-in.
+  if (
+    (draftArrived(was) && keptDraft(was) === "") ||
+    !(holds(box) || quotesKeptAt(gatewayId, from))
+  ) {
     letGoTyped(was);
     arrivedAt.set(was, now);
     moveQuotes(gatewayId, from, to);
@@ -1654,8 +1672,9 @@ export function Composer({
           return;
         }
       }
-      // One send of this task's quotes at a time, even across leaving the task and coming back.
-      const send = takeQuotes(place);
+      // One send of this task's quotes at a time, even across leaving the task and coming back. On
+      // the engine the next goes behind it (`sending`), and comes back with it.
+      const send = takeQuotes(place, engine);
       if (send === null) {
         onNotice({
           title: STILL_IN_COMPOSER,
@@ -1792,44 +1811,60 @@ export function Composer({
         ...(linkKeys.length > 0 && { linkKeys }),
         ...(pastWeek && { pastWeekLimit: true as const }),
       };
+      // On the engine the box is free once the message is out: it has a row of its own there until
+      // it went, however long its connection is gone, and the next one goes behind it.
+      let holds = true;
+      const out = <T,>(sent: Promise<T>): Promise<T> => {
+        if (engine) {
+          holds = false;
+          submitting.current = false;
+        }
+        return sent;
+      };
       try {
         if (goingTo !== null) {
-          await bridge.invoke({
-            type: "sendMessage",
-            key: taskKey,
-            text: body,
-            mode: "auto",
-            attachmentIds,
-            handTo: goingTo.botId,
-            ...links,
-          });
+          await out(
+            bridge.invoke({
+              type: "sendMessage",
+              key: taskKey,
+              text: body,
+              mode: "auto",
+              attachmentIds,
+              handTo: goingTo.botId,
+              ...links,
+            }),
+          );
           onAnnounce(HAND_TO_WORDS.sent(goingTo.name));
           return;
         }
         if (how === "new-task") {
-          const { key } = await bridge.invoke({
-            type: "createTask",
-            botId: bot.id,
-            text: body,
-            label: null,
-            ...links,
-          });
+          const { key } = await out(
+            bridge.invoke({
+              type: "createTask",
+              botId: bot.id,
+              text: body,
+              label: null,
+              ...links,
+            }),
+          );
           // The new task runs on its own; this viewer stays on this one.
           void bridge.send({ type: "closeSession", key });
           onAnnounce("Started as a new task");
           return;
         }
         for (const listener of [...sentListeners]) listener(taskKey);
-        await bridge.invoke({
-          type: "sendMessage",
-          key: taskKey,
-          text: body,
-          mode: how === "queue" ? "queue" : "auto",
-          attachmentIds,
-          ...engineFiles,
-          ...(replies.length && { quotes: replies }),
-          ...links,
-        });
+        await out(
+          bridge.invoke({
+            type: "sendMessage",
+            key: taskKey,
+            text: body,
+            mode: how === "queue" ? "queue" : "auto",
+            attachmentIds,
+            ...engineFiles,
+            ...(replies.length && { quotes: replies }),
+            ...links,
+          }),
+        );
         // The reading view gives way to this conversation, at its latest message, where the reply
         // comes, with the composer's focus there: the view it was asked from, only while that
         // file is still the one open. A step to another file meanwhile keeps that one.
@@ -1846,8 +1881,8 @@ export function Composer({
         if (view.mode === "hold") onAnnounce(engine ? "Message accepted" : "Held until you answer");
         else if (how === "queue" || view.stopping) onAnnounce("Sends when it's done");
       } catch (error) {
-        // Sent, and no answer came: it stays in the conversation, on its way, and isn't given back
-        // to be sent twice. A new task's says so here, since nothing of it shows in this one.
+        // The engine took it, and its message is in the conversation or on its way there: it isn't
+        // given back to be sent twice. A new task's says so here, since none of it shows in this one.
         if (unansweredSend(error)) {
           if (how === "new-task") onNotice(unconfirmedNewTask(error, bot.name));
           return;
@@ -1868,13 +1903,18 @@ export function Composer({
           setRefusedLinks((current) => ({ ...current, [linkKey]: linkRefusalOf(error) }));
         else
           onNotice({
-            title:
-              how === "new-task" ? "Couldn't start a new task." : "Couldn't send this message.",
+            title: unsureSend(error)
+              ? "Couldn't confirm this message."
+              : takenBackSend(error)
+                ? "Message taken back."
+                : how === "new-task"
+                  ? "Couldn't start a new task."
+                  : "Couldn't send this message.",
             reason,
             ...(week && { week: { refused: week, how } }),
           });
       } finally {
-        submitting.current = false;
+        if (holds) submitting.current = false;
         send.settle(true);
       }
     },
@@ -3681,7 +3721,11 @@ export function ShelfRow({
   const label = going
     ? message.unanswered
       ? "Send unconfirmed"
-      : "Sending"
+      : message.carried === "waiting"
+        ? "Sends when reconnected"
+        : message.carried === "again"
+          ? "Sending again…"
+          : "Sending"
     : held
       ? "Held until you answer"
       : (wait?.label ?? "Sends when it's done");
@@ -3752,6 +3796,18 @@ export function ShelfRow({
           onClick={() => send("sendQueuedNow")}
         >
           Tell it now
+        </button>
+      )}
+      {going && message.carried === "waiting" && (
+        <button
+          type="button"
+          className="button"
+          data-size="sm"
+          onClick={() =>
+            act(() => bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id }))
+          }
+        >
+          Take back
         </button>
       )}
       {!going && !message.cantChange && (

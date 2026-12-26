@@ -41,6 +41,7 @@ import { checkHaptics, checkNotices } from "./haptics.ts";
 import { checkMicrophone } from "./mac-sign.ts";
 import { OUTPUT_VARIABLE, packageOutput } from "./output.ts";
 import { checkMacSignature, signingPlan, signingProblems, signingSummary } from "./signing.ts";
+import { checkLauncher } from "./engine-launcher.ts";
 import { checkSpeech } from "./speech.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
 
@@ -179,6 +180,7 @@ export async function packageDesktop(
       // The microphone, on the app and its speech helper alone; the helper and the usage strings.
       checkMicrophone(app, plan.mac);
       checkSpeech(app);
+      checkLauncher(app);
       if (proof) {
         const { run } = await import("./release-beta.ts");
         checkDesktopArtifact(proof, app, folder, output.path, run);

@@ -16,13 +16,8 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
-import {
-  AddComputer,
-  botsLine,
-  botsOf,
-  ComputersList,
-  computersWords as W,
-} from "../src/settings/ComputersPage.tsx";
+import { AddComputer, botsLine, botsOf, ComputersList } from "../src/settings/ComputersPage.tsx";
+import { computersWords as W } from "../src/settings/computers-words.ts";
 import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
 
 beforeAll(() => vi.stubGlobal("document", { activeElement: null }));

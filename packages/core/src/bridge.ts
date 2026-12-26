@@ -106,6 +106,7 @@ import {
   type PhoneTailscaleCode,
   type PhoneWifiCode,
   type SharingOff,
+  type TailscaleLook,
   type TailscaleOff,
   type WifiOn,
 } from "./phone-wifi.ts";
@@ -376,6 +377,9 @@ export type BridgeCommand =
   | { type: "backgroundEngineLoginItems" }
   | { type: "backgroundEngineLetIn"; drawn: BackgroundEngineDrawn; way: LetInWay }
   | { type: "backgroundEngineNewKey"; drawn: BackgroundEngineDrawn }
+  /** Goes back to the version before; `to`: the one the button named, null for none. */
+  | { type: "backgroundEngineBack"; drawn: BackgroundEngineDrawn; to: string | null }
+  | { type: "backgroundEngineSharingOff"; drawn: BackgroundEngineDrawn }
   /**
    * A phone on the same Wi-Fi (`phone-wifi.ts`), answered by the desktop host for this computer's
    * own engine: turn its listener on the local network on and make a code for it, remove the phone
@@ -398,6 +402,11 @@ export type BridgeCommand =
    */
   | { type: "phoneTailscaleCode"; engineId: string }
   | { type: "phoneTailscaleOff"; engineId: string }
+  /**
+   * The same engine made to look at Tailscale as the Sharing card or the phone's sheet opens, unless
+   * it just did. It turns nothing on or off; what it saw comes in the state.
+   */
+  | { type: "phoneTailscaleLook"; engineId: string }
   /**
    * Bots on a machine reached over SSH (`ssh-machines.ts`), answered by the desktop host on its
    * engine: list the person's machines, add one by its SSH name (its progress is in
@@ -728,9 +737,10 @@ export type BridgeCommand =
   /**
    * The exact raw call and result behind a step card, read whole: available,
    * or not available yet when it was too long to keep and history does not
-   * hold it yet.
+   * hold it yet. Two runs of a task can give a step the same id: `runId` names
+   * the run it is read of, and without one the task's first such step is read.
    */
-  | { type: "readStepRaw"; key: string; stepId: string }
+  | { type: "readStepRaw"; key: string; stepId: string; runId?: string }
   | { type: "readRunRaw"; key: string; runId: string }
   /** Files the viewer attached and then removed from its draft: the host lets them go. */
   | { type: "releaseAttachments"; attachmentIds: string[] }
@@ -1038,6 +1048,10 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
+  /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
+  | { type: "updateAgent"; agent: EngineAgentKind }
+  /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
+  | { type: "useFreeModels" }
   /**
    * On the engine, its own update from its signed feed, as `engineUpdate` in the state shows it:
    * check for a newer version; update, at once with `now`, which stops the bots' running turns, or
@@ -1258,6 +1272,8 @@ export type BridgeCommand =
        * lost answer is answered with the bot the first one made, never a second bot.
        */
       commandId?: string;
+      /** The card of a bot's suggestion New bot was opened from: the engine keeps a receipt on it. */
+      proposal?: BotTeamPress;
     }
   /**
    * `failedOnly`: let go only a create that failed and made nothing, never a bot left to finish,
@@ -1493,6 +1509,8 @@ export type BridgeCommand =
   | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
+  /** On the engine: the names of the bot's skills it works without while it asks first. */
+  | { type: "listUnusedSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
   | { type: "readBotSkill"; botId: string; name: string }
   /** On the engine: a new skill of the bot's own, `skills/<name>/SKILL.md`. */
@@ -2056,6 +2074,8 @@ export type BridgeResultByType = {
   backgroundEngineLoginItems: void;
   backgroundEngineLetIn: BackgroundEngineAnswer;
   backgroundEngineNewKey: BackgroundEngineAnswer;
+  backgroundEngineBack: BackgroundEngineAnswer;
+  backgroundEngineSharingOff: BackgroundEngineAnswer;
   phoneWifiCode: PhoneWifiCode;
   phoneWifiOn: WifiOn;
   phoneAddressCode: PhoneAddressCode;
@@ -2064,6 +2084,7 @@ export type BridgeResultByType = {
   sharingOff: SharingOff;
   phoneTailscaleCode: PhoneTailscaleCode;
   phoneTailscaleOff: TailscaleOff;
+  phoneTailscaleLook: TailscaleLook;
   machinesFound: FoundMachine[];
   machineAdd: MachineResult;
   machineConnectAgain: MachineResult;
@@ -2212,6 +2233,8 @@ export type BridgeResultByType = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  updateAgent: AgentInstallEnd;
+  useFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
   dismissEngineUpdate: void;
@@ -2321,6 +2344,7 @@ export type BridgeResultByType = {
   listDeletedBots: DeletedBots;
   deletedBotsSaid: void;
   listBotSkills: BotSkills;
+  listUnusedSkills: { names: string[] };
   readBotSkill: BotSkillRead;
   addBotSkill: void;
   listBotReferences: BotReferences;
@@ -2809,6 +2833,19 @@ export function refusedOwnSkill(error: unknown): boolean {
 }
 
 /**
+ * A message given back to the composer whose answer never came, so the task may hold it. Said by
+ * the error's own field, never by its words.
+ */
+export function unsureSend(error: unknown): boolean {
+  return (error as { kind?: unknown } | null | undefined)?.kind === "send-unsure";
+}
+
+/** A message the person took back while its answer was out. Said by the error's own field. */
+export function takenBackSend(error: unknown): boolean {
+  return (error as { kind?: unknown } | null | undefined)?.kind === "send-taken-back";
+}
+
+/**
  * New work refused because its bot has used its tokens for the week: whose limit, how many, until
  * when, and whether this person may change it. Said by the error's own field, never by its words;
  * null for any other error, and for one whose fields don't say all of it.
@@ -2834,7 +2871,9 @@ export type RefusedKind =
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
-  | "own-skill";
+  | "own-skill"
+  | "send-unsure"
+  | "send-taken-back";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -2922,7 +2961,11 @@ export function refusalFields(error: unknown): {
           ? "undo-unfinished"
           : refusedOwnSkill(error)
             ? "own-skill"
-            : null;
+            : unsureSend(error)
+              ? "send-unsure"
+              : takenBackSend(error)
+                ? "send-taken-back"
+                : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -4305,10 +4348,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       };
     case "findAccounts":
     case "recheckSignIn":
+    case "useFreeModels":
       return { type: command.type };
-    case "installAgent": {
+    case "installAgent":
+    case "updateAgent": {
       const { agent } = command;
-      if (agent !== "claude" && agent !== "codex" && agent !== "kiro" && agent !== "copilot")
+      if (
+        agent !== "claude" &&
+        agent !== "codex" &&
+        agent !== "opencode" &&
+        agent !== "kiro" &&
+        agent !== "copilot"
+      )
         throw new Error("invalid agent");
       return { type: command.type, agent };
     }
@@ -4676,6 +4727,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("Deleted bots go by their ids.");
       return { type: command.type, ids: command.ids };
     case "listBotSkills":
+    case "listUnusedSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
       return { type: command.type, botId: botId(command.botId), name: ownSkillName(command.name) };
@@ -4960,6 +5012,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.commandId === undefined
           ? {}
           : { commandId: id(command.commandId, "create command") }),
+        ...botTeamPress(command.proposal),
       };
     case "sendSetupMessage":
       return {
@@ -5159,7 +5212,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "backgroundEngineStart":
     case "backgroundEngineUpdate":
     case "backgroundEngineNewKey":
+    case "backgroundEngineSharingOff":
       return { type: command.type, drawn: drawnOf(command.drawn) };
+    case "backgroundEngineBack":
+      return {
+        type: command.type,
+        drawn: drawnOf(command.drawn),
+        to: command.to === null ? null : shortText(command.to, MAX_ID_CHARS, "version"),
+      };
     case "backgroundEngineLetIn":
       return {
         type: command.type,
@@ -5180,6 +5240,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       return { type: "phoneRemove", deviceId: command.deviceId };
     case "phoneTailscaleCode":
     case "phoneTailscaleOff":
+    case "phoneTailscaleLook":
       if (typeof command.engineId !== "string" || command.engineId.length > MAX_ID_CHARS)
         throw new Error("Invalid engine.");
       return { type: command.type, engineId: command.engineId };
@@ -5677,6 +5738,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "readStepRaw",
         key: sessionKey(command.key),
         stepId: id(command.stepId, "step id"),
+        ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
     case "releaseAttachments": {
       const ids = command.attachmentIds;

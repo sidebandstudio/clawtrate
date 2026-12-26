@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "studio, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Codex · Work":
   - button "Back to Providers": Providers
@@ -35,5 +33,6 @@
   - definition: Team
   - term: Bots on it
   - definition: Marlow
+  - button "See usage"
   - status
 - status

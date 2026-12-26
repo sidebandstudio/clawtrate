@@ -661,7 +661,10 @@ describe("#3873: a bot's update across the engine's restart", () => {
     for (const [reason, says] of [
       ["no-feed", "Couldn't reach the update server."],
       ["bad-feed", "The update server's answer couldn't be read."],
-      ["bad-signature", "The download wasn't signed by Clawtrate, so it wasn't installed."],
+      [
+        "bad-signature",
+        "The update server's answer wasn't signed by Clawtrate. Try again in a few minutes.",
+      ],
       ["no-file", "There's no Clawtrate release for this kind of computer yet."],
       ["not-newer", "The newest release is older than Clawtrate on mini-2."],
       ["bad-download", "The download didn't finish intact."],

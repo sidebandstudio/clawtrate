@@ -2,10 +2,11 @@
 // whose turn never started, sent again and the copy that never ran removed so the conversation
 // keeps one row. Each is a new `message.send` with the same words, links and files, the files named
 // by the ids the engine holds them under: nothing is read back or put again. One press sends once.
-import type { BridgeCommand, RunRawRead } from "@clawtrate/core";
+import { unsureSend, type BridgeCommand, type RunRawRead } from "@clawtrate/core";
 import type { Message } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { OutcomeUnknownError } from "../errors.ts";
+import { briefOf } from "../fold/transcript.ts";
 import { EngineRefusal } from "../requests.ts";
 import type { Handlers, Viewer } from "../session.ts";
 import { heldTo } from "./bots.ts";
@@ -46,7 +47,7 @@ function once(
       return retried;
     },
     (error: unknown) => {
-      if (!(error instanceof OutcomeUnknownError)) held.delete(id);
+      if (!(error instanceof OutcomeUnknownError || unsureSend(error))) held.delete(id);
       throw error;
     },
   );
@@ -56,9 +57,15 @@ function once(
 
 /** The person's message `id` in the task. */
 function personMessage(viewer: Viewer, key: string, id: string): Message {
-  const message = viewer.client.record(key)?.messages.find((each) => each.id === id);
-  // Only the person's own: a check-in's or another bot's words are never sent again as theirs.
-  const own = message?.role === "person" && message.checkInId === null && message.fromBot === null;
+  const record = viewer.client.record(key);
+  const message = record?.messages.find((each) => each.id === id);
+  // Only the person's own: a check-in's words, another bot's, or the brief its bot started the task
+  // with are never sent again as theirs.
+  const own =
+    message?.role === "person" &&
+    message.checkInId === null &&
+    message.fromBot === null &&
+    briefOf(record!) !== id;
   if (message === undefined || !own) throw new Error(NOT_TO_RETRY);
   return message;
 }

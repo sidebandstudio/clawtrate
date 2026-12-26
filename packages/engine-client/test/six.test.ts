@@ -36,6 +36,22 @@ const earlier = (me: Peer) => ({
   gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100",
 });
 
+describe("OpenCode's free models, on the engine", () => {
+  it("#5467: choosing them is the engine's setting, and then its agents are looked at afresh", async () => {
+    const { me } = await task();
+    const before = frames(me, "agents.look").length;
+    await me.apply({ type: "useFreeModels" });
+    expect(frames(me, "settings.set").map((frame) => frame.payload)).toEqual([
+      { freeModels: true },
+    ]);
+    expect(
+      frames(me, "agents.look")
+        .slice(before)
+        .map((frame) => frame.payload),
+    ).toEqual([{ fresh: true }]);
+  });
+});
+
 describe("the turn time limit, on the engine", () => {
   it("is the engine's, set from Settings and read back from its shell", async () => {
     const { me } = await task();
@@ -209,6 +225,46 @@ describe("a step's raw output, on the engine", () => {
         expect(callArgs(read.raw) ?? {}).toEqual(step.args);
     },
   );
+
+  it("#5760: reads the call of the run named, when two runs use one id; without a run, the first", async () => {
+    const long = (word: string) => `${word} `.repeat(5_000).trim();
+    const turn = (word: string): ScriptStep[] => [
+      {
+        type: "work",
+        id: "call_1",
+        kind: "command",
+        title: `cat ${word}.md`,
+        input: { command: `cat ${word}.md` },
+        detail: long(word),
+        status: "completed",
+      },
+      ...SAY,
+    ];
+    const { me, key } = await task(turn("beds"), [turn("paths")]);
+    const ended = (count: number) =>
+      until(me.client, () => {
+        const turns = me.client.record(key)?.turns.filter((each) => each.status === "finished");
+        return turns?.length === count ? turns : undefined;
+      });
+    await ended(1);
+    await me.apply({ type: "sendMessage", key, text: "More", mode: "auto", attachmentIds: [] });
+    const runs = (await ended(2)).map((each) => each.id);
+    // Both runs hold a step of that one id, neither with its payload.
+    const steps = me.client.state.transcripts[key]!.runs.map((run) => [run.id, run.steps] as const);
+    expect(steps.map(([id]) => id)).toEqual(runs);
+    const stepId = steps[0]![1][0]!.id;
+    for (const [, each] of steps) expect(each).toMatchObject([{ id: stepId, raw: null }]);
+    const read = (runId?: string) =>
+      me.apply({ type: "readStepRaw", key, stepId, ...(runId === undefined ? {} : { runId }) });
+    const whole = (runId: string, word: string) => ({
+      status: "available",
+      raw: { runId, call: { input: { command: `cat ${word}.md` } }, result: long(word) },
+    });
+    expect(await read(runs[1])).toMatchObject(whole(runs[1]!, "paths"));
+    expect(await read(runs[0])).toMatchObject(whole(runs[0]!, "beds"));
+    expect(await read()).toMatchObject(whole(runs[0]!, "beds"));
+    expect(await read("another-run")).toBeNull();
+  });
 
   it("F-093: shows the call's input and folder as the agent gave them, sent once (#2420)", async () => {
     const input = { command: "ls -la", cwd: "/work/otto" };

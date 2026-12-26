@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "homelab, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Computers":
   - heading "Computers" [level=3]

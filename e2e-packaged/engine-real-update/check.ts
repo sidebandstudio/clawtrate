@@ -41,6 +41,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
+import { endedWithout, saidEnd, type EndedWithout } from "./last-update.ts";
 
 const { values } = parseArgs({
   options: {
@@ -325,13 +326,33 @@ const updaterDone = (): boolean =>
   !existsSync(join(HOME, "update-switch.json")) &&
   !existsSync(join(HOME, "update-back.json"));
 
+/** An update never unloads the service, however it ends. */
+function leftLoaded(unloaded: number): void {
+  if (unloaded > 0)
+    finish("failed", `the service was unloaded at ${unloaded} looks: the engine was left down`);
+}
+
+/** The updater's own note of its last run; undefined where there is none. */
+function leftOf(): string | undefined {
+  try {
+    return readFileSync(join(ROOT, "last-update.json"), "utf8").trim();
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Watches the service from the update's start until the updater is done (it can still send the
  * engine back while it watches the new version), standing in until its program has ended too:
  * whether the service was ever unloaded, the longest stretch with no engine running, and when the
- * new version first ran. Then the engine must run on the candidate.
+ * new version first ran. Then the engine must run on the candidate. Gives how the updater ended
+ * instead, as soon as it has, when it ended without the new version in place. `asked`: when the
+ * update was asked for.
  */
-async function watch(ended: Promise<StandInEnd> | undefined): Promise<void> {
+async function watch(
+  ended: Promise<StandInEnd> | undefined,
+  asked: number,
+): Promise<EndedWithout | undefined> {
   const started = Date.now();
   let down: number | undefined;
   let longest = 0;
@@ -358,6 +379,13 @@ async function watch(ended: Promise<StandInEnd> | undefined): Promise<void> {
     result.downtime = { longestMs: longest, unloadedLooks: unloaded };
     const done = updaterDone();
     seenAtWork ||= !done;
+    const left = leftOf();
+    if (left !== undefined) result.lastUpdate = left;
+    const without = endedWithout(left, asked);
+    if (done && without !== undefined) {
+      leftLoaded(unloaded);
+      return without;
+    }
     if (
       done &&
       seenAtWork &&
@@ -380,9 +408,7 @@ async function watch(ended: Promise<StandInEnd> | undefined): Promise<void> {
     }
     await sleep(250);
   }
-  if (unloaded > 0) {
-    finish("failed", `the service was unloaded at ${unloaded} looks: the engine was left down`);
-  }
+  leftLoaded(unloaded);
   if (standInEnd !== undefined) {
     log(
       `stand-in: the update program ended ${standInEnd.code}: ${JSON.stringify(standInEnd.said)}`,
@@ -399,6 +425,7 @@ async function watch(ended: Promise<StandInEnd> | undefined): Promise<void> {
   if (!now.running || now.version !== candidate) {
     finish("failed", `once the updater was done, the engine is ${JSON.stringify(now)}`);
   }
+  return undefined;
 }
 
 await install();
@@ -407,7 +434,13 @@ const code = JSON.parse(paired.stdout) as { code: string; port: number };
 const device = await session(code.port, { pair: { code: code.code, name: "Real update check" } });
 const token = (device.welcome.device as { token: string }).token;
 device.send({ t: "follow", stream: "shell" });
-const made = await device.command("bot.create", { name: "Ada", job: "Helps.", agent: "codex" });
+const made = await device.command("bot.create", {
+  name: "Ada",
+  job: "Helps.",
+  agent: "codex",
+  // The stand-in agent can't ask before changes.
+  permissions: "full",
+});
 const botId = (made.made as string[])[0]!;
 await device.until(
   (frame) =>
@@ -446,7 +479,10 @@ if (round === "busy") {
     }
   } else log("stand-in: the engine has no engine.update to refuse while a turn runs");
 }
-await watch(update(device, round === "busy", called));
+const asked = Date.now();
+const without = await watch(update(device, round === "busy", called), asked);
+if (without !== undefined)
+  finish("failed", `the updater ended without v${candidate}: ${saidEnd(without)}`);
 device.close();
 
 // The same session, on the new engine: the record as it was.

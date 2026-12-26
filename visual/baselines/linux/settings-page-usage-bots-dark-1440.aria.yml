@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Usage":
   - heading "Usage" [level=3]
@@ -38,7 +36,7 @@
     - button "Total tokens 33.45M" [pressed]
     - button "API equivalent $48.94 Not a bill · Prices cover 93% of tokens"
     - button "Cached input 20.74M"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - button "View usage for Pip": Pip
   - button "View usage for Otto": Otto
   - button "View usage for Marlow": Marlow

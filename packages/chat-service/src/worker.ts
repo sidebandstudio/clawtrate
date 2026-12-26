@@ -73,11 +73,13 @@ const ENGINE_CALLS = [
   "readOver",
   "returned",
   "revoked",
+  "takeBack",
   "unrevoked",
 ] as const satisfies (keyof EnginePort)[];
 const LISTENER_CALLS = ["call"] as const satisfies (keyof ListenerPort)[];
 const INSTALLATION_CALLS = [
   "away",
+  "discordDeleted",
   "discordFile",
   "discordHeard",
   "discordInteraction",
@@ -88,6 +90,7 @@ const INSTALLATION_CALLS = [
   "fileTarget",
   "heardFile",
   "heardFileSent",
+  "held",
   "install",
   "hold",
   "link",

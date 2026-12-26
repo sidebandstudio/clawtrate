@@ -106,10 +106,7 @@
         </nav>
         <div class="nav-actions">
           <a class="gitlink" href="https://github.com/sidebandstudio/clawtrate"
-            ><svg class="ico i-github" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
-              <path
-                d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"
-              /></svg
+            ><span class="ico i-github" aria-hidden="true"></span
             ><span class="git-label">GitHub</span
             ><span class="star-figure"
               ><svg class="ico i-star" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
@@ -254,6 +251,7 @@
                 <li><a href="#mark-as-yours">Mark this Mac as yours</a></li>
                 <li><a href="#iphone-beta">Connect an iPhone</a></li>
                 <li><a href="#update-mac">Update Clawtrate</a></li>
+                <li><a href="#update-agents">Update Claude Code or Codex</a></li>
               </ol>
             </div>
           </li>
@@ -1145,11 +1143,16 @@
                 the sign-in steps in Clawtrate.
               </li>
               <li>
-                <b>OpenCode or Kiro.</b> Run the install and sign-in commands shown in Clawtrate in
-                Terminal on that computer. For OpenCode, connect the provider you want to use.
-                Return to Clawtrate and choose <b>Check again</b>.
+                <b>OpenCode.</b> Choose <b>Set up</b>, then <b>Use free models</b>. You don’t need a
+                plan for these. The companies behind them may use your chats to improve them, so
+                don’t send anything private. To use another provider, open <b>Other ways</b>.
+              </li>
+              <li>
+                <b>Kiro.</b> Choose <b>Set up</b>, then the account you use with Kiro. Choose
+                <b>Open the page</b> and enter the code Clawtrate shows you.
               </li>
             </ul>
+            <p>If you don’t see OpenCode or Kiro, open <b>More agents</b>.</p>
             <p>Once a program says <b>Ready</b>, you can use it for a bot.</p>
             <p>
               When you choose a model for a bot on OpenCode, a free one says <b>Free</b>. If its
@@ -1242,8 +1245,9 @@
               >
             </h3>
             <p>
-              Choose <b>Make a new bot</b> and give it a name. Open the <b>Write my own</b> menu
-              beside <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
+              Choose <b>Start</b> and give your first bot a name. If Clawtrate found bots to bring
+              over, the button is <b>Make a new bot</b>. Open the <b>Write my own</b> menu beside
+              <b>What is it for?</b> Choose a job to try. Pick <b>Inbox triage</b>,
               <b>Meeting prep</b>, <b>Research</b> or <b>Daily brief</b>.
             </p>
             <p>
@@ -1331,6 +1335,10 @@
               chats arrive as finished tasks. Check the summary for anything left behind. Sign-ins
               and keys stay behind. Imported routines arrive paused so you can check their
               instructions before turning them on.
+            </p>
+            <p>
+              A bot you bring over doesn’t ask before changes. To change that, turn on
+              <b>Ask before changes</b> in the bot’s settings.
             </p>
             <p>
               A bot that doesn’t ask before changes can’t read a group chat brought over from
@@ -1525,11 +1533,20 @@
               >
             </h3>
             <p>
-              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>. Enter the name you use
-              with ssh, or choose <b>Have a setup code?</b> if that computer made one. Check the
+              Open <b>Settings</b> → <b>Computers</b> → <b>Add computer</b>, paste the setup code
+              from the other computer and choose <b>Connect</b>. To get the code, open Clawtrate
+              there and go to <b>Settings</b> → <b>Computers</b> → <b>This Mac</b> or
+              <b>This PC</b> → <b>Connect a phone or computer</b>. Choose <b>Make a code</b>. If it
+              asks for a way to connect, pick <b>On the same Wi-Fi</b>, or <b>With Tailscale</b> to
+              connect from anywhere. Choose <b>Turn on</b> beside it the first time, or
+              <b>Make a code</b> once it is on. Then choose <b>Copy code</b>.
+            </p>
+            <p>
+              For a computer you use with ssh, choose <b>Over SSH</b> and enter its name. Check the
               computer and account in the setup screen, then follow the steps to start the engine
-              there. Set up the agent program on that machine. A bot there uses that machine’s
-              programs, files and sign-in.
+              there. Set up the agent program on that machine. If Clawtrate asks for the ssh name
+              first, choose <b>Have a setup code?</b> to paste a code instead. A bot on another
+              machine uses that machine’s programs, files and sign-in.
             </p>
             <p>
               Every computer you add stays connected. The sidebar lists the bots from all of them,
@@ -1643,12 +1660,93 @@
               current build and release notes on the <a href="../download/mac/">download page</a>.
             </p>
             <p>
+              If it says “Couldn’t install”, quit Clawtrate, drag it from Downloads to Applications
+              and open it again. Your bots, chats and settings stay.
+            </p>
+            <p>
               <b>Updates</b> also lists each computer with its engine’s version under
               <b>Your computers</b>. Clawtrate shows the version while it’s connected to that
               computer. Click a computer to open its page in <b>Settings</b> → <b>Computers</b>. In
               <b>Updates</b>, choose <b>Update engine</b> when a newer engine version is out for the
               computer you’re connected to. If the update doesn’t go through, <b>Updates</b> says
               why.
+            </p>
+          </section>
+          <section class="sec" id="update-agents" aria-labelledby="update-agents-title">
+            <h3 id="update-agents-title">
+              Update Claude Code or Codex<a
+                class="mark"
+                href="#update-agents"
+                aria-label="Link to Update Claude Code or Codex"
+                >#</a
+              >
+            </h3>
+            <p>
+              Do this on the computer your bot runs on. On a Mac, press ⌘ Space, type Terminal and
+              press Return. Paste the line that fits, then press Return.
+            </p>
+            <h4>Claude Code</h4>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">How you installed it</th>
+                    <th scope="col">Paste this</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Its own installer, or <b>Set up</b> in Clawtrate</td>
+                    <td><code>claude update</code></td>
+                  </tr>
+                  <tr>
+                    <td>npm</td>
+                    <td><code>npm install -g @anthropic-ai/claude-code@latest</code></td>
+                  </tr>
+                  <tr>
+                    <td>Homebrew</td>
+                    <td><code>brew upgrade claude-code</code></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>With its own installer, Claude Code also updates by itself.</p>
+            <h4>Codex</h4>
+            <div class="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th scope="col">How you installed it</th>
+                    <th scope="col">Paste this</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Its own installer, or <b>Set up</b> in Clawtrate</td>
+                    <td><code>curl -fsSL https://chatgpt.com/codex/install.sh | sh</code></td>
+                  </tr>
+                  <tr>
+                    <td>npm</td>
+                    <td><code>npm install -g @openai/codex</code></td>
+                  </tr>
+                  <tr>
+                    <td>Homebrew</td>
+                    <td>
+                      <code>brew upgrade <span>--cask</span> codex</code>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              <b>Not sure how you installed it?</b> Paste <code>brew list --cask</code>. If you see
+              claude-code or codex, it was Homebrew. If not, paste <code>npm -g ls</code>. If you
+              see it there, it was npm. Otherwise it was its own installer. If it answers “command
+              not found”, it wasn’t that way.
+            </p>
+            <p>
+              If the first list says <code>claude-code@latest</code>, paste
+              <code>brew upgrade claude-code@latest</code> instead.
             </p>
           </section>
         </article>
@@ -2610,6 +2708,16 @@
               something. <b>Rules</b> offers what works for that bot. If you move the bot to an
               agent that can’t ask first, Clawtrate says so before you do. If something needs an
               update first, <b>Rules</b> says what.
+            </p>
+            <p>With <b>Ask before changes</b> on, a bot on Codex needs Codex 0.173.0 or later.</p>
+            <p>
+              On Codex, a bot with <b>Ask before changes</b> on asks before a connected tool changes
+              something. It reads without asking. To keep it from reading from a service, block that
+              service under <b>Rules</b>.
+            </p>
+            <p>
+              On OpenCode, a bot with <b>Ask before changes</b> on does its work itself, without
+              helpers.
             </p>
             <p>
               <b>Rules</b> marks a rule <b>Bypassable</b> when it doesn’t fully hold yet, and says

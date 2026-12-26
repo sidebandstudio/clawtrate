@@ -9,8 +9,19 @@ import { movedBefore } from "./bots/index.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
 import { markClientUse } from "./bots/make.ts";
-import { markGoogleRead, markLoggedReads } from "./connections/google-models.ts";
-import { forgetLastLook, lastLookOf, listBotRows, toShellBot } from "./bots/record.ts";
+import {
+  markGoogleRead,
+  markGoogleReadIn,
+  markLoggedReads,
+  passGoogleRead,
+} from "./connections/google-models.ts";
+import {
+  forgetLastLook,
+  lastLookOf,
+  listBotRows,
+  toShellBot,
+  withAsksWithout,
+} from "./bots/record.ts";
 import { withTeamChats } from "./bots/team-chat.ts";
 import { shellBotTeams } from "./bots/teams.ts";
 import * as access from "./connections/log.ts";
@@ -20,7 +31,8 @@ import { deviceRows, type DeviceRows } from "./devices/rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
-import { shellImport } from "./import/record.ts";
+import { beginAnew } from "./import/anew.ts";
+import { broughtFrom, markLines, othersIn, shellImport, type Product } from "./import/record.ts";
 import { endedCardFiles } from "./tools/put.ts";
 import { CALL_SETTLED } from "./calls/record.ts";
 import { SETTLED_LINE } from "./import/started.ts";
@@ -234,15 +246,14 @@ export class EngineRecord {
     return transaction(this.#db, () => log.snapshot(this.#db, taskId, limit), "DEFERRED");
   }
 
-  /** The task's opening, as `log.opening` reads it: the first message its agent was given. */
-  openingMessage(taskId: string): Message | undefined {
-    const db = this.#db;
-    return transaction(db, () => log.opening(db, taskId), "DEFERRED");
-  }
-
   /** A single message under the same rules as a page, for continuing a long read. */
   givenMessage(taskId: string, id: string): Message | undefined {
     return transaction(this.#db, () => log.givenMessage(this.#db, taskId, id), "DEFERRED");
+  }
+
+  /** What was brought over into the task from the message `id` on (`log.broughtSince`). */
+  broughtSince(taskId: string, id: string, limit: number): Message[] {
+    return transaction(this.#db, () => log.broughtSince(this.#db, taskId, id, limit), "DEFERRED");
   }
 
   /**
@@ -274,6 +285,41 @@ export class EngineRecord {
     );
   }
 
+  /**
+   * The same for a new conversation of the task's agent: the newest `limit` messages said in the task
+   * here and, past those, the first one. Where its bot goes on from a chat brought over, `brought` has
+   * the newest of that chat, but none while anything said here is left out. Elsewhere what was brought
+   * over is in neither, whenever it came.
+   */
+  history(
+    taskId: string,
+    limit: number,
+  ): {
+    here: { messages: Message[]; earlier: boolean };
+    opening?: Message | undefined;
+    brought?: {
+      messages: Message[];
+      earlier: boolean;
+      product: Product;
+      others?: { count: number; since: number } | undefined;
+    };
+  } {
+    const db = this.#db;
+    const read = () => {
+      const from = broughtFrom(db, taskId);
+      const part = from && "here";
+      const here = log.page(db, taskId, { limit, given: part ?? true });
+      const opening = here.earlier ? log.opening(db, taskId, part) : undefined;
+      if (!from?.goesOn) return { here, opening };
+      const brought = here.earlier
+        ? { messages: [], earlier: true }
+        : log.page(db, taskId, { limit, given: "brought" });
+      const others = othersIn(db, taskId);
+      return { here, opening, brought: { ...brought, product: from.product, others } };
+    };
+    return transaction(db, read, "DEFERRED");
+  }
+
   /** `at`, the time now, leaves out a usage limit whose reset has passed. */
   shell(at = Date.now(), computer = false): Shell {
     return transaction(
@@ -287,14 +333,17 @@ export class EngineRecord {
             this.#db,
             withCheckIns(
               this.#db,
-              listBotRows(this.#db, this.#botsRoot).map((bot) => ({
-                ...toShellBot(bot),
-                ...(computer &&
-                  bot.worksOn === null && {
-                    canUseMac: bot.canUseMac,
-                    macLevel: macLevelOf(bot),
-                  }),
-              })),
+              withAsksWithout(
+                this.#db,
+                listBotRows(this.#db, this.#botsRoot).map((bot) => ({
+                  ...toShellBot(bot),
+                  ...(computer &&
+                    bot.worksOn === null && {
+                      canUseMac: bot.canUseMac,
+                      macLevel: macLevelOf(bot),
+                    }),
+                })),
+              ),
             ),
           ),
         ),
@@ -327,13 +376,25 @@ export class EngineRecord {
   }
 
   /** Counts and marks a calendar read about to go to Google; false once the account has had the day's. */
-  countCalendarRead(connectionId: string, botId: string): boolean {
-    return transaction(this.#db, () => access.countCalendarRead(this.#db, connectionId, botId));
+  countCalendarRead(connectionId: string, botId: string, taskId?: string): boolean {
+    return transaction(this.#db, () =>
+      access.countCalendarRead(this.#db, connectionId, botId, taskId),
+    );
   }
 
-  /** The bot is about to read Gmail (`connections/google-models.ts`). */
-  markGmailRead(botId: string): void {
-    transaction(this.#db, () => markGoogleRead(this.#db, botId, ["mail"]));
+  /** The bot is about to read Gmail in this chat (`connections/google-models.ts`). */
+  markGmailRead(botId: string, taskId?: string): void {
+    transaction(this.#db, () => {
+      markGoogleRead(this.#db, botId, ["mail"]);
+      if (taskId !== undefined) markGoogleReadIn(this.#db, taskId, ["mail"]);
+    });
+  }
+
+  /** A call in the chat `taskId` is given something of these chats (`connections/google-models.ts`). */
+  passGoogleRead(from: readonly string[], taskId: string): void {
+    transaction(this.#db, () => {
+      for (const each of from) passGoogleRead(this.#db, each, taskId);
+    });
   }
 
   /** At a start: the bots whose reads only the access log holds have their mark. */
@@ -450,6 +511,25 @@ export class EngineRecord {
            LIMIT 1`,
         )
         .get(but) !== undefined
+    );
+  }
+
+  /**
+   * Whether a run on `agent`'s program is running on this computer. One that only asks a question
+   * counts here: its program stays open meanwhile. A queued one has none open.
+   */
+  agentAtWork(agent: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+             JOIN bots ON bots.id = tasks.bot_id
+           WHERE turns.status = 'running' AND turns.works_on IS NULL
+             AND COALESCE((SELECT agent FROM subscriptions WHERE id = turns.subscription_id),
+               turns.subscription_id, bots.agent) = ?
+           LIMIT 1`,
+        )
+        .get(agent) !== undefined
     );
   }
 
@@ -717,9 +797,19 @@ export class EngineRecord {
     });
   }
 
-  /** Keeps who wrote what in the chats brought over before (`import/writers.ts`). */
+  /**
+   * Keeps who wrote what in the chats brought over before (`import/writers.ts`), and which of them
+   * their bots go on from.
+   */
   keepWriters(): number {
-    return keepWriters(this.#db);
+    const failed = keepWriters(this.#db);
+    markLines(this.#db);
+    return failed;
+  }
+
+  /** Has the chats of an older home that `import/anew.ts` names begin a new conversation. */
+  beginAnew(): void {
+    beginAnew(this.#db);
   }
 
   /** Finish moves before any other file work can mistake a removed folder for a missing one. */

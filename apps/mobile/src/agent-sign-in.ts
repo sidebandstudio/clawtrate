@@ -1,0 +1,212 @@
+// An agent's sign-in from the iPhone, for Get help (HelpSheet.tsx) and Subscriptions
+// (Providers.tsx). The engine starts it away, so its page, and a device sign-in's code, come in its
+// answer to the screen that asked alone. Where the person chooses how they sign in (a row's
+// `signInAccounts`, as Kiro's), the system's action sheet asks first and the choice goes as
+// `account`. The engine's record says how the sign-in ended, as first run reads it; past its time,
+// on Cancel, or once the screen is left, the engine's sign-in is stopped.
+import type { ClawtrateState, EngineAgentKind, SignInAccount } from "@clawtrate/core";
+import { useEffect, useRef, useState } from "react";
+import { AccessibilityInfo, Linking } from "react-native";
+import { ENGINE_AGENT_NAMES } from "../../../packages/ui/src/bots/words.ts";
+import { agentOf } from "../../../packages/ui/src/help-prompt.ts";
+import {
+  AGENT_FACTS,
+  DEVICE_START,
+  FIRST_RUN_WORDS as W,
+  SIGN_IN_ACCOUNTS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
+import { refusalWords } from "./presentation/composer.ts";
+import { useRuntime } from "./runtime.ts";
+import { dismissSheet, showSheet } from "./system-sheet.ts";
+import { useTheme } from "./theme/index.ts";
+
+/**
+ * An install or sign-in pressed for subscription `key`: its answer awaited, with what it is doing;
+ * a sign-in's page and code, held by this screen alone; or how it ended.
+ */
+export type Doing =
+  | { key: string; step: "busy" | "said"; words: string | null }
+  | ({ key: string; step: "device"; url: string; code: string; expiresAt: number } & Mark)
+  | ({ key: string; step: "paste"; url: string; expiresAt: number; sent: boolean } & Mark);
+/** A sign-in's own mark (`id`); from an engine that gives none, whether it was seen running. */
+type Mark = { id?: string; running?: boolean };
+
+type SignInState = Pick<ClawtrateState, "engineAgents" | "accounts">;
+
+/** Whose sign-in a subscription's is: the agent's own, or a named subscription's. */
+export const signInOf = (account: string) => {
+  const agent = agentOf(account) as EngineAgentKind;
+  return account === `${agent}:${agent}` ? { agent } : { agent, profileId: account };
+};
+
+/**
+ * Why a sign-in didn't finish, where the engine says no more, as first run says it: what Try again
+ * does, or where the agent's command stands. `way`: how the engine started it, which names the
+ * button that opens its page; before one started, the device way's.
+ */
+const didntLine = (state: SignInState, account: string, way?: "device" | "paste") => {
+  const { agent, profileId } = signInOf(account);
+  if (profileId !== undefined) return W.signInDidntNamedLine;
+  const row = state.engineAgents?.find((each) => each.agent === agent);
+  const button = way === "paste" ? W.openSignInPage : W.openThePage;
+  // An agent this app doesn't know yet has no account to name.
+  return row?.signsInBy === undefined && agent in AGENT_FACTS
+    ? W.signInDidntPress(button, AGENT_FACTS[agent].account)
+    : W.signInDidntLine(ENGINE_AGENT_NAMES[agent] ?? agent);
+};
+
+/**
+ * The engine's record of a subscription's sign-in: the agent's row, or a named subscription's own
+ * marks on its account, as first run reads them.
+ */
+const signInRecord = (state: SignInState, account: string) => {
+  const { agent, profileId } = signInOf(account);
+  if (profileId === undefined) return state.engineAgents?.find((each) => each.agent === agent);
+  const own = state.accounts.accounts.find((each) => each.id === profileId);
+  return own === undefined
+    ? undefined
+    : {
+        signingIn: own.ownSigningIn === true,
+        lastSignIn: own.ownLastSignIn ?? null,
+        lastSignInId: own.ownLastSignInId,
+      };
+};
+
+/** `onFinished`: the engine recorded a sign-in as finished, and the screen looks again. */
+export function useAgentSignIn(state: SignInState, onFinished: () => void) {
+  const { send, redactExcerpt } = useRuntime();
+  const { scheme } = useTheme();
+  const [doing, setDoing] = useState<Doing | null>(null);
+  const held = useRef(doing);
+  held.current = doing;
+  /** Set the moment a code goes: a second press sends nothing. */
+  const codeSent = useRef(false);
+  /** Once the screen is left, what is answered after opens and shows nothing. */
+  const left = useRef(false);
+  const sheet = useRef({});
+  const stop = (key: string) =>
+    send({ type: "stopAgentSignIn", ...signInOf(key), away: true }).catch(() => {});
+  const said = (key: string, words: string) => {
+    setDoing({ key, step: "said", words });
+    AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
+  };
+  /** Leaving leaves no sign-in waiting for a code that can't come. */
+  const leave = () => {
+    if (left.current) return;
+    left.current = true;
+    dismissSheet(sheet.current);
+    const now = held.current;
+    if (now?.step === "device" || now?.step === "paste") stop(now.key);
+  };
+  useEffect(() => {
+    left.current = false;
+    return leave;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // Past its time the code is gone: the engine's sign-in is ended too.
+  useEffect(() => {
+    if (doing === null || !("expiresAt" in doing)) return;
+    const timer = setTimeout(() => {
+      said(doing.key, W.expired);
+      stop(doing.key);
+    }, doing.expiresAt - Date.now());
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doing]);
+  // The engine's record says how the sign-in ended, as first run reads it: by its own mark; from an
+  // engine that gives none, once it was seen running and is no longer. Signed in, the steps go and
+  // the screen looks again; otherwise it says why, and Sign in is offered again.
+  const record =
+    doing !== null && "expiresAt" in doing ? signInRecord(state, doing.key) : undefined;
+  useEffect(() => {
+    if (doing === null || !("expiresAt" in doing) || record === undefined) return;
+    if (doing.id === undefined && !doing.running && record.signingIn)
+      return setDoing({ ...doing, running: true });
+    const ended =
+      doing.id === undefined
+        ? doing.running && !record.signingIn
+        : record.lastSignInId === doing.id;
+    if (!ended) return;
+    const end = record.lastSignIn;
+    if (end === "finished") {
+      setDoing(null);
+      return onFinished();
+    }
+    said(
+      doing.key,
+      end === "code-refused"
+        ? W.codeRefused
+        : end === "expired"
+          ? W.expired
+          : `${W.signInDidnt} ${didntLine(state, doing.key, doing.step)}`,
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [doing, record?.signingIn, record?.lastSignIn, record?.lastSignInId]);
+  const begin = (key: string, account?: SignInAccount) => {
+    setDoing({ key, step: "busy", words: null });
+    codeSent.current = false;
+    const asked = { type: "signInAgent", ...signInOf(key), away: true } as const;
+    void send(account === undefined ? asked : { ...asked, account }).then(
+      (answer) => {
+        if (left.current) return answer.result === "started" ? stop(key) : undefined;
+        if (answer.result === "failed")
+          return said(key, `${W.signInDidnt} ${answer.line ?? didntLine(state, key)}`);
+        if (!("way" in answer)) {
+          setDoing(null);
+          return onFinished();
+        }
+        // Only an https page is opened.
+        if (!answer.url.startsWith("https://")) {
+          stop(key);
+          return said(key, W.signInDidnt);
+        }
+        const { url, expiresAt } = answer;
+        const mark = answer.id === undefined ? {} : { id: answer.id };
+        if (answer.way === "device")
+          return setDoing({ key, step: "device", url, code: answer.code, expiresAt, ...mark });
+        setDoing({ key, step: "paste", url, expiresAt, sent: false, ...mark });
+        void Linking.openURL(url).catch(() => {});
+      },
+      (failure: unknown) => said(key, refusalWords(failure, redactExcerpt)),
+    );
+  };
+  /** Signs in subscription `key`, once the person has said how where the engine asks them to. */
+  const start = (key: string) => {
+    const { agent } = signInOf(key);
+    const accounts = state.engineAgents?.find((each) => each.agent === agent)?.signInAccounts;
+    if (accounts === undefined) return begin(key);
+    const line = DEVICE_START[agent];
+    showSheet(
+      sheet.current,
+      {
+        title: W.signInHow(ENGINE_AGENT_NAMES[agent] ?? agent),
+        ...(line === undefined ? {} : { message: line }),
+        options: [...accounts.map((each) => SIGN_IN_ACCOUNTS[each]), W.cancel],
+        cancelButtonIndex: accounts.length,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        const account = accounts[choice];
+        if (account !== undefined && !left.current) begin(key, account);
+      },
+    );
+  };
+  /** Cancel beside a code: Sign in is offered again once the engine's sign-in is stopped. */
+  const cancel = (key: string) => {
+    const stopping: Doing = { key, step: "busy", words: null };
+    setDoing(stopping);
+    void stop(key).then(() => setDoing((now) => (now === stopping ? null : now)));
+  };
+  /** The code a sign-in by its page gave, once; false where none goes. */
+  const sendCode = (paste: Extract<Doing, { step: "paste" }>, code: string) => {
+    if (codeSent.current || code === "") return false;
+    codeSent.current = true;
+    setDoing({ ...paste, sent: true });
+    void send({ type: "sendAgentSignInCode", ...signInOf(paste.key), code }).catch(() => {
+      said(paste.key, W.codeRefused);
+      stop(paste.key);
+    });
+    return true;
+  };
+  return { doing, setDoing, said, start, cancel, sendCode, leave };
+}

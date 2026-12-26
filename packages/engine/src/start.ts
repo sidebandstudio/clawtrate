@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import type { AgentAdapter } from "@clawtrate/agents";
+import { type AgentAdapter, unusedSkills } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -25,11 +25,12 @@ import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
 import { canAsk } from "./bots/can-ask.ts";
 import {
-  BOT_DECIDERS,
   botCreate,
   botUpdate,
   heldToAsking,
   moveFromTwoLine,
+  onceChosen,
+  STARTS_ON_AGENT,
 } from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
@@ -56,6 +57,7 @@ import {
   CLOSED_MS,
   markOpened,
   openForStart,
+  removeUnneeded,
   restoreOwn,
   retireAtCommit,
   sentBackFrom,
@@ -81,6 +83,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { ANEW_LEFT_LINE } from "./import/anew.ts";
 import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
@@ -119,6 +122,7 @@ import { createUploads, type Uploads } from "./tools/uploads.ts";
 import { virtualScreen } from "./tools/virtual-screen.ts";
 import { createTaskFiles, type TaskFiles } from "./turns/files.ts";
 import { Live } from "./turns/live.ts";
+import { loadingTasks } from "./turns/loading.ts";
 import {
   createTunnel,
   tunnelHolds,
@@ -134,6 +138,7 @@ import {
 } from "./turns/runner.ts";
 import { createLimitReads } from "./subscriptions/limit-reads.ts";
 import type { Command, CommitResult } from "./types.ts";
+import { DECIDERS } from "./commands.ts";
 import { IN_APP_UPDATE, updateCallers, type StartUpdate } from "./update-calls.ts";
 import { updateRuns } from "./update.ts";
 import { EngineClosingError, REPORT_ID_PREFIX, type Worker } from "./worker.ts";
@@ -416,15 +421,18 @@ export class EngineHeldError extends Error {
   readonly detail: string;
   /** For a copy the disk had no room for: the room it needed and the room there was, in bytes. */
   readonly room: { needed: number; free: number } | undefined;
+  /** The record is as the migration left it: the copy to put back is gone (`failing`). */
+  readonly copyGone: boolean;
   constructor(
     why: "failing" | "no-copy",
     failures: number,
     detail: string,
     room?: { needed: number; free: number },
+    copyGone = false,
   ) {
     super(
       why === "failing"
-        ? `The engine failed to start ${failures} times in a row after changing its record, and put it back as it was.${detail === "" ? "" : ` The last failure: ${detail}`}`
+        ? `The engine failed to start ${failures} times in a row after changing its record, and ${copyGone ? "could not put it back: the copy it made first is gone or can't be used" : "put it back as it was"}.${detail === "" ? "" : ` The last failure: ${detail}`}`
         : `The engine could not keep a copy of its record before changing it${detail === "" ? "" : ` (${detail})`}, and changed nothing.`,
     );
     this.name = "EngineHeldError";
@@ -432,6 +440,7 @@ export class EngineHeldError extends Error {
     this.failures = failures;
     this.detail = detail;
     this.room = room;
+    this.copyGone = copyGone;
   }
 }
 
@@ -471,7 +480,14 @@ async function holdClosed(
 ): Promise<Engine> {
   const engineId = readMeta(held.db, ENGINE_ID) ?? "";
   let control: ControlSocket | undefined;
+  let stopLooking = (): void => {};
   try {
+    // As an engine that is open looks, but for the copy it may still put back: held may last.
+    const lookForExpired = (): void => {
+      removeUnneeded(home, clock.now(), held.lock);
+      stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
+    };
+    lookForExpired();
     if (options.control !== undefined) {
       const said = {
         ok: false as const,
@@ -483,6 +499,7 @@ async function holdClosed(
         reads: SCHEMA_VERSION,
         detail: held.detail,
         ...(held.room && { needed: held.room.needed, free: held.room.free }),
+        ...(held.copyGone && { copyGone: true }),
         // Run by its own service: a restart of it, `service install`, tries again.
         service: options.runsOnItsOwn === true,
       };
@@ -493,6 +510,7 @@ async function holdClosed(
       );
     }
   } catch (error) {
+    stopLooking();
     held.db.close();
     held.lock.release();
     throw error;
@@ -504,6 +522,7 @@ async function holdClosed(
     held: { why: held.why },
     close: () =>
       (closing ??= (async () => {
+        stopLooking();
         await control?.close();
         held.db.close();
         held.lock.release();
@@ -538,6 +557,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let scheduler: CheckInScheduler | undefined;
   let t3Watcher: T3Watcher | undefined;
   let programs: AgentWork | undefined;
+  const loading = loadingTasks();
   // The owner's apps that carry out a change to their computers, as the server and the tools share it.
   const computers = createComputerRequests();
   // And the one app a message came from, for the settings it keeps itself.
@@ -649,7 +669,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     const asksFirst = (agent: unknown) => canAskFirst(agents, agent);
     const keepsAsking = heldToAsking(asksFirst);
     // A bot's change of its own list is held to the same as a person's.
-    const updateBot = keepsAsking(botUpdate(canAskOf));
+    const onlyFree = (agent: unknown) => programs?.foundOnlyFree(agent);
+    const updateBot = keepsAsking(onceChosen(botUpdate(canAskOf), onlyFree));
     // A subscription's home is never the engine's own folder or inside it. A bot's add is undone
     // only while its own last look hasn't found it signed in.
     const deciders = {
@@ -657,10 +678,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         engineHome: folder,
         signedIn: (subscription) => programs?.foundSignedIn(subscription) === true,
       }),
-      "bot.create": botCreate(asksFirst),
+      ...Object.fromEntries(
+        STARTS_ON_AGENT.map((kind) => [kind, onceChosen(DECIDERS[kind]!, onlyFree)]),
+      ),
+      "bot.create": onceChosen(botCreate(asksFirst), onlyFree),
       "bot.update": updateBot,
-      "bot.relocate": keepsAsking(BOT_DECIDERS["bot.relocate"]!),
-      "bot.runs-on.undo": keepsAsking(BOT_DECIDERS["bot.runs-on.undo"]!),
+      "bot.relocate": keepsAsking(onceChosen(DECIDERS["bot.relocate"]!, onlyFree)),
+      "bot.runs-on.undo": keepsAsking(onceChosen(DECIDERS["bot.runs-on.undo"]!, onlyFree)),
       "setting.change.bot": settingChangeBot(updateBot),
       "bot.setting.change": settingChange(asksFirst),
       "move.said": moveSaid(asksFirst),
@@ -680,10 +704,13 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // Nobody could ask it why without a control socket, as for the app's own engine: the start
       // fails with what held it, and the next start, the app's Try again, tries again.
       if (options.control === undefined) {
+        // It ends here, so this is its one look: what earlier tries set aside goes at its date.
+        removeUnneeded(folder, clock.now(), opened.lock);
         opened.db.close();
         homeLock = undefined;
         opened.lock.release();
-        throw new EngineHeldError(opened.why, opened.failures, opened.detail, opened.room);
+        const { why, failures, detail, room, copyGone } = opened;
+        throw new EngineHeldError(why, failures, detail, room, copyGone);
       }
       return await holdClosed(folder, opened, version, options, clock);
     }
@@ -736,9 +763,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
-          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
         } catch {
           // Put back by the version it came from, or held at a later start.
+        }
+        // Put back or not: a later start that holds says it.
+        try {
+          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+        } catch {
+          // Its note stays as it was, without the reason.
         }
         throw error;
       }
@@ -942,13 +974,15 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     if (fixedPort !== undefined && port !== undefined && !(await fixedPort.free(port))) {
       throw new PortTakenError(port);
     }
+    /** Whether the start has done all it does: until then, the port kept before it stays. */
+    let started = false;
     /**
      * The port is kept while something points at it (a device session, an entry or a leftover of
      * the tunnel on record) and forgotten once nothing does.
      */
     const settlePort = (): void => {
       try {
-        if (server === undefined || record === undefined) return;
+        if (!started || server === undefined || record === undefined) return;
         const needed =
           fixedPort !== undefined || record.deviceRows().all().length > 0 || tunnelHolds(folder);
         if (needed) record.rememberPort(server.port);
@@ -1008,6 +1042,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           botsRoot,
           profile,
           preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
+          unusedSkills: (folder) => unusedSkills(folder, env),
         }),
         ...taskFileReaders({ record, botsRoot }),
         ...library.readers,
@@ -1080,6 +1115,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       },
       clock,
       live,
+      loading,
       tools,
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
@@ -1122,7 +1158,6 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       throw fixed !== undefined && taken ? new PortTakenError(fixed) : error;
     });
     tunnel?.listening(server.port);
-    settlePort();
     // On the local network again when it was on, with the key and certificate kept: a taken port or
     // a missing certificate is said, and the engine serves on as it does without it.
     await lan?.start();
@@ -1162,6 +1197,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       }
       // A copy of the record an update kept, and a record it set aside, go at the date in its name:
       // looked for now, which catches one whose date came while the engine was off, and once a day.
+      // All of them: a record opened to apps never takes a copy back, so none is needed any more.
       const lookForExpired = (): void => {
         removeExpired(folder, clock.now());
         stopLooking = clock.after(EXPIRED_LOOK_MS, lookForExpired);
@@ -1200,6 +1236,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         agents,
         resolveBot,
         live,
+        loading,
         clock,
         env: { ...env },
         situation,
@@ -1228,8 +1265,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           },
         },
         ...(machines && { machines, machineName: names.machine }),
+        computerName: names.own,
+        updated: async (agent, signal) => (await programs?.updated(agent, signal)) ?? 0,
       });
       const turns = runner;
+      // Nothing it meets stops a start: what it left, the next one tries again.
+      try {
+        record.beginAnew();
+      } catch {
+        log?.(ANEW_LEFT_LINE);
+      }
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {
@@ -1331,6 +1376,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       stopWaiting = clock.after(ACTIVATION_LOOK_MS, look);
     }
     running = true;
+    started = true;
+    settlePort();
     // Open to apps now. A failure here changes nothing for this start, so it never ends it.
     try {
       endAbandoned(folder, version, options.programRoot);

@@ -1,6 +1,7 @@
 // OpenCode in the app, on an engine of its own (opencode-engine.ts). First run lists it only once it
-// is on the computer; signed out, or not on the computer, its row says what to run, shows that
-// command with Copy, and turns Ready on Check again once it is so, however soon after the last look.
+// is on the computer; not there, Set up installs it, and it is Ready once its free models are
+// chosen; signed out, its row has its own command under Other ways, and turns Ready on Check again
+// once it is so, however soon after the last look.
 // A bot made on it in New bot starts on OpenCode's own default model, answers, and shows OpenCode
 // where Claude Code and Codex show: its Runs on row and sheet, Subscriptions, and Your plan, where one line
 // says it reports no limits. With
@@ -69,8 +70,6 @@ async function makeBot(
   await expect(page.getByTestId("composer-input")).toBeVisible();
 }
 
-const NOT_YET = "Not on this Mac yet. Install it with this command, then press Check again.";
-
 test("F-753: first run lists OpenCode only once it is on the computer", async ({ page }) => {
   const engine = await startOpenCodeEngine("not-found");
   try {
@@ -90,7 +89,7 @@ test("F-753: first run lists OpenCode only once it is on the computer", async ({
   }
 });
 
-test("F-753: signed out, OpenCode's row shows its own sign-in to run, and Check again finds it signed in", async ({
+test("F-753: signed out, OpenCode's row has its own sign-in to run under Other ways, and Check again finds it signed in", async ({
   page,
 }) => {
   const engine = await startOpenCodeEngine("signed-out");
@@ -98,9 +97,10 @@ test("F-753: signed out, OpenCode's row shows its own sign-in to run, and Check 
     await engine.open(page);
     const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
     await expect(row).toHaveAttribute("data-state", "not-signed-in");
-    await expect(
-      row.getByText("Not signed in yet. Sign in with this command, then press Check again."),
-    ).toBeVisible();
+    await expect(row.getByText("Couldn't load the free models.", { exact: true })).toBeVisible();
+    await expect(row.locator("code")).toBeHidden();
+    await picture(page, "first-run-no-free-models");
+    await row.getByText("Other ways").click();
     await expect(row.locator("code")).toHaveText("opencode auth login");
     await expect(row.getByRole("button", { name: "Copy" })).toBeVisible();
     await picture(page, "first-run-signed-out");
@@ -116,7 +116,7 @@ test("F-753: signed out, OpenCode's row shows its own sign-in to run, and Check 
   }
 });
 
-test("F-753: not on the computer, OpenCode's row in What your bots run on shows its install line, and Check again finds it", async ({
+test("F-753: not on the computer, Set up installs OpenCode, and it is Ready only once its free models are chosen", async ({
   page,
 }) => {
   const engine = await startOpenCodeEngine("not-found");
@@ -140,16 +140,55 @@ test("F-753: not on the computer, OpenCode's row in What your bots run on shows 
     await page.getByTestId("first-run").getByRole("button", { name: "More agents" }).click();
     const row = page.getByTestId("first-run").locator('[data-agent="opencode"]');
     await expect(row).toHaveAttribute("data-state", "not-found");
-    await expect(row.getByText(NOT_YET)).toBeVisible();
-    await expect(row.locator("code")).toHaveText("npm install -g opencode-ai@1");
-    // The engine never runs it: there is no Set up.
-    await expect(row.getByRole("button", { name: "Set up" })).toHaveCount(0);
+    await expect(row.locator("code")).toHaveCount(0);
     await picture(page, "agents-not-installed");
-    engine.set("ready");
-    await row.getByRole("button", { name: "Check again" }).click();
-    // Found, it moves up out of More agents.
-    await expect(row).toHaveAttribute("data-state", "ready");
+    await row.getByRole("button", { name: "Set up" }).click();
+    // Found, it moves up out of More agents, open at its next step.
+    await expect(row).toHaveAttribute("data-state", "unknown");
     await expect(row).not.toHaveAttribute("data-fold");
+    await expect(
+      row.getByText(
+        "The companies behind these models may use your chats to improve them. Don't send anything private.",
+      ),
+    ).toBeVisible();
+    await expect(row.getByRole("status")).toHaveCount(0);
+    await picture(page, "agents-free-models");
+    await row.getByRole("button", { name: "Use free models" }).click();
+    await expect(row.getByRole("status")).toHaveText("Ready");
+    await expect(row.getByText("Uses OpenCode's free models")).toBeVisible();
+    await picture(page, "agents-free-models-ready");
+  } finally {
+    await engine.close();
+  }
+});
+
+test("#5467: with only its free models, New bot's OpenCode row leads to their choice, and only then a bot is made on it", async ({
+  page,
+}) => {
+  const engine = await startOpenCodeEngine("only-free");
+  try {
+    await engine.open(page);
+    await makeBot(page, "Wren", "claude:claude");
+    await expect(page.getByTestId("transcript").getByText(REPLY, { exact: true })).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+n");
+    const dialog = page.getByTestId("new-bot");
+    await dialog.getByRole("textbox", { name: "Name" }).fill("Otto");
+    await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Keeps the notes.");
+    await dialog.getByRole("button", { name: "Next" }).click();
+    const choice = dialog.locator('[data-value="opencode:opencode"]');
+    await expect(choice).toBeDisabled();
+    await dialog.getByRole("button", { name: "Set up OpenCode" }).click();
+    const first = page.getByTestId("first-run");
+    await first.getByRole("button", { name: "Use free models" }).click();
+    await expect(first.locator('[data-agent="opencode"]').getByRole("status")).toHaveText("Ready");
+    await first.getByRole("button", { name: "Done" }).click();
+    // Back at New bot, with what was typed kept.
+    await expect(dialog).toContainText("Otto");
+    await choice.click();
+    await expect(choice).toBeChecked();
+    await dialog.getByTestId("create").click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByTestId("bot-list")).toContainText("Otto");
   } finally {
     await engine.close();
   }

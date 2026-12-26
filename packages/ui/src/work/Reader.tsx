@@ -22,6 +22,7 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
+import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
 import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
@@ -45,6 +46,7 @@ import {
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
 import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import type { StepRef } from "./links.tsx";
 import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
 import {
@@ -142,11 +144,11 @@ export function Reader({
   list: TaskFileList | null;
   now: number;
   initialView: View | null;
-  focusStep: string | null;
+  focusStep: StepRef | null;
   backLabel: string;
   onBack: () => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
   /** What the head calls it where that isn't the file's name. */
@@ -718,7 +720,7 @@ export function Reader({
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
-              key={changes.map((change) => change.stepId).join(" ")}
+              key={changeIds(changes)}
               bridge={bridge}
               engine={engine}
               taskKey={source.key}
@@ -822,7 +824,7 @@ function SourceLine({
 }: {
   step: FileSource | null;
   bot: string;
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
 }) {
   if (!step)
     return (
@@ -845,12 +847,7 @@ function SourceLine({
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
       {onShowInChat && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => onShowInChat(step.stepId)}
-        >
+        <button type="button" className="button" data-size="sm" onClick={() => onShowInChat(step)}>
           Show in chat
         </button>
       )}
@@ -879,7 +876,7 @@ function Outcome({
   hasContent: boolean;
   onRetry: () => void;
   sourceStep: FileSource | null;
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   facts: {
     name: string;
     path: string;
@@ -945,7 +942,7 @@ function Outcome({
             type="button"
             className="button"
             data-size="sm"
-            onClick={() => onShowInChat(sourceStep.stepId)}
+            onClick={() => onShowInChat(sourceStep)}
           >
             Show in chat
           </button>
@@ -1136,6 +1133,10 @@ export function stepChange(source: FileSource, read: StepRead | null, engine: bo
   };
 }
 
+/** A change by its run and step: another run can use the same step id. */
+const changeId = (source: StepRef) => runStepKey(source.runId, source.stepId);
+const changeIds = (changes: FileSource[]) => changes.map(changeId).join("\n");
+
 const actionTitle = (source: FileSource, name: string) =>
   source.action === "write"
     ? `Wrote ${name}`
@@ -1143,7 +1144,7 @@ const actionTitle = (source: FileSource, name: string) =>
       ? `Edited ${name}`
       : `Patched ${name}`;
 
-function ChangesView({
+export function ChangesView({
   bridge,
   engine,
   taskKey,
@@ -1162,14 +1163,14 @@ function ChangesView({
   name: string;
   changes: FileSource[];
   checkout: boolean;
-  focusStep: string | null;
-  onShowInChat: ((stepId: string) => void) | null;
+  focusStep: StepRef | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   now: number;
 }) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
     changes.map((source) => ({ source, hunks: null, state: "loading" })),
   );
-  const ids = changes.map((change) => change.stepId).join("\n");
+  const ids = changeIds(changes);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -1180,6 +1181,7 @@ function ChangesView({
             type: "readStepRaw",
             key: taskKey,
             stepId: source.stepId,
+            runId: source.runId,
           });
           next = stepChange(source, read, engine);
         } catch (error) {
@@ -1192,7 +1194,7 @@ function ChangesView({
         }
         if (!live) return;
         setSteps((previous) =>
-          previous.map((each) => (each.source.stepId === source.stepId ? next : each)),
+          previous.map((each) => (changeId(each.source) === changeId(source) ? next : each)),
         );
       }
     })();
@@ -1227,7 +1229,7 @@ function ChangesView({
   useEffect(() => {
     if (!focusStep || focused.current) return;
     const block = listRef.current?.querySelector<HTMLElement>(
-      `[data-step="${CSS.escape(focusStep)}"]`,
+      `[data-step="${CSS.escape(changeId(focusStep))}"]`,
     );
     if (block) {
       focused.current = true;
@@ -1250,8 +1252,8 @@ function ChangesView({
             return (
               <section
                 className="change"
-                key={change.source.stepId}
-                data-step={change.source.stepId}
+                key={changeId(change.source)}
+                data-step={changeId(change.source)}
                 aria-label={head}
               >
                 <p className="change-head">
@@ -1267,7 +1269,7 @@ function ChangesView({
                       type="button"
                       className="button"
                       data-size="sm"
-                      onClick={() => onShowInChat(change.source.stepId)}
+                      onClick={() => onShowInChat(change.source)}
                     >
                       Show in chat
                     </button>

@@ -27,7 +27,6 @@ import {
 
 const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const FIRST = "scene=first-bot&access=admin&accounts=none";
-const PROGRAM = "~/.local/bin/clawtrate-engine";
 const NO_FEED =
   "Couldn't reach the update server. Check your internet connection, then press Try again.";
 const PORT_TAKEN =
@@ -193,8 +192,10 @@ async function computers(page: Page, background: string, theme?: Theme, answer?:
   return settings;
 }
 
+const NOT_STARTED = "The new version didn't start. Your data is as it was before the update.";
+
 /**
- * Each state the cover shows, its words, command and buttons, and what the rail's foot says.
+ * Each state the cover shows, its words and buttons, and what the rail's foot says.
  * `alert`: why the update didn't go through.
  */
 const STATES: {
@@ -202,27 +203,26 @@ const STATES: {
   foot: string;
   title: string;
   line: string | null;
-  command?: string;
   alert?: string;
   buttons: string[];
 }[] = [
   {
     name: "starting",
-    foot: "Connecting to this Mac…",
+    foot: "Connecting…",
     title: "Loading your bots",
     line: "They're starting on this Mac.",
     buttons: [],
   },
   {
     name: "loading",
-    foot: "Connecting to this Mac…",
+    foot: "Connecting…",
     title: "Loading your bots",
     line: "They're starting on this Mac.",
     buttons: [],
   },
   {
     name: "no-answer",
-    foot: "Connecting to this Mac…",
+    foot: "Connecting…",
     title: "Your bots on this Mac aren't responding",
     line: "Clawtrate keeps trying. If this goes on, restart this Mac.",
     buttons: ["Try now", "Open without them"],
@@ -259,8 +259,36 @@ const STATES: {
     name: "held",
     foot: "Not connected",
     title: "Your bots on this Mac couldn't finish updating",
-    line: "To see why and how to go back, run this in Terminal:",
-    command: `${PROGRAM} status`,
+    line: `${NOT_STARTED} You can go back to version 1.4.0.`,
+    buttons: ["Go back to 1.4.0", "Open without them"],
+  },
+  {
+    name: "held-by-hand",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: `${NOT_STARTED} Restart this Mac, then press Try again.`,
+    buttons: ["Try again", "Open without them"],
+  },
+  {
+    name: "held-no-copy",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "Your data couldn't be backed up first, so nothing was changed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.",
+    buttons: ["Go back to 1.4.0", "Open without them"],
+  },
+  {
+    name: "going-back",
+    foot: "Going back…",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: "This can take a few minutes.",
+    buttons: ["Going back…", "Open without them"],
+  },
+  {
+    name: "back-failed",
+    foot: "Not connected",
+    title: "Your bots on this Mac couldn't finish updating",
+    line: NOT_STARTED,
+    alert: "The version before didn't start either. Restart this Mac, then press Try again.",
     buttons: ["Try again", "Open without them"],
   },
   {
@@ -405,11 +433,8 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const status = screen.getByRole("status").first();
         if (state.line === null) await expect(status).toHaveText(state.title);
         else await expect(status).toContainText(state.line);
-        if (state.command) await expect(screen.locator("code")).toHaveText(state.command);
-        else await expect(screen.locator("code")).toHaveCount(0);
         if (state.alert) await expect(screen.getByRole("alert")).toHaveText(state.alert);
-        const names = (await buttonNames(screen)).filter((name) => name !== "Copy command");
-        expect(names).toEqual(state.buttons);
+        expect(await buttonNames(screen)).toEqual(state.buttons);
         await expect(foot(page)).toContainText(state.foot);
         // The app's frame stays, and the keyboard stays where it was.
         await expect(page.getByRole("button", { name: /^Settings/ })).toBeVisible();
@@ -595,8 +620,8 @@ const CHAT_STAYS: {
   engine: NonNullable<ClawtrateState["connection"]["backgroundEngine"]>;
   foot: string;
 }[] = [
-  { engine: { state: "starting", app: "on" }, foot: "Connecting to this Mac…" },
-  { engine: { state: "no-answer", app: "on" }, foot: "Connecting to this Mac…" },
+  { engine: { state: "starting", app: "on" }, foot: "Connecting…" },
+  { engine: { state: "no-answer", app: "on" }, foot: "Connecting…" },
   { engine: { state: "stopped", service: true, launcher: true, app: "on" }, foot: "Not running" },
   { engine: { state: "held", why: "failing", app: "on" }, foot: "Not connected" },
   { engine: { state: "too-old", version: "1.4.0", app: "on" }, foot: "Not connected" },
@@ -676,7 +701,6 @@ const NOT_YET: Partial<ClawtrateState["connection"]> = {
   tunnel: { on: false, available: true },
   lan: { on: false, listening: false },
 };
-const WITH_PROGRAM = { ...OPEN, launcher: true } as const;
 
 /**
  * Settings on this Mac's background bots, at the section named `name`. `unpaired`: its devices are
@@ -685,7 +709,7 @@ const WITH_PROGRAM = { ...OPEN, launcher: true } as const;
 async function notYet(page: Page, name: string, theme?: Theme, unpaired = false) {
   await openFixture(page, `${ON}&${query("ready")}`, theme);
   await expect(page.getByTestId("composer-input")).toBeVisible();
-  await drop(page, WITH_PROGRAM, NOT_YET);
+  await drop(page, OPEN, NOT_YET);
   if (unpaired)
     await page.evaluate(() => {
       type Host = { invoke(command: { type: string }): Promise<unknown> };
@@ -735,21 +759,21 @@ const waysNow = (page: Page, ways: Pick<ClawtrateState["connection"], "tunnel" |
     }));
   }, ways);
 
-/**
- * What `page` says of a key that is gone: the sentence, then the command that makes a new one in the
- * box every command has, whose button copies all of it.
- */
+/** What `card` says of a key that is gone, and Make a new key there, which asks and then makes the code. */
 async function lostKey(page: Page, card: Locator, shot: string) {
   await expect(card.getByRole("alert")).toHaveText(
-    "This Mac lost the key your devices check. To add a device, make a new key in Terminal, then make a new code here. Phones and other computers that check the old key must then be connected again.",
+    "This computer lost the key your devices check. To add a device or use the local network, make a new key. Devices that check the old one must then be connected again.",
   );
-  await expect(card.locator(".command code")).toHaveText(`${PROGRAM} pair --new-key`);
+  await expect(card.getByRole("button")).toHaveText(["Make a new key"]);
   await picture(page, shot);
-  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await card.getByRole("button", { name: "Copy command" }).click();
+  await card.getByRole("button", { name: "Make a new key" }).click();
+  const ask = page.getByTestId("new-key");
+  await expect(ask.getByRole("heading")).toHaveText("Make a new key?");
+  await ask.getByRole("button", { name: "Make a new key" }).click();
+  await expect(ask).toHaveCount(0);
   await expect
-    .poll(() => page.evaluate(() => navigator.clipboard.readText()))
-    .toBe(`${PROGRAM} pair --new-key`);
+    .poll(() => presses(page))
+    .toEqual([{ type: "backgroundEngineNewKey", drawn: { state: "open", app: "on" } }]);
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
@@ -757,11 +781,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test.use(contextFor(size));
 
     for (const theme of ["dark", "light"] as const)
-      test(`#4124: after a lost key this Mac's page says to make a new one and a new code, with the command in a box that copies it, ${theme}`, async ({
+      test(`#4124: after a lost key this Mac's page makes a new one, and then the code, ${theme}`, async ({
         page,
       }) => {
         const settings = await notYet(page, "Computers", theme, true);
-        await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: true, available: true } });
+        await drop(page, OPEN, { ...NOT_YET, tunnel: { on: true, available: true } });
         await page.evaluate(() => {
           type Host = { invoke(command: { type: string }): Promise<unknown> };
           const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
@@ -784,8 +808,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         const phone = settings.getByTestId("other-phone");
         // Your iPhone asks for a code itself, which a lost key stops.
         await lostKey(page, phone, `background-lost-key-${theme}-${size.name}.png`);
-        // The new code is made there.
-        await phone.getByRole("button", { name: "Make a code" }).click();
+        // The code comes without another press.
         await expect(phone.getByRole("button", { name: "Copy code" })).toBeVisible();
         await expect(phone.getByRole("alert")).toHaveCount(0);
         await expect(phone.locator(".command")).toHaveCount(1);
@@ -796,7 +819,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
       }) => {
         const settings = await notYet(page, "Computers", theme, true);
-        await drop(page, WITH_PROGRAM, {
+        await drop(page, OPEN, {
           ...NOT_YET,
           tunnel: { on: false, available: false },
           lan: { on: true, listening: false },
@@ -833,7 +856,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
 
     for (const theme of ["dark", "light"] as const)
-      test(`#4124: after a lost key Add a computer on this Mac's bots has the command in the same box, ${theme}`, async ({
+      test(`#4124: after a lost key Add a computer on this Mac's bots makes a new one, and then the code, ${theme}`, async ({
         page,
       }) => {
         const settings = await notYet(page, "Computers", theme);
@@ -841,14 +864,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           type Host = { invoke(command: { type: string }): Promise<unknown> };
           const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
           const invoke = fixture.invoke.bind(fixture);
-          fixture.invoke = async (command) =>
-            command.type === "workCode" ? { kind: "no-key", why: "gone" } : invoke(command);
+          let lost = true;
+          fixture.invoke = async (command) => {
+            if (command.type !== "workCode") return invoke(command);
+            if (!lost)
+              return {
+                kind: "made",
+                code: "MADEUPCODE",
+                host: null,
+                expiresAt: Date.now() + 60_000,
+              };
+            lost = false;
+            return { kind: "no-key", why: "gone" };
+          };
         });
         await settings.getByRole("button", { name: /^Add computer/ }).click();
         const card = settings.getByTestId("work-code");
         await card.getByRole("button", { name: "Make a code" }).click();
         await lostKey(page, card, `background-lost-key-add-${theme}-${size.name}.png`);
-        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+        await expect(card.getByTestId("work-code-text")).toHaveText("MADEUPCODE");
       });
 
     for (const theme of ["dark", "light"] as const)
@@ -868,7 +902,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     }) => {
       const settings = await notYet(page, "Connections");
       await expect(settings.getByTestId("access-not-yet")).toBeVisible();
-      await drop(page, WITH_PROGRAM, { ...NOT_YET, googleAccounts: true });
+      await drop(page, OPEN, { ...NOT_YET, googleAccounts: true });
       await expect(settings.getByTestId("access-not-yet")).toHaveCount(0);
       await expect(page.getByRole("heading", { name: "Providers" }).first()).toBeVisible();
     });
@@ -903,7 +937,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByRole("button", { name: "Add to Slack" })).toBeVisible();
     });
 
-    test("#4124: this Mac's page has a button that lets phones in, then says how to remove every phone and app", async ({
+    test("#4124: this Mac's page has a button that lets phones in, then one that removes all phones and apps", async ({
       page,
     }) => {
       const settings = await notYet(page, "Computers", undefined, true);
@@ -916,29 +950,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "Once you let devices in, they can connect from anywhere with Tailscale.",
       );
       await expect(card.getByRole("button", { name: "Let devices in" })).toBeVisible();
-      const off = settings.getByTestId("in-terminal");
-      await expect(off).toHaveCount(1);
-      await expect(off).toContainText(
-        "To remove every phone and app at once, including this one, run this in Terminal:",
-      );
-      await expect(off.locator("code")).toHaveText(`${PROGRAM} sharing off`);
-      await expect(off).toContainText(
-        "This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.",
-      );
-      // Right under the command, not beside it.
-      const ran = (await off.locator(".command").boundingBox())!;
-      const under = (await off.locator(".other-code-under").boundingBox())!;
-      expect(under.y).toBeGreaterThanOrEqual(ran.y + ran.height);
-      expect(under.y - ran.y - ran.height).toBeLessThan(20);
+      await expect(
+        settings.getByTestId("remove-all").getByRole("button", {
+          name: "Remove all phones and apps",
+        }),
+      ).toBeVisible();
       await picture(page, `background-phones-no-way-in-dark-${size.name}.png`);
       // Without Tailscale, the Wi-Fi.
-      await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: false, available: false } });
+      await drop(page, OPEN, { ...NOT_YET, tunnel: { on: false, available: false } });
       await expect(card.locator("small")).toHaveText(
         "Once you let devices in, they can connect on the same Wi-Fi as this Mac.",
       );
       await picture(page, `background-phones-wifi-dark-${size.name}.png`);
       // Let in: the engine says so, and the code's row takes the button's place.
-      await drop(page, WITH_PROGRAM, { ...NOT_YET, tunnel: { on: true, available: true } });
+      await drop(page, OPEN, { ...NOT_YET, tunnel: { on: true, available: true } });
       await expect(card).toHaveCount(0);
       await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
       // The press from before there was a way in makes no code now.
@@ -1062,6 +1087,43 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(settings.getByRole("button", { name: "Make a code" })).toBeVisible();
     });
 
+    test("#4124: Remove all phones and apps asks first, by name, says that it runs, and then what is left to do", async ({
+      page,
+    }) => {
+      const { settings } = await phonesOut(page, "phones-out", "failed");
+      const button = settings.getByRole("button", { name: "Remove all phones and apps" });
+      await button.click();
+      const ask = page.getByTestId("remove-all-asks");
+      await expect(ask.getByRole("heading")).toHaveText("Remove all phones and apps?");
+      await expect(ask).toContainText(
+        "This disconnects iPhone from your bots on this Mac, and this app too.",
+      );
+      await expect(ask).toContainText(
+        "Each phone or app needs a new setup code to connect again. To bring this app back, press “Turn on sharing and connect” in it on this Mac.",
+      );
+      await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+      await picture(page, `background-remove-all-dark-${size.name}.png`);
+      await page.keyboard.press("Escape");
+      await expect(ask).toHaveCount(0);
+      expect(await presses(page)).toEqual([]);
+      await button.click();
+      await hold(page);
+      await ask.getByRole("button", { name: "Remove all" }).click();
+      const under = ask.getByRole("button", { name: "Removing…" });
+      await expect(under).toHaveAttribute("aria-disabled", "true");
+      await under.click({ force: true });
+      await expect
+        .poll(() => presses(page))
+        .toEqual([{ type: "backgroundEngineSharingOff", drawn: { state: "open", app: "on" } }]);
+      await picture(page, `background-remove-all-running-dark-${size.name}.png`);
+      await release(page);
+      await expect(ask.getByRole("alert")).toHaveText(
+        "Couldn't remove them. They may still be connected. Press Try again.",
+      );
+      await expect(ask.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `background-remove-all-failed-dark-${size.name}.png`);
+    });
+
     test("#4124: with Tailscale not there and the Wi-Fi already on, no button offers to let devices in", async ({
       page,
     }) => {
@@ -1099,7 +1161,7 @@ test.describe("When this Mac's background bots count as on screen", () => {
     await expect(page.getByTestId("background-screen")).toHaveCount(0);
     // It connects again, its bots not read yet: neither a cover nor the connection's own screen.
     await drop(page, OPEN, { status: "connecting" });
-    await expect(foot(page)).toContainText("Connecting to this Mac…");
+    await expect(foot(page)).toContainText("Connecting…");
     await expect(page.getByTestId("background-screen")).toHaveCount(0);
     await expect(page.getByRole("region", { name: "Conversation" })).toBeVisible();
   });
@@ -1258,7 +1320,7 @@ test.describe("What this Mac's background engine's buttons do", () => {
         { type: "backgroundEngineLook" },
         { type: "backgroundEngineWithout", drawn: { state: "no-answer", app: "on" } },
       ]);
-    screen = await cover(page, "held", undefined, "changed");
+    screen = await cover(page, "held-by-hand", undefined, "changed");
     await screen.getByRole("button", { name: "Try again" }).click();
     await expect.poll(() => presses(page)).toEqual([{ type: "backgroundEngineLook" }]);
   });
@@ -1266,7 +1328,9 @@ test.describe("What this Mac's background engine's buttons do", () => {
   for (const [background, button, running, type, state] of [
     ["stopped-both", "Start", "Starting…", "backgroundEngineStart", "stopped"],
     ["too-old", "Update", "Updating…", "backgroundEngineUpdate", "too-old"],
+    ["held", "Go back to 1.4.0", "Going back…", "backgroundEngineBack", "held"],
   ] as const) {
+    const to = type === "backgroundEngineBack" ? { to: "1.4.0" } : {};
     test(`#4124: ${button} sends one command with what was drawn, says that it runs, and is one press`, async ({
       page,
     }) => {
@@ -1276,7 +1340,9 @@ test.describe("What this Mac's background engine's buttons do", () => {
       const under = screen.getByRole("button", { name: running });
       await expect(under).toHaveAttribute("aria-disabled", "true");
       await under.click({ force: true });
-      await expect.poll(() => presses(page)).toEqual([{ type, drawn: { state, app: "on" } }]);
+      await expect
+        .poll(() => presses(page))
+        .toEqual([{ type, drawn: { state, app: "on" }, ...to }]);
       await release(page);
       await expect(screen.getByRole("button", { name: button, exact: true })).toBeVisible();
       await expect(page.getByRole("alert")).toHaveCount(0);
@@ -1290,7 +1356,9 @@ test.describe("What this Mac's background engine's buttons do", () => {
       await expect(screen.getByRole("alert")).toHaveText(
         button === "Start"
           ? "They didn't start. If this goes on, restart this Mac."
-          : "The update didn't go through. Try again in a minute.",
+          : button === "Update"
+            ? "The update didn't go through. Try again in a minute."
+            : "They couldn't go back. Restart this Mac, then press Try again.",
       );
       await screen.getByRole("button", { name: "Try again" }).click();
       await expect
@@ -1322,6 +1390,36 @@ test.describe("What this Mac's background engine's buttons do", () => {
     await expect
       .poll(() => presses(page))
       .toEqual([{ type: "backgroundEngineUpdate", drawn: { state: "too-old", app: "on" } }]);
+  });
+
+  test("#4124: going back can't be pressed again while it goes on, and its page turns with it", async ({
+    page,
+  }) => {
+    const screen = await cover(page, "going-back");
+    await screen.getByRole("button", { name: "Going back…" }).click({ force: true });
+    const held = {
+      state: "held",
+      why: "failing",
+      launcher: true,
+      back: "1.4.0",
+      app: "on",
+    } as const;
+    const title = "Your bots on this Mac couldn't finish updating";
+    // Its restart stops the engine for a moment.
+    await tell(page, { ...held, state: "stopped", update: { state: "running", back: true } });
+    await expect(screen.getByRole("heading")).toHaveText(title);
+    await expect(screen).toContainText("This can take a few minutes.");
+    await tell(page, { ...held, update: { state: "failed", back: true, why: "no-previous" } });
+    await expect(screen.getByRole("alert")).toHaveText(
+      "The version before isn't on this Mac any more. Restart this Mac, then press Try again.",
+    );
+    expect(await presses(page)).toEqual([]);
+    await screen.getByRole("button", { name: "Try again" }).click();
+    await expect
+      .poll(() => presses(page))
+      .toEqual([
+        { type: "backgroundEngineBack", drawn: { state: "held", app: "on" }, to: "1.4.0" },
+      ]);
   });
 
   test("#4124: Check for updates opens Settings › Updates and sends nothing", async ({ page }) => {
@@ -1631,8 +1729,8 @@ test.describe("What this Mac's background engine's buttons do", () => {
     await expect(screen.locator(":focus")).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(screen).toBeVisible();
-    // The keyboard reaches Copy, then the filled button, then the grey one.
-    expect(await buttonNames(screen)).toEqual(["Copy command", "Try again", "Open without them"]);
+    // The keyboard reaches the filled button, then the grey one.
+    expect(await buttonNames(screen)).toEqual(["Go back to 1.4.0", "Open without them"]);
   });
 
   test("#4124: beside the app's own bots there's no cover, and a listed engine has no card", async ({

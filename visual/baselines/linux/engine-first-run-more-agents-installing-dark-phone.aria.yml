@@ -6,7 +6,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent you already have, on your own plan.
+  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -15,16 +15,14 @@
       - status: Ready
     - listitem:
       - paragraph: Codex
-      - paragraph: Not on this Mac.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
       - button "Set up"
     - listitem:
       - button "More agents" [expanded]
     - listitem:
       - paragraph: OpenCode
-      - paragraph: Not on this Mac yet. Install it with this command, then press Check again.
-      - button "Check again"
-      - code: npm install -g opencode-ai@1
-      - button "Copy"
+      - paragraph: Not on this Mac.
+      - button "Set up"
     - listitem:
       - paragraph: Kiro
       - paragraph: Step 1 of 2

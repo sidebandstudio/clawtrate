@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Voice":
   - heading "Voice" [level=3]
@@ -50,5 +48,6 @@
     - heading "Where speech goes" [level=2]
     - button "Close"
     - text: Dictation On this Mac Spoken replies On this Mac Your bot Only text goes to the bot.
+    - button "Done"
   - status
 - status

@@ -379,6 +379,15 @@ button.brand {
   color: var(--text-muted);
 }
 
+/* Why Clawtrate must move first, over its longer button. */
+.update-panel-foot:has(> .update-panel-move) {
+  flex-wrap: wrap;
+}
+
+.update-panel-move {
+  flex-basis: 100%;
+}
+
 .update-panel .engine-update {
   padding: 0;
 }

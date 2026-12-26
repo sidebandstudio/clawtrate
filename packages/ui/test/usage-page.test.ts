@@ -1,5 +1,12 @@
 // The Usage page's numbers, prices and chart geometry (#4655).
-import type { GatewayAccount, UsageHistory, UsageHistoryRow } from "@clawtrate/core";
+import {
+  firstChoice,
+  pictureWithChoice,
+  type AvatarColor,
+  type GatewayAccount,
+  type UsageHistory,
+  type UsageHistoryRow,
+} from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -14,6 +21,7 @@ import {
   linePath,
   money,
   OTHERS,
+  ownTone,
   scaleTop,
   shortCount,
   TONES,
@@ -33,6 +41,10 @@ const tokens = (input: number, cached: number, output: number) => ({
   output,
   total: input + cached + output,
 });
+
+/** A real 2×2 PNG, for a creature's choice to be written into. */
+const PNG =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGP4z8DAAMIM/4EAAB/uBfsL2WiLAAAAAElFTkSuQmCC";
 
 describe("#4655: API prices", () => {
   it("#4655: a model's price is found by its API id, whatever its case or release date", () => {
@@ -225,6 +237,25 @@ describe("#4655: colours, windows and names", () => {
     const tones = shown.map(tonesOf(order, shown));
     expect(new Set(tones).size).toBe(shown.length);
     expect(Math.max(...tones)).toBeLessThanOrEqual(TONES);
+  });
+
+  it("#5506: a bot's line has its creature's colour, and two alike still differ", () => {
+    const wears = (color: AvatarColor) => ({
+      id: color,
+      avatarUrl: pictureWithChoice(PNG, firstChoice("clawling", color)),
+    });
+    const [blue, violet, white] = (["blue", "violet", "white"] as const).map((each) =>
+      ownTone(wears(each)),
+    );
+    expect([blue, violet, white]).toEqual([4, 2, undefined]);
+    // Its own picture, and a bot that is gone, have none.
+    expect(ownTone({ id: "a", avatarUrl: "https://example.com/a.jpg" })).toBeUndefined();
+    expect(ownTone(undefined)).toBeUndefined();
+    const own = (key: string) => ({ a: blue, b: violet, c: blue })[key];
+    const order = [..."abcd"];
+    expect(order.map(tonesOf(order, order, own))).toEqual([4, 2, 1, 3]);
+    // The same whichever are shown.
+    expect(tonesOf(order, ["c"], own)("c")).toBe(1);
   });
 
   it("#4655: the short window and the week have columns; any other window is under its plan", () => {

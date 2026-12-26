@@ -51,6 +51,9 @@ export interface Heard {
   forwarded?: true;
 }
 
+/** One of those that its person deleted soon after, by its ids. */
+export type Deleted = Pick<Heard, "id" | "user" | "channel" | "server">;
+
 export type Button =
   | {
       press: "stop" | "see" | "new-chat";
@@ -84,13 +87,14 @@ export type ListenerCall =
 export type FromListener =
   | { t: "listener"; protocol: number; signature: string }
   | { t: "heard"; message: Heard }
+  | { t: "deleted"; message: Deleted }
   | { t: "answer"; id: string; answer: CallAnswer }
   /** One piece of the file has left the listener, so another one may come. */
   | { t: "more"; id: string };
 export type ToListener =
   | { t: "hello"; protocol: number; origin: string; nonce: string }
   | { t: "ready" }
-  /** The message is recorded: it needn't come again. */
+  /** The message is recorded: it needn't come again. Of a deleted one, the id is its `deletedId`. */
   | { t: "taken"; id: string }
   | { t: "call"; id: string; call: ListenerCall }
   /** The rest of the file won't come. */
@@ -170,6 +174,13 @@ export function heardOf(value: unknown): Heard | null {
     ...(forwarded === true && { forwarded }),
   };
 }
+
+export function deletedOf(value: unknown): Deleted | null {
+  const { id, user, channel, server } = record(value) ?? {};
+  if (!snowflake(id) || !snowflake(user) || !snowflake(channel)) return null;
+  return server === null || snowflake(server) ? { id, user, channel, server } : null;
+}
+export const deletedId = ({ id }: Pick<Deleted, "id">): string => `deleted-${id}`;
 
 /** A call on the list, with nothing else in it, or null. */
 export function callOf(value: unknown): ListenerCall | null {

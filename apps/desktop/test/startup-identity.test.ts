@@ -71,6 +71,8 @@ const recorded = vi.hoisted(() => ({
   trayTip: null as string | null,
   trayClick: null as (() => void) | null,
   dockVisible: true,
+  /** The page's storage was written to the disk. */
+  flush: vi.fn(),
   popup: vi.fn(),
   showMenuBar: vi.fn(),
   caption: vi.fn(),
@@ -329,7 +331,11 @@ vi.mock("electron", () => {
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on(channel: string, handler: Listener) {
-        if (channel === "clawtrate:computer-keys" || channel === "clawtrate:badge")
+        if (
+          ["clawtrate:computer-keys", "clawtrate:badge", "clawtrate:storage-written"].includes(
+            channel,
+          )
+        )
           recorded.handlers.set(channel, handler);
       },
     },
@@ -401,6 +407,7 @@ vi.mock("electron", () => {
         webRequest: { onBeforeRequest() {} },
         setPermissionRequestHandler() {},
         setPermissionCheckHandler() {},
+        flushStorageData: recorded.flush,
       },
     },
     shell: {},
@@ -581,7 +588,8 @@ describe("this Mac's background engine as the app starts", () => {
     const { startHostRuntime } = await import("../src/host/runtime.ts");
     const runtime = await (startHostRuntime as unknown as () => Promise<object>)();
     const stop = vi.fn(async () => {});
-    const openThisMac = vi.fn(async ({ store }: { home: string; own: string; store: unknown }) => ({
+    type Given = { home: string; own: string; store: unknown; helper: string | undefined };
+    const openThisMac = vi.fn(async ({ store }: Given) => ({
       status: () => ({ engine: { state: "open" }, joined, offer: null }),
       shown: () => ({ state: "open", app: joined ? "on" : "beside" }),
       engineId: "engine",
@@ -607,7 +615,13 @@ describe("this Mac's background engine as the app starts", () => {
       JOINS_THIS_MAC: true,
       ...(person && { joinsThisMac: (on: boolean) => on }),
     }));
+    // As a packaged app has it.
+    Object.defineProperty(process, "resourcesPath", {
+      value: "/nowhere/Contents/Resources",
+      configurable: true,
+    });
     onTestFinished(() => {
+      Reflect.deleteProperty(process, "resourcesPath");
       vi.doUnmock("../src/host/this-mac.ts");
       vi.doUnmock("../src/engine/mode.ts");
       vi.restoreAllMocks();
@@ -633,7 +647,8 @@ describe("this Mac's background engine as the app starts", () => {
     const computers = vi.spyOn(await import("../src/host/other-computer.ts"), "withOtherComputer");
     const { openThisMac, engine } = await switchedOn(true, true);
     expect(openThisMac).toHaveBeenCalledOnce();
-    const [{ home, own }] = openThisMac.mock.calls[0]!;
+    const [{ home, own, helper }] = openThisMac.mock.calls[0]!;
+    expect(helper).toBe("/nowhere/Contents/Helpers/ClawtrateEngineLauncher");
     // Still this run's own folder: only a person's own launch is given the real one.
     expect(basename(home)).toBe("background-engine");
     expect(engine).toHaveBeenCalledOnce();
@@ -970,6 +985,40 @@ it("#312: Windows never carries a held Alt across a document commit", async () =
   win.webContents.emit("before-input-event", event, { type: "keyUp", key: "Alt" });
   expect(event.preventDefault).not.toHaveBeenCalled();
   expect(recorded.popup).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["darwin", "before-quit"],
+  ["darwin", "before-quit-for-update"],
+  ["darwin", "shutdown"],
+  ["win32", "before-quit"],
+] as const)(
+  "#5865: what was typed is on the disk before the app ends, on %s at %s",
+  async (os, event) => {
+    await startWith(os, []);
+    recorded.flush.mockClear();
+    if (event === "before-quit") quit();
+    else emit(event);
+    expect(recorded.flush).toHaveBeenCalled();
+  },
+);
+
+it("#5865: the app page's word that it wrote something puts it on the disk soon, and no other page's does", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const wrote = recorded.handlers.get("clawtrate:storage-written")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  recorded.flush.mockClear();
+  vi.useFakeTimers();
+  try {
+    wrote({ ...own, senderFrame: { ...own.senderFrame } });
+    vi.advanceTimersByTime(10_000);
+    expect(recorded.flush).not.toHaveBeenCalled();
+    wrote(own);
+    vi.advanceTimersByTime(1_000);
+    expect(recorded.flush).toHaveBeenCalledOnce();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {

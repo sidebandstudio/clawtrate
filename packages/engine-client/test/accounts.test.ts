@@ -7,9 +7,15 @@ import type { Shell, ShellAgent, ShellBot, ShellSubscription } from "@clawtrate/
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
-import { ENGINE_AGENT_NAMES, engineState, firstBotModel } from "../../ui/src/bots/words.ts";
+import {
+  cantAskLine,
+  ENGINE_AGENT_NAMES,
+  engineState,
+  firstBotModel,
+} from "../../ui/src/bots/words.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
+import { foldShell } from "../src/fold/shell.ts";
 import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
 import { connected, engine, peer, stamp, until } from "./engine.ts";
 
@@ -155,6 +161,102 @@ describe("accounts' words on the engine", () => {
     expect(firstBotModel(accounts, null)).toBeNull();
     // New bot names the agents as the client does.
     expect(ENGINE_AGENT_NAMES).toEqual(AGENT_NAMES);
+  });
+
+  it("#5467: OpenCode waits in New bot while nobody chose its free models, also while a look runs", () => {
+    const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
+      foldAccounts(
+        from,
+        shellOf([subscription("opencode")], [agentRow("opencode", row)]),
+        READ,
+        10,
+      );
+    const waits = (state: ClawtrateState) => {
+      const [account] = state.accounts.accounts;
+      return [account?.freeModels, engineState(account!, "this Mac")];
+    };
+    const offered = seen({ state: "unknown", freeModels: "offered" });
+    expect(waits(offered)).toEqual(["offered", "Not set up"]);
+    expect(firstBotModel(offered.accounts, null)).toBeNull();
+    expect(waits(seen({ state: "looking" }, offered))).toEqual(["offered", "Not set up"]);
+    for (const row of [
+      { state: "unknown", freeModels: "chosen" },
+      { state: "unknown" },
+      { state: "ready" },
+    ] as const) {
+      const now = seen(row, offered);
+      expect(waits(now)).toEqual([undefined, null]);
+      expect(firstBotModel(now.accounts, null)?.account.id).toBe("opencode:opencode");
+    }
+  });
+
+  it("#5467: an OpenCode too old for any bot waits for an update in New bot, also while a look runs", () => {
+    const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
+      foldAccounts(
+        from,
+        shellOf([subscription("opencode")], [agentRow("opencode", row)]),
+        READ,
+        10,
+      );
+    const says = (state: ClawtrateState) => {
+      const [account] = state.accounts.accounts;
+      return [
+        engineState(account!, "this Mac"),
+        cantAskLine(account!, "this Mac"),
+        firstBotModel(state.accounts, null) !== null,
+      ];
+    };
+    const old = seen({ state: "ready", programNeeds: "runs" });
+    expect(says(old)).toEqual(["Needs an update", null, false]);
+    expect(says(seen({ state: "looking" }, old))).toEqual(["Needs an update", null, false]);
+    expect(says(seen({ state: "not-found" }, old))[0]).toBe("Not on this Mac");
+    expect(says(seen({ state: "ready", programNeeds: "asks" }, old))).toEqual([
+      null,
+      "Update OpenCode on this Mac to use Ask before changes.",
+      true,
+    ]);
+    expect(says(seen({ state: "ready" }, old))).toEqual([null, null, true]);
+  });
+
+  it("#5467: an OpenCode no bot runs on yet can't be chosen in New bot, also while a look runs", () => {
+    const seen = (row: Parameters<typeof agentRow>[1], from = welcomedOn(MAC)) =>
+      foldAccounts(
+        from,
+        shellOf([subscription("opencode")], [agentRow("opencode", row)]),
+        READ,
+        10,
+      );
+    const says = (state: ClawtrateState) => [
+      engineState(state.accounts.accounts[0]!, "this Mac"),
+      firstBotModel(state.accounts, null) !== null,
+    ];
+    const second = seen({ state: "unknown", programUntried: 2 });
+    expect(says(second)).toEqual(["Version 2 doesn't work yet", false]);
+    expect(says(seen({ state: "looking" }, second))).toEqual(["Version 2 doesn't work yet", false]);
+    expect(says(seen({ state: "not-found" }, second))[0]).toBe("Not on this Mac");
+    expect(says(seen({ state: "ready" }, second))).toEqual([null, true]);
+  });
+
+  it("#5658: an old OpenCode's row carries how it is updated, and where that stands", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(
+        welcomedOn(MAC),
+        shellOf([subscription("opencode")], [agentRow("opencode", more)]),
+        READ,
+      ).engineAgents?.[0];
+    const old = { programNeeds: "runs", canUpdate: true, updateCommand: "a command" } as const;
+    expect(seen(old)).toMatchObject(old);
+    for (const stands of ["updateWaits", "updating", "updateBroke", "updateLosesChats"])
+      expect(seen({ ...old, [stands]: true })).toMatchObject({ [stands]: true });
+    expect(seen({ programNeeds: "asks", homebrewAhead: true })).toMatchObject({
+      homebrewAhead: true,
+    });
+    expect(seen({ programNeeds: "asks", updateTo: "1.19.6" })).toMatchObject({
+      updateTo: "1.19.6",
+    });
+    const theirs = ["updateCommand", "homebrewAhead", "updateTo"];
+    for (const none of ["canUpdate", "updateWaits", "updating", "updateBroke", ...theirs])
+      expect(seen({})).not.toHaveProperty(none);
   });
 
   it("places a program on the computer only once a look has found it there", () => {

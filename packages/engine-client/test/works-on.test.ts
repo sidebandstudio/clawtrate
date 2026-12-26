@@ -289,6 +289,22 @@ describe("where a bot works", () => {
     });
   });
 
+  it("#5612: a failed task is at rest while its message waits for the reset, and failed before and after", () => {
+    const said = (more: Record<string, unknown>) => {
+      const given = shell();
+      given.tasks = [{ ...given.tasks[0]!, cutOff: undefined, ...more }] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said({ waitsForReset: true })).toMatchObject({ status: "idle", waitsForReset: true });
+    // Without the word, as from an engine before it.
+    expect(said({})).toMatchObject({ status: "failed" });
+    expect(said({})).not.toHaveProperty("waitsForReset");
+    // Only a failed run's message waits so.
+    const running = said({ status: "running", waitsForReset: true });
+    expect(running).toMatchObject({ status: "running" });
+    expect(running).not.toHaveProperty("waitsForReset");
+  });
+
   it("#4626: a task whose bot waits while someone uses its Mac says so only as long as the shell does", () => {
     const waits = shell();
     const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };
@@ -297,6 +313,16 @@ describe("where a bot works", () => {
     expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", personAtMac: true });
     waits.tasks = [task] as never;
     expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("personAtMac");
+  });
+
+  it("#5810: a task whose run waits for the person's tools to load says so only as long as the shell does", () => {
+    const waits = shell();
+    const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };
+    waits.tasks = [{ ...task, loadsTools: true }] as never;
+    const held = foldShell(initialState, waits, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", loadsTools: true });
+    waits.tasks = [task] as never;
+    expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("loadsTools");
   });
 
   it("#3617: a task says it is another person's, and whose, only as long as the shell does", () => {

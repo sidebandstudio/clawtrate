@@ -3,15 +3,7 @@
 // engine's entry added and removed through it. Tailscale is the stand-in in
 // `tailscale-stand-in.ts`, in a Program Files folder of the test's own; nothing here reaches the
 // computer's own Tailscale. Skipped elsewhere: the windows job in ci.yml runs it.
-import {
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  readFileSync,
-  realpathSync,
-  statSync,
-  symlinkSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -22,7 +14,7 @@ import {
   TUNNEL_COMMAND_MS,
   TUNNEL_RECORD,
 } from "../src/index.ts";
-import { createTunnel, readTunnelRecord, windowsTailscale } from "../src/tunnel/tunnel.ts";
+import { readTunnelRecord, windowsTailscale } from "../src/tunnel/tunnel.ts";
 import { connect, freePort, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 import {
   otherEntry,
@@ -32,36 +24,10 @@ import {
   windowsTailscaleStandIn,
   type StandInState,
 } from "./tailscale-stand-in.ts";
+import { changes, folder, installed, tunnelOn } from "./tailscale-windows.ts";
 
 const NAME = TAILSCALE_NAME;
 const DEVICE_SCOPES = ["read", "operate", "manage"];
-
-/**
- * A folder of the test's own by its real path: a junction on the way to the temporary folder, as
- * some computers have, would make every lookup below refuse for that reason alone.
- */
-const folder = (prefix: string) => realpathSync.native(tempDir(prefix));
-
-/** The stand-in in a folder of the test's own, and the starter the engine is given for it. */
-function installed(initial: Partial<StandInState> = {}) {
-  const stand = windowsTailscaleStandIn(folder("tailscale-"), initial);
-  return { stand, starter: tailscaleStarter(stand.env, "win32") };
-}
-
-/** The tunnel alone, on a clock the test moves, for an engine listening on `port`. */
-function tunnelOn(starter: ReturnType<typeof installed>["starter"], port = 47_123) {
-  const clock = manualClock();
-  const home = tempDir("tunnel-");
-  const tunnel = createTunnel({ starter, home, clock, keepPort: () => {}, released: () => {} });
-  tunnel.listening(port);
-  onTestFinished(() => tunnel.close());
-  const look = async () => {
-    const answered = await tunnel.callers["tunnel.look"]!({}, new AbortController().signal);
-    if (!("value" in answered)) throw new Error(answered.refused);
-    return (answered.value as { tunnel: Record<string, unknown> }).tunnel;
-  };
-  return { tunnel, clock, home, look };
-}
 
 let ids = 0;
 async function ask(peer: Peer, kind: string, payload: Frame = {}) {
@@ -104,9 +70,6 @@ const files = (folder: string): string[] =>
     const path = join(folder, name);
     return statSync(path).isDirectory() ? files(path) : [path];
   });
-
-const changes = (stand: ReturnType<typeof installed>["stand"]) =>
-  stand.calls().filter(({ args }) => args[0] === "serve" && args[1] !== "status");
 
 describe.runIf(process.platform === "win32")("Tailscale on Windows", () => {
   describe("the program, found by its full path only", () => {

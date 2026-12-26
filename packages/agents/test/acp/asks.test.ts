@@ -179,6 +179,72 @@ describe("a permission request", () => {
     await session.close();
   });
 
+  const long = `echo ${"a".repeat(500)}\nrm \u202Eb.txt`;
+  const at = (filePath: string, movePath?: string) => ({ filePath, relativePath: "x", movePath });
+  const change = (rawInput: object, title = "edit") => ({ title, kind: "edit", rawInput });
+  const command = (text: string) => ({ kind: "command", command: text });
+  it.each<[string, object, string, object?]>([
+    [
+      "the command",
+      { title: "bash", rawInput: { command: "touch made-1", description: "Makes a file" } },
+      "touch made-1",
+      command("touch made-1"),
+    ],
+    ["the whole command", { title: "bash", rawInput: { command: long } }, long, command(long)],
+    [
+      "the file",
+      change({ filepath: "/work/a.txt", diff: "" }),
+      "/work/a.txt",
+      { kind: "file_change", paths: ["/work/a.txt"] },
+    ],
+    [
+      "each file",
+      change(
+        { filepath: "a.txt, b.txt", files: [at("/work/a.txt"), at("/work/b.txt", "/work/c.txt")] },
+        "2 files",
+      ),
+      "/work/a.txt, /work/b.txt → /work/c.txt",
+      { kind: "file_change", paths: ["/work/a.txt", "/work/b.txt", "/work/c.txt"] },
+    ],
+    [
+      "the whole address, on one line",
+      {
+        title: "webfetch",
+        kind: "fetch",
+        rawInput: { url: `https://example.com/\u202E${"a".repeat(500)}`, format: "text" },
+      },
+      `https://example.com/ ${"a".repeat(500)}`,
+    ],
+    [
+      "the search",
+      { title: "websearch", kind: "other", rawInput: { query: "tides\ntoday" } },
+      "tides today",
+    ],
+    [
+      "the title when it says none of it",
+      { title: "notes_send", kind: "other", rawInput: {} },
+      "notes_send",
+    ],
+    ...[
+      [at("/work/a.txt"), at("/work/a\nb")],
+      [at("/work/a.txt"), "/work/b.txt"],
+    ].map((files): [string, object, string, object] => [
+      "no file when one can't be shown",
+      change({ files }),
+      "edit",
+      { kind: "file_change" },
+    ]),
+  ])("#5080: OpenCode's names %s", async (_, call, prompt, action) => {
+    const { acp, heard } = await turn();
+    const toolCall = { ...PERMISSION.toolCall, ...call };
+    void acp.ask("session/request_permission", { ...PERMISSION, toolCall }, 7);
+    await flush();
+    const [asked] = heard.of("request");
+    expect(asked).toMatchObject({ kind: "approval", prompt });
+    // Never `exact`: it isn't allowed for good.
+    expect(asked!.action).toEqual(action);
+  });
+
   it("refused: the call fails, the turn goes on and finishes", async () => {
     const { acp, session, heard, prompt } = await turn();
     acp.update({

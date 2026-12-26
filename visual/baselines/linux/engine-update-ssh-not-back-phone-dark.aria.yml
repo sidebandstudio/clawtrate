@@ -1,3 +1,3 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: The engine on Devbox isn't answering yet. Clawtrate keeps looking for it. Check that Devbox is on and online.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Clawtrate on Devbox isn't answering yet. Clawtrate keeps looking for it. Check that Devbox is on and online.

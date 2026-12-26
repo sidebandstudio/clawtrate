@@ -21,7 +21,7 @@
   - status
 - dialog "Welcome to Clawtrate":
   - heading "Welcome to Clawtrate" [level=2]
-  - paragraph: Your bots run on an agent you already have, on your own plan.
+  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
   - heading "What your bots run on" [level=3]
   - list:
     - listitem:
@@ -32,12 +32,13 @@
           - paragraph: Installed
         - listitem:
           - paragraph: Sign-in didn't finish.
-          - paragraph: Try again, or sign in inside Claude Code itself, then press Check again.
+          - paragraph: Try again. Your browser opens a page where you sign in with your Claude account.
           - button "Sign in"
           - button "Check again"
+          - group: Other ways
     - listitem:
       - paragraph: Codex
-      - paragraph: Your ChatGPT plan. Not on this Mac.
+      - paragraph: Works with any ChatGPT plan, even the free one. Not on this Mac.
       - button "Set up"
   - button "Skip for now"
   - button "Start" [disabled]

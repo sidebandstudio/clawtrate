@@ -13,6 +13,6 @@
     - paragraph: They're starting on this Mac.
   - button "Open without them"
   - button "Routines"
-  - button "This Mac, still connecting to this Mac."
+  - button "This Mac, connecting."
   - button "Settings"
 - status

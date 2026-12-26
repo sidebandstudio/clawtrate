@@ -16,7 +16,7 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StatusLine } from "../src/StatusLine.tsx";
 import {
   clawtrateToolName,
@@ -27,6 +27,10 @@ import {
 } from "../src/live.ts";
 
 const NOW = 1_800_000_000_000;
+
+// Each run here started 4 seconds before NOW, and the line shows how long it has gone on: 1:05.
+beforeEach(() => void vi.useFakeTimers({ now: NOW + 61_000, toFake: ["Date"] }));
+afterEach(() => void vi.useRealTimers());
 
 function transcript(runs: Run[]): Transcript {
   return {
@@ -343,6 +347,11 @@ describe("a Clawtrate tool row's title", () => {
     });
   });
 
+  it("#5686: says a make_bot that made nothing suggested a bot", () => {
+    expect(row("make_bot")?.done).toBe("Created a bot");
+    expect(row("make_bot", undefined, { existed: true })?.done).toBe("Suggested a bot");
+  });
+
   it.each([
     ["schedule_check_in", "Scheduled a routine", "Already scheduled a routine"],
     ["send_file", "Sent a file", "Already sent a file"],
@@ -412,7 +421,7 @@ describe("the count", () => {
     const first = drawn(tool, 1);
     expect(first).not.toContain("status-actions");
     expect(first).toContain('<span class="status-meter">');
-    expect(first).toMatch(/<span class="status-elapsed" aria-hidden="true">\d+:\d\d<\/span>/);
+    expect(first).toContain('<span class="status-elapsed" aria-hidden="true">1:05</span>');
     const second = drawn(tool, 2);
     expect(second).toContain(
       '<span class="status-actions" data-testid="status-actions">2 actions</span>',

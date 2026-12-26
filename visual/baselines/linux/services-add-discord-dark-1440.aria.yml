@@ -24,14 +24,12 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Discord":
   - button "Back to Connections": Connections
   - heading "Discord" [level=3]
   - text: Ask a bot privately from Discord. Clawtrate checks who you are once so only you can ask this bot.
   - button "Add to Discord"
-  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - status
 - status

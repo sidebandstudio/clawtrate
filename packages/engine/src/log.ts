@@ -72,11 +72,37 @@ type Page = Pick<Snapshot, "messages" | "turns" | "items" | "requests" | "earlie
 const GIVEN = `AND NOT (role = 'person' AND source IS NULL AND handed_at IS NULL)
   AND COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-changed'`;
 
+/**
+ * The parts of a task that holds a chat brought over (`StateView.broughtFrom`): what was said in it
+ * here, and what was brought over.
+ */
+const PARTS = {
+  here: "AND source IS NULL",
+  brought: "AND source IS NOT NULL AND source NOT LIKE 'import-line:%'",
+};
+
 export function givenMessage(db: DatabaseSync, taskId: string, id: string): Message | undefined {
   const row = db
     .prepare(`SELECT * FROM messages WHERE task_id = ? AND id = ? ${GIVEN}`)
     .get(taskId, id);
   return row === undefined ? undefined : toMessages(db, [row])[0];
+}
+
+/** What was brought over into the task from the message `id` on, at most `limit`, oldest first. */
+export function broughtSince(
+  db: DatabaseSync,
+  taskId: string,
+  id: string,
+  limit: number,
+): Message[] {
+  const rows = db
+    .prepare(
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${PARTS.brought}
+         AND ordinal >= (SELECT ordinal FROM messages WHERE task_id = ?1 AND id = ?2)
+       ORDER BY ordinal LIMIT ?3`,
+    )
+    .all(taskId, id, limit);
+  return toMessages(db, rows);
 }
 
 /**
@@ -86,36 +112,41 @@ export function givenMessage(db: DatabaseSync, taskId: string, id: string): Mess
  * their messages are on.
  */
 /**
- * The task's opening: its first message a bot's agent program was given, never a system line,
- * after the last line that says a conversation was brought over from another app. Read on its own,
- * so it is known however many messages came after it.
+ * The opening of a part of the task: its first message a bot's agent program was given, never a
+ * system line. Read on its own, so it is known however many messages came after it.
  */
-export function opening(db: DatabaseSync, taskId: string): Message | undefined {
+export function opening(
+  db: DatabaseSync,
+  taskId: string,
+  part?: keyof typeof PARTS,
+): Message | undefined {
   const row = db
     .prepare(
-      `SELECT * FROM messages WHERE task_id = ? AND role <> 'system'
-         ${GIVEN}
-         AND ordinal > COALESCE((SELECT max(ordinal) FROM messages WHERE task_id = ?
-           AND json_extract(line_json, '$.kind') = 'fresh-start'), -9007199254740991)
+      `SELECT * FROM messages WHERE task_id = ?1 AND role <> 'system' ${GIVEN} ${part ? PARTS[part] : ""}
        ORDER BY ordinal LIMIT 1`,
     )
-    .get(taskId, taskId);
+    .get(taskId);
   return row === undefined ? undefined : toMessages(db, [row])[0];
 }
 
 export function page(
   db: DatabaseSync,
   taskId: string,
-  options: { limit: number; before?: number; atWork?: boolean; given?: boolean },
+  options: {
+    limit: number;
+    before?: number;
+    atWork?: boolean;
+    given?: boolean | keyof typeof PARTS;
+  },
 ): Page {
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
-  // not imported) that has no handover mark.
-  const ungiven = given ? GIVEN : "";
+  // not imported) that has no handover mark. With a part's name, of that only the part.
+  const ungiven = typeof given === "string" ? `${GIVEN} ${PARTS[given]}` : given ? GIVEN : "";
   const rows = db
     .prepare(
-      `SELECT * FROM messages WHERE task_id = ? AND ordinal < ? ${ungiven}
-       ORDER BY ordinal DESC LIMIT ?`,
+      `SELECT * FROM messages WHERE task_id = ?1 AND ordinal < ?2 ${ungiven}
+       ORDER BY ordinal DESC LIMIT ?3`,
     )
     .all(taskId, before, limit + 1);
   const messages = toMessages(db, rows.slice(0, limit).reverse());

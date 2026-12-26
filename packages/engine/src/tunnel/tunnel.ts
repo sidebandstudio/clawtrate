@@ -50,6 +50,11 @@ export const TUNNEL_HOST_FRESH_MS = 10_000;
  * forgotten after (an add cut by its deadline may still finish).
  */
 export const TUNNEL_ADD_WAIT_MS = 2 * 60_000;
+/**
+ * While an add turned off before it was seen stays on record, how often the engine looks again by
+ * itself: it removes the entry if it shows, until `TUNNEL_ADD_WAIT_MS` after the add.
+ */
+export const TUNNEL_OFF_LOOK_MS = 5_000;
 /** The HTTPS ports an entry may be added on, in order: the first that serves nothing. */
 export const TUNNEL_PORTS = [443, 8443, 10_000] as const;
 /** The file in the engine's home that holds what the engine added, and any entry left from before. */
@@ -165,6 +170,8 @@ interface Added {
   target: string;
   confirmed: boolean;
   writtenAt: number;
+  /** Turned off before it was seen: removed if it shows exactly, and never taken for on. */
+  off?: true;
 }
 
 type Looked =
@@ -185,8 +192,12 @@ export type TunnelOffAnswer =
   | { result: "off"; removed: false; entry: "none" | "gone" | "changed" }
   /** An entry serves the engine that it did not add: it is removed only by hand, with `command`. */
   | { result: "off"; removed: false; entry: "not-ours"; command: string }
-  /** `slow`: `TUNNEL_REQUEST_MS` passed; a remove under way then may still be done. */
-  | { result: "failed"; reason: TunnelReason | "slow" };
+  /**
+   * `slow`: `TUNNEL_REQUEST_MS` passed; a remove under way then may still be done. `pending`: an
+   * add the engine made is not seen yet, so nothing is removed now. It stays on record as turned
+   * off, and the engine removes it if it shows by `TUNNEL_ADD_WAIT_MS` after the add.
+   */
+  | { result: "failed"; reason: TunnelReason | "slow" | "pending" };
 
 export interface TunnelOptions {
   starter: TunnelStarter;
@@ -228,7 +239,7 @@ const hostOf = (name: string, httpsPort: number): string =>
   httpsPort === 443 ? name : `${name}:${httpsPort}`;
 
 const isAdded = (value: unknown): value is Added => {
-  const { httpsPort, target, confirmed, writtenAt } = (value ?? {}) as Partial<Added>;
+  const { httpsPort, target, confirmed, writtenAt, off } = (value ?? {}) as Partial<Added>;
   return (
     Number.isInteger(httpsPort) &&
     httpsPort! > 0 &&
@@ -236,7 +247,8 @@ const isAdded = (value: unknown): value is Added => {
     typeof target === "string" &&
     target.length <= 200 &&
     typeof confirmed === "boolean" &&
-    typeof writtenAt === "number"
+    typeof writtenAt === "number" &&
+    (off === undefined || off === true)
   );
 };
 
@@ -284,6 +296,10 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const stopped = (): boolean => closed() || limit?.aborted === true;
   /** One look, add or remove at a time. */
   let queue: Promise<unknown> = Promise.resolve();
+  /** The engine's next look of its own, while an add turned off waits on record. */
+  let following: (() => void) | undefined;
+  /** How many adds turned off before they were seen have been removed since the start. */
+  let withdrawn = 0;
 
   const target = (): string => `http://127.0.0.1:${port ?? 0}`;
   const ours = (added: Added): boolean =>
@@ -291,6 +307,22 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   const read = (): Added[] => readTunnelRecord(recordPath);
   const ownRecord = (): Added | undefined => read().find(ours);
   const leftovers = (): Added[] => read().filter((added) => !ours(added));
+  /**
+   * Whether an add is inside its wait: `TUNNEL_ADD_WAIT_MS` from its write, by this engine's clock.
+   * One written ahead of that clock (a clock set back) has no age that can be told, and is not.
+   */
+  const inWait = (added: Added): boolean => {
+    const age = clock.now() - added.writtenAt;
+    return age >= 0 && age < TUNNEL_ADD_WAIT_MS;
+  };
+  /**
+   * Turn off counts on an add not seen yet only inside its wait, whatever happened since: the engine
+   * stopped, Tailscale unable to answer, a record it couldn't write, or an older engine in between.
+   */
+  const offAsked = (): boolean => {
+    const own = ownRecord();
+    return own?.off === true && inWait(own);
+  };
 
   /**
    * Writes the record whole: a new file made only where nothing is (a stale temporary file is
@@ -338,7 +370,11 @@ export function createTunnel(options: TunnelOptions): Tunnel {
 
   const shell = (): ShellTunnel => {
     const looked = last?.looked;
-    const flags = { looking: last === undefined || asked !== undefined, working };
+    const flags = {
+      looking: last === undefined || asked !== undefined,
+      working,
+      ...(offAsked() && { offPending: true as const }),
+    };
     const leftover = leftovers()[0];
     const left =
       leftover === undefined
@@ -444,7 +480,10 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     if (!looked.available) return;
     const before = read();
     const now = clock.now();
-    const after = before.flatMap((added): Added[] => {
+    const after = before.flatMap((each): Added[] => {
+      // A Turn off past its add's wait counts for nothing.
+      const { off: _asked, ...unmarked } = each;
+      const added = each.off === true && !inWait(each) ? unmarked : each;
       if (exactAt(looked, added)) return [ours(added) ? { ...added, confirmed: true } : added];
       const waiting = !added.confirmed && now - added.writtenAt < TUNNEL_ADD_WAIT_MS;
       return waiting ? [added] : [];
@@ -452,16 +491,38 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     if (JSON.stringify(after) !== JSON.stringify(before)) write(after);
   };
 
+  /**
+   * An add turned off before it was seen, seen now exactly as it was added: removed, then looked at
+   * again. Either way it stays on record without `off`: forgotten once it is not seen, and shown on
+   * while its remove failed. An entry at its port that differs in any way is left as it is.
+   */
+  const withdraw = async (looked: Looked): Promise<Looked> => {
+    const own = ownRecord();
+    // The wait is checked again here, after the look's commands.
+    if (own === undefined || !offAsked() || !exactAt(looked, own)) return looked;
+    await run(removeArgs(own.httpsPort));
+    if (stopped()) return looked;
+    const after = await query();
+    if (stopped()) return looked;
+    if (after.available && !after.served.has(own.httpsPort)) withdrawn += 1;
+    const { off: _asked, ...kept } = own;
+    write([...read().filter((each) => !ours(each)), kept]);
+    settle(after);
+    return after;
+  };
+
   /** A look, then the record put right and the shell told. */
   const look = async (): Promise<Looked> => {
-    const looked = await query();
+    let looked = await query();
     // A look cut short is not taken for what is there.
     if (stopped()) return looked;
     try {
       settle(looked);
+      looked = await withdraw(looked);
     } catch {
       // The record could not be written: it stays as it was, and the next look tries again.
     }
+    if (stopped()) return looked;
     last = { looked, at: clock.now() };
     changed();
     return looked;
@@ -473,6 +534,19 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     const next = queue.then(turn, turn);
     queue = next.catch(() => {});
     return next;
+  };
+
+  /** While an add turned off waits on record, a look of the engine's own every `TUNNEL_OFF_LOOK_MS`. */
+  const followOff = (): void => {
+    if (following !== undefined || closed() || port === undefined) return;
+    // Its wait may have run out since the last look told the shell.
+    if (!offAsked()) return changed();
+    following = clock.after(TUNNEL_OFF_LOOK_MS, () => {
+      following = undefined;
+      // Past the add's wait nothing more is looked at, and the shell drops `offPending`.
+      if (offAsked()) void inTurn(look).then(followOff, followOff);
+      else changed();
+    });
   };
 
   const askedLook = (): Promise<Looked | typeof CLOSING> => {
@@ -489,6 +563,12 @@ export function createTunnel(options: TunnelOptions): Tunnel {
   };
 
   const turnOn = async (): Promise<TunnelOnAnswer> => {
+    // The newer wish wins: an add turned off before it was seen is the person's own again.
+    const asked = ownRecord();
+    if (asked?.off === true) {
+      const { off: _asked, ...kept } = asked;
+      write([...read().filter((each) => !ours(each)), kept]);
+    }
     const before = await look();
     if (!before.available) return { result: "failed", reason: before.reason };
     const already = serving(before);
@@ -538,9 +618,15 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     const own = ownRecord();
     if (own === undefined || !exactAt(before, own)) {
       const now = own === undefined ? undefined : before.served.get(own.httpsPort);
-      const waiting = own !== undefined && !own.confirmed;
-      // An add not seen yet stays on record for the look to settle; any other is forgotten.
-      if (own !== undefined && !waiting) write(read().filter((each) => !ours(each)));
+      const waiting = own !== undefined && !own.confirmed && inWait(own);
+      // An add not seen yet stays on record, turned off, for a later look to remove if it shows;
+      // any other is forgotten.
+      if (own !== undefined) {
+        const others = read().filter((each) => !ours(each));
+        write(waiting ? [...others, { ...own, off: true }] : others);
+      }
+      if (waiting) followOff();
+      const removedBefore = withdrawn;
       const looked = await look();
       if (stopped()) return { result: "failed", reason: "failed" };
       const entry = serving(looked);
@@ -553,6 +639,13 @@ export function createTunnel(options: TunnelOptions): Tunnel {
         };
       }
       if (own === undefined) return { result: "off", removed: false, entry: "none" };
+      if (waiting) {
+        // Not off while the add may still show: the shell says it is pending until it is settled.
+        if (offAsked()) return { result: "failed", reason: "pending" };
+        if (withdrawn > removedBefore) return { result: "off", removed: true };
+        // It showed, and is still there after its remove.
+        if (ownRecord() !== undefined) return { result: "failed", reason: "failed" };
+      }
       return { result: "off", removed: false, entry: now === undefined ? "gone" : "changed" };
     }
     await run(removeArgs(own.httpsPort));
@@ -616,6 +709,8 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     listening(given) {
       port = given;
       changed();
+      // An add turned off before an earlier close is still looked for.
+      followOff();
     },
     shell,
     deviceShell,
@@ -650,6 +745,8 @@ export function createTunnel(options: TunnelOptions): Tunnel {
     },
     close() {
       closing.abort();
+      following?.();
+      following = undefined;
     },
   };
 }

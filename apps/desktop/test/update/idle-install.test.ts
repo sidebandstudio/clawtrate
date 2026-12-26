@@ -123,7 +123,7 @@ describe("#4317: the decision", () => {
     ])
       expect(body).toContain(fact);
     expect(body).toContain("const held = anyway ? null : restartHeld({");
-    expect(body).toContain("if (held !== null) return held; quitting = true;");
+    expect(body).toContain("if (held !== null) return held; app.relaunch(); quitNow();");
     // Every command of a window goes through the one place that counts its sends.
     expect(main.match(/session\.apply\(/g)).toHaveLength(1);
     expect(main).toContain("sendsGoing.follow(command, session.apply(command))");

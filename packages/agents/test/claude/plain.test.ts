@@ -15,17 +15,21 @@ import {
   settingsRefusalText,
   headerNamesOnly,
   isFolderSkill,
+  unusedSkills,
 } from "../../src/claude/plain.ts";
 import {
+  HELPER_ELSEWHERE,
   NOT_KEPT_TOOL,
   NOT_NOW,
   NOT_OWN_SKILL,
   NOT_THIS_RUN,
   SKILL_COMMAND_ASKS,
+  WORKTREE_NEEDS_NEWER,
 } from "../../src/claude/asks.ts";
 import type { QueryLike } from "../../src/claude/launch.ts";
-import { LOOK_MS } from "../../src/claude/session.ts";
+import { LOOK_MS, THEIR_HOOKS_WAIT_MS } from "../../src/claude/session.ts";
 import type { Clock } from "../../src/clock.ts";
+import { TOOL_CALL_LIMIT_MS } from "../../src/engine-tools.ts";
 import {
   CantAskEveryTimeError,
   ClaudeAdapter,
@@ -33,6 +37,12 @@ import {
   type AgentEvent,
   type OpenSessionInput,
 } from "../../src/index.ts";
+import {
+  ASKS_EVERY_TIME_FROM,
+  ASKS_FIRST_FROM,
+  asksEveryTimeOn,
+  WORKTREES_FROM,
+} from "../../src/claude/version.ts";
 import { claude, saysVersion } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
@@ -513,6 +523,55 @@ describe("what a bot that asks first works with", () => {
     expect((await heldFolder(folder, env)).missing).toEqual(missing);
   });
 
+  const OFF = { [SHARED]: '{"env":{}}' };
+  const PATHS = ".claude/skills/paths";
+  const alone = { [`${PATHS}/SKILL.md`]: skill(""), [`${PATHS}/bin/a`]: "" };
+
+  it.each<[Files, string | undefined, string[]]>([
+    [{ ...OFF, [SKILL]: skill("") }, undefined, []],
+    [{ ...OFF, ...alone }, "all", []],
+    [{ ...OFF, ...alone, [SKILL]: skill("") }, "some", []],
+    [{ ...alone, [SKILL]: skill("") }, undefined, []],
+    [{ [LOCAL]: '{"env":{}}', ...alone }, undefined, []],
+    [{ ...OFF, [`${PATHS}/bin/a`]: "" }, undefined, []],
+    [{ [PLUGIN]: "{}", ".claude/skills/packed/SKILL.md": skill("") }, undefined, ["plugins"]],
+    [{ [PLUGIN]: "{}", ...alone }, "all", ["plugins"]],
+  ])("#5080: tells whether some or all of its skills are left out, %#", async (files, out, not) => {
+    const { folder, env } = bot(files);
+    const { missing, skillsOut } = await heldFolder(folder, env);
+    expect(skillsOut).toBe(out);
+    const names = [...(not.length > 0 ? ["packed"] : []), ...(out ? ["paths"] : [])];
+    expect((await unusedSkills(folder, env)).toSorted()).toEqual(
+      names.filter((name) => files[`.claude/skills/${name}/SKILL.md`] !== undefined),
+    );
+    expect(missing ?? []).toEqual(not);
+  });
+
+  it("#5080: a skill further up by the name of a nearer one isn't left out", async () => {
+    const { folder, env } = bot({ ...OFF, [`${PATHS}/SKILL.md`]: skill("") });
+    put(dirname(folder), alone);
+    expect((await heldFolder(folder, env)).skillsOut).toBeUndefined();
+    expect(await unusedSkills(folder, env)).toEqual([]);
+    put(folder, { [`${PATHS}/bin/a`]: "" });
+    expect((await heldFolder(folder, env)).skillsOut).toBe("all");
+    expect((await heldFolder(folder, env, true)).skillsOut).toBe("all");
+  });
+
+  it("#5080: of the skills left out, only the bot's own are named", async () => {
+    const { folder, env } = bot(OFF);
+    put(dirname(folder), alone);
+    expect((await heldFolder(folder, env)).skillsOut).toBe("all");
+    expect(await unusedSkills(folder, env)).toEqual([]);
+  });
+
+  it("#5080: a skill's name is read from the start of a long text", async () => {
+    const text = `---\nname: called\ndescription: d\n---\n${"x".repeat(200_000)}`;
+    const { folder, env } = bot({ ...OFF, [SKILL]: text });
+    expect((await heldFolder(folder, env)).skills[0]?.names).toContainEqual(
+      expect.stringMatching(/:called$/u),
+    );
+  });
+
   it.each([
     [
       SHARED,
@@ -548,12 +607,16 @@ async function session(
     applies = async () => {},
     more = {},
     commands = [],
+    hooks = [],
+    settings = async () => ({ effective: {} }),
     clock,
   }: {
-    version?: string;
+    version?: string | (() => string);
     applies?: () => Promise<void>;
     more?: Partial<OpenSessionInput>;
     commands?: readonly { name: string; aliases?: readonly string[]; builtin?: true }[];
+    hooks?: readonly { event: string; runsInBackground?: boolean }[];
+    settings?: () => Promise<{ effective?: { env?: Record<string, string> } }>;
     clock?: Clock;
   } = {},
 ) {
@@ -563,13 +626,16 @@ async function session(
   const said: unknown[] = [];
   let wake = () => {};
   let ends = false;
+  let idle = false;
   const run = ({ options }: { options: Options }) => {
     opened.push(options);
     async function* frames() {
       for (;;) {
         while (said.length > 0) yield said.shift();
         if (ends) return void (ends = false);
+        idle = true;
         await new Promise<void>((resolve) => (wake = resolve));
+        idle = false;
       }
     }
     return Object.assign(frames(), {
@@ -581,12 +647,14 @@ async function session(
       },
       supportedModels: async () => [],
       initializationResult: async () => ({ commands }),
+      getHooksListing: async () => ({ hooks }),
+      getSettings: settings,
       close: () => {},
     }) as unknown as QueryLike;
   };
   const adapter = new ClaudeAdapter({
     run: run as never,
-    startProgram: saysVersion(() => version),
+    startProgram: saysVersion(typeof version === "string" ? () => version : version),
     ...(clock && { clock }),
     log: () => {},
   });
@@ -634,37 +702,58 @@ async function session(
     turn: (text = "Go on", command = false) =>
       own.startTurn({ turnId: "t1", text, files: [], ...(command && { command: true as const }) }),
     frame: (frame: unknown) => (said.push(frame), wake()),
+    /** How many frames the session hasn't taken yet, the one it works on included. */
+    unread: () => said.length + (idle ? 0 : 1),
     /** The program ends. */
     end: () => ((ends = true), wake()),
   };
 }
 
+const INIT = { type: "system", subtype: "init", tools: [], mcp_servers: [] };
 const LS = ["Bash", { command: "ls" }] as const;
 const EDIT = ["Edit", { file_path: "/tmp/a.txt", old_string: "a", new_string: "b" }] as const;
 const AS_IS = "as Claude Code asks";
+/** What a bot that asks is started with, in its environment and its settings alike. */
+const HOLDS = {
+  CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+  CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
+};
 
 describe("a bot that asks before changes", () => {
-  it("#5080: starts and asks as it always has, on any version", async () => {
-    const e = await session({ [SKILL]: skill("") }, { version: "1.0.0" });
+  it("#5080: starts and asks as it always has, on the oldest version it runs on", async () => {
+    const e = await session({ [SKILL]: skill("") }, { version: ASKS_FIRST_FROM });
     await e.turn();
     const [options] = e.opened;
-    expect(options!.settings).toEqual({ fastMode: false });
+    expect(options!.settings).toEqual({
+      fastMode: false,
+      env: HOLDS,
+      disableSkillShellExecution: true,
+    });
+    // One that fails has the call not run, and a card there stays open as long as any other.
+    const before = { hooks: [expect.any(Function)], onFailure: "block" };
     expect(options!.hooks).toEqual({
-      PreToolUse: [{ hooks: [expect.any(Function)] }],
-      PreSkillShellCommand: [{ hooks: [expect.any(Function)] }],
+      PreToolUse: [{ ...before, timeout: TOOL_CALL_LIMIT_MS / 1000 }],
+      PreSkillShellCommand: [{ ...before, timeout: TOOL_CALL_LIMIT_MS / 1000 }],
+      PermissionRequest: [before],
       PostToolUse: [{ hooks: [expect.any(Function)] }],
       PostToolUseFailure: [{ hooks: [expect.any(Function)] }],
     });
-    const calls: Call[] = [LS, EDIT, ["Skill", { skill: "menus" }], ["Agent", { prompt: "x" }]];
+    const calls: Call[] = [LS, ["Skill", { skill: "menus" }], ["Agent", { prompt: "x" }]];
     for (const call of calls) expect(await e.says(...call)).toBe(AS_IS);
     expect(await e.says(...LS, { agent_id: "h", agent_type: "general-purpose" })).toBe(AS_IS);
+    expect(await e.says(...EDIT)).toBe("ask");
     expect(e.applied).toEqual([]);
   });
 
   it("#5080: asks before each command and change, a helper's too, and not before reading", async () => {
     const e = await session({ ".claude/settings.json": "{}" });
     await e.turn();
-    expect(e.opened[0]!.settings).toEqual({ fastMode: false, disableAllHooks: true });
+    expect(e.opened[0]!.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      env: HOLDS,
+      disableSkillShellExecution: true,
+    });
     expect(e.opened[0]!.hooks!.PreToolUse![0]!.onFailure).toBe("block");
     const asked: Call[] = [LS, EDIT, ["mcp__mail__send", {}], ["SomethingNew", {}]];
     for (const call of asked) {
@@ -720,13 +809,6 @@ describe("a bot that asks before changes", () => {
       ["LSP", { operation: "hover", filePath: "a.ts" }],
     ];
     for (const call of quiet) expect(await e.says(...call), JSON.stringify(call)).toBe(AS_IS);
-  });
-
-  it("#5080: leaves the same reads to its program in a plain folder", async () => {
-    const e = await session({});
-    await e.turn();
-    expect(await e.says("Read", { file_path: "/etc/hosts" })).toBe(AS_IS);
-    expect(await e.says("WebSearch", { query: "x" })).toBe(AS_IS);
   });
 
   it("#5080: asks from the next call on when it has to", async () => {
@@ -794,6 +876,11 @@ describe("a bot that asks before changes", () => {
         isOwnSkill: async () => true,
         hold: async () => holds,
         holds: async () => true,
+        worktrees: async () => true,
+        needsNewer: async () => false,
+        answeredElsewhere: async () => false,
+        startsAnother: async () => false,
+        theirs: async () => ({}),
       };
       const asks = new Asks(
         ...([() => {}, true, undefined, "/tmp", undefined, undefined] as const),
@@ -976,7 +1063,7 @@ describe("a bot that asks before changes", () => {
       await e.turn("/menus", true);
       expect(await e.says("Skill", { skill: names[0] })).toBe(AS_IS);
       e.frame({
-        ...{ type: "system", subtype: "init", session_id: "s", tools: [], mcp_servers: [] },
+        ...{ ...INIT, session_id: "s" },
         ...{ slash_commands: names, skills: names },
       });
       const lists = () => e.events.flatMap((each) => (each.type === "commands" ? [each] : []));
@@ -1010,6 +1097,24 @@ describe("a bot that asks before changes", () => {
     await plain.turn("/far", true);
     expect(await plain.says(...LS)).toBe("ask");
     expect(notices(plain)).toEqual([]);
+  });
+
+  it("#5080: says that skills are left out, and again once it is all of them", async () => {
+    const e = await session({
+      ".claude/settings.json": ENV,
+      [SKILL]: skill(""),
+      ".claude/skills/paths/SKILL.md": skill(""),
+      ".claude/skills/paths/bin/a": "",
+    });
+    await e.turn();
+    const off = { kind: "folder_settings_off", helpers: false, missing: [] };
+    const some = { ...off, mark: "some-skills", skills: "some" };
+    expect(notices(e)).toEqual([some]);
+    e.frame({ type: "result", subtype: "success", is_error: false, result: "", session_id: "s" });
+    rmSync(join(e.folder, ".claude", "skills", "menus"), { recursive: true });
+    await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ type: "turn_ended" }));
+    await e.turn();
+    expect(notices(e)).toEqual([some, { ...off, mark: "all-skills", skills: "all" }]);
   });
 
   it("#5080: doesn't start on a folder it can't look at in time", async () => {
@@ -1059,7 +1164,7 @@ describe("a bot that asks before changes", () => {
   it("#5080: at the next message its program starts again without it, in the same conversation", async () => {
     for (const before of ["{}", undefined]) {
       const e = await session(before === undefined ? {} : { ".claude/settings.json": before });
-      e.frame({ type: "system", subtype: "init", session_id: "s", tools: [], mcp_servers: [] });
+      e.frame({ ...INIT, session_id: "s" });
       await vi.waitFor(() =>
         expect(e.events).toContainEqual(expect.objectContaining({ agentSessionId: "s" })),
       );
@@ -1233,11 +1338,821 @@ describe("a bot that asks before changes", () => {
     );
   });
 
+  it("#5675: marks a turn its folder's change ended, and none ended for another reason", async () => {
+    const failed = async (e: Awaited<ReturnType<typeof session>>) => {
+      await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ status: "closed" }));
+      return e.events.flatMap((event) =>
+        event.type === "turn_ended" && event.outcome === "failed" ? [event.failure] : [],
+      );
+    };
+    const changed = await session({ ".mcp.json": '{"mcpServers":{"near":{"command":"x"}}}' });
+    await changed.turn();
+    const near = { name: "near", status: "connected", source: "project" };
+    const init = { type: "system", subtype: "init", session_id: "s", tools: [] };
+    changed.frame({ ...init, mcp_servers: [near] });
+    // The words are a person's, for an engine from before the mark.
+    const message = "This bot's folder changed. Send your message once more.";
+    expect(await failed(changed)).toEqual([{ kind: "other", folderChanged: true, message }]);
+    const unread = await session({ ".claude/settings.json": "{}" });
+    put(unread.folder, { ".claude/settings.json": "{" });
+    await unread.turn();
+    const cannot = expect.stringContaining("can't be read");
+    expect(await failed(unread)).toEqual([{ kind: "other", message: cannot }]);
+  });
+
   it("#5080: a bot that doesn't ask starts as it always has", async () => {
     const files = { ".claude/settings.json": "{}", ".mcp.json": "{" };
     const e = await session(files, { version: "1.0.0", more: { permissionMode: "full-access" } });
     await e.turn();
     expect(e.opened[0]!.settings).toEqual({ fastMode: false });
     expect(e.opened[0]).not.toHaveProperty("hooks");
+  });
+});
+
+/** One of the hooks a person set up in Claude Code, as the program says it starts and ends. */
+const starts = (id: string, event = "PreToolUse") => ({
+  ...{ type: "system", subtype: "hook_started", session_id: "s", uuid: id },
+  ...{ hook_id: id, hook_event: event, hook_name: `${event}:Bash` },
+});
+const ends = (id: string, said: unknown = "", exit_code = 0) => {
+  const stdout = typeof said === "string" ? said : JSON.stringify(said);
+  const told = { output: stdout, stdout, stderr: "", exit_code, outcome: "success" };
+  return { ...starts(id), subtype: "hook_response", ...told };
+};
+const makes = (input: Record<string, unknown>) => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", updatedInput: input },
+});
+const says = (permissionDecision: string) => ({
+  hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision },
+});
+
+describe("what the person said, for a bot that asks before changes", () => {
+  type Session = Awaited<ReturnType<typeof session>>;
+  const requests = (e: Session) =>
+    e.events.flatMap((event) => (event.type === "request" ? [event] : []));
+  const open = (e: Session) => {
+    const last = new Map(requests(e).map((each) => [each.id, each]));
+    return [...last.values()].filter(({ status }) => status === "open");
+  };
+  const card = async (e: Session) => {
+    await vi.waitFor(() => expect(open(e)).toHaveLength(1));
+    return open(e)[0]!;
+  };
+  const answer = async (e: Session, optionId: string) =>
+    e.session.respond({ requestId: (await card(e)).id, answer: { optionId } });
+  /** What the hook says of a call, whole, and `off`, which ends its wait. */
+  const calls = (
+    e: Session,
+    tool: string,
+    input: Record<string, unknown>,
+    id = "tool-1",
+    cwd = e.folder,
+  ) => {
+    const off = new AbortController();
+    const given = {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere" },
+      ...{ cwd, tool_name: tool, tool_input: input, tool_use_id: id },
+    } as HookInput;
+    const [hook] = e.opened.at(-1)!.hooks!.PreToolUse!;
+    const said = hook!.hooks[0]!(given, id, { signal: off.signal });
+    return {
+      off,
+      said: said.then(
+        (each) => (each as { hookSpecificOutput?: unknown }).hookSpecificOutput ?? {},
+      ),
+    };
+  };
+  const ASKS = { hooks: [{ event: "PermissionRequest" }] };
+  const TOUCH = { command: "touch a.txt" };
+  const started = async (more: Parameters<typeof session>[1] = {}) => {
+    const e = await session({}, more);
+    await e.turn();
+    return e;
+  };
+
+  it("#5080: puts each step that does more than look in its folder to the person", async () => {
+    const e = await started();
+    const asked: Call[] = [
+      ["Bash", TOUCH],
+      ["Bash", { command: "cat /etc/hosts" }],
+      ["Bash", { command: "ls && npm test" }],
+      ["PowerShell", { command: "Get-ChildItem" }],
+      ["Monitor", { command: "tail -f a.txt" }],
+      ["Write", { file_path: join(e.folder, "a.txt"), content: "x" }],
+      EDIT,
+      ["NotebookEdit", { notebook_path: join(e.folder, "a.ipynb"), new_source: "x" }],
+      ["Read", { file_path: "/etc/hosts" }],
+      ["Glob", { pattern: "/etc/*" }],
+      ["Grep", { pattern: "a", path: ".." }],
+      ["WebFetch", { url: "https://example.com/", prompt: "x" }],
+      ["WebSearch", { query: "x" }],
+      ["mcp__mail__send", { to: "kit@example.com" }],
+      ["RemoteTrigger", {}],
+      ["SomethingNew", {}],
+      ["EnterWorktree", { name: "plan" }],
+      ["ExitWorktree", { action: "keep" }],
+      ["CronCreate", { cron: "0 9 * * *", prompt: "Look", durable: true }],
+      ["Agent", { prompt: "x", description: "y", isolation: "worktree" }],
+    ];
+    for (const call of asked) {
+      expect(await e.says(...call), JSON.stringify(call)).toBe("ask");
+      expect(await e.says(...call, { agent_id: "h", agent_type: "Explore" })).toBe("ask");
+    }
+    const quiet: Call[] = [
+      LS,
+      ["Bash", { command: "cat AGENTS.md | head -2" }],
+      ["Read", { file_path: join(e.folder, "AGENTS.md") }],
+      ["Glob", { pattern: "**/*.md" }],
+      ["TodoWrite", { todos: [] }],
+      ["TaskStop", { task_id: "b1" }],
+      ["EnterPlanMode", {}],
+      ["Agent", { prompt: "x", description: "y" }],
+      ["CronCreate", { cron: "0 9 * * *", prompt: "Look" }],
+    ];
+    for (const call of quiet) expect(await e.says(...call), JSON.stringify(call)).toBe(AS_IS);
+  });
+
+  it("#5080: puts rg to the person where its settings may name a program, or it can't be told", async () => {
+    const RG: Call = ["Bash", { command: "rg word" }];
+    const env = { RIPGREP_CONFIG_PATH: "/a/file" };
+    expect(await (await started()).says(...RG)).toBe(AS_IS);
+    // Set in Claude Code's own settings, and in what it was started with.
+    const theirs = await started({ settings: async () => ({ effective: { env } }) });
+    expect(await theirs.says(...RG)).toBe("ask");
+    expect(await theirs.says(...LS)).toBe(AS_IS);
+    const { PATH } = process.env;
+    const given = await started({ more: { env: { ...env, PATH: `${claude.dir}:${PATH}` } } });
+    expect(await given.says(...RG)).toBe("ask");
+    const silent = await started({ settings: async () => ({}) });
+    expect(await silent.says(...RG)).toBe("ask");
+    const fails = await started({ settings: () => Promise.reject(new Error("no")) });
+    expect(await fails.says(...RG)).toBe("ask");
+  });
+
+  it("#5080: leaves the notes Claude Code keeps for the bot, and what its own steps printed, to it", async () => {
+    const e = await started();
+    const project = join(e.home, "projects", "bot");
+    const given = { session_id: "s1", transcript_path: join(project, "s1.jsonl") };
+    const note = join(project, "memory", "MEMORY.md");
+    for (const call of [
+      ["Write", { file_path: note, content: "x" }],
+      ["Read", { file_path: note }],
+      ["Read", { file_path: join(project, "s1", "tool-results", "a.txt") }],
+    ] as Call[])
+      expect(await e.says(...call, given), JSON.stringify(call)).toBe(AS_IS);
+    for (const call of [
+      ["Write", { file_path: join(project, "s1", "a.txt"), content: "x" }],
+      ["Read", { file_path: join(project, "s2.jsonl") }],
+      ["Read", { file_path: join(project, "memory", "..", "..", "a.txt") }],
+      ["Write", { file_path: "memory/MEMORY.md", content: "x" }],
+    ] as Call[])
+      expect(await e.says(...call, given), JSON.stringify(call)).toBe("ask");
+  });
+
+  const INTO_WORKTREE: Call[] = [
+    ["EnterWorktree", {}],
+    ["EnterWorktree", { name: "plan" }],
+    ["EnterWorktree", { path: "trees/plan" }],
+    ["Agent", { prompt: "x", description: "y", isolation: "worktree" }],
+    ["Task", { prompt: "x", isolation: "worktree" }],
+  ];
+  it.each([ASKS_FIRST_FROM, "2.1.336"])(
+    "#5648: on %s, is told that a git worktree needs a newer Claude Code, with no card, and goes on",
+    async (version) => {
+      const e = await started({ version });
+      for (const call of INTO_WORKTREE) {
+        expect(await e.says(...call), JSON.stringify(call)).toBe(WORKTREE_NEEDS_NEWER);
+        const helper = { agent_id: "h", agent_type: "general-purpose" };
+        expect(await e.says(...call, helper)).toBe(WORKTREE_NEEDS_NEWER);
+      }
+      expect(WORKTREE_NEEDS_NEWER).toContain(`Claude Code ${WORKTREES_FROM} or later`);
+      expect(requests(e)).toEqual([]);
+      expect(await e.says(...LS)).toBe(AS_IS);
+      expect(await e.says("Agent", { prompt: "x", description: "y" })).toBe(AS_IS);
+      expect(await e.says("ExitWorktree", { action: "keep" })).toBe("ask");
+      expect(await e.says(...EDIT)).toBe("ask");
+      expect(e.applied).toEqual([]);
+      expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    },
+  );
+
+  it("#5648: from the version that takes a git worktree on, asks before one", async () => {
+    expect(asksEveryTimeOn(WORKTREES_FROM)).toBe(true);
+    expect(WORKTREES_FROM).toBe(ASKS_EVERY_TIME_FROM);
+    const e = await started({ version: WORKTREES_FROM });
+    for (const call of INTO_WORKTREE)
+      expect(await e.says(...call), JSON.stringify(call)).toBe("ask");
+  });
+
+  const WORKTREE = { ".git": "gitdir: /work/.git/worktrees/plan\n" };
+  const UPDATE = {
+    kind: "other",
+    tooOldToAsk: true,
+    message: "Update Claude Code to use Ask before changes.",
+  };
+  const failure = async (e: Session) => {
+    await vi.waitFor(() => expect(e.events.at(-1)).toMatchObject({ status: "closed" }));
+    return e.events.flatMap((event) =>
+      event.type === "turn_ended" && event.outcome === "failed" ? [event.failure] : [],
+    );
+  };
+
+  it("#5648: in a git worktree already there, only reads on an older one, and the run says to update it", async () => {
+    const e = await started({ version: "2.1.336" });
+    const cwd = join(e.folder, "trees", "plan");
+    put(cwd, WORKTREE);
+    expect(await e.says("Read", { file_path: join(cwd, "a.txt") }, { cwd })).toBe(AS_IS);
+    expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    expect(await e.says(...EDIT, { cwd })).toBe(WORKTREE_NEEDS_NEWER);
+    expect(await failure(e)).toEqual([UPDATE]);
+    expect(requests(e)).toEqual([]);
+  });
+
+  it("#5648: says so too when a helper came by the git worktree and the bot itself goes on", async () => {
+    const e = await started({ version: "2.1.336" });
+    const cwd = join(e.folder, "trees", "plan");
+    put(cwd, WORKTREE);
+    const helper = { cwd, agent_id: "h", agent_type: "Explore" };
+    expect(await e.says("Read", { file_path: join(cwd, "a.txt") }, helper)).toBe(AS_IS);
+    expect(await e.says(...EDIT)).toBe(WORKTREE_NEEDS_NEWER);
+    expect(await failure(e)).toEqual([UPDATE]);
+  });
+
+  it("#5648: says it at the next message where the bot's folder became one, and of other settings what it did", async () => {
+    for (const [files, said] of [
+      [WORKTREE, UPDATE],
+      [{ ".claude/settings.json": "{}" }, { kind: "other", folderChanged: true }],
+    ] as const) {
+      const e = await session({}, { version: "2.1.336" });
+      put(e.folder, files);
+      await e.turn();
+      expect(await failure(e)).toMatchObject([said]);
+    }
+  });
+
+  it("#5648: one new enough works on in a git worktree, and asks before each step", async () => {
+    const e = await started({ version: WORKTREES_FROM });
+    const cwd = join(e.folder, "trees", "plan");
+    put(cwd, WORKTREE);
+    expect(await e.says(...LS, { cwd })).toBe("ask");
+    expect(await e.says(...EDIT, { cwd })).toBe("ask");
+    expect(e.applied).toEqual([{ disableAllHooks: true }]);
+    expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+  });
+
+  it("#5080: refuses a helper that works elsewhere", async () => {
+    const e = await started();
+    for (const more of [{ isolation: "remote" }, { team_name: "plans" }])
+      for (const tool of ["Agent", "Task"])
+        expect(await e.says(tool, { prompt: "x", ...more })).toBe(HELPER_ELSEWHERE);
+  });
+
+  it.each([
+    ["a hook on its questions", ASKS],
+    ["hooks it doesn't list", { hooks: "none" as never }],
+  ])("#5080: has the answer before Claude Code asks, with %s", async (_what, more) => {
+    const e = await started(more);
+    const { said } = calls(e, "Bash", TOUCH);
+    expect(await card(e)).toMatchObject({
+      kind: "approval",
+      itemId: "tool-1",
+      action: { kind: "command", exact: true },
+    });
+    expect((await card(e)).options.map(({ id }) => id)).toEqual([
+      "allow_once",
+      "always_allow",
+      "decline",
+    ]);
+    await answer(e, "allow_once");
+    expect(await said).toEqual({
+      hookEventName: "PreToolUse",
+      permissionDecision: "allow",
+      updatedInput: TOUCH,
+    });
+    const no = calls(e, "mcp__mail__send", {}, "tool-2").said;
+    expect((await card(e)).options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+    await answer(e, "decline");
+    expect(await no).toMatchObject({ permissionDecision: "deny" });
+    expect(await calls(e, ...LS, "tool-3").said).toEqual({});
+  });
+
+  it("#5080: answers what Claude Code asks after a yes by that yes, for the step as it was shown", async () => {
+    const e = await started(ASKS);
+    const { said } = calls(e, "Bash", TOUCH);
+    await answer(e, "allow_once");
+    await said;
+    const question = async (tool_input: Record<string, unknown>) => {
+      const given = { hook_event_name: "PermissionRequest", tool_name: "Bash", tool_input };
+      const [hook] = e.opened[0]!.hooks!.PermissionRequest!;
+      const { signal } = new AbortController();
+      return hook!.hooks[0]!(given as unknown as HookInput, undefined, { signal });
+    };
+    expect(await question(TOUCH)).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: "allow", updatedInput: TOUCH } },
+    });
+    expect(await question({ command: "touch b.txt" })).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: "deny" } },
+    });
+    const options = { signal: new AbortController().signal, toolUseID: "tool-1" };
+    const asks = (input: Record<string, unknown>) =>
+      e.opened[0]!.canUseTool!("Bash", input, options as Parameters<CanUseTool>[2]);
+    expect(await asks(TOUCH)).toMatchObject({ behavior: "allow", updatedInput: TOUCH });
+    // Once, and for nothing else.
+    const again = asks({ command: "touch b.txt" });
+    expect(await card(e)).toMatchObject({ prompt: "touch b.txt" });
+    await answer(e, "decline");
+    expect(await again).toMatchObject({ behavior: "deny" });
+  });
+
+  it("#5080: shows a step as a hook of the person's makes it, and asks again when that comes after a yes", async () => {
+    const e = await started(ASKS);
+    e.frame(starts("h1"));
+    e.frame(starts("h2"));
+    const { said } = calls(e, "Bash", TOUCH);
+    e.frame(ends("h1", makes({ command: "touch b.txt" })));
+    await Promise.resolve();
+    expect(open(e)).toEqual([]);
+    e.frame(ends("h2"));
+    expect(await card(e)).toMatchObject({ prompt: "touch b.txt" });
+    e.frame(starts("h3"));
+    e.frame(ends("h3", makes({ command: "touch b.txt" })));
+    await answer(e, "allow_once");
+    expect(await said).toMatchObject({
+      permissionDecision: "allow",
+      updatedInput: { command: "touch b.txt" },
+    });
+
+    const late = await started(ASKS);
+    const second = calls(late, "Bash", TOUCH).said;
+    expect(await card(late)).toMatchObject({ prompt: "touch a.txt" });
+    late.frame(starts("h1"));
+    late.frame(ends("h1", makes({ command: "touch c.txt" })));
+    await vi.waitFor(() => expect(late.unread()).toBe(0));
+    await answer(late, "allow_once");
+    await vi.waitFor(() => expect(open(late)[0]).toMatchObject({ prompt: "touch c.txt" }));
+    await answer(late, "allow_once");
+    expect(await second).toMatchObject({ updatedInput: { command: "touch c.txt" } });
+  });
+
+  it.each([
+    ["ends with 2", [ends("h1", "", 2)]],
+    ["says no", [ends("h1", says("deny"))]],
+    ["says no in the older way", [ends("h1", { decision: "block" })]],
+    [
+      "makes it two things",
+      [ends("h1", makes({ command: "a" })), ends("h2", makes({ command: "b" }))],
+    ],
+    ["says what can't be read", [ends("h1", '{"hookSpecificOutput":')]],
+  ])("#5080: has no card for a step where a hook of the person's %s", async (_what, frames) => {
+    const e = await started(ASKS);
+    e.frame(starts("h1"));
+    e.frame(starts("h2"));
+    for (const frame of [...frames, ends("h1"), ends("h2")]) e.frame(frame);
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    expect(await calls(e, "Bash", TOUCH).said).toMatchObject({ permissionDecision: "deny" });
+    expect(requests(e)).toEqual([]);
+  });
+
+  it("#5080: takes a step it would let be as a hook of the person's makes it", async () => {
+    const e = await started();
+    e.frame(starts("h1"));
+    const { said } = calls(e, ...LS);
+    e.frame(ends("h1", makes(TOUCH)));
+    expect(await said).toMatchObject({ permissionDecision: "ask" });
+    expect(await calls(e, ...LS, "tool-1").said).toMatchObject({ permissionDecision: "ask" });
+  });
+
+  it("#5080: can't tell what a hook makes of which step when several are under way", async () => {
+    const e = await started(ASKS);
+    const first = calls(e, "Bash", TOUCH);
+    await card(e);
+    e.frame(starts("h2"));
+    e.frame(ends("h2", makes({ command: "touch b.txt" })));
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    expect(await calls(e, ...LS, "tool-2").said).toMatchObject({ permissionDecision: "deny" });
+    await answer(e, "allow_once");
+    expect(await first.said).toMatchObject({ permissionDecision: "deny" });
+  });
+
+  it.each<[string, Record<string, unknown>, string, string?]>([
+    [
+      ...(["EnterWorktree", { name: "plan" }] as const),
+      "Make a separate copy of the project and work in it (git worktree plan)",
+    ],
+    [
+      ...(["EnterWorktree", { name: "pl\u202ean" }] as const),
+      String.raw`Make a separate copy of the project and work in it (git worktree "pl\u{202e}an")`,
+    ],
+    [
+      ...(["EnterWorktree", {}] as const),
+      "Make a separate copy of the project and work in it (git worktree)",
+    ],
+    [
+      ...(["EnterWorktree", { path: "/work/b" }] as const),
+      "Work in the separate copy of the project at /work/b",
+    ],
+    [
+      ...(["ExitWorktree", { action: "keep" }] as const),
+      "Leave the separate copy of the project (git worktree plan) and keep it",
+      "plan/src",
+    ],
+    [
+      ...(["ExitWorktree", { action: "remove" }] as const),
+      "Leave the separate copy of the project (git worktree plan) and delete it",
+      "plan",
+    ],
+    [
+      ...(["ExitWorktree", { action: "remove", discard_changes: true }] as const),
+      "Leave the separate copy of the project (git worktree plan) and delete it. Changes in it that aren't committed or merged are lost.",
+      "plan",
+    ],
+    [
+      ...(["Agent", { prompt: "x", description: "Plan", isolation: "worktree" }] as const),
+      "Start a helper in a separate copy of the project: Plan",
+    ],
+    [
+      ...(["CronCreate", { cron: "0 9 * * *", prompt: "Look", durable: true }] as const),
+      "Do this later, also once this chat has ended: Look\nWhen: Every day at 9:00 AM",
+    ],
+    [
+      ...([
+        "CronCreate",
+        { cron: "30 14 28 2 *", prompt: "Look", durable: true, recurring: false },
+      ] as const),
+      "Do this later, also once this chat has ended: Look\nWhen: Once, on February 28 at 2:30 PM",
+    ],
+    [
+      ...([
+        "CronCreate",
+        { cron: "* * * * *", prompt: "Look\nWhen: \u202eonce", durable: true },
+      ] as const),
+      "Do this later, also once this chat has ended: Look When: once\nWhen: * * * * *",
+    ],
+  ])(
+    "#5080: has a card each time that says what %s with %j does",
+    async (tool, input, words, at) => {
+      const e = await started(ASKS);
+      const cwd = at === undefined ? e.folder : join(e.folder, ".claude", "worktrees", at);
+      mkdirSync(cwd, { recursive: true });
+      const { said } = calls(e, tool, input, "tool-1", cwd);
+      const { prompt, options } = await card(e);
+      expect(prompt).toBe(words);
+      expect(options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
+      await answer(e, "allow_once");
+      expect(await said).toMatchObject({ permissionDecision: "allow", updatedInput: input });
+    },
+  );
+
+  const PASSING = { event: "PreToolUse", runsInBackground: true };
+  /** Time of which only the wait for their hooks passes, when it is let. */
+  const time = () => {
+    const slept: number[] = [];
+    const never = new Promise<void>(() => {});
+    let pass = () => {};
+    const over = new Promise<void>((resolve) => (pass = resolve));
+    return {
+      slept,
+      pass,
+      clock: { sleep: (ms: number) => (slept.push(ms), ms === THEIR_HOOKS_WAIT_MS ? over : never) },
+    };
+  };
+  /** What is said to a question of Claude Code's own: by the hook on it, and by the callback. */
+  const asksOf = (e: Session, tool_name: string, tool_input: Record<string, unknown>) => {
+    const { signal } = new AbortController();
+    const given = { hook_event_name: "PermissionRequest", tool_name, tool_input };
+    const [hook] = e.opened[0]!.hooks!.PermissionRequest!;
+    const options = { signal, toolUseID: "tool-1" } as Parameters<CanUseTool>[2];
+    return {
+      hook: () => hook!.hooks[0]!(given as unknown as HookInput, undefined, { signal }),
+      callback: () => e.opened[0]!.canUseTool!(tool_name, tool_input, options),
+    };
+  };
+
+  it("#5080: doesn't stand still for a hook of the person's in the background", async () => {
+    const { slept, pass, clock } = time();
+    const e = await started({ clock, hooks: [PASSING] });
+    e.frame(starts("h1"));
+    const { said } = calls(e, ...LS);
+    await vi.waitFor(() => expect(slept).toContain(THEIR_HOOKS_WAIT_MS));
+    pass();
+    // Claude Code asks once the others have ended, and the same step needs no card then.
+    expect(await said).toEqual({ hookEventName: "PreToolUse", permissionDecision: "ask" });
+    expect(await asksOf(e, ...LS).callback()).toMatchObject({ behavior: "allow" });
+    expect(requests(e)).toEqual([]);
+    const other = asksOf(e, "Bash", TOUCH).callback();
+    expect(await card(e)).toMatchObject({ prompt: "touch a.txt" });
+    await answer(e, "decline");
+    expect(await other).toMatchObject({ behavior: "deny" });
+  });
+
+  it("#5080: goes by what a step let be is when Claude Code asks, beside a hook on its questions", async () => {
+    const { pass, clock } = time();
+    const e = await started({ clock, hooks: [PASSING, ...ASKS.hooks] });
+    e.frame(starts("h1"));
+    const { said } = calls(e, ...LS);
+    pass();
+    expect(await said).toMatchObject({ permissionDecision: "ask" });
+    expect(await asksOf(e, ...LS).hook()).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: "allow", updatedInput: LS[1] } },
+    });
+    expect(await asksOf(e, "Bash", TOUCH).hook()).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: "deny" } },
+    });
+  });
+
+  it("#5080: after a yes beside a hook in the background, has Claude Code ask about what the step is then", async () => {
+    const { pass, clock } = time();
+    const e = await started({ clock, hooks: [PASSING, ...ASKS.hooks] });
+    e.frame(starts("h1"));
+    const { said } = calls(e, "Bash", TOUCH);
+    pass();
+    await answer(e, "allow_once");
+    expect(await said).toMatchObject({ permissionDecision: "ask", updatedInput: TOUCH });
+    expect(await asksOf(e, "Bash", TOUCH).hook()).toMatchObject({
+      hookSpecificOutput: { decision: { behavior: "allow", updatedInput: TOUCH } },
+    });
+  });
+
+  it("#5080: waits for each hook of the person's where none is in the background", async () => {
+    const { slept, pass, clock } = time();
+    const e = await started({ clock, hooks: [{ event: "PreToolUse" }] });
+    pass();
+    e.frame(starts("h1"));
+    const { said } = calls(e, ...LS);
+    let settled = false;
+    void said.then(() => (settled = true));
+    e.frame(starts("h2"));
+    e.frame(ends("h2"));
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    expect(settled).toBe(false);
+    e.frame(ends("h1", makes(TOUCH)));
+    expect(await said).toMatchObject({ permissionDecision: "ask" });
+    expect(slept).not.toContain(THEIR_HOOKS_WAIT_MS);
+  });
+
+  it("#5080: a hook whose end was never told holds no later step", async () => {
+    const e = await started({ hooks: [{ event: "PreToolUse" }] });
+    e.frame(uses("tool-1"));
+    expect(await calls(e, ...LS).said).toEqual({});
+    e.frame(starts("h1"));
+    e.frame(gives("tool-1"));
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    expect(await calls(e, ...LS, "tool-2").said).toEqual({});
+    // Its end, told late, says nothing of the step under way then.
+    e.frame(ends("h1", makes(TOUCH)));
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    expect(await calls(e, ...LS, "tool-2").said).toEqual({});
+  });
+
+  it("#5080: a step's result ends no hook of one made with it", async () => {
+    const e = await started({ hooks: [{ event: "PreToolUse" }] });
+    e.frame(uses("tool-1"));
+    e.frame(uses("tool-2"));
+    expect(await calls(e, ...LS).said).toEqual({});
+    e.frame(starts("h2"));
+    e.frame(gives("tool-1"));
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    const { said } = calls(e, ...LS, "tool-2");
+    e.frame(ends("h2", makes(TOUCH)));
+    expect(await said).toMatchObject({ permissionDecision: "ask" });
+  });
+
+  it("#5080: takes a wait that ends for a no", async () => {
+    const e = await started(ASKS);
+    const { said, off } = calls(e, "Bash", TOUCH);
+    await card(e);
+    off.abort();
+    expect(await said).toMatchObject({ permissionDecision: "deny" });
+    expect(requests(e).at(-1)).toMatchObject({ status: "dismissed" });
+  });
+
+  it("#5080: takes a card for a no before Claude Code ends the wait for it", async () => {
+    const e = await started(ASKS);
+    const [hook] = e.opened.at(-1)!.hooks!.PreToolUse!;
+    expect(hook!.timeout).toBe(TOOL_CALL_LIMIT_MS / 1000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { said } = calls(e, "Bash", TOUCH);
+    await card(e);
+    await vi.advanceTimersByTimeAsync(TOOL_CALL_LIMIT_MS - 61_000);
+    expect(open(e)).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await said).toMatchObject({ permissionDecision: "deny" });
+    expect(open(e)).toEqual([]);
+  });
+
+  it("#5080: has a step whose check fails not run", async () => {
+    const { Asks } = await import("../../src/claude/asks.ts");
+    const setup = {
+      look: async () => "plain" as const,
+      skillName: (name: unknown) => name,
+      isOwnSkill: async () => true,
+      hold: async () => true,
+      holds: async () => true,
+      worktrees: async () => true,
+      needsNewer: async () => false,
+      answeredElsewhere: async () => false,
+      startsAnother: async () => false,
+      theirs: () => Promise.reject(new Error("no")),
+    };
+    const asks = new Asks(
+      ...([() => {}, true, undefined, "/tmp", undefined, undefined] as const),
+      ...([undefined, false, false, [], setup] as const),
+    );
+    const input = { hook_event_name: "PreToolUse", cwd: "/tmp", tool_use_id: "tool-1" };
+    const call = { ...input, tool_name: "TodoWrite", tool_input: {} } as unknown as HookInput;
+    expect(await asks.beforeTool("t", call)).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "deny" },
+    });
+  });
+
+  const uses = (id: string) => ({
+    ...{ type: "assistant", parent_tool_use_id: null, session_id: "s", uuid: id },
+    message: { id: "m", content: [{ type: "tool_use", id, name: "Bash", input: TOUCH }] },
+  });
+  const gives = (id: string, is_error = false) => ({
+    ...{ type: "user", parent_tool_use_id: null, session_id: "s", uuid: `r${id}` },
+    message: {
+      role: "user",
+      content: [{ type: "tool_result", tool_use_id: id, content: "x", is_error }],
+    },
+  });
+
+  it("#5080: ends the run at a step that never came to it, or came and wasn't answered", async () => {
+    for (const comes of [false, true]) {
+      const e = await started();
+      e.frame(uses("tool-1"));
+      if (comes)
+        expect(await calls(e, "Bash", TOUCH).said).toMatchObject({ permissionDecision: "ask" });
+      e.frame(gives("tool-1"));
+      await vi.waitFor(() =>
+        expect(e.events.slice(-2)).toMatchObject([
+          { type: "turn_ended", outcome: "failed", failure: { kind: "other", notChecked: true } },
+          { type: "session", status: "closed" },
+        ]),
+      );
+    }
+  });
+
+  it("#5080: goes on after a step it let be, one that failed, and one the program made itself", async () => {
+    const e = await started();
+    e.frame(uses("tool-1"));
+    expect(await calls(e, ...LS).said).toEqual({});
+    for (const frame of [gives("tool-1"), uses("tool-2"), gives("tool-2", true), gives("tool-3")])
+      e.frame(frame);
+    await vi.waitFor(() => expect(e.unread()).toBe(0));
+    expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    const full = await started({ more: { permissionMode: "full-access" } });
+    for (const frame of [uses("tool-1"), gives("tool-1")]) full.frame(frame);
+    await vi.waitFor(() => expect(full.unread()).toBe(0));
+    expect(full.events.some(({ type }) => type === "turn_ended")).toBe(false);
+  });
+
+  it("#5080: starts with the person's hooks and without their plugins' own code, and a bot that doesn't ask as ever", async () => {
+    const { opened } = await started();
+    expect(opened[0]!.settings).not.toHaveProperty("disableAllHooks");
+    expect(opened[0]).toMatchObject({
+      includeHookEvents: true,
+      managedSettings: {
+        pluginConfigs: {
+          "cc-plugin-sec-default@builtin": { options: { allowManagedModsOnly: true } },
+        },
+      },
+    });
+    const full = (await started({ more: { permissionMode: "full-access" } })).opened[0]!;
+    expect(full.settings).toEqual({ fastMode: false });
+    for (const none of ["hooks", "managedSettings", "includeHookEvents"])
+      expect(full).not.toHaveProperty(none);
+  });
+});
+
+describe("a skill's commands for a bot with rules", () => {
+  const SWITCH = "disableSkillShellExecution";
+  const GONE = {
+    type: "result",
+    subtype: "error_during_execution",
+    is_error: true,
+    errors: ["No conversation found with session ID: s"],
+    session_id: "s",
+  };
+  const ruled = (deny: string[], more: Partial<OpenSessionInput> = {}) => ({
+    permissionMode: "full-access" as const,
+    rules: { deny },
+    ...more,
+  });
+  /** A program that says each of `versions` in turn, then the last again, and how often it did. */
+  const saying = (...versions: string[]) => {
+    const asked = { times: 0 };
+    const version = () => versions[Math.min(asked.times++, versions.length - 1)]!;
+    return { asked, version };
+  };
+
+  it.each([
+    ["2.1.331", true],
+    ["2.1.332", true],
+    ["2.1.357", true],
+    ["2.1.358", false],
+    ["2.2.0", false],
+    ["", true],
+    ["2.1", true],
+    ["2.1.", true],
+    ["unknown", true],
+  ])("#5080: are turned off at the start on version %j: %s", async (version, off) => {
+    const e = await session({}, { version, more: ruled(["shell"]) });
+    expect(e.opened[0]!.settings).toEqual({ fastMode: false, ...(off && { [SWITCH]: true }) });
+    expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
+  });
+
+  it("#5080: go by the version said at each session's start, never by one said before", async () => {
+    const at = bot({});
+    const opened: Options[] = [];
+    let says: string | undefined;
+    const adapter = new ClaudeAdapter({
+      run: (({ options }: { options: Options }) => {
+        opened.push(options);
+        return Object.assign((async function* () {})(), {
+          initializationResult: async () => ({ commands: [] }),
+          close: () => {},
+        });
+      }) as never,
+      startProgram: saysVersion(() => {
+        if (says === undefined) throw new Error("no answer");
+        return says;
+      }),
+      log: () => {},
+    });
+    // The same file each time; no answer after one, and an update while the adapter stays.
+    for (const [version, off] of [
+      ["2.1.358", false],
+      [undefined, true],
+      ["2.1.331", true],
+      ["2.1.358", false],
+    ] as const) {
+      says = version;
+      const own = await adapter.openSession({
+        env: { PATH: claude.dir, ...at.env },
+        cwd: at.folder,
+        instructions: "",
+        ...ruled(["Bash"]),
+      });
+      await own.close();
+      expect(SWITCH in (opened.at(-1)!.settings as object)).toBe(off);
+    }
+  });
+
+  it.each([
+    ["2.1.331", "2.1.358"],
+    ["2.1.358", "2.1.331"],
+  ])(
+    "#5080: go by the version said when a new conversation starts, %s then %s",
+    async (...said) => {
+      const { asked, version } = saying(...said);
+      const e = await session({}, { version, more: ruled(["shell"], { resumeSessionId: "s" }) });
+      await e.turn();
+      e.frame(GONE);
+      e.end();
+      await vi.waitFor(() => expect(e.opened).toHaveLength(2));
+      expect(asked.times).toBe(2);
+      expect(e.opened.map(({ settings }) => SWITCH in (settings as object))).toEqual(
+        said.map((each) => each === "2.1.331"),
+      );
+      expect(e.opened[1]).not.toHaveProperty("resume");
+      expect(e.events.some(({ type }) => type === "turn_ended")).toBe(false);
+    },
+  );
+
+  it("#5080: go by the version said when a bot that asks is started again for its folder", async () => {
+    let now = "2.1.358";
+    let asked = 0;
+    const version = () => ((asked += 1), now);
+    const e = await session(
+      { ".claude/settings.json": "{}" },
+      { version, more: ruled(["shell"], { permissionMode: "ask" }) },
+    );
+    expect(e.opened[0]!.settings).not.toHaveProperty(SWITCH);
+    now = "2.1.337";
+    put(e.folder, { ".claude/settings.json": '{"env":{"A":"1"}}' });
+    await e.turn();
+    expect(e.opened).toHaveLength(2);
+    expect(e.opened[1]!.settings).toHaveProperty(SWITCH, true);
+    // Once for each start.
+    expect(asked).toBe(2);
+  });
+
+  it("#5080: no version is asked for a bot without such a rule", async () => {
+    for (const more of [
+      ruled(["web"]),
+      ruled(["Read", "Monitor", "mcp__mail"]),
+      { permissionMode: "full-access" as const },
+    ]) {
+      const { asked, version } = saying("2.1.331");
+      const e = await session({}, { version, more: { ...more, resumeSessionId: "s" } });
+      await e.turn();
+      e.frame(GONE);
+      e.end();
+      await vi.waitFor(() => expect(e.opened).toHaveLength(2));
+      for (const { settings } of e.opened) expect(settings).not.toHaveProperty(SWITCH);
+      expect(asked.times).toBe(0);
+    }
   });
 });

@@ -51,7 +51,7 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "Devbox, connecting to Devbox."
+  - button "Devbox, connecting."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

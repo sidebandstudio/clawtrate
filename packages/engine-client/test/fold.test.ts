@@ -1449,6 +1449,14 @@ describe("the shell and the connection", () => {
     for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
   });
 
+  it("#5080: carries what a bot works without while it asks first, in the engine's words", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ asksWithout: "Without helpers." }).asksWithout).toBe("Without helpers.");
+    expect(folded({})).not.toHaveProperty("asksWithout");
+  });
+
   it("#5570: carries why a bot can't have some models, and nothing for one it isn't about", () => {
     const frame = shell("Garden");
     const folded = (more: object) =>
@@ -1597,6 +1605,32 @@ describe("the shell and the connection", () => {
     const gone = foldShell(both, { ...shell("Garden"), lan }, read);
     expect(gone.connection).not.toHaveProperty("tunnel");
     expect(gone.connection.lan).toEqual(lan);
+  });
+
+  it("#2112: carries to the owner alone that Turn off waits on an add Tailscale may still finish", () => {
+    const asOwner = {
+      ...initialState,
+      connection: { ...initialState.connection, scopes: ["read", "operate", "manage", "owner"] },
+    };
+    const command = "tailscale serve --bg --https=443 http://127.0.0.1:4790";
+    const pending = {
+      looking: false,
+      working: false,
+      offPending: true as const,
+      available: true,
+      on: false,
+      command,
+    };
+    expect(
+      foldShell(asOwner, { ...shell("Garden"), tunnel: pending }, read).connection.tunnel,
+    ).toEqual({ looking: false, working: false, offPending: true, available: true, on: false });
+    expect(
+      foldShell(initialState, { ...shell("Garden"), tunnel: pending }, read).connection.tunnel,
+    ).toEqual({ on: false, available: true });
+    const { offPending: _settled, ...settled } = pending;
+    expect(
+      foldShell(asOwner, { ...shell("Garden"), tunnel: settled }, read).connection.tunnel,
+    ).not.toHaveProperty("offPending");
   });
 
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {

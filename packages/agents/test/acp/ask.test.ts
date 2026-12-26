@@ -21,6 +21,7 @@ const HELD: AcpAgent = {
   program: "scripted",
   args: ["acp"],
   canResumeAfterRestart: false,
+  ownCommands: { asWritten: "it has none" },
   // A form to ask with, which a question's session never offers.
   questionForm: () => undefined,
   ask: { args: ["--no-tools"], env: { SCRIPTED_TOOLS: "none" } },
@@ -116,7 +117,7 @@ describe("F-777: a question of an agent that speaks ACP", () => {
     expect(launches).toHaveLength(1);
     const { args, env } = launches[0]!;
     expect(args.slice(0, 2)).toEqual(["acp", "--no-tools"]);
-    expect(args.join(" ")).toMatch(/ --port=\d+/u);
+    expect(args.join(" ")).toMatch(/ --port \d+/u);
     expect(env).toMatchObject({ PATH: "/usr/bin", SCRIPTED_TOOLS: "none" });
     expect(env.OPENCODE_SERVER_PASSWORD).toMatch(/^.{32,}$/u);
     acp.say("Amber.");

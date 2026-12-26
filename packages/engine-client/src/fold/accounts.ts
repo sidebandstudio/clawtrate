@@ -95,6 +95,9 @@ function accountOf(
   const models = ownModels(subscription, shell);
   const own = held.accounts.find((each) => each.id === id);
   const found = shell.agents?.find((each) => each.agent === agent);
+  // A look under way says nothing of its version: what was known stays.
+  const { programNeeds: needs, programUntried: untried } =
+    (found?.state === "looking" ? own : found) ?? {};
   // The plan is reported only while ready: a look under way keeps the title it had.
   const max =
     found?.state === "looking" ? own?.title === PLAN_TITLES[agent](true) : found?.plan === "max";
@@ -141,6 +144,12 @@ function accountOf(
     ...(subscription.isDefault ? {} : { nameMax: SUBSCRIPTION_NAME_MAX_CHARS }),
     ...(subscription.startsHere ? { startsHere: true as const } : {}),
     ...(subscription.homeChanged ? { homeChanged: true as const } : {}),
+    // A look under way says nothing of them: what was known stays.
+    ...((found?.state === "looking" ? own?.freeModels : found?.freeModels) === "offered"
+      ? { freeModels: "offered" as const }
+      : {}),
+    ...(needs === undefined ? {} : { programNeeds: needs }),
+    ...(untried === undefined ? {} : { programUntried: untried }),
     ...(subscription.out
       ? {
           out: {

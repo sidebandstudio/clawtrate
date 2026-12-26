@@ -53,6 +53,7 @@ import {
 import {
   createAgentWork,
   setUpStarter,
+  type StartAwayProgram,
   type StartSetUpProgram,
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
@@ -351,6 +352,8 @@ function setUpWork(
     cwd?: string;
     /** Starts the installers and sign-ins in place of the stand-in. */
     start?: StartSetUpProgram;
+    /** Starts the sign-ins from another device; none of the tests here runs a real program. */
+    startAway?: StartAwayProgram;
     /** Stand-in adapters in place of the two over stand-in programs. */
     agents?: ReadonlyMap<string, AgentAdapter>;
     /** On Windows, the computer's programs, made up. */
@@ -371,6 +374,7 @@ function setUpWork(
   const platform = options.platform ?? "darwin";
   const setUp = {
     start: options.start ?? stand.start,
+    ...(options.startAway === undefined ? {} : { startAway: options.startAway }),
     platform,
     home,
     fetch: fetcher.get,
@@ -937,10 +941,15 @@ describe("the look at the agents' programs", () => {
     const { work, entry } = setUpWork({ env });
     await work.lookAll();
     expect(entry("claude").state).toBe("not-found");
-    mkdirSync(env.PATH!, { recursive: true });
-    placeProgram(env.PATH!, "claude");
-    await work.lookAll();
-    expect(entry("claude").state).toBe("not-signed-in");
+    for (const folder of env.PATH!.split(":")) {
+      mkdirSync(folder, { recursive: true });
+      placeProgram(folder, "claude");
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-signed-in");
+      rmSync(folder, { recursive: true });
+      await work.lookAll();
+      expect(entry("claude").state, folder).toBe("not-found");
+    }
   });
 });
 
@@ -978,6 +987,118 @@ describe("an install", () => {
     // The attempt's folder and its start record go once it has ended.
     expect(attempts()).toEqual([]);
     expect(records("claude").names()).toEqual([]);
+  });
+
+  /** An install whose looks answer what `looks.now` says, each once `looks.gate` settles. */
+  const steered = () => {
+    const looks = {
+      now: { found: false } as AgentLook,
+      gate: undefined as Promise<void> | undefined,
+      begun: 0,
+    };
+    const adapter = {
+      kind: "claude",
+      async look() {
+        const { now, gate } = looks;
+        looks.begun += 1;
+        await gate;
+        return now;
+      },
+    } as unknown as AgentAdapter;
+    return { ...setUpWork({ agents: new Map([["claude", adapter]]) }), looks };
+  };
+
+  it("#5785: a look that began before the installer's end never answers for the time after it", async () => {
+    // Its end, one that can't be told from the lock tool's own, and none in time.
+    for (const [code, value] of [
+      [0, { result: "installed" }],
+      [LOCK_BUSY, { result: "failed", reason: "busy" }],
+      [undefined, { result: "failed", reason: "timed-out" }],
+    ] as const) {
+      const { looks, stand, clock, call, entry } = steered();
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      // Someone presses Check again while the installer runs: that look finds nothing yet.
+      const gate = Promise.withResolvers<void>();
+      looks.gate = gate.promise;
+      const before = call("agents.look", { subscription: "claude", fresh: true });
+      await until(() => expect(looks.begun).toBe(3));
+      looks.now = { found: true, signedIn: true };
+      looks.gate = undefined;
+      if (code === undefined) clock.advance(INSTALL_LIMIT_MS);
+      else stand.children[0]!.exit(code);
+      await until(() => expect(entry("claude").installing).toBe(false));
+      gate.resolve();
+      expect(await before).toMatchObject({ value: { state: "not-found" } });
+      expect(await installing).toEqual({ value });
+      expect(looks.begun).toBe(4);
+      expect(entry("claude").state).toBe("ready");
+    }
+  });
+
+  it("#5785: a program that is there but can't be looked at yet is installed, not missing", async () => {
+    const { looks, stand, call, entry, work } = steered();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    looks.now = COULD_NOT_LOOK;
+    stand.children[0]!.exit(0);
+    expect(await installing).toEqual({ value: { result: "installed" } });
+    expect(entry("claude")).toMatchObject({
+      state: "unchecked",
+      checkFailed: "could-not-look",
+      canInstall: false,
+    });
+    looks.now = { found: true, signedIn: true };
+    await work.lookAll();
+    expect(entry("claude").state).toBe("ready");
+  });
+
+  it("#5658: goes look, fetch, look, start, look, and a look that began before the installer's end never answers after it", async () => {
+    const steps: string[] = [];
+    const looks = {
+      now: { found: false } as AgentLook,
+      /** When set, a look that begins answers once it settles. */
+      gate: undefined as Promise<void> | undefined,
+    };
+    const adapter: AgentAdapter = {
+      kind: "claude",
+      capabilities: () => new ClaudeAdapter({}).capabilities(),
+      openSession: () => Promise.reject(new Error("no session here")),
+      async look() {
+        const { now, gate } = looks;
+        steps.push("look");
+        await gate;
+        return now;
+      },
+    };
+    const ends = Promise.withResolvers<SetUpEnd>();
+    const { fetcher, call, attempts } = setUpWork({
+      agents: new Map([["claude", adapter]]),
+      start: () => {
+        steps.push("start");
+        return { exited: ends.promise, end: async () => {} };
+      },
+    });
+    fetcher.answer = () => {
+      steps.push("fetch");
+      return answer(200, [SCRIPT]);
+    };
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(steps).toEqual(["look", "fetch", "look", "start"]));
+    // Someone presses Check again while the installer runs: that look finds nothing yet.
+    const gate = Promise.withResolvers<void>();
+    looks.gate = gate.promise;
+    const before = call("agents.look", { subscription: "claude", fresh: true });
+    await until(() => expect(steps).toHaveLength(5));
+    looks.now = { found: true, signedIn: true };
+    looks.gate = undefined;
+    ends.resolve({ code: 0, signal: null, started: true });
+    // The attempt's folder goes as the end is taken, before the look after it.
+    await until(() => expect(attempts()).toEqual([]));
+    gate.resolve();
+    expect(await before).toMatchObject({ value: { state: "not-found" } });
+    expect(await installing).toEqual({ value: { result: "installed" } });
+    expect(steps).toEqual(["look", "fetch", "look", "start", "look", "look"]);
   });
 
   it("gives Codex's installer its own address, lock and one variable", async () => {
@@ -1079,6 +1200,27 @@ describe("an install", () => {
     expect(fetcher.asked).toEqual(["https://gh.io/copilot-install", own]);
     stand.children[0]!.exit(1);
     await installing;
+  });
+
+  it("#5467: takes OpenCode's installer only from its own address and its maker's own repository", async () => {
+    const raw = "https://raw.githubusercontent.com";
+    const own = `${raw}/anomalyco/opencode/refs/heads/dev/install`;
+    const from = (to: string) =>
+      fetchInstaller(
+        INSTALLERS.opencode!,
+        () => () => {},
+        async (url) =>
+          url.href === "https://opencode.ai/install" ? answer(302, [], to) : answer(200, [SCRIPT]),
+      );
+    await expect(from(own)).resolves.toEqual(new Uint8Array(SCRIPT));
+    for (const to of [
+      `${raw}/someone/opencode/refs/heads/dev/install`,
+      `${raw}/anomalyco/another/refs/heads/dev/install`,
+      `${raw}/anomalyco/opencode/0123456789abcdef0123456789abcdef01234567/install`,
+      `${raw}/anomalyco/opencode/refs/pull/1/head/install`,
+      "https://opencode.ai.example/install",
+    ])
+      await expect(from(to), to).rejects.toThrow("refusing to fetch");
   });
 
   it("#5467: holds an installer's first address to its path too", async () => {
@@ -1837,13 +1979,14 @@ describe("an install", () => {
       expect(() => linux(changed)).toThrow(/refusing/u);
   });
 
-  it("#5467: starts Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
+  it("#5467: starts OpenCode's, Kiro's and GitHub Copilot's installers for one fixed version, and with nothing more", () => {
     const root = "/engine/installs";
     const script = `${root}/attempt-kiro-AbC123/install.sh`;
     const home = "/people/someone";
-    const version = ["--version", "3.14.0", "--no-modify-path"];
+    const version = (fixed: string) => ["--version", fixed, "--no-modify-path"];
     for (const [agent, args, env] of [
-      ["kiro", version, {}],
+      ["opencode", version("1.19.6"), {}],
+      ["kiro", version("3.14.0"), {}],
       ["copilot", [], { VERSION: "v1.0.129" }],
     ] as const) {
       const spec = INSTALLERS[agent]!;
@@ -1867,7 +2010,7 @@ describe("an install", () => {
 
   it("is refused by an engine not started to set agents up", async () => {
     const { stand, call, entry } = setUpWork({ setUp: false });
-    for (const kind of ["agent.install", "agent.sign-in", "agent.sign-in.stop"]) {
+    for (const kind of ["agent.install", "agent.update", "agent.sign-in", "agent.sign-in.stop"]) {
       expect(await call(kind, { agent: "claude" })).toEqual({
         refused: "This engine does not set agents up.",
       });
@@ -2056,6 +2199,198 @@ describe("a sign-in", () => {
     expect(stand.children[2]!.ends).toBe(1);
   });
 
+  /**
+   * Claude Code's sign-in under way, on this computer or `away`, by code from another device, and
+   * of a `named` subscription or its own; then a look that has its answer from before the sign-in
+   * was saved, and gives it when the test says: the engine's own, or a person's Check again.
+   */
+  async function lookedTooEarly({ away = false, named = false, checkAgain = false } = {}) {
+    const stand = setUpStand();
+    const e = setUpWork({
+      start: stand.start,
+      startAway: (launch) =>
+        Object.assign(stand.start(launch), {
+          address: Promise.resolve("https://claude.ai/oauth/authorize?code=true"),
+          write: () => true,
+        }),
+    });
+    placeProgram(e.folder, "claude");
+    const work = named ? e.addSubscription("claude") : undefined;
+    const target = work === undefined ? { agent: "claude" } : { subscription: work.id };
+    const started = await e.call(away ? "agent.sign-in.away" : "agent.sign-in", target);
+    expect(started).toMatchObject({ value: { result: "started" } });
+    const row = () =>
+      work === undefined
+        ? e.entry("claude")
+        : e.work.signInOf({ id: work.id, agent: "claude", isDefault: false })!;
+    const looks = () => e.claude.state.calls.filter(({ args }) => args[0] === "auth").length;
+    const before = looks();
+    const early = gate();
+    e.claude.state.gate = early.promise;
+    if (checkAgain) void e.call("agents.look", { subscription: work?.id ?? "claude", fresh: true });
+    else e.clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(looks()).toBe(before + 1));
+    e.claude.state.gate = undefined;
+    const child = stand.children[0]!;
+    /** How many looks began after that one. */
+    const later = () => looks() - before - 1;
+    return { ...e, child, early, target, row, later, home: work?.home };
+  }
+  const WAYS = [false, true].flatMap((away) =>
+    [false, true].flatMap((named) =>
+      [false, true].map((checkAgain) => ({ away, named, checkAgain })),
+    ),
+  );
+
+  it.each(WAYS)(
+    "#5858: a look that began before a sign-in was saved never says it didn't finish (away $away, named $named, Check again $checkAgain)",
+    async (way) => {
+      const { claude, call, child, early, target, row, later } = await lookedTooEarly(way);
+      if (way.away)
+        expect(await call("agent.sign-in.code", { ...target, code: "a-code" })).toEqual({
+          value: { result: "sent" },
+        });
+      claude.state.signed = "yes";
+      child.exit(0);
+      await settle();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      expect(row()).toMatchObject({ state: "ready", lastSignIn: "finished" });
+      expect(later()).toBe(1);
+    },
+  );
+
+  it("#5858: a sign-in that ended with no one signed in still says so, after one look from after its end", async () => {
+    for (const [away, lastSignIn] of [
+      [false, "not-finished"],
+      [true, "failed"],
+    ] as const) {
+      const { child, early, row, later } = await lookedTooEarly({ away });
+      child.exit(1);
+      await settle();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      expect(row()).toMatchObject({ state: "not-signed-in", lastSignIn });
+      expect(later()).toBe(1);
+    }
+  });
+
+  it("#5858: a sign-in is looked at once after its end when no look was under way, or when that one says signed in", async () => {
+    const alone = await lookedTooEarly();
+    alone.early.open();
+    await until(() => expect(alone.entry("claude").lookedAt).toBe(SIGN_IN_LOOK_MS));
+    alone.child.exit(0);
+    await until(() => expect(alone.row().signingIn).toBe(false));
+    expect(alone.row().lastSignIn).toBe("not-finished");
+    expect(alone.later()).toBe(1);
+
+    // Saved before that look asked, which gives its answer after the end: nothing is left to ask.
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    await e.call("agent.sign-in", { agent: "claude" });
+    e.claude.state.signed = "yes";
+    const held = gate();
+    e.claude.state.gate = held.promise;
+    const looks = () => e.claude.state.calls.filter(({ args }) => args[0] === "auth").length;
+    const before = looks();
+    void e.call("agents.look", { subscription: "claude", fresh: true });
+    await until(() => expect(looks()).toBe(before + 1));
+    e.stand.children[0]!.exit(0);
+    await settle();
+    held.open();
+    await until(() => expect(e.entry("claude").signingIn).toBe(false));
+    expect(e.entry("claude").lastSignIn).toBe("finished");
+    await settle();
+    expect(looks()).toBe(before + 1);
+  });
+
+  it.each([
+    ["stopped", false, "not-finished"],
+    ["stopped", true, "not-finished"],
+    ["out of time", false, "not-finished"],
+    ["out of time", true, "expired"],
+    ["on a folder since replaced", false, null],
+    ["on a folder since replaced", true, null],
+    ["left as the engine closes", false, null],
+    ["left as the engine closes", true, null],
+  ] as const)(
+    "#5858: a sign-in %s while a look after its end is waited for ends as it did before (away %s)",
+    async (how, away, lastSignIn) => {
+      const e = await lookedTooEarly({ away, named: true });
+      const { work, clock, call, claude, child, early, target, row, later } = e;
+      claude.state.signed = "yes";
+      child.exit(0);
+      await settle();
+      expect(row().signingIn).toBe(true);
+      if (how === "stopped")
+        expect(await call(away ? "agent.sign-in.away.stop" : "agent.sign-in.stop", target)).toEqual(
+          { value: { result: "stopped" } },
+        );
+      // The look's own deadline is over first: then the one after the sign-in's end is under way.
+      if (how === "out of time") {
+        claude.state.gate = new Promise(() => {});
+        clock.advance(LOOK_DEADLINE_MS);
+        await until(() => expect(later()).toBe(1));
+        clock.advance(SIGN_IN_LIMIT_MS);
+      }
+      if (how === "on a folder since replaced") {
+        renameSync(e.home!, join(tempDir("before-"), "home"));
+        mkdirSync(e.home!);
+      }
+      if (how === "left as the engine closes") await work.close();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      // Long enough for a look too many to have asked.
+      for (let i = 0; i < 5; i += 1) await settle();
+      expect(row().lastSignIn).toBe(lastSignIn);
+      expect(later()).toBe(how === "out of time" ? 1 : 0);
+    },
+  );
+
+  it("#5858: a login completed by code on another device is looked at again at once after an early look", async () => {
+    const looks = {
+      now: { found: true, signedIn: false } as AgentLook,
+      gate: undefined as Promise<void> | undefined,
+      begun: 0,
+    };
+    const login = Promise.withResolvers<"completed" | "expired" | "failed">();
+    const adapter = {
+      kind: "codex",
+      async look() {
+        const { now, gate } = looks;
+        looks.begun += 1;
+        await gate;
+        return now;
+      },
+      deviceSignIn: async () => ({
+        started: {
+          url: "https://auth.openai.com/codex/device",
+          code: "ABCD-EFGH",
+          ended: login.promise,
+          stop: async () => {},
+          exited: Promise.resolve(),
+        },
+      }),
+    } as unknown as AgentAdapter;
+    const { call, entry } = setUpWork({ agents: new Map([["codex", adapter]]) });
+    expect(await call("agent.sign-in.away", { agent: "codex" })).toMatchObject({
+      value: { result: "started", way: "device" },
+    });
+    const early = gate();
+    looks.gate = early.promise;
+    void call("agents.look", { subscription: "codex", fresh: true });
+    await until(() => expect(looks.begun).toBe(2));
+    looks.now = { found: true, signedIn: true };
+    looks.gate = undefined;
+    login.resolve("completed");
+    await settle();
+    early.open();
+    // No time passes on the engine's clock: its next look every few seconds isn't waited for.
+    await until(() => expect(entry("codex").signingIn).toBe(false));
+    expect(entry("codex")).toMatchObject({ state: "ready", lastSignIn: "finished" });
+    expect(looks.begun).toBe(3);
+  });
+
   it("ended for a removal, is waited for only so long: a program that won't end is said not to have", async () => {
     const { folder, stand, clock, call, work, addSubscription } = setUpWork();
     placeProgram(folder, "claude");
@@ -2216,6 +2551,7 @@ describe("the calls' scopes", () => {
   it("lets a reader look and only a manager install or sign in", () => {
     expect(callScope("agents.look")).toBe("read");
     expect(callScope("agent.install")).toBe("manage");
+    expect(callScope("agent.update")).toBe("manage");
     // A sign-in opens a browser on the engine's computer: the owner's own app only.
     expect(callScope("agent.sign-in")).toBe("owner");
     expect(callScope("agent.sign-in.stop")).toBe("owner");
@@ -2376,7 +2712,9 @@ describe("an engine nobody follows", () => {
 
 describe("the close", () => {
   const CLOSING = { refused: "The engine is closing." };
-  const KINDS = ["agents.look", "agent.install", "agent.sign-in", "agent.sign-in.stop"];
+  const KINDS = [
+    ...["agents.look", "agent.install", "agent.update", "agent.sign-in", "agent.sign-in.stop"],
+  ];
 
   it("refuses every call from its first moment, starts nothing and leaves no timer", async () => {
     const { work, folder, claude, codex, stand, fetcher, clock, call } = setUpWork();
@@ -2868,17 +3206,24 @@ const CODEX_EXE = `${PROFILE}AppData\\Local\\Programs\\OpenAI\\Codex\\bin\\codex
 /**
  * A made-up Windows computer: the program a session of each agent starts, and each file's real
  * path, a path in another letter case naming the same file unless a file has that very path, as
- * in a folder that tells case apart.
+ * in a folder that tells case apart. A session starts each program with its environment and what
+ * `added` gives for its agent, as Codex's own launcher adds its own.
  */
 function windowsComputer(
   found: Partial<Record<"claude" | "codex", string>>,
   real: Readonly<Record<string, string>> = Object.fromEntries(
     Object.values(found).map((path) => [path, path]),
   ),
+  added: Partial<Record<"claude" | "codex", Record<string, string>>> = {},
 ): WindowsPrograms {
   return {
-    find: async (agent) => found[agent as "claude" | "codex"],
-    realpath: (path) => {
+    find: async (agent, env) => {
+      const path = found[agent as "claude" | "codex"];
+      return path === undefined
+        ? undefined
+        : { path, env: { ...env, ...added[agent as "claude" | "codex"] } };
+    },
+    realpath: async (path) => {
       const file = Object.hasOwn(real, path)
         ? path
         : Object.keys(real).find((each) => each.toUpperCase() === path.toUpperCase());
@@ -2890,7 +3235,8 @@ function windowsComputer(
 
 /**
  * An agent on that computer: its look finds it signed out, and its sign-in starts what `launch`
- * gives, by default its program found as a session finds it, with a session's environment.
+ * gives, by default its program found as a session finds it, with a session's environment, as
+ * the adapters build it: what the computer adds, then a named subscription's folder.
  */
 function windowsAgent(
   kind: "claude" | "codex",
@@ -2905,12 +3251,12 @@ function windowsAgent(
     openSession: (input) => real.openSession(input),
     look: async () => ({ found: true, signedIn: false }),
     async signInLaunch(input) {
-      const command = await windows.find(kind, input.env);
-      if (command === undefined) return undefined;
+      const found = await windows.find(kind, input.env);
+      if (found === undefined) return undefined;
       const env =
-        input.home === undefined ? { ...input.env } : { ...input.env, [home]: input.home };
+        input.home === undefined ? { ...found.env } : { ...found.env, [home]: input.home };
       const args = kind === "claude" ? ["auth", "login"] : ["login"];
-      return change({ command, args, cwd: input.cwd, env });
+      return change({ command: found.path, args, cwd: input.cwd, env });
     },
   };
 }
@@ -2999,6 +3345,76 @@ describe("a sign-in on Windows", () => {
       );
       expect(stand.launches).toHaveLength(starts ? 1 : 0);
     }
+  });
+
+  it("#2108: starts Codex installed with npm, the program in its package, with what its own launcher sets, for its own and a named subscription", async () => {
+    const npm = `${PROFILE}AppData\\Roaming\\npm\\node_modules\\@openai\\codex`;
+    const program = `${npm}\\node_modules\\@openai\\codex-win32-x64\\vendor\\x86_64-pc-windows-msvc\\bin\\codex.exe`;
+    const managed = { CODEX_MANAGED_PACKAGE_ROOT: npm, CODEX_MANAGED_BY_NPM: "1" };
+    const windows = windowsComputer({ codex: program }, undefined, { codex: managed });
+    const { cwd, env, stand, call, entry, addSubscription } = await windowsWork(windows);
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const started = { value: { result: "started", id: expect.any(String) } };
+    expect(await call("agent.sign-in", { agent: "codex" })).toEqual(started);
+    await call("agent.sign-in.stop", { agent: "codex" });
+    const named = addSubscription("codex");
+    expect(await call("agent.sign-in", { subscription: named.id })).toEqual(started);
+    expect(stand.launches).toStrictEqual([
+      { command: program, args: ["login"], cwd, env: { ...env, ...managed } },
+      {
+        command: program,
+        args: ["login"],
+        cwd,
+        env: { ...env, ...managed, CODEX_HOME: named.home },
+      },
+    ]);
+    // A sign-in that would start it with anything else is refused: without the launcher's
+    // variables, or with one more.
+    for (const change of [
+      (launch: ProgramLaunch) => ({ ...launch, env: { ...env } }),
+      (launch: ProgramLaunch) => ({
+        ...launch,
+        env: { ...launch.env, CODEX_MANAGED_BY_PNPM: "1" },
+      }),
+    ]) {
+      const other = await windowsWork(windows, change);
+      expect(await other.call("agent.sign-in", { agent: "codex" })).toEqual({
+        value: { result: "failed", reason: "could-not-start" },
+      });
+      expect(other.stand.launches).toEqual([]);
+    }
+  });
+
+  it("#2108: a look whose search for the program doesn't answer ends at the look's deadline, and offers no sign-in", async () => {
+    const answers = windowsComputer({ codex: CODEX_EXE });
+    let asked = 0;
+    let holds = true;
+    const windows: WindowsPrograms = {
+      ...answers,
+      // A PATH folder on a share that never answers.
+      find: (agent, env) => {
+        asked += 1;
+        return holds ? new Promise(() => {}) : answers.find(agent, env);
+      },
+    };
+    const agents = new Map<string, AgentAdapter>([["codex", windowsAgent("codex", windows)]]);
+    const { work, clock, entry, call } = setUpWork({ platform: "win32", windows, agents });
+    const looked = work.lookAll();
+    await until(() => expect(asked).toBe(1));
+    clock.advance(LOOK_DEADLINE_MS);
+    const ends = await Promise.race([
+      looked.then(() => "ended"),
+      new Promise((resolve) => setTimeout(resolve, 1_000, "still waiting")),
+    ]);
+    expect(ends).toBe("ended");
+    expect(entry("codex")).toMatchObject({ checkFailed: "timed-out", canSignIn: false });
+    // The setup is sound: once the search answers, the same look offers it.
+    holds = false;
+    await work.lookAll();
+    expect(entry("codex")).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    expect(await call("agent.sign-in", { agent: "codex" })).toMatchObject({
+      value: { result: "started" },
+    });
   });
 
   it("#2108: is neither offered nor started where a session would start a launcher, or a program from no drive or share", async () => {

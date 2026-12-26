@@ -8,6 +8,7 @@
 // holds or fails are named in the address (`starter=`).
 import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import { FIRST_REQUEST_EXAMPLE } from "../packages/ui/src/bots/first-request.ts";
 import { onEngine } from "./bots-helpers.ts";
 import { contextFor, expect, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
 
@@ -28,6 +29,15 @@ const madeAndAsked = (page: Page) =>
           : [],
     );
   });
+
+/** How many messages the page sent. */
+const sentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "sendMessage").length,
+  );
 
 /** First-bot setup on the engine, with Codex's plan chosen as the first bot's account. */
 async function setup(page: Page, query = "") {
@@ -292,6 +302,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       expect(await madeAndAsked(page)).toEqual([{ made: "Juniper", job: null }]);
       await settle(page);
       await expect(page).toHaveScreenshot(`first-bot-offer-dark-${size.name}.png`);
+    });
+
+    test("#5716: a new bot's empty chat fills an example into the message field, unsent, and offers it again once the field is empty", async ({
+      page,
+    }) => {
+      // The fixture reads every bot's job from the address.
+      const dialog = await setup(page, `&job=${encodeURIComponent(JOB)}`);
+      await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText("Send a message to start")).toBeVisible();
+      const example = page
+        .getByTestId("transcript")
+        .getByRole("button", { name: "Fill in an example" });
+      await expect(example).toBeInViewport({ ratio: 1 });
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-example-dark-${size.name}.png`);
+
+      await example.click();
+      const field = page.getByTestId("composer-input");
+      await expect(field).toHaveValue(FIRST_REQUEST_EXAMPLE);
+      await expect(field).toBeFocused();
+      await expect(example).toHaveCount(0);
+      await expect(page.getByText("Send a message to start")).toBeVisible();
+      expect(await madeAndAsked(page)).toEqual([{ made: "Juniper", job: JOB }]);
+      expect(await sentMessages(page)).toBe(0);
+
+      await field.fill("");
+      await expect(example).toBeVisible();
+      const title = page.getByText("Send a message to start");
+      const before = await title.boundingBox();
+      await field.pressSequentially("H");
+      await expect(example).toHaveCount(0);
+      expect(await title.boundingBox()).toEqual(before);
     });
 
     test("F-676: a connection without admin access is offered no starter bots", async ({

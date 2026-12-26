@@ -8,6 +8,7 @@ import {
   selectMessageCards,
   type ClawtrateBridge,
   type SelectedCards,
+  type Run,
   type Step,
   type StepRaw,
   type Transcript,
@@ -17,6 +18,7 @@ import {
   MAX_READS_IN_FLIGHT,
   rawOfStep,
   readOf,
+  runStepKey,
   stepRawState,
   withRead,
   type Read,
@@ -28,7 +30,7 @@ export type { StepRawState };
 /** The engine's card selection for a task. */
 export function selectCards(
   transcript: Pick<Transcript, "runs" | "approvals" | "linkedRuns" | "interSession">,
-  rawOf: (step: Step) => StepRaw | null,
+  rawOf: (step: Step, run: Run) => StepRaw | null,
   previous?: SelectedCards,
 ): SelectedCards {
   return selectMessageCards(
@@ -68,43 +70,52 @@ export function useCards(
   transcript: Transcript,
   invoke: ClawtrateBridge["invoke"],
 ) {
+  // By run and step (`runStepKey`): a read is its own run's alone.
   const [reads, setReads] = useState<Map<string, Read>>(() => new Map());
   const asked = useRef(new Set<string>());
 
   const read = useCallback(
-    (step: Step) => {
-      const key = `${step.id}#${step.correction}`;
-      asked.current.add(key);
-      setReads((current) => withRead(current, step.id, { status: "loading" }));
-      invoke({ type: "readStepRaw", key: taskKey, stepId: step.id })
+    (step: Step, runId: string) => {
+      const key = runStepKey(runId, step.id);
+      asked.current.add(`${key}#${step.correction}`);
+      setReads((current) => withRead(current, key, { status: "loading" }));
+      invoke({ type: "readStepRaw", key: taskKey, stepId: step.id, runId })
         .then((answer) =>
-          setReads((current) => withRead(current, step.id, readOf(answer, step.correction))),
+          setReads((current) => withRead(current, key, readOf(answer, step.correction))),
         )
-        .catch(() => setReads((current) => withRead(current, step.id, { status: "failed" })));
+        .catch(() => setReads((current) => withRead(current, key, { status: "failed" })));
     },
     [invoke, taskKey],
   );
 
   // A finished call whose payload did not travel with the snapshot is read whole once.
-  const steps = useMemo(() => transcript.runs.flatMap((run) => run.steps), [transcript.runs]);
+  const steps = useMemo(
+    () => transcript.runs.flatMap((run) => run.steps.map((step) => ({ step, runId: run.id }))),
+    [transcript.runs],
+  );
   // At most `MAX_READS_IN_FLIGHT` at once, inside the engine's own gate; the rest follow.
   useEffect(() => {
     let free =
       MAX_READS_IN_FLIGHT - [...reads.values()].filter((each) => each.status === "loading").length;
-    for (const step of steps) {
+    for (const { step, runId } of steps) {
       if (free <= 0) break;
       if (step.raw !== null || !isCardCall(step)) continue;
       if (step.status === "running" || step.status === "waiting") continue;
-      if (asked.current.has(`${step.id}#${step.correction}`)) continue;
-      read(step);
+      if (asked.current.has(`${runStepKey(runId, step.id)}#${step.correction}`)) continue;
+      read(step, runId);
       free -= 1;
     }
     // Forget attempts for steps the task no longer keeps, or for a corrected result.
-    const kept = new Set(steps.map((step) => `${step.id}#${step.correction}`));
+    const kept = new Set(
+      steps.map(({ step, runId }) => `${runStepKey(runId, step.id)}#${step.correction}`),
+    );
     for (const key of asked.current) if (!kept.has(key)) asked.current.delete(key);
   }, [steps, reads, read]);
 
-  const rawOf = useCallback((step: Step): StepRaw | null => rawOfStep(step, reads), [reads]);
+  const rawOf = useCallback(
+    (step: Step, run: Run): StepRaw | null => rawOfStep(step, reads, runStepKey(run.id, step.id)),
+    [reads],
+  );
 
   // The last selection, so a card's state only moves forward: the engine's
   // own `previous` input. It is replaced when a card's state changes.
@@ -118,24 +129,26 @@ export function useCards(
   // the engine keeps states forward-only, so this settles after one pass.
   if (statesOf(selected) !== statesOf(previous)) setPrevious(selected);
 
-  /** The raw payload a card's Raw shows, read whole when needed. */
+  /** The raw payload a card's Raw shows, of its run when named, read whole when needed. */
   const rawState = useCallback(
-    (stepId: string): StepRawState =>
-      stepRawState(
-        steps.find((each) => each.id === stepId),
-        reads,
-        read,
-      ),
+    (stepId: string, runId?: string): StepRawState => {
+      const found = steps.find(
+        (each) => each.step.id === stepId && (runId === undefined || each.runId === runId),
+      );
+      if (!found) return stepRawState(undefined, reads, () => {});
+      const load = (step: Step) => read(step, found.runId);
+      return stepRawState(found.step, reads, load, runStepKey(found.runId, stepId));
+    },
     [steps, reads, read],
   );
 
   /** A card whose call finished but whose payload is still being read is not drawn yet. */
   const settledRaw = useCallback(
-    (stepId: string): boolean => {
-      const step = steps.find((each) => each.id === stepId);
+    (stepId: string, runId: string): boolean => {
+      const step = steps.find((each) => each.step.id === stepId && each.runId === runId)?.step;
       if (!step || step.raw || step.messaged) return true;
       if (step.status === "running" || step.status === "waiting") return true;
-      const known = reads.get(stepId);
+      const known = reads.get(runStepKey(runId, stepId));
       return known !== undefined && known.status !== "loading";
     },
     [steps, reads],

@@ -3,7 +3,8 @@
 // each other over one road, which a test closes or silences and opens again (two-engines-road.ts).
 // Each check is this checkout on both sides, or a release pinned in two-engines.json on one. The
 // release from before runs on another computer is checked as the other computer only. The one from
-// before files came from there stays pinned for that, also once the newest is another.
+// before files came from there stays pinned for that, also once the newest is another, and so for a
+// move from a computer that doesn't say all that limits a bot.
 //
 // It covers what the home's record and the other side's own journal say of each run, and a file sent
 // from the other computer, with what either side keeps of one that didn't come whole. It covers too
@@ -36,6 +37,7 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { notConnectedLine } from "../src/bots/record.ts";
 import { CARRY_PART_BYTES } from "../src/carry.ts";
+import { updateFirst } from "../src/move.ts";
 import { cutOffLine } from "../src/remote.ts";
 import { STOP_UNCONFIRMED } from "../src/turns/runner.ts";
 import { ENGINE_PROTOCOL } from "../src/wire/frames.ts";
@@ -61,7 +63,8 @@ interface Release {
 }
 /**
  * The newest release, the last from before a bot's runs could go to another computer, and one from
- * before a bot there could send a file, which stays as the newest moves on.
+ * before a bot there could send a file and before a move said what the bot has read of a Google
+ * account, which stays as the newest moves on.
  */
 const [NEWEST, BEFORE, BEFORE_FILES] = JSON.parse(
   readFileSync(new URL("./two-engines.json", import.meta.url), "utf8"),
@@ -907,14 +910,10 @@ const DATED = "The tide turns at noon.";
 const READ_NOTE = "Read your note.";
 
 /**
- * Pip lives at home, whole and once, and works on the other computer, where it opens its dated note
- * unless a release on that computer is from before it kept one.
+ * Pip lives at home, whole and once, and works on the other computer, where it opens its dated
+ * note.
  */
-async function movedHome(
-  at: Awaited<ReturnType<typeof withOwnEngine>>,
-  from: string,
-  keepsNote = true,
-) {
+async function movedHome(at: Awaited<ReturnType<typeof withOwnEngine>>, from: string) {
   const { me, saw } = at;
   // One deleted there is still listed, as deleted.
   const [pip, ...others] = (await at.pips()).filter(({ status }) => status !== "removed");
@@ -938,8 +937,7 @@ async function movedHome(
   const taskId = String(plans[0]!.id);
   at.run(["work"]);
   await at.connected();
-  const [asked, said] = keepsNote ? [READ_NOTE, DATED] : [HELLO, HELLO_SAID];
-  await me.done("message.send", { taskId, text: asked });
+  await me.done("message.send", { taskId, text: READ_NOTE });
   const chat = await waitFor(
     "Pip's reply at home",
     async () => {
@@ -951,8 +949,8 @@ async function movedHome(
   expect(chat.messages.map(({ role, text }) => [role, text])).toEqual([
     ["person", HELLO],
     ["bot", HELLO_SAID],
-    ["person", asked],
-    ["bot", said],
+    ["person", READ_NOTE],
+    ["bot", DATED],
   ]);
   const folders = at.did(at.away).flatMap(({ did, folder }) => (did === "started" ? [folder] : []));
   expect(folders).toEqual([join(at.folder, "bots", from), place]);
@@ -969,16 +967,29 @@ describe("a bot moved from the other computer's own engine", { timeout: 300_000 
     await movedHome(at, from);
   });
 
-  it.each<[string, Sides]>([
-    ["the home", { home: NEWEST }],
-    ["the other computer", { there: NEWEST }],
-  ])(`#2531: it does so too with ${NEWEST.tag} on %s`, async (_where, sides) => {
-    const at = await withOwnEngine(sides);
+  it(`#2531: it does so too with ${NEWEST.tag} on the home`, async () => {
+    const at = await withOwnEngine({ home: NEWEST });
     const own = await at.startOwn();
     const from = await at.pip(own);
     await at.move(own, from);
     expect(await at.ended(own)).toMatchObject({ state: "moved", moved: 1 });
-    await movedHome(at, from, sides.there === undefined);
+    await movedHome(at, from);
+  });
+
+  it(`#5510: with ${BEFORE_FILES.tag} on the other computer, which doesn't say all that limits it, it stays there whole, and that computer is told to update`, async () => {
+    const at = await withOwnEngine({ there: BEFORE_FILES });
+    const own = await at.startOwn();
+    const from = await at.pip(own);
+    await at.move(own, from);
+    expect(await at.ended(own)).toMatchObject({
+      ...{ state: "stopped", moved: 0 },
+      reason: updateFirst(COMPUTER),
+    });
+    expect((await own.me.shell()).bots.find(({ id }) => id === from)).toMatchObject({
+      status: "ready",
+    });
+    expect(readFileSync(join(at.folder, "bots", from, "notes.txt"), "utf8")).toBe("Draft.");
+    expect(await at.pips()).toEqual([]);
   });
 
   it.each(["kept", "deleted", "deleted for good"])(

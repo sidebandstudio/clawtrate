@@ -1,0 +1,36 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Juniper's chats" [expanded]
+          - button "Juniper"
+          - button "New task with Juniper"
+          - list "Juniper's tasks":
+            - listitem:
+              - button "Main"
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Juniper. Show details.": Juniper
+  - button "Show work panel"
+  - heading "Juniper" [level=1]
+  - heading "Send a message to start" [level=2]
+  - button "Fill in an example"
+  - button "Attach files"
+  - textbox "Message Juniper"
+  - button "Send" [disabled]
+  - status
+- status

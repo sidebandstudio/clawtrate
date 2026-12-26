@@ -306,21 +306,49 @@ describe("#55: how a run ended, in the chat's rows", () => {
     );
   });
 
-  it("F-103: a Stop the gateway refused is a notice until it is dismissed", () => {
-    const refused = ended("running", { stopError: "The gateway is busy." });
-    const t = blank({ runs: [refused] });
+  const REFUSED = "That turn does not exist.";
+
+  it("F-103: a Stop the engine refused is a notice until it is dismissed", () => {
+    const t = blank({ runs: [ended("running", { stopError: REFUSED, stopErrorAt: 1_000 })] });
     const notice = {
-      id: "run-s:The gateway is busy.",
+      id: `run-s:1000:${REFUSED}`,
       title: "Couldn't stop Otto.",
-      reason: "The gateway is busy.",
+      reason: REFUSED,
       stop: "run-s",
     };
     // Try again while it is the run Stop stops here; then only Dismiss.
     expect(stopNotices(t, "Otto", new Map(), "run-s")).toEqual([{ ...notice, again: true }]);
     expect(stopNotices(t, "Otto", new Map(), null)).toEqual([notice]);
-    expect(stopNotices(t, "Otto", new Map([["run-s", "The gateway is busy."]]), null)).toEqual([]);
-    // Another refusal of the same run is said, though an earlier one was dismissed.
-    expect(stopNotices(t, "Otto", new Map([["run-s", "Try later."]]), null)).toEqual([notice]);
+    // Dismiss keeps the notice's id by its run (Composer.tsx).
+    expect(stopNotices(t, "Otto", new Map([["run-s", notice.id]]), null)).toEqual([]);
+  });
+
+  it("#5625: a dismissed refusal is that one only: the next, in the same words, is said again", () => {
+    const at = (stopErrorAt: number) =>
+      blank({ runs: [ended("running", { stopError: REFUSED, stopErrorAt })] });
+    const [first] = stopNotices(at(1_000), "Otto", new Map(), null);
+    const dismissed = new Map([["run-s", first!.id]]);
+    expect(stopNotices(at(1_000), "Otto", dismissed, null)).toEqual([]);
+    expect(stopNotices(at(2_000), "Otto", dismissed, null)).toEqual([
+      { id: `run-s:2000:${REFUSED}`, title: "Couldn't stop Otto.", reason: REFUSED, stop: "run-s" },
+    ]);
+  });
+
+  it("#5625: a Stop no answer came to says Otto may still be working, in the Mac's words, and is dismissed like any other", () => {
+    const unconfirmed = ended("running", {
+      ...{ stopError: "The engine didn't confirm it.", stopErrorAt: 1_000 },
+      stopUnconfirmed: true,
+    });
+    const t = blank({ runs: [unconfirmed] });
+    const [notice] = stopNotices(t, "Otto", new Map(), "run-s");
+    expect(notice).toEqual({
+      id: "run-s:1000:The engine didn't confirm it.",
+      title: "Otto may still be working.",
+      reason: "Clawtrate couldn't confirm that it stopped.",
+      stop: "run-s",
+      again: true,
+    });
+    expect(stopNotices(t, "Otto", new Map([["run-s", notice!.id]]), "run-s")).toEqual([]);
   });
 });
 
@@ -820,6 +848,35 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     expect(native.focused).toEqual([1, 2]);
   });
 
+  it("#5645: Jump to latest stays off the card the latest run ended in, under its run line, and comes back once the card is out of view", async () => {
+    const drawn = await drawEngine(await failedOnEngine());
+    const transcript = one(drawn, "transcript");
+    let row = one(drawn, "turn-error").parent!;
+    while (typeof row.props.onLayout !== "function") row = row.parent!;
+    // As at the largest text size: the card is twice as tall as the chat, and the chat ends in it.
+    await act(async () => {
+      transcript.props.onLayout({ nativeEvent: { layout: { width: 390, height: 600 } } });
+      transcript.props.onContentSizeChange(390, 3_000);
+      row.props.onLayout({
+        nativeEvent: { layout: { x: 0, y: 1_700, width: 390, height: 1_200 } },
+      });
+    });
+    const at = (y: number) =>
+      act(async () =>
+        transcript.props.onScroll({
+          nativeEvent: {
+            contentOffset: { y },
+            contentSize: { height: 3_000 },
+            layoutMeasurement: { height: 600 },
+          },
+        }),
+      );
+    await at(2_000);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(0);
+    await at(0);
+    expect(all(drawn, "jump-to-latest")).toHaveLength(1);
+  });
+
   it("F-102: VoiceOver hears a turn the chat followed fail once, in its card's words", async () => {
     const pace = paced();
     const made = await onEngine(
@@ -892,6 +949,39 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
       line.props.onAccessibilityAction({ nativeEvent: { actionName: "copy" } }),
     );
     expect(native.copied).toEqual([id, id]);
+  });
+});
+
+describe("#5625: a Stop the engine refused, on iPhone", () => {
+  it("#5625: is a notice in the engine's words whose Try again stops that run, and it goes once the run ends by itself", async () => {
+    const pace = paced();
+    const made = await onEngine(
+      [[PAUSE, { type: "say", pieces: ["Both disks have room."] }]],
+      pace,
+    );
+    await made.send();
+    await until(() => made.t().runs[0]?.state === "running");
+    const drawn = await drawEngine(made);
+    const runId = made.t().runs[0]!.id;
+    // The engine refuses a Stop of a turn it doesn't have.
+    made.chat.held.rewrite = (frame) => {
+      if (frame.kind === "turn.stop") (frame.payload as { turnId: string }).turnId = "gone";
+    };
+    await press(one(drawn, "stop"));
+    await act(() => until(() => all(drawn, "stop-notice").length === 1));
+    expect(textOf(one(drawn, "stop-notice"))).toContain(
+      "Couldn't stop Otto.That turn does not exist.",
+    );
+    await press(one(drawn, "stop-notice-retry"));
+    await act(() => until(() => made.chat.sent("turn.stop").length === 2));
+    await act(() => until(() => made.t().runs[0]?.stopError === "That turn does not exist."));
+    const stop = { type: "stopRun", key: made.chat.key, runId };
+    expect(of(drawn, "stopRun")).toEqual([stop, stop]);
+    expect(all(drawn, "stop-notice")).toHaveLength(1);
+
+    await act(() => pace.next());
+    await act(() => until(() => made.t().runs[0]?.state === "completed"));
+    expect(all(drawn, "stop-notice")).toHaveLength(0);
   });
 });
 

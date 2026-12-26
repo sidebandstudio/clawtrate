@@ -94,7 +94,10 @@ async function open(
       };
       const fixture = host.clawtrateFixture;
       const answers: Record<string, unknown> = {
-        machinesFound: [],
+        // One its SSH settings name, so Add computer goes to that name first (#5715).
+        machinesFound: [
+          { name: "attic", names: ["attic"], from: ["ssh"], windows: false, online: null },
+        ],
         machineRemove: removal,
         machineForget: undefined,
         machineUse: undefined,
@@ -396,7 +399,7 @@ for (const theme of ["dark", "light"] as const) {
         });
         await machinePage(page, settings, "ssh");
         const card = settings.getByTestId("other-waiting");
-        await expect(card.getByRole("status")).toHaveText("Engine restarting…");
+        await expect(card.getByRole("status")).toHaveText("Restarting Clawtrate on homelab…");
         await expect(card.getByRole("button")).toHaveCount(0);
         await picture(page, name("ssh-restarting"));
       });

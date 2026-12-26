@@ -46,13 +46,15 @@ export type BackgroundEngine = {
   /**
    * Stopped: whether this Mac has the service that starts it at login (`service install`'s launch
    * agent, for this engine's own folder), and whether the app can start it (`backgroundEngineStart`).
-   * Too old, and `launcher` alone: whether the app can update it (`backgroundEngineUpdate`). Open:
-   * whether the program's link on the person's `PATH` is there. `launcher` is left out for no, but
-   * while it is stopped.
+   * Too old, and `launcher` alone: whether the app can update it (`backgroundEngineUpdate`). Held,
+   * the same: whether it can go back to the version before (`backgroundEngineBack`). `launcher`
+   * is left out for no, but while it is stopped.
    */
   service?: boolean;
   launcher?: boolean;
-  /** Not open: an update of it under way, whoever began it, or the one from here that failed. */
+  /** Held, with `launcher`: the version kept from before, which it can go back to. */
+  back?: string;
+  /** Not open: an update of it under way, whoever began it, or the last one, which failed. */
   update?: BackgroundEngineUpdate;
   /** Why the app doesn't join it by itself, and leaves that to the person. */
   offer?:
@@ -101,6 +103,9 @@ export type BackgroundUpdateWhy =
   /** An earlier update there is neither finished nor undone. */
   | "unfinished"
   | "not-packaged"
+  /** Going back: no version from before is kept, or the one kept can't read the record as it is. */
+  | "no-previous"
+  | "record-newer"
   /** The new version is in place, and its engine still runs the one before. */
   | "restart"
   /** Anything else, and one that ended without saying how. */
@@ -108,9 +113,10 @@ export type BackgroundUpdateWhy =
 
 /**
  * Where an update of it stands. `waiting`: it goes on once the bots at work finish. `missing`: with
- * `no-room`, how many bytes more have to be free.
+ * `no-room`, how many bytes more have to be free. `back`: it goes back to the version before.
  */
 export type BackgroundEngineUpdate = {
+  back?: true;
   state: "running" | "waiting" | "failed";
   why?: BackgroundUpdateWhy;
   missing?: number;

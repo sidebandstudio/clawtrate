@@ -60,6 +60,11 @@ import {
   EFFORT_LABEL,
   levelWord,
 } from "../../../../packages/ui/src/bots/words.ts";
+import {
+  DECIDES_WORDS,
+  decidesItself,
+  decidesThere,
+} from "../../../../packages/ui/src/bots/decides-itself.ts";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import { useKeyedRead, type Read } from "../../../../packages/ui/src/routines/read.ts";
 import { botListStamp, editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
@@ -95,7 +100,7 @@ import {
 } from "../../../../packages/ui/src/bots/settings-sections.ts";
 import { ProfileIdentity } from "../components/ProfileIdentity.tsx";
 import { useWhereItWorks } from "../components/WhereItWorks.tsx";
-import { WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { agentWord, WORKS_ON_WORDS } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import { BotJob } from "../components/BotJob.tsx";
 import { ProfileTasks, type ProfileTaskActions } from "../components/ProfileTasks.tsx";
 import { BackLayer, SwipeBack, type BackReveal } from "../components/SwipeBack.tsx";
@@ -697,6 +702,9 @@ export function BotProfile({
       (connection.status === "connected" && connection.canManage));
   const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider ?? null;
   const offer = askOffer(bot, agent, state.connection.askFirst);
+  // On an agent that decides by itself when it asks, a row says so in the switch's place.
+  const decides =
+    agent !== null && decidesItself(state.engineAgents, agent) ? agentWord(agent) : null;
   const identityStamp =
     visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
@@ -1094,22 +1102,31 @@ export function BotProfile({
                 )}
                 {engine && (
                   <FormSection {...titled(PERMISSIONS)}>
-                    <BotSwitch
-                      key={bot.id}
-                      id="bot-ask-first"
-                      label={ASK_FIRST_LABEL}
-                      line={askFirstLine(name)}
-                      on={bot.permissions === "ask"}
-                      shown={identityStamp}
-                      save={(on, stamp) =>
-                        send({
-                          type: "setBotPermissions",
-                          botId: bot.id,
-                          permissions: on ? "ask" : "full",
-                          stamp,
-                        })
-                      }
-                    />
+                    {decides !== null ? (
+                      <VStack alignment="leading" spacing={2}>
+                        <Words>{ASK_FIRST_LABEL}</Words>
+                        <Words sub color="text-muted" testID="bot-decides-itself">
+                          {DECIDES_WORDS.row(decides)}
+                        </Words>
+                      </VStack>
+                    ) : (
+                      <BotSwitch
+                        key={bot.id}
+                        id="bot-ask-first"
+                        label={ASK_FIRST_LABEL}
+                        line={askFirstLine(name)}
+                        on={bot.permissions === "ask"}
+                        shown={identityStamp}
+                        save={(on, stamp) =>
+                          send({
+                            type: "setBotPermissions",
+                            botId: bot.id,
+                            permissions: on ? "ask" : "full",
+                            stamp,
+                          })
+                        }
+                      />
+                    )}
                     {!offline &&
                       (rulesOffered(bot, agent) ||
                         bot.askFirst !== undefined ||
@@ -1125,6 +1142,7 @@ export function BotProfile({
                 )}
                 {whereItWorks.section}
                 <FormSection {...titled(MODEL)}>
+                  {whereItWorks.runsOn}
                   {/* Whoever may change bots changes its model here, as in its settings on the Mac;
                       for anyone else it is a fact. */}
                   {engine && identityStamp ? (
@@ -1385,6 +1403,7 @@ export function BotProfile({
                       <ProfileRules
                         bot={bot}
                         agent={agent}
+                        decides={decidesThere(state, bot)}
                         name={name}
                         // The profile's own rows take no edits while a page covers them; this is that page.
                         shown={visible && scope !== null && connection.canManage ? roster : null}

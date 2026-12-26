@@ -1,5 +1,6 @@
 import {
   botMainConversation,
+  callSteps,
   gatewayStamp,
   listedTasks as listedTasksOf,
   mapSessionRow,
@@ -20,6 +21,7 @@ import { ThemePanel, ThemePanelNotice } from "./appearance/ThemePanel.tsx";
 import { themePanel } from "./appearance/theme-panel.ts";
 import { keepShown, landOn, scrollToMessage } from "./reading-line.ts";
 import { canOperate, runsComputer } from "./access.ts";
+import { SetUpSuggested } from "./bots/BotProposal.tsx";
 import { OpenTaskContext } from "./cards/index.ts";
 import {
   useCallback,
@@ -140,10 +142,12 @@ import {
   madeBotOf,
   notMadeStill,
   openFrom,
+  openSuggested,
   requestWaits,
   type HeldAsk,
   type HeldDraft,
   type NotMade,
+  type SuggestedBot,
 } from "./bots/first-request.ts";
 import {
   askAnswered,
@@ -176,8 +180,10 @@ import { ExchangePage } from "./work/ExchangePage.tsx";
 import {
   choose,
   revealStep,
+  stepFiles,
   WorkLinksContext,
   type FileRequest,
+  type StepRef,
   type WorkLinks,
 } from "./work/links.tsx";
 import { SearchPalette, type SearchTarget } from "./search/SearchPalette.tsx";
@@ -573,7 +579,7 @@ export function Shell({
   // a nonce it has handled, so a reused one would never open.
   const artifactNonce = useRef(0);
   const [openFilePath, setOpenFilePath] = useState<string | null>(null);
-  const [backTo, setBackTo] = useState<{ path: string; stepId: string } | null>(null);
+  const [backTo, setBackTo] = useState<{ path: string; step: StepRef } | null>(null);
   const [chatNote, setChatNote] = useState("");
   /**
    * Says `words` in the chat's own line, if they still hold at the next frame. The line is emptied on
@@ -1038,6 +1044,11 @@ export function Shell({
     const waits = keptAttempt(firstGateway, true)?.told === true;
     setNewBot(waits || (!multipleHomes && (firstRunOn || finishingFirstBot)) ? "first" : "regular");
   }, [firstRunOn, finishingFirstBot, firstTarget, firstGateway, multipleHomes]);
+  // From a bot's suggestion, only where this person makes bots on its own engine.
+  const setUpSuggested = useCallback((suggested: SuggestedBot) => {
+    openSuggested(suggested);
+    setNewBot("regular");
+  }, []);
   // A Create that failed with New bot closed is said where a refused action is, once no dialog
   // covers it (#3931), and only on its engine: New bot opens with what was typed.
   const [notMade, setNotMade] = useState<readonly NotMade[]>([]);
@@ -1908,7 +1919,7 @@ export function Shell({
         setFileRequest((previous) => ({
           path: target.path,
           source: "workspace",
-          stepId: null,
+          step: null,
           view: null,
           nonce: (previous?.nonce ?? 0) + 1,
         }));
@@ -2202,15 +2213,20 @@ export function Shell({
     [],
   );
   const runs = transcript?.runs;
+  const queueAliases = transcript?.queueAliases;
+  const calls = useMemo(
+    () => (runs && queueAliases ? callSteps({ runs, queueAliases }) : null),
+    [runs, queueAliases],
+  );
   const showInChat = useCallback(
-    (stepId: string, from: { path: string }) => {
-      const callId = stepId.startsWith("tool:") ? stepId.slice(5) : stepId;
+    (step: StepRef, from: { path: string }) => {
+      const call = { id: step.stepId.replace(/^tool:/, ""), runId: step.runId };
       const still = stillOnMachine;
       const reveal = () => {
         if (!still()) return;
-        const found = taskKey !== null && revealStep(taskKey, callId);
+        const found = taskKey !== null && revealStep(taskKey, call);
         sayInChat(found ? SHOWING_STEP : NOT_IN_CHAT, still);
-        if (found) setBackTo({ path: from.path, stepId });
+        if (found) setBackTo({ path: from.path, step });
       };
       if (drawerOpen) {
         // As a drawer the pane closes so the step can be seen; it keeps its place.
@@ -2377,20 +2393,13 @@ export function Shell({
   });
   const workLinks = useMemo<WorkLinks>(
     () => ({
-      pathsOf: (callId) => {
-        for (const run of runs ?? []) {
-          const step = run.steps.find((each) => each.toolCallId === callId);
-          if (step?.files)
-            return { paths: step.files.paths, change: step.toolName?.toLowerCase() !== "read" };
-        }
-        return { paths: [], change: false };
-      },
+      filesOf: (call) => calls && stepFiles(calls, call),
       openFile: (path, from) => {
         choose();
         setFileRequest((previous) => ({
           path,
           source: "task",
-          stepId: from.stepId,
+          step: from.step,
           view: from.change ? "changes" : "source",
           nonce: (previous?.nonce ?? 0) + 1,
         }));
@@ -2413,7 +2422,7 @@ export function Shell({
       },
       openExchange,
     }),
-    [runs, backShown, goBackToFile, setPanel, setWorkTab, bridge, openExchange],
+    [calls, backShown, goBackToFile, setPanel, setWorkTab, bridge, openExchange],
   );
   const phase = useSyncPhase(state, taskKey);
   // Connected is not caught up: until the open task has loaded again after a
@@ -2800,100 +2809,103 @@ export function Shell({
               {...(onePane ? { back: { label: "Back to tasks", onClick: backToList } } : {})}
             >
               <OpenTaskContext.Provider value={selection.selectTask}>
-                <BriefShellContext.Provider value={briefShell}>
-                  <ThreadLinksContext.Provider value={threadLinks}>
-                    <WorkLinksContext.Provider value={workLinks}>
-                      <Conversation
-                        onCalling={onCalling}
-                        aboveComposer={
-                          <>
-                            {joinedAbove && joined.notice}
-                            {aboveComposer && studioNotice}
-                            {aboveComposer && computerNotice}
-                          </>
-                        }
-                        confirmations={confirmations}
-                        machine={lastVerified}
-                        revealing={reveal !== null && reveal.key === taskKey}
-                        newer={newer}
-                        wayBack={wayBack}
-                        task={task}
-                        bot={bot}
-                        taskCount={selection.tasks.length}
-                        discovery={state.discovery}
-                        transcript={transcript}
-                        openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
-                        panelOpen={panelOpen}
-                        onTogglePanel={togglePanel}
-                        onOpenPanel={() => setPanel(true)}
-                        onBack={backToList}
-                        onReload={reload}
-                        onDeleteBot={askDelete}
-                        onNewChat={newChat}
-                        strip={
-                          strip && (
-                            <StatusStrip
-                              strip={strip}
-                              retryAt={state.connection.retryAt}
-                              figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
-                              onRetry={
-                                strip.action === "tryAgain" || strip.action === "restart"
-                                  ? wait.tryNow
-                                  : () => void send({ type: "retry" })
-                              }
-                              onReload={reload}
-                              onOpenComputer={onOpenComputer}
-                              start={startHere}
-                            />
-                          )
-                        }
-                        refreshNote={refreshNoteShown(state, phase, transcript)}
-                        interactive={interactive}
-                        connection={state.connection}
-                        online={online}
-                        current={current}
-                        toggleRef={toggleRef}
-                        inert={drawerOpen || inert || wideShown || opening}
-                        updatingWords={updating ? updatingStripWords(updating).text : null}
-                        onFirstBot={
-                          !firstRunOn
-                            ? null
-                            : engineAgents.length > 0
-                              ? () => setAgentsPage({ open: null, first: true })
-                              : openNewBot
-                        }
-                        firstConversation={
-                          firstConversation?.botId === bot?.id &&
-                          firstConversation?.target === firstTarget
-                        }
-                        setupAsk={
-                          setupAsk && heldAsk && task && task.isMain === true
-                            ? {
-                                state: setupAsk.state,
-                                ask: () => askSetup(task.key, heldAsk),
-                                drop: () => setSetupAsks((held) => askBecame(held, setupAsk, null)),
-                                refused: setupAsk.refused,
-                                ...(setupAsk.week && {
-                                  week: setupAsk.week,
-                                  askPast: () => askSetup(task.key, heldAsk, true),
-                                  over: () =>
-                                    setSetupAsks((held) => {
-                                      const { refused: _why, week: _limit, ...ask } = setupAsk;
-                                      return askBecame(held, setupAsk, ask);
-                                    }),
-                                }),
-                                ...(state.connection.engine && setupAsk.job !== undefined
-                                  ? { job: setupAsk.job }
-                                  : {}),
-                                ...(setupAsk.request ? { request: setupAsk.text } : {}),
-                              }
-                            : null
-                        }
-                        unsentDraft={task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null}
-                      />
-                    </WorkLinksContext.Provider>
-                  </ThreadLinksContext.Provider>
-                </BriefShellContext.Provider>
+                <SetUpSuggested.Provider value={interactive && makesHere ? setUpSuggested : null}>
+                  <BriefShellContext.Provider value={briefShell}>
+                    <ThreadLinksContext.Provider value={threadLinks}>
+                      <WorkLinksContext.Provider value={workLinks}>
+                        <Conversation
+                          onCalling={onCalling}
+                          aboveComposer={
+                            <>
+                              {joinedAbove && joined.notice}
+                              {aboveComposer && studioNotice}
+                              {aboveComposer && computerNotice}
+                            </>
+                          }
+                          confirmations={confirmations}
+                          machine={lastVerified}
+                          revealing={reveal !== null && reveal.key === taskKey}
+                          newer={newer}
+                          wayBack={wayBack}
+                          task={task}
+                          bot={bot}
+                          taskCount={selection.tasks.length}
+                          discovery={state.discovery}
+                          transcript={transcript}
+                          openError={taskKey ? (refusals.get(taskKey) ?? null) : null}
+                          panelOpen={panelOpen}
+                          onTogglePanel={togglePanel}
+                          onOpenPanel={() => setPanel(true)}
+                          onBack={backToList}
+                          onReload={reload}
+                          onDeleteBot={askDelete}
+                          onNewChat={newChat}
+                          strip={
+                            strip && (
+                              <StatusStrip
+                                strip={strip}
+                                retryAt={state.connection.retryAt}
+                                figure={<WaitFigure bot={bot ?? state.bots[0] ?? null} />}
+                                onRetry={
+                                  strip.action === "tryAgain" || strip.action === "restart"
+                                    ? wait.tryNow
+                                    : () => void send({ type: "retry" })
+                                }
+                                onReload={reload}
+                                onOpenComputer={onOpenComputer}
+                                start={startHere}
+                              />
+                            )
+                          }
+                          refreshNote={refreshNoteShown(state, phase, transcript)}
+                          interactive={interactive}
+                          connection={state.connection}
+                          online={online}
+                          current={current}
+                          toggleRef={toggleRef}
+                          inert={drawerOpen || inert || wideShown || opening}
+                          updatingWords={updating ? updatingStripWords(updating).text : null}
+                          onFirstBot={
+                            !firstRunOn
+                              ? null
+                              : engineAgents.length > 0
+                                ? () => setAgentsPage({ open: null, first: true })
+                                : openNewBot
+                          }
+                          firstConversation={
+                            firstConversation?.botId === bot?.id &&
+                            firstConversation?.target === firstTarget
+                          }
+                          setupAsk={
+                            setupAsk && heldAsk && task && task.isMain === true
+                              ? {
+                                  state: setupAsk.state,
+                                  ask: () => askSetup(task.key, heldAsk),
+                                  drop: () =>
+                                    setSetupAsks((held) => askBecame(held, setupAsk, null)),
+                                  refused: setupAsk.refused,
+                                  ...(setupAsk.week && {
+                                    week: setupAsk.week,
+                                    askPast: () => askSetup(task.key, heldAsk, true),
+                                    over: () =>
+                                      setSetupAsks((held) => {
+                                        const { refused: _why, week: _limit, ...ask } = setupAsk;
+                                        return askBecame(held, setupAsk, ask);
+                                      }),
+                                  }),
+                                  ...(state.connection.engine && setupAsk.job !== undefined
+                                    ? { job: setupAsk.job }
+                                    : {}),
+                                  ...(setupAsk.request ? { request: setupAsk.text } : {}),
+                                }
+                              : null
+                          }
+                          unsentDraft={task?.isMain ? draftHere(heldDrafts, bot?.id, state) : null}
+                        />
+                      </WorkLinksContext.Provider>
+                    </ThreadLinksContext.Provider>
+                  </BriefShellContext.Provider>
+                </SetUpSuggested.Provider>
               </OpenTaskContext.Provider>
             </PanelBoundary>
           )}

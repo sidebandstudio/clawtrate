@@ -462,15 +462,15 @@ describe("F-665: iPhone connection notices keep the conversation readable", () =
     expect(all(conversation, isStrip)).toHaveLength(1);
     const [container] = all(conversation, (element) =>
       Children.toArray(element.props.children).some(
-        (child) => isValidElement<Props>(child) && child.props.testID === "transcript",
+        (child) => isValidElement<Props>(child) && child.props.testID === "chat-notice",
       ),
     );
     const children = Children.toArray(container?.props.children) as Element[];
-    expect(children.slice(0, 3).map((child) => child.props.testID)).toEqual([
+    expect(children.slice(0, 2).map((child) => child.props.testID)).toEqual([
       "chat-notice",
       "chat-header-overlay",
-      "transcript",
     ]);
+    expect(byId(children[2], "transcript")).toBeDefined();
     expect(all(children[0], isStrip)).toHaveLength(1);
     const noticeLayout = children[0]!.props.onLayout as (event: {
       nativeEvent: { layout: { height: number } };

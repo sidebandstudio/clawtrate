@@ -2,6 +2,8 @@
 // requests to us. Codex leaves out the "jsonrpc" field, and so do we.
 
 import type { Clock } from "../clock.ts";
+import { ProgramNeedsError, programNeedsLine } from "../find.ts";
+import { refuseUntried, TRIED } from "../tried.ts";
 import type { AgentTransport, ProgramExit } from "../transport.ts";
 import type { InitializeParams } from "./protocol/InitializeParams.ts";
 import type { InitializeResponse } from "./protocol/InitializeResponse.ts";
@@ -181,12 +183,26 @@ export class Rpc {
 export const SAYS_TOOLS_SINCE = "0.159.0";
 
 /** Whether the Codex that calls itself `userAgent` in its answer to `initialize` is one of those. */
-export function saysTools(userAgent: unknown): boolean {
+export const saysTools = (userAgent: unknown): boolean => isFrom(SAYS_TOOLS_SINCE, userAgent);
+
+/** Whether the Codex that calls itself `userAgent` is `oldest` or later; false for one not known. */
+export function isFrom(oldest: string, userAgent: unknown): boolean {
   const [, version, early] =
     /^[^/]*\/(\d+\.\d+\.\d+)(-\S+)?(?:\s|$)/u.exec(String(userAgent)) ?? [];
   if (version === undefined) return false;
-  const order = version.localeCompare(SAYS_TOOLS_SINCE, "en", { numeric: true });
+  const order = version.localeCompare(oldest, "en", { numeric: true });
   return order > 0 || (order === 0 && early === undefined);
+}
+
+/**
+ * Refuses, for a bot that asks before changes, the Codex that calls itself `userAgent` when its
+ * version is later than any tried (`TRIED`) or can't be read.
+ */
+export function refuseUntriedCodex(userAgent: unknown): void {
+  const version = /^[^/]*\/(\d\S*)/u.exec(String(userAgent))?.[1];
+  if (version === undefined)
+    throw new ProgramNeedsError(programNeedsLine("Codex", "version"), "version");
+  refuseUntried("Codex", version, [TRIED.codex], true);
 }
 
 /** `initialize` and then `initialized`, as every connection to Codex begins. */

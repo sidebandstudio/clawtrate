@@ -12,7 +12,7 @@
       - strong: No bots
   - status
   - button "Routines"
-  - button "This Mac, connecting to this Mac."
+  - button "This Mac, connecting."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":

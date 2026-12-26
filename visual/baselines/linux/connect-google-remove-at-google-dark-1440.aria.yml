@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Google":
   - button "Back to Connections": Connections

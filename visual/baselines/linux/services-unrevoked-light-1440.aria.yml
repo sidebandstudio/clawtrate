@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Slack":
   - button "Back to Connections": Connections
@@ -36,6 +34,6 @@
     - heading "Links" [level=4]
     - text: Your direct messages with Clawtrate Unlinked, but Slack didn't confirm that Clawtrate's sign-in there ended. Remove Clawtrate in Slack to be sure.
     - button "Take off the list, Your direct messages with Clawtrate": Take off the list
-  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - status
 - status

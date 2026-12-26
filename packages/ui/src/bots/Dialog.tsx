@@ -23,6 +23,9 @@ import { noteTop, onTopSince, OnTopSince, opened } from "./on-top.ts";
  */
 export const DialogsWait = createContext(false);
 
+/** Whether the dialogs inside open from Settings: a sheet there has its title at the left. */
+export const FromSettings = createContext(false);
+
 /**
  * Only the dialog in use shows: one it opened over stays open, as it was, out of sight, until it is
  * the last again (bots.css; a page stays in sight behind the sheets over it).
@@ -85,6 +88,7 @@ export function Dialog({
   // The control that opened it, as it was when the dialog first rendered.
   const [opener] = useState(() => document.activeElement as HTMLElement | null);
   const [since] = useState(() => () => onTopSince(ref.current));
+  const fromSettings = useContext(FromSettings);
   const waits = useContext(DialogsWait);
   const waitsNow = useRef(waits);
   useEffect(() => {
@@ -134,6 +138,7 @@ export function Dialog({
       ref={ref}
       className="b-dialog"
       data-kind={kind}
+      data-from={fromSettings ? "settings" : undefined}
       aria-labelledby={labelledBy}
       aria-describedby={describedBy}
       role={role}
@@ -212,6 +217,8 @@ export function Confirm({
   busy,
   fallbackFocus,
   plain,
+  cancel = "Cancel",
+  focusSelf,
 }: {
   title: string;
   text: ReactNode;
@@ -222,7 +229,10 @@ export function Confirm({
   busy?: boolean;
   fallbackFocus?: RefObject<HTMLElement | null>;
   /** The action takes nothing away: its button isn't red. */
-  plain?: true;
+  plain?: true | undefined;
+  cancel?: string;
+  /** As the dialog's: it opens by itself. */
+  focusSelf?: true;
 }) {
   return (
     <Dialog
@@ -233,6 +243,7 @@ export function Confirm({
       onClose={onCancel}
       role="alertdialog"
       testId="confirm"
+      {...(focusSelf && { focusSelf })}
     >
       <div className="b-confirm" data-details={details ? true : undefined}>
         <h2 id="b-confirm-title">{title}</h2>
@@ -250,7 +261,7 @@ export function Confirm({
             onClick={onCancel}
             data-b-focus=""
           >
-            Cancel
+            {cancel}
           </button>
           <button
             type="button"

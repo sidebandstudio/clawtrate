@@ -1820,6 +1820,11 @@ button.thread-link:hover {
   margin-top: var(--space-3);
 }
 
+/* Not offered for now: its place stays, so what stands over it doesn't move. */
+.empty-actions > [data-away] {
+  visibility: hidden;
+}
+
 /* Loading is a few grey bubbles, the shape of what is coming. */
 .skeleton {
   width: 55%;
@@ -5397,6 +5402,11 @@ button.settings-card-open:hover {
   margin: 0 12px;
   padding: 10px 0;
   border-top: 1px solid var(--border);
+}
+
+/* Under Settings' list, all well there (Rail.tsx); never from under the keyboard or its menu. */
+.rail-footer[data-quiet]:not(:focus-within, :has([aria-expanded="true"])) {
+  display: none;
 }
 
 @media (hover: hover) {

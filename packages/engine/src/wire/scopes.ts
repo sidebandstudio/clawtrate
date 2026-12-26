@@ -120,6 +120,8 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   // What the bot's program was told to always allow before the engine kept the list.
   "bot.kept-always": "manage",
   "bot.reference": "read",
+  // The bot's skills that it works without while it asks first, by name.
+  "bot.skills.unused": "read",
   // How the files an answer read stand now, for those named alone (#3867).
   "bot.references.check": "read",
   // What a bot gets when its next turn starts in a task: its memory and instructions among it.
@@ -310,6 +312,7 @@ export const CALL_SCOPES: Readonly<Record<string, Scope>> = {
   "limits.read": "read",
   // It installs a program on the engine's computer; a paired app may.
   "agent.install": "manage",
+  "agent.update": "manage",
   // They start and stop a program's own sign-in, which opens a browser on the engine's computer:
   // only the owner's own app, never a paired device.
   "agent.sign-in": "owner",

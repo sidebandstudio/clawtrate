@@ -180,7 +180,12 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
 function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
-      return { kind: line.kind, product: line.product, at: line.at };
+      return {
+        kind: line.kind,
+        product: line.product,
+        at: line.at,
+        ...(line.goesOn === true && { goesOn: true }),
+      };
     case "skill-left":
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
@@ -195,6 +200,7 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         kind: line.kind,
         // A line from before `missing` says only this.
         missing: line.missing ?? (line.helpers ? ["helpers", "commands"] : []),
+        ...(line.skills && { skills: line.skills }),
       };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
@@ -245,6 +251,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         ...{ kind, botId, proposalId, teamId, revision },
         team: { name, goal, example, leadBotId, members },
         receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
+      };
+    }
+    case "bot-proposed": {
+      const { kind, botId, proposalId, name, job, receipt } = line;
+      return {
+        ...{ kind, botId, proposalId, name, job },
+        receipt:
+          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
       };
     }
     case "runs-on-changed": {
@@ -390,7 +404,7 @@ const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) =>
  * when the record reaches the task's start; a routine's run is never one. Nor is a message a client
  * sent, which has its command: with the brief removed, the person's own message is the first.
  */
-function briefOf(record: TaskRecord): string | null {
+export function briefOf(record: TaskRecord): string | null {
   const { task, messages, earlier } = record;
   const first = messages[0];
   if (!task?.startedBy || task.startedBy.botId !== task.botId || earlier || first === undefined)

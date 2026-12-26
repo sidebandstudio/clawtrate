@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: Couldn't update the engine. This engine is too old to update from here.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate on Devbox is too old to update from the app.
     - group: Other ways

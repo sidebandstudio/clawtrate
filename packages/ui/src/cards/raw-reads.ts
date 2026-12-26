@@ -46,34 +46,49 @@ export function readOf(answer: StepRead | null, correction: number): Read {
   }
 }
 
+/** What a view of several runs keeps a step's read under: another run can use the same step id. */
+export const runStepKey = (runId: string, stepId: string) => JSON.stringify([runId, stepId]);
+
 /** Keep at most `MAX_READS` reads, the newest: every way into the map goes through here. */
 export function withRead(
   current: ReadonlyMap<string, Read>,
-  stepId: string,
+  key: string,
   read: Read,
 ): Map<string, Read> {
   const next = new Map(current);
-  next.delete(stepId);
-  next.set(stepId, read);
+  next.delete(key);
+  next.set(key, read);
   while (next.size > MAX_READS) next.delete(next.keys().next().value as string);
   return next;
 }
 
-/** A step's whole payload: the one it carries, else a whole read of this very result. */
-export function rawOfStep(step: Step, reads: ReadonlyMap<string, Read>): StepRaw | null {
+/**
+ * A step's whole payload: the one it carries, else a whole read of this very result, kept under
+ * `key` (`runStepKey` where the reads are of several runs).
+ */
+export function rawOfStep(
+  step: Step,
+  reads: ReadonlyMap<string, Read>,
+  key: string = step.id,
+): StepRaw | null {
   if (step.raw) return step.raw;
-  const known = reads.get(step.id);
+  const known = reads.get(key);
   return known?.status === "available" && known.correction === step.correction ? known.raw : null;
 }
 
-/** The raw payload a card's Raw shows; `read` reads it whole, which `load` asks for when needed. */
+/**
+ * The raw payload a card's Raw shows, from the reads kept under `key`, as `rawOfStep`; `read` reads
+ * it whole, which `load` asks for when needed.
+ */
 export function stepRawState(
   step: Step | undefined,
   reads: ReadonlyMap<string, Read>,
   read: (step: Step) => void,
+  key: string | undefined = step?.id,
 ): StepRawState {
+  const known = key === undefined ? undefined : reads.get(key);
   const load = () => {
-    if (step && !step.raw && reads.get(step.id)?.status !== "loading") read(step);
+    if (step && !step.raw && known?.status !== "loading") read(step);
   };
   if (!step) {
     return {
@@ -82,9 +97,8 @@ export function stepRawState(
       load,
     };
   }
-  const raw = rawOfStep(step, reads);
+  const raw = rawOfStep(step, reads, key);
   if (raw) return { state: "available", raw, load };
-  const known = reads.get(step.id);
   if (!known || known.status === "loading") {
     return { state: "pending", content: { state: "loading" }, load };
   }

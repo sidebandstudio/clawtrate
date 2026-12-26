@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Codex · Side project":
   - button "Back to Providers": Providers
@@ -35,6 +33,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: None yet
+  - button "See usage"
   - button "Remove…"
   - alertdialog "Remove Codex · Side project?":
     - heading "Remove Codex · Side project?" [level=2]

@@ -11,6 +11,7 @@ import {
   type AllowedAction,
   askKindOf,
   ASKS_HELD,
+  isAboutOffers,
   type BotRules,
   checkAllowed,
   checkAskFirst,
@@ -24,7 +25,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
-import { forgetBotChat } from "../chat/tables.ts";
+import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
@@ -36,6 +37,7 @@ import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
+import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
@@ -101,18 +103,26 @@ import {
 import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
-import { shownList } from "../agents/models.ts";
+import { shownList, type KeptModel } from "../agents/models.ts";
 import {
   forgetGoogleRead,
+  forgetGoogleReadIn,
   googleChoiceRefused,
   googleReads,
   markGoogleRead,
 } from "../connections/google-models.ts";
 import { ownPartOf, subscriptionName } from "../subscriptions/record.ts";
+import { botProposalReceipt, botProposalSettled, botProposalUnfit } from "./bot-proposal.ts";
 import { madeLine, nameInLine } from "./make.ts";
 import type { GivenReference } from "./references.ts";
 import type { FolderGone } from "./trash.ts";
-import { goneHandoffs, needsSubscription, STILL_ARRIVING, stopTurn } from "../turns/commands.ts";
+import {
+  asksWithoutText,
+  goneHandoffs,
+  needsSubscription,
+  STILL_ARRIVING,
+  stopTurn,
+} from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
 import {
@@ -269,6 +279,19 @@ export function missingFolderLine(bot: BotRow | undefined): string | undefined {
   return `${title} ${reason}`;
 }
 
+/**
+ * What the row says the bot was allowed for good, and when. Reading what tool servers offer is
+ * never among it: its tool's name says nothing of the server.
+ */
+function allowedIn(row: Row): Pick<BotRow, "allowed" | "allowedAt"> {
+  const listOf = <T>(json: unknown): T[] => (json == null ? [] : (JSON.parse(String(json)) as T[]));
+  const at = listOf<number | null>(row.allowed_at_json);
+  const kept = listOf<AllowedAction>(row.allowed_json).flatMap((action, n) =>
+    action.kind === "tool" && isAboutOffers(action.tool) ? [] : [{ action, at: at[n] ?? null }],
+  );
+  return { allowed: kept.map(({ action }) => action), allowedAt: kept.map((each) => each.at) };
+}
+
 const toBot = (row: Row, botsRoot?: string): BotRow => ({
   ...(row.failure === "missing" &&
     botsRoot !== undefined && { missingFolder: join(botsRoot, String(row.id)) }),
@@ -307,12 +330,7 @@ const toBot = (row: Row, botsRoot?: string): BotRow => ({
   },
   rules: row.rules_json == null ? null : (JSON.parse(String(row.rules_json)) as BotRules),
   askFirst: row.ask_first_json == null ? [] : (JSON.parse(String(row.ask_first_json)) as string[]),
-  allowed:
-    row.allowed_json == null ? [] : (JSON.parse(String(row.allowed_json)) as AllowedAction[]),
-  allowedAt:
-    row.allowed_at_json == null
-      ? []
-      : (JSON.parse(String(row.allowed_at_json)) as (number | null)[]),
+  ...allowedIn(row),
   keptAlways:
     row.kept_always_json == null ? [] : (JSON.parse(String(row.kept_always_json)) as string[]),
   tools: row.tools_json == null ? null : (JSON.parse(String(row.tools_json)) as BotTools),
@@ -386,6 +404,18 @@ export function toolsReported(
   };
   if (JSON.stringify(bot.tools) === JSON.stringify(kept)) return undefined;
   return { botId: bot.id, tools: kept };
+}
+
+/**
+ * Each bot with what it works without while it asks first (`ShellBot.asksWithout`): as its chat said
+ * last, and before any did what each bot on its agent does without.
+ */
+export function withAsksWithout(db: DatabaseSync, bots: ShellBot[]): ShellBot[] {
+  return bots.map((bot) => {
+    if (bot.agent !== "opencode" || bot.permissions !== "ask") return bot;
+    const parts = readMeta(db, saidWithoutOf(bot.id)) ?? "helpers";
+    return { ...bot, asksWithout: asksWithoutText(bot.name, AGENT_NAMES[bot.agent], parts) };
+  });
 }
 
 /** Every bot, oldest first. */
@@ -1002,7 +1032,11 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
         }
       : { botId, status: "failed", failure: failed };
     return {
-      events: [{ kind: "bot.settled", payload }, ...madeLine(state, botId, ok, newId)],
+      events: [
+        { kind: "bot.settled", payload },
+        ...madeLine(state, botId, ok, newId),
+        ...botProposalSettled(state, row, ok),
+      ],
       effects: [],
     };
   }
@@ -1250,9 +1284,74 @@ function startingOn(state: StateView, command: Command): Command {
   return { ...command, payload: { ...command.payload, subscription: chosen } };
 }
 
+/** Why no bot is made on an agent whose free models nobody chose yet, or moved there. */
+export const notSetUpLine = (agent: BotAgent): string => `${AGENT_NAMES[agent]} isn't set up yet.`;
+
+/** The agents of this computer that `decided` starts a bot on, or moves one to. */
+function newOn(state: StateView, { events, effects }: Exclude<Decision, { refused: string }>) {
+  const agents: unknown[] = [];
+  const goes = events.find((event) => event.kind === "bot.relocated")?.payload;
+  for (const { kind, payload } of events) {
+    if (kind === "bot.reserved") agents.push((payload.bot as Bot).agent);
+    if (kind !== "bot.set") continue;
+    const row = state.bot(String(payload.botId));
+    // Work on another computer runs on that computer's agents.
+    if (row === undefined || (goes ?? row).worksOn !== null) continue;
+    const to = (payload.set as Payload).agent ?? row.agent;
+    if (to !== row.agent || goes !== undefined) agents.push(to);
+  }
+  // An import's bots, before any of them is made.
+  for (const { kind, payload } of effects) {
+    if (kind !== "import.run") continue;
+    const { agent } = payload;
+    agents.push(...(agent !== null && typeof agent === "object" ? Object.values(agent) : [agent]));
+  }
+  return agents;
+}
+
+/** Whether OpenCode's last kept list says nothing but free models of its own; none kept says no more. */
+function keptOnlyFree(state: StateView, agent: unknown): boolean {
+  if (agent !== "opencode") return false;
+  const kept = state.subscriptionState(agent)?.models;
+  if (kept == null) return true;
+  return (JSON.parse(kept) as KeptModel[]).every(
+    // One whose price wasn't said counts as free: only a look knows of a sign-in.
+    ({ id, free }) => id.startsWith("opencode/") && free !== false,
+  );
+}
+
+/**
+ * `decide`, which starts a bot on an agent found with only its own free models (`onlyFree`), or
+ * moves one to it, only once the person chose them, whoever asks. While no look has finished since
+ * the engine started (undefined), the kept models say. A bot already there is left alone.
+ */
+export const onceChosen =
+  (decide: Decider, onlyFree: (agent: unknown) => boolean | undefined): Decider =>
+  (state, command, newId) => {
+    const decided = decide(state, command, newId);
+    if ("refused" in decided || state.settings().freeModels === true) return decided;
+    const waits = newOn(state, decided).find(
+      (agent) => onlyFree(agent) ?? keptOnlyFree(state, agent),
+    );
+    return waits === undefined ? decided : { refused: notSetUpLine(waits as BotAgent) };
+  };
+
+/** The commands that can start a bot on an agent, or move one to it, beside `bot.create` and `bot.update`. */
+export const STARTS_ON_AGENT = [
+  "bot.make",
+  "bot.copy",
+  "bot.duplicate",
+  "bot.relocate",
+  "bot.runs-on.undo",
+  "import.start",
+] as const;
+
 /**
  * `bot.create`, where a bot that names no permissions asks first only on an agent the engine can
  * hold to it (`asksFirst`, `canAskFirst` in `agents/setup.ts`); on another it never could ask.
+ * With `proposal`, `{ messageId, proposalId }`, it answers a bot's suggestion (`bot-proposal.ts`).
+ * The name and the job are the person's own words by this press, also where they left them as
+ * suggested, so the new bot has no mark of what the suggestion's chat read.
  */
 export const botCreate =
   (asksFirst: (agent: unknown) => boolean): Decider =>
@@ -1260,7 +1359,12 @@ export const botCreate =
     const { payload } = command;
     const permissions = payload.permissions ?? (asksFirst(payload.agent) ? "ask" : "full");
     const chosen = { ...command, payload: { ...payload, permissions } };
-    return createBot(state, startingOn(state, chosen), newId);
+    const unfit = botProposalUnfit(state, payload);
+    if (unfit !== undefined) return { refused: unfit };
+    const created = createBot(state, startingOn(state, chosen), newId);
+    if ("refused" in created) return created;
+    const receipt = botProposalReceipt(state, payload, created.events[0]!.payload.bot as Bot);
+    return { ...created, events: [...created.events, ...receipt] };
   };
 
 /**
@@ -1391,6 +1495,11 @@ export const duplicateBot = (
 export const lastLookOf = (botId: string): string => `bot-look:${botId}`;
 export const forgetLastLook = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM meta WHERE key = ?").run(lastLookOf(botId));
+
+/** Where what a bot's chat last said it works without is kept, until it no longer asks first. */
+export const saidWithoutOf = (botId: string): string => `asks-without:${botId}`;
+const forgetSaidWithout = (db: DatabaseSync, botId: string): void =>
+  void db.prepare("DELETE FROM meta WHERE key = ?").run(saidWithoutOf(botId));
 
 export const BOT_DECIDERS: Record<string, Decider> = {
   /** What the turn runner reports, when `toolsReported` says it changes the list. */
@@ -1854,6 +1963,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // A failed make whose folder is found whole is made after all: its line says so now.
       if (row.status === "creating" || patch.status === "ready") {
         events.push(...madeLine(state, row.id, patch.status === "ready", newId, events));
+        events.push(...botProposalSettled(state, row, patch.status === "ready"));
       }
     }
     for (const bot of unknown.values()) {
@@ -2083,6 +2193,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   /** What a bot moved here had read of a Google account before. */
   "bot.google-read": (db, { payload }) =>
     markGoogleRead(db, String(payload.botId), payload.read as string[]),
+  /** A bot moved here from an engine others used too, with files they may have given it. */
+  "bot.others-files": (db) => keepOthersFiles(db),
   /**
    * With `modelSubscription`, a copy's: its model's choice is its source's as kept. With `rules`,
    * `askFirst`, `runsADay` or `macViewOnly`, a copy's or a made bot's: its source's or its maker's. With
@@ -2185,7 +2297,13 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     }
     keepSubscription(db, id);
     if ("model" in set) keepChoice(db, id);
+    if (set.permissions === "full") forgetSaidWithout(db, id);
     forgetCommandsOf(db, id);
+  },
+  /** With the line in a chat that says it (`turn.asks-without`). */
+  "bot.asks-without"(db, event) {
+    const { botId, parts } = event.payload;
+    writeMeta(db, saidWithoutOf(String(botId)), String(parts));
   },
   "bot.tools.seen"(db, event) {
     db.prepare("UPDATE bots SET tools_json = ? WHERE id = ?").run(
@@ -2366,6 +2484,9 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     // What its tasks' tools started goes with them, as a deleted task's does.
     db.prepare(`DELETE FROM handoffs WHERE source_task_id IN (${TASKS})`).run(id);
     db.prepare(`DELETE FROM retries WHERE task_id IN (${TASKS})`).run(id);
+    for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
+      forgetGoogleReadIn(db, String(task.id));
+    }
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
     // What its runs used stays, with nothing left of it.
@@ -2383,6 +2504,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     db.prepare("DELETE FROM bot_references WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM bot_changes WHERE bot_id = ?").run(id);
     forgetLastLook(db, id);
+    forgetSaidWithout(db, id);
     forgetGoogleRead(db, id);
     // Its makes go with it, made or making: their lines went with its tasks.
     db.prepare("DELETE FROM bot_makes WHERE bot_id = ? OR maker_id = ?").run(id, id);

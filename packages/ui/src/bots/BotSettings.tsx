@@ -33,7 +33,7 @@ import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
 import { copyOffer, copyUnavailable } from "./copy-words.ts";
-import { decidesItself } from "./decides-itself.ts";
+import { decidesItself, decidesThere } from "./decides-itself.ts";
 import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { ManageGroup } from "./DeleteBot.tsx";
 import { BotMemory, MemoryRow } from "../memory/BotMemory.tsx";
@@ -46,7 +46,13 @@ import { JobRow } from "./JobRow.tsx";
 import { useHasUnsaved } from "./Instructions.tsx";
 import { InstructionsTab } from "../work/InstructionsTab.tsx";
 import { forgetSkillEdit } from "./page-drafts.ts";
-import { AddSkillPage, SkillPage, SkillsSection, type RemovedSkill } from "./BotSkills.tsx";
+import {
+  AddSkillPage,
+  SkillPage,
+  SkillsSection,
+  useUnusedSkills,
+  type RemovedSkill,
+} from "./BotSkills.tsx";
 import { KnowledgePage } from "./BotKnowledge.tsx";
 import { KNOWLEDGE } from "./knowledge-words.ts";
 import { useBotChanges } from "./use-changes.ts";
@@ -56,10 +62,13 @@ import {
   MORE_GROUP,
   PERSONALITY,
 } from "./settings-sections.ts";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
+  cantAskLine,
+  engineCreateLine,
   EFFORT_LABEL,
   EFFORT_SAVED,
   effortFor,
@@ -341,6 +350,20 @@ export function BotSettings({
   const [knowledgeFile, setKnowledgeFile] = useState<{ name: string } | null>(null);
   // The Memory page asked for from outside opens afresh, not on a note or preview open in it.
   const [memoryAsked, setMemoryAsked] = useState(0);
+  const running = (state.tasksByBot[bot.id] ?? [])
+    .filter((task) => task.status === "running")
+    .map((task) => task.key)
+    .sort()
+    .join();
+  // Held here for the list and a skill's page: both say the same, from the first.
+  const [unusedSkills, lookAgain] = useUnusedSkills(
+    bot.id,
+    connection.engine === true && bot.permissions === "ask" && bot.worksOn == null,
+    JSON.stringify([
+      ...[mainProvider, bot.commandsRev, running, removedSkill, view === "skill"],
+      connection.connectedAt,
+    ]),
+  );
   // Another bot: a request still open for the bot left is applied again when its page is back.
   const [requestBot, setRequestBot] = useState(bot.id);
   if (requestBot !== bot.id) {
@@ -456,6 +479,7 @@ export function BotSettings({
           name={name}
           agent={agentName}
           skill={skill}
+          unused={unusedSkills.includes(skill)}
           admin={admin}
           connection={connection}
           announce={announce}
@@ -634,12 +658,9 @@ export function BotSettings({
       botId={bot.id}
       name={name}
       agent={agentName}
+      unused={unusedSkills}
       commandsRev={bot.commandsRev ?? 0}
-      runs={(state.tasksByBot[bot.id] ?? [])
-        .filter((task) => task.status === "running")
-        .map((task) => task.key)
-        .sort()
-        .join()}
+      runs={running}
       admin={admin}
       connection={connection}
       removed={removedSkill}
@@ -651,6 +672,7 @@ export function BotSettings({
       onAdd={() => go("skill-add", null)}
       onUndo={() => (undoneSkill.current = removedSkill)}
       onUndone={() => setRemovedSkill(null)}
+      onReread={lookAgain}
       announce={announce}
     />
   );
@@ -694,6 +716,7 @@ export function BotSettings({
           bot={bot}
           name={name}
           agent={provider}
+          decides={decidesThere(state, bot)}
           admin={admin}
           changed={{ rules: changes.by("rules"), allowed: changes.by("allowed") }}
           save={async (rules, said, unask) => {
@@ -734,7 +757,7 @@ export function BotSettings({
               action,
               stamp: await screenStamp(bridge, accounts.readOn ?? shownStamp(connection)),
             });
-            announce(allowedRemoved(name, bot.permissions !== "full"));
+            announce(allowedRemoved(name, bot.permissions !== "full", decidesThere(state, bot)));
           }}
           onBack={() => go("main", "[data-bs='rules']")}
         />
@@ -844,6 +867,9 @@ export function BotSettings({
               name={name}
               permissions={bot.permissions}
               admin={admin}
+              // What is known of its program is of the one on this computer.
+              cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
+              without={bot.asksWithout ?? null}
               changed={changes.by("asking")}
               save={async (permissions) => {
                 await bridge.invoke({
@@ -857,6 +883,9 @@ export function BotSettings({
                 );
               }}
             />
+          )}
+          {asksFirst && bot.worksOn == null && cantAskLine(account, computer) !== null && (
+            <AgentUpdate agent={provider} className="fr-under-card" />
           )}
           {bot.canUseMac !== undefined && computerSwitch && (
             <ComputerSwitch
@@ -931,6 +960,15 @@ export function BotSettings({
             <dl className="facts" data-bs="account">
               {runsOnRow}
             </dl>
+          )}
+          {/* What is known of its program is of the one on this computer. */}
+          {bot.worksOn == null && account?.programNeeds === "runs" && (
+            <>
+              <p className="fr-line" style={{ marginTop: 10 }}>
+                {engineCreateLine(account, true, computer)}
+              </p>
+              <AgentUpdate agent={provider} />
+            </>
           )}
           {moving && (
             <RunsOnSheet

@@ -12,10 +12,18 @@ const yaml = createRequire(join(ROOT, "apps/desktop/package.json"))("js-yaml") a
 };
 
 type Step = { uses?: string; run?: string };
-type Job = { if?: string; steps: Step[] };
-const workflow = yaml.load(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8")) as {
-  jobs: Record<string, Job>;
+type Job = {
+  if?: string;
+  needs?: string | string[];
+  "runs-on"?: string;
+  strategy?: { matrix: Record<string, unknown> };
+  concurrency?: { group: string; queue?: string; "cancel-in-progress"?: unknown };
+  steps: Step[];
 };
+type Workflow = { on: Record<string, { paths?: string[] } | null>; jobs: Record<string, Job> };
+const read = (name: string) =>
+  yaml.load(readFileSync(join(ROOT, ".github/workflows", name), "utf8")) as Workflow;
+const workflow = read("ci.yml");
 const jobs = [
   ["macos", MACOS_PATHS],
   ["macos-package", MACOS_PACKAGE_PATHS],
@@ -74,6 +82,10 @@ const STEPS: { step: string; uses: string[] }[] = [
     ],
   },
   {
+    step: "vitest run apps/desktop/test/mac/engine-launcher.test.ts",
+    uses: ["vitest.config.ts", "apps/desktop/packaging/mac"],
+  },
+  {
     step: "vitest run apps/mobile/test/swift.test.ts",
     uses: [
       "vitest.config.ts",
@@ -127,7 +139,9 @@ const STEPS: { step: string; uses: string[] }[] = [
 describe("the macos job's gate", () => {
   it("runs the job when the changes job says so", () => {
     for (const [name] of jobs)
-      expect(workflow.jobs[name]!.if).toBe(`needs.changes.outputs.${name} == 'true'`);
+      expect(workflow.jobs[name]!.if).toBe(
+        `needs.changes.outputs.${name} == 'true' && github.event_name != 'pull_request'`,
+      );
   });
 
   it("names what each of the job's steps uses", () => {
@@ -168,5 +182,112 @@ describe("the macos job's gate", () => {
   it("lists no path that matches nothing", () => {
     for (const path of new Set(jobs.flatMap(([, paths]) => paths)))
       expect(tracked(`:(glob)${path}`).length, `${path} matches a file`).toBeGreaterThan(0);
+  });
+});
+
+/** A waiting line's name, as GitHub would write it for this run. Its `&&` and `||` are JavaScript's. */
+function group(job: Job, event: string, number?: number, matrix: Record<string, unknown> = {}) {
+  const github = { event_name: event, run_id: `run ${event}`, event: { number } };
+  const endsWith = (text: unknown, end: string) => String(text ?? "").endsWith(end);
+  const format = (text: string, ...values: unknown[]) =>
+    text.replace(/\{(\d)\}/g, (_, i: string) => String(values[Number(i)]));
+  return job.concurrency!.group.replace(/\$\{\{(.+?)\}\}/gs, (_, expression: string) =>
+    String(
+      new Function("github", "matrix", "endsWith", "format", `return (${expression});`)(
+        github,
+        matrix,
+        endsWith,
+        format,
+      ),
+    ),
+  );
+}
+
+describe("#5693: pull requests give way on the Macs", () => {
+  const LINES = ["mac-of-three-1", "mac-of-three-2", "mac-of-three-3"];
+  /** On a pull request it runs only when its own files change, and a release waits for it. */
+  const OWN_FILES_ONLY = "engine-real-update.yml";
+
+  it.each(["macos", "macos-package"])(
+    "a pull request's %s runs the same steps, once its quick checks passed",
+    (name) => {
+      const { if: _, needs: __, ...queue } = workflow.jobs[name]!;
+      const { if: when, needs, concurrency, ...own } = workflow.jobs[`${name}-pr`]!;
+      expect(own).toEqual(queue);
+      expect(concurrency!.queue).toBe("max");
+      expect(concurrency).not.toHaveProperty("cancel-in-progress");
+      expect(needs).toEqual(["changes", "lint", "typecheck", "test"]);
+      expect(when).toBe(
+        `!cancelled() && needs.changes.outputs.${name} == 'true' && ` +
+          "github.event_name == 'pull_request' && " +
+          "!contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')",
+      );
+    },
+  );
+
+  it("a pull request's Mac jobs stand in different lines, and each line gets its share", () => {
+    const taken = Object.fromEntries(LINES.map((line) => [line, 0]));
+    for (let number = 5690; number < 5700; number++) {
+      const lines = [
+        group(workflow.jobs["macos-pr"]!, "pull_request", number),
+        group(workflow.jobs["macos-package-pr"]!, "pull_request", number),
+        group(read("first-run.yml").jobs["first-run"]!, "pull_request", number),
+      ];
+      expect([...lines].sort(), String(number)).toEqual(LINES);
+      for (const line of lines.slice(0, 2)) taken[line]! += 1;
+    }
+    expect(Math.max(...Object.values(taken))).toBeLessThanOrEqual(7);
+  });
+
+  it("every job on a Mac stands in a line for pull requests only, or never runs on one", () => {
+    const waiting: string[] = [];
+    for (const file of tracked(".github/workflows/*.yml")) {
+      const name = file.slice(".github/workflows/".length);
+      const { on, jobs: all } = read(name);
+      for (const [id, job] of Object.entries(all)) {
+        const mac = /\bmacos-\d/.test(JSON.stringify([job["runs-on"], job.strategy?.matrix ?? ""]));
+        if (!mac) continue;
+        const label = `${name} ${id}`;
+        if (!("pull_request" in on)) {
+          expect(job, label).not.toHaveProperty("concurrency");
+          continue;
+        }
+        if (name === OWN_FILES_ONLY) {
+          expect(on.pull_request?.paths).toEqual([
+            `.github/workflows/${name}`,
+            "e2e-packaged/engine-real-update/**",
+          ]);
+          continue;
+        }
+        // The plan never picks it for a pull request (test/ci-plan.test.ts).
+        if (job.if === "needs.changes.outputs.keychain == 'true'") continue;
+        if (job.if?.endsWith("&& github.event_name != 'pull_request'")) {
+          expect(job, label).not.toHaveProperty("concurrency");
+          continue;
+        }
+        waiting.push(label);
+        expect(job.concurrency?.queue, label).toBe("max");
+        const systems = (job.strategy?.matrix.os as string[] | undefined) ?? ["macos-15"];
+        for (const os of systems) {
+          const line = group(job, "pull_request", 5693, { os });
+          if (os === "macos-15") expect(LINES, label).toContain(line);
+          else expect(line, label).toContain("run pull_request");
+        }
+        // Main, a release and a run by hand each keep to themselves, and so does each of a run's jobs.
+        for (const event of ["push", "schedule", "workflow_dispatch", "merge_group"]) {
+          if (job.if) continue;
+          const own = systems.map((os) => group(job, event, undefined, { os }));
+          expect(new Set(own).size, label).toBe(systems.length);
+          for (const line of own) expect(line, label).toContain(`run ${event}`);
+        }
+      }
+    }
+    expect(waiting.sort()).toEqual([
+      "ci.yml macos-package-pr",
+      "ci.yml macos-pr",
+      "engine-proofs.yml proofs",
+      "first-run.yml first-run",
+      "mark-proof.yml mark",
+    ]);
   });
 });

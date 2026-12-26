@@ -3,7 +3,8 @@
 // A bot's own lines (one it made, its own rename, a change it made to Settings or to a routine) are
 // notes with their buttons (`MadeLine`, `OwnRenameLine`, `RunsOnLine`, `AddedLine`,
 // `SubscriptionLine`, `SettingLine`, `AskingOffLine`, `RoutineLine`); a skill it learned is a tool row with Undo (`SkillLine`); a brief
-// it proposed is a card to turn on (`BriefProposal`), and a bot team one to review (`TeamProposal`);
+// it proposed is a card to turn on (`BriefProposal`), a bot team one to review (`TeamProposal`),
+// and a bot one to set up (`BotProposal`);
 // what others changed of the bot is a quiet line to press (`BotChangedLine`), and where the bot moved
 // here from a note that opens its Settings (`BotMovedLine`).
 import type { BotChangedPart, EngineLine as Line, MissedRun } from "@clawtrate/core";
@@ -22,6 +23,7 @@ import {
 } from "./bots/SettingLine.tsx";
 import { type BotSettingsPart, requestBotSettings } from "./bots/settings-request.ts";
 import { SkillLine } from "./bots/SkillLine.tsx";
+import { BotProposal } from "./bots/BotProposal.tsx";
 import { TeamProposal } from "./bots/TeamProposal.tsx";
 import { useNowUntil } from "./bots/UsedUp.tsx";
 import { BriefProposal } from "./brief/Proposal.tsx";
@@ -182,6 +184,8 @@ export function EngineLine({
     return <BriefProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "bot-team-proposed")
     return <TeamProposal line={line} bot={bot} messageId={messageId} />;
+  if (line.kind === "bot-proposed")
+    return <BotProposal line={line} bot={bot} messageId={messageId} />;
   if (line.kind === "runs-on-changed")
     return botId === undefined ? null : <RunsOnLine line={line} bot={{ id: botId, name: bot }} />;
   if (line.kind === "subscription-added") return <AddedLine line={line} bot={bot} />;
@@ -197,7 +201,7 @@ export function EngineLine({
   if (line.kind === "accounts-ended") return <AccountsEndedLine line={line} bot={bot} />;
   // Where a conversation brought over ends: not a message, so it has no actions of its own.
   if (line.kind === "fresh-start") {
-    const words = freshStartWords(line.product, line.at, bot);
+    const words = freshStartWords(line, bot);
     return (
       <p className="fresh-start" data-testid="fresh-start">
         <span>{words.title}</span>

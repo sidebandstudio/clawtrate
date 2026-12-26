@@ -41,6 +41,7 @@ import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell, type OpenBot } from "./Shell.tsx";
 import type { OpenTask } from "./settings/BotTeams.tsx";
+import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
@@ -51,6 +52,7 @@ import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { ArrivedQuestion } from "./Updates.tsx";
 import { TrustComputer } from "./TrustComputer.tsx";
 import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
 import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
@@ -253,7 +255,8 @@ export function App({
       }),
     [openSettings],
   );
-  useEffect(() => {
+  // There as soon as the screen is: an effect after the paint would miss a key pressed before it.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
         event.preventDefault();
@@ -380,17 +383,19 @@ export function App({
   };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
-  // Add a computer over SSH, from a setup code's sheet: the one open under it, or one of its own.
-  const [addingOverSsh, setAddingOverSsh] = useState(false);
+  // Add a computer over SSH, from a setup code's sheet: the one open under it, or one of its own,
+  // kept with the opening of Settings it stands over, if any.
+  const [addingOverSsh, setAddingOverSsh] = useState<{ over: number | null } | null>(null);
+  const settingsShown = settingsOpen ? settingsOpened : null;
   const addOverSsh = useCallback(() => {
     // Open under the code's sheet: the first run's own waits closed while Settings is shown.
     const under = document.querySelector(
       '[data-testid="add-machine"][open], [data-testid="machine-run"][open]',
     );
-    if (!under) return setAddingOverSsh(true);
+    if (!under) return setAddingOverSsh({ over: settingsShown });
     // After the closed sheet has given the keyboard back to what opened it (`Dialog`).
     requestAnimationFrame(() => under.querySelector<HTMLElement>("[data-b-focus]")?.focus());
-  }, []);
+  }, [settingsShown]);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
   const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
   const openHelp = useCallback((subject?: HelpSubject) => {
@@ -422,7 +427,7 @@ export function App({
   );
   const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
   return (
-    <OtherComputerSheetProvider here={here} onSsh={addOverSsh}>
+    <OtherComputerSheetProvider here={here} onSsh={addOverSsh} settingsOpen={settingsOpen}>
       <WaitPressProvider>
         <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
@@ -442,6 +447,7 @@ export function App({
                     />
                   )}
                   <UpdateAnnouncer reading={updated} />
+                  <ArrivedQuestion reading={updated} waitingMessages={waitingMessages} />
                   {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
                   {!settingsOpen &&
                     (updated.snapshot?.state.kind === "preparing" ||
@@ -462,12 +468,19 @@ export function App({
                     />
                   )}
                   {addingOverSsh && (
-                    <WhereBotsLive
-                      here={here}
-                      run={state.connection.machine?.run ?? null}
-                      adding
-                      onClose={() => setAddingOverSsh(false)}
-                    />
+                    // Settings opened since shows, and this one is back as it was once that closes.
+                    <DialogsWait.Provider
+                      value={settingsShown !== null && settingsShown !== addingOverSsh.over}
+                    >
+                      <FromSettings.Provider value={addingOverSsh.over !== null}>
+                        <WhereBotsLive
+                          here={here}
+                          run={state.connection.machine?.run ?? null}
+                          adding
+                          onClose={() => setAddingOverSsh(null)}
+                        />
+                      </FromSettings.Provider>
+                    </DialogsWait.Provider>
                   )}
                   {drawn !== "shell" && settings}
                   {drawn === "shell" ? (

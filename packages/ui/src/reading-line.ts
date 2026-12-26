@@ -50,12 +50,30 @@ interface PlaceHolder {
   revealed(): void;
   /** The app has put the view where this shows. */
   shown(node: Node): void;
+  /** A pointer went down in this page's frame, or came up. */
+  pressedIn(frame: Element, down: boolean): void;
 }
 const holders = new WeakMap<Element, PlaceHolder>();
 
 export function onPlaced(scroller: Element, holder: PlaceHolder): () => void {
   holders.set(scroller, holder);
   return () => void holders.delete(scroller);
+}
+
+const holderOf = (node: Node): PlaceHolder | null => {
+  for (let each = node.parentElement; each; each = each.parentElement) {
+    const holder = holders.get(each);
+    if (holder) return holder;
+  }
+  return null;
+};
+
+/**
+ * Said by a page drawn in a frame of its own, in which the chat sees no pointer: what is pressed
+ * there stays under it as anything in the chat does (#5668).
+ */
+export function pressedIn(frame: Element, down: boolean): void {
+  holderOf(frame)?.pressedIn(frame, down);
 }
 
 /** The reader goes to something else in the chat: what a search landed on no longer holds the view. */
@@ -69,10 +87,7 @@ export function leaveLanding(scroller: Element): void {
  * (#4266).
  */
 export function keepShown(node: Node): void {
-  for (let each = node.parentElement; each; each = each.parentElement) {
-    const holder = holders.get(each);
-    if (holder) return holder.shown(node);
-  }
+  holderOf(node)?.shown(node);
 }
 
 /** The view stays at the match Find opened a fold for, even in a chat that was following its end. */

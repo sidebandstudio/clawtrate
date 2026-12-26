@@ -1,6 +1,11 @@
 import { z } from "zod";
-import { MAX_MADE_CHAIN } from "../bots/make.ts";
+import { MAX_MADE_CHAIN, ONE_SUGGESTED } from "../bots/make.ts";
 import { defineTool, refuse } from "./tool.ts";
+
+const SUGGESTED =
+  "The person sees a card with this name and job. They make the bot there, or change it first. " +
+  "Nothing is made yet. Don't say it's ready. The iPhone app shows only the name, so say in a few " +
+  "words what the bot is for.";
 
 export const makeBot = defineTool({
   name: "make_bot",
@@ -24,6 +29,9 @@ export const makeBot = defineTool({
   refusal({ name, job }, { botId, taskId, refusal }) {
     return refusal("bot.make", { botId, taskId, name, job });
   },
+  // Only suggested there (`bots/bot-proposal.ts`): its card is the person's to press, with no other.
+  doneBefore: (_input, { record, taskId }) =>
+    record.view((state) => state.googleReadIn(taskId).length > 0),
   async run({ name, job }, context) {
     const { botId, taskId } = context;
     const asks = context.stillAsks?.(context.turnId) === true;
@@ -34,9 +42,13 @@ export const makeBot = defineTool({
       job,
       ...(asks && { asks }),
     });
-    if (result.receipt.status === "refused") return refuse(result.receipt.error ?? "Refused.");
+    const { status, error } = result.receipt;
+    // Its card stands, as after a run that was tried again.
+    if (error === ONE_SUGGESTED) return { text: ONE_SUGGESTED, existed: true };
+    if (status === "refused") return refuse(error ?? "Refused.");
     const made = result.events.find((event) => event.kind === "bot.made")?.payload;
-    const id = String(made?.botId);
+    if (made === undefined) return { text: SUGGESTED, existed: true };
+    const id = String(made.botId);
     const settled = await context.nextEvent(
       (event) =>
         event.kind === "bot.settled" &&

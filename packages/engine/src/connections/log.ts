@@ -11,7 +11,7 @@ import type {
   MailState,
   UnknownAccess,
 } from "../wire/frames.ts";
-import { markGoogleRead } from "./google-models.ts";
+import { markGoogleRead, markGoogleReadIn } from "./google-models.ts";
 import { isCapability } from "./record.ts";
 
 const RETENTION_MS = 30 * 86_400_000;
@@ -168,11 +168,17 @@ export const MAX_CALENDAR_READS = 100;
 export const googleDay = (at: number) => dayOf(at, "America/Los_Angeles");
 
 /**
- * Counts a calendar read about to go to Google, whatever comes back, and marks its bot as having
- * read one (`google-models.ts`); false, with neither, once the account has had the day's. Kept apart from the log, which is trimmed and doesn't say
- * whether a failed read ever went.
+ * Counts a calendar read about to go to Google, whatever comes back, and marks its bot and the chat
+ * it is made in as having read one (`google-models.ts`); false, with neither, once the account has
+ * had the day's. Kept apart from the log, which is trimmed and doesn't say whether a failed read
+ * ever went.
  */
-export function countCalendarRead(db: DatabaseSync, connectionId: string, botId: string): boolean {
+export function countCalendarRead(
+  db: DatabaseSync,
+  connectionId: string,
+  botId: string,
+  taskId?: string,
+): boolean {
   const key = `calendar_reads:${connectionId}`;
   const { from } = googleDay(Date.now());
   const [day, count] = JSON.parse(readMeta(db, key) ?? "[0,0]") as [number, number];
@@ -180,6 +186,7 @@ export function countCalendarRead(db: DatabaseSync, connectionId: string, botId:
   if (before >= MAX_CALENDAR_READS) return false;
   writeMeta(db, key, JSON.stringify([from, before + 1]));
   markGoogleRead(db, botId, ["calendar"]);
+  if (taskId !== undefined) markGoogleReadIn(db, taskId, ["calendar"]);
   return true;
 }
 

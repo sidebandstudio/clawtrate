@@ -6,7 +6,7 @@ import {
   createEngineSession,
   createStartRecovery,
   engineLink,
-  NOT_CONNECTED,
+  BACK,
   RETRY_FIRST_MS,
   START_ELSEWHERE,
   DEVICE_SESSION_ENDED,
@@ -1621,7 +1621,7 @@ describe("a computer added again while its connection was already gone", () => {
     at.silence();
     const { outcome } = await at.send("Prune the hedge");
     expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
-    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await outcome).toBe(BACK.lost);
     expect(await at.holds("Prune the hedge")).toBe(0);
     await expect.poll(async () => (await at.other.devices()).length).toBe(1);
   });
@@ -1654,7 +1654,7 @@ describe("a computer added again while its connection was already gone", () => {
     const lost = await at.send("Prune the hedge");
     const got = await at.send("Which seeds came?", second);
     expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
-    expect(await lost.outcome).toBe(NOT_CONNECTED);
+    expect(await lost.outcome).toBe(BACK.lost);
     expect(await got.outcome).toBe("unanswered");
     expect(await at.holds("Prune the hedge")).toBe(0);
     expect(await at.holds("Which seeds came?", second)).toBe(1);
@@ -1673,7 +1673,7 @@ describe("a computer added again while its connection was already gone", () => {
     at.held.hello = false;
     for (const go of at.held.go) go();
     expect(await adding).toEqual({ kind: "connected" });
-    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await outcome).toBe(BACK.lost);
   });
 
   it("#4401: a message still comes back when its connection is found gone while the new pairing is being written", async () => {
@@ -1693,7 +1693,7 @@ describe("a computer added again while its connection was already gone", () => {
     );
     write.release();
     expect(await adding).toEqual({ kind: "connected" });
-    expect(await outcome).toBe(NOT_CONNECTED);
+    expect(await outcome).toBe(BACK.lost);
     expect(await at.holds("Prune the hedge")).toBe(0);
   });
 
@@ -1727,8 +1727,8 @@ describe("a computer added again while its connection was already gone", () => {
     expect(await at.runtime.connect(await at.other.link())).toEqual({ kind: "connected" });
     await expect.poll(() => at.held.go.length).toBeGreaterThan(0);
     const removing = at.runtime.forget(id);
-    // The message can't be asked about any more: it is never said to be unsent.
-    expect(await outcome).toBe("unanswered");
+    // The message can't be asked about any more: it comes back as one that may have arrived.
+    expect(await outcome).toBe(BACK.unsure);
     at.held.hello = false;
     for (const go of at.held.go) go();
     expect(await removing).toEqual({ state: "removed" });

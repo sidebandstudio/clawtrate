@@ -6,6 +6,7 @@
 // restarts: an update waits for bots at work and may switch versions long after.
 
 import { launcherFile, macServiceFile } from "@clawtrate/engine/control";
+import { endedUpdate } from "@clawtrate/engine/last-update";
 import {
   CARRIED_ENV,
   macUnitEnv,
@@ -14,6 +15,7 @@ import {
   macUnitProgram,
   unitText,
 } from "@clawtrate/engine/mac-unit";
+import { versionKept } from "@clawtrate/engine/program-folder";
 import { updateRunning } from "@clawtrate/engine/update-lock";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -39,6 +41,7 @@ import {
 export const ENGINE_LINES = {
   start: ["service", "install", "--json"],
   update: ["update", "--json"],
+  back: ["update", "--back", "--json"],
 } as const;
 
 /** The system's own programs, and none of the person's. */
@@ -51,20 +54,28 @@ const MAX_READ = 64 * 1024;
 type Env = Readonly<Record<string, string>>;
 
 /**
- * Runs `file` in a session of its own, its output in a file nothing else can open, and gives what it
- * printed once it ends; null when it couldn't be started. Past `limitMs`, it is ended by its handle.
+ * Runs `file` in a session of its own, through the app's `helper` where there is one
+ * (`engine-launcher.ts`), its output in a file nothing else can open, and gives what it printed once
+ * it ends; null when it couldn't be started. Past `limitMs`, it is ended by its handle: the helper
+ * becomes the program, so that is the same.
  */
 async function printedBy(
   file: string,
   args: readonly string[],
-  { cwd, env, limitMs }: { cwd: string; env: Env; limitMs?: number },
+  {
+    helper,
+    cwd,
+    env,
+    limitMs,
+  }: { helper: string | undefined; cwd: string; env: Env; limitMs?: number },
 ): Promise<string | null> {
   const output = join(tmpdir(), `.clawtrate-${randomBytes(12).toString("hex")}.out`);
   const fd = openSync(output, "wx+", 0o600);
   try {
     // Named only until the program holds it open.
     rmSync(output);
-    const child = spawn(file, args, {
+    const [program, ...given] = helper === undefined ? [file, ...args] : [helper, file, ...args];
+    const child = spawn(program!, given, {
       cwd,
       env,
       detached: true,
@@ -109,11 +120,13 @@ const saidIn = (printed: string | null): Said => {
  */
 export async function askLoginShell(
   personHome: string,
+  helper?: string,
   platform: NodeJS.Platform = process.platform,
 ): Promise<Partial<Record<string, string>>> {
   const { username, shell: account } = userInfo();
   for (const shell of loginShells(platform, undefined, account ?? undefined)) {
     const printed = await printedBy(shell, ["-ilc", captureCommand(shell, SHELL_NAMES)], {
+      helper,
       cwd: personHome,
       env: { HOME: personHome, USER: username, LOGNAME: username, SHELL: shell, PATH: SYSTEM_PATH },
       limitMs: SHELL_TIMEOUT_MS,
@@ -140,6 +153,13 @@ export type EngineProgram = {
   namesApp(): boolean;
   /** Whether an update of the program goes on, whoever began it. */
   updating(): boolean;
+  /** The version kept from before, which `back` goes to; null for none that can be told. */
+  kept(): string | null;
+  /**
+   * How the program's last update ended, whoever began it, as `update` and `back` answer it; null
+   * for none that ended since `since`, and once another version is in use than the one it left.
+   */
+  ended(since: number): Said | null;
   /**
    * `service install`: what it answered. A service that is there is installed again with what it
    * carries, so its file stays as it is; a new one gets what the login shell has, and none is
@@ -148,16 +168,21 @@ export type EngineProgram = {
   start(): Promise<Said>;
   /** `update`: what it answered, which may take many minutes. */
   update(): Promise<Said>;
+  /** `update --back`: the same, for going back to the version before. */
+  back(): Promise<Said>;
 };
 
 export function engineProgram({
   home,
   personHome,
+  helper,
   loginShell,
 }: {
   /** The engine's own folder. */
   home: string;
   personHome: string;
+  /** The packaged app's launcher (`engineLauncher`); without one the app starts the program itself. */
+  helper?: string | undefined;
   /** `askLoginShell`, but for a test. */
   loginShell(): Promise<Partial<Record<string, string>>>;
 }): EngineProgram {
@@ -177,9 +202,12 @@ export function engineProgram({
       return { kind: "other" as const };
     }
   };
+  /** `<program>/<version>/bin/clawtrate-engine`, where the link leads. */
+  const root = () => dirname(dirname(dirname(realpathSync(launcher))));
   const run = async (line: keyof typeof ENGINE_LINES, env: Env) =>
     saidIn(
       await printedBy(launcher, ENGINE_LINES[line], {
+        helper,
         cwd: personHome,
         env: { ...env, HOME: personHome },
       }).catch(() => null),
@@ -193,10 +221,28 @@ export function engineProgram({
     },
     updating() {
       try {
-        // `<program>/<version>/bin/clawtrate-engine`, where the link leads.
-        return updateRunning(dirname(dirname(dirname(realpathSync(launcher))))) !== undefined;
+        return updateRunning(root()) !== undefined;
       } catch {
         return false;
+      }
+    },
+    kept() {
+      try {
+        return versionKept(root()) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    ended(since) {
+      try {
+        const last = endedUpdate(root(), home);
+        if (last === undefined || last.endedAt < since) return null;
+        const { result, reason, missing, to } = last;
+        if (result === "failed") return { refused: reason, missing };
+        if (result === "rolled-back") return { refused: result };
+        return result === "back" ? { back: true, to } : { updated: true, to };
+      } catch {
+        return null;
       }
     },
     async start() {
@@ -213,5 +259,6 @@ export function engineProgram({
       return run("start", { ...Object.fromEntries(carried), PATH: path });
     },
     update: () => run("update", { PATH: SYSTEM_PATH }),
+    back: () => run("back", { PATH: SYSTEM_PATH }),
   };
 }

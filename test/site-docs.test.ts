@@ -200,3 +200,18 @@ it("#4005: the docs and the Windows page say closing the window quits Clawtrate 
   const download = readFileSync(new URL("../download/windows/index.html", DOCS), "utf8");
   expect(plain(download)).toContain("Closing the window quits Clawtrate for now.");
 });
+
+it("#5730: the download page and the docs say to move Clawtrate to Applications, so it can update", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const download = readFileSync(new URL("../download/mac/index.html", DOCS), "utf8");
+  // Right after the download button, and only there.
+  const afterButton = download.split('data-arch="arm"')[1]!.split('class="build-for"')[0]!;
+  expect(plain(afterButton)).toContain(
+    "Open the zip, then drag Clawtrate to Applications before you open it. From Downloads it can't update itself.",
+  );
+  expect(plain(download)).not.toContain("drag the app into Applications");
+  const updates = page.split('id="update-mac"')[1]!.split("</section>")[0]!;
+  expect(plain(updates)).toContain(
+    "If it says “Couldn’t install”, quit Clawtrate, drag it from Downloads to Applications and open it again. Your bots, chats and settings stay.",
+  );
+});

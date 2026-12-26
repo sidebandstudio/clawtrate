@@ -546,6 +546,48 @@ describe("#5258: the used-up card, on iPhone", () => {
     expect(drawnIds()).not.toContain("turn-error-move");
   });
 
+  it("#5740: OpenCode's free models used up say so by OpenCode's name, until when or for now, beside Try again at the reset", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(NOW);
+    /** Ada on OpenCode's own, which has only its free models, used up as `out` says. */
+    const openCode =
+      (out: GatewayAccount["out"]) =>
+      (state: ClawtrateState): ClawtrateState => ({
+        ...state,
+        connection: { ...state.connection, canManage: true, sendsAtReset: true },
+        accounts: {
+          ...state.accounts,
+          status: "ready",
+          readOn: { ...OPENED, connectedAt: 5 },
+          accounts: [
+            {
+              id: "opencode:opencode",
+              provider: "opencode",
+              label: null,
+              status: "unknown",
+              kind: "subscription",
+              subscription: "opencode",
+              out,
+            } as GatewayAccount,
+          ],
+          bindings: [
+            { botId: "ada", provider: "opencode", account: "opencode:opencode" } as BotBinding,
+          ],
+        },
+      });
+    const free = (resetsAt: number | null) =>
+      ({ ...limited("opencode", resetsAt), failureChoice: "free-models" }) as Partial<Turn>;
+    await drawn(true, undefined, free(UNTIL), openCode({ until: UNTIL }));
+    expect(textOf("turn-error-title")).toBe(
+      `OpenCode's free models are used up until ${untilWords(UNTIL, NOW)}.`,
+    );
+    expect(drawnIds()).toContain("turn-error-try-at-reset");
+    await act(async () => view?.unmount());
+
+    await drawn(true, undefined, free(null), openCode({ until: null }));
+    expect(textOf("turn-error-title")).toBe("OpenCode's free models are used up for now.");
+  });
+
   describe("#5516: the message again at the reset, on iPhone", () => {
     const AT = untilWords(UNTIL, NOW);
     /** As `subscriptions`, Work used up, on an engine that holds a message to its plan's reset. */
@@ -613,6 +655,42 @@ describe("#5258: the used-up card, on iPhone", () => {
       expect(rows.find((row) => row.kind === "ending")).toMatchObject({
         text: RUNS_ON_WORDS.triedAt(AT),
       });
+    });
+
+    /** Its wait ended at the reset, unsent, `why` as the engine says; the card drawn after it. */
+    const unsent = async (why: "missed" | "not-runnable" | "folder") => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(UNTIL + 60_000);
+      const ended = {
+        retry: { at: UNTIL, subscriptionId: "work", state: "cancelled", why },
+        endedAt: NOW,
+      } as Partial<Turn>;
+      await drawn(
+        true,
+        undefined,
+        { ...limited("work"), ...ended },
+        holds({ computer: "Garden Mac" }),
+      );
+    };
+
+    it("#5516: a wait the engine missed says Not tried again, the computer was away, in the Mac's words, with no Try again at the reset", async () => {
+      await unsent("missed");
+      expect(textOf("turn-error-not-tried-at-reset")).toBe(
+        RUNS_ON_WORDS.notTriedAt(AT, "Garden Mac was away"),
+      );
+      expect(drawnIds()).not.toContain("turn-error-try-at-reset");
+      expect(drawnIds()).not.toContain("turn-error-waits");
+    });
+
+    it("#5516: a wait whose bot couldn't run, or whose folder was gone, says Not tried again, the bot couldn't run, in the Mac's words", async () => {
+      for (const why of ["not-runnable", "folder"] as const) {
+        await act(async () => view?.unmount());
+        await unsent(why);
+        expect(textOf("turn-error-not-tried-at-reset")).toBe(
+          RUNS_ON_WORDS.notTriedAt(AT, "Ada couldn't run"),
+        );
+        expect(drawnIds()).not.toContain("turn-error-try-at-reset");
+      }
     });
   });
 });

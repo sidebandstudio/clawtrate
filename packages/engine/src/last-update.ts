@@ -9,6 +9,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  lstatSync,
   openSync,
   readFileSync,
   renameSync,
@@ -16,7 +17,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
-import { switchedAt, type PendingSwitch } from "./record-switch.ts";
+import { CURRENT_LINK, sameFolder, versionInUse } from "./program-folder.ts";
+import type { PendingSwitch } from "./record-switch.ts";
 import type { Refusal } from "./refusal.ts";
 import { compareVersions, VERSION_PATTERN } from "./version.ts";
 
@@ -97,6 +99,29 @@ export function readLastUpdate(root: string): LastUpdate | undefined {
   }
 }
 
+/** Whether the update is `home`'s, or no home's of its own. */
+export const isOf = (kept: LastUpdate, home: string): boolean =>
+  kept.home === undefined || sameFolder(kept.home, home);
+
+/**
+ * How the last update in `root` ended, as far as `home` goes, while the version in use is the one it
+ * left; undefined for one with no end, and once another version was put in use since. It may throw.
+ */
+export function endedUpdate(
+  root: string,
+  home: string,
+): (LastUpdate & Required<Pick<LastUpdate, "result" | "endedAt">>) | undefined {
+  const kept = readLastUpdate(root);
+  if (kept === undefined || !isOf(kept, home)) return undefined;
+  const { result, from, to, endedAt } = kept;
+  if (result === undefined || endedAt === undefined) return undefined;
+  const left = result === "failed" || result === "rolled-back" ? from : to;
+  const linkedAt = Math.floor(lstatSync(join(root, CURRENT_LINK)).mtimeMs);
+  return versionInUse(root) === left && linkedAt <= endedAt
+    ? { ...kept, result, endedAt }
+    : undefined;
+}
+
 /** Whole or not at all: beside it, then renamed over it. One left beside it goes as `tidy` runs. */
 function write(root: string, update: LastUpdate): void {
   const fresh = join(root, `.update-${randomBytes(6).toString("hex")}`);
@@ -128,12 +153,16 @@ export interface UpdateNote {
   refused(refusal: Refusal): void;
 }
 
-/** `inUse`: the version `current` names. `home`: of the service the run restarts. */
+/**
+ * `inUse`: the version `current` names. `home`: of the service the run restarts. `switchedAt`: when
+ * the switch in a home was written.
+ */
 export function updateNote(
   root: string,
   from: string,
   inUse: () => string | undefined,
   home: () => string | undefined,
+  switchedAt: (home: string) => number | undefined,
 ): UpdateNote {
   let update: LastUpdate = { from, begunAt: Date.now() };
   let back = false;

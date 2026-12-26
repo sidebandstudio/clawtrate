@@ -5,12 +5,14 @@ import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   picture,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { engineSubscriptions } from "./engine-subscriptions.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import { pairedMac } from "./paired-mac.ts";
 
@@ -27,6 +29,7 @@ const GROUPS = [
 
 async function open(page: Page, theme: "dark" | "light", more = "") {
   await openFixture(page, `${ENGINE}${more}`, theme);
+  await engineSubscriptions(page);
   // The bots may be let use the Mac they live on.
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -225,6 +228,132 @@ for (const size of [WIDE, PHONE])
       await expect(settings.locator(".cu-mac-pointer")).toHaveCSS("stroke-width", "0.9px");
     });
   });
+
+/** How light what `of` finds looks on the page, 0 to 1, with everything it stands on under it. */
+const lightness = (of: Locator) =>
+  of.evaluate((element) => {
+    const context = Object.assign(document.createElement("canvas"), { width: 1, height: 1 });
+    const paint = context.getContext("2d")!;
+    const under: Element[] = [];
+    for (let at: Element | null = element; at; at = at.parentElement) under.unshift(at);
+    for (const each of under) {
+      paint.fillStyle = getComputedStyle(each).backgroundColor;
+      paint.fillRect(0, 0, 1, 1);
+    }
+    const [red, green, blue] = [...paint.getImageData(0, 0, 1, 1).data].map((part) =>
+      part <= 10 ? part / 255 / 12.92 : ((part / 255 + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+  });
+
+/** The contrast between two such: 1 for the same, 21 for black on white. */
+const contrast = (one: number, other: number) =>
+  (Math.max(one, other) + 0.05) / (Math.min(one, other) + 0.05);
+
+for (const theme of ["dark", "light"] as const)
+  test.describe(`settings frame, its controls ${theme}`, () => {
+    test.use(contextFor(WIDE, theme));
+
+    test("#5506: the half in use is lighter than its bar, and a menu and a time stand out from their card", async ({
+      page,
+    }) => {
+      const settings = await open(page, theme, "&languages=several");
+      // Each bot may be let see the Mac or use it, so its row has the choice between the two.
+      await page.evaluate(() => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          bots: state.bots.map((bot) => ({ ...bot, macLevel: "control" as const })),
+        }));
+      });
+      const list = page.getByRole("navigation", { name: "Settings" });
+      const go = (name: string) => list.getByRole("button", { name, exact: true }).click();
+      for (const name of ["Connections", "Computer use"]) {
+        await go(name);
+        const bar = settings.locator(".b-section-body").getByRole("radiogroup").first();
+        await expect(bar).toBeVisible();
+        const chosen = bar.getByRole("radio", { checked: true });
+        expect(await lightness(chosen), name).toBeGreaterThan(await lightness(bar));
+      }
+      for (const [name, control] of [
+        ["Voice", ".voice-select"],
+        ["Notifications", ".quiet-hours-time .input"],
+      ] as const) {
+        await go(name);
+        // The times stand there while quiet hours are on.
+        if (name === "Notifications")
+          await settings.getByRole("switch", { name: "Quiet hours" }).click();
+        const field = settings.locator(control).first();
+        await expect(field).toBeVisible();
+        const [its, card] = [
+          await lightness(field),
+          await lightness(settings.locator(".sp-card", { has: page.locator(control) })),
+        ];
+        // On a dark card lighter, on a light one darker, and clearly so on both.
+        expect(its > card, name).toBe(theme === "dark");
+        expect(contrast(its, card), name).toBeGreaterThan(1.15);
+      }
+    });
+  });
+
+test.describe("settings frame, its foot", () => {
+  test.use(contextFor(WIDE));
+
+  test("#5506: the computer stands under Settings' list only while its state says something, and not for a dropped second", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    const foot = page.locator(".rail-footer");
+    const status = (change: "connected" | "reconnecting" | "disconnected") =>
+      page.evaluate((status) => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, status },
+        }));
+      }, change);
+    await open(page, "dark");
+    await expect(foot).toBeHidden();
+    await page.clock.pauseAt(NOW.getTime() + 60_000);
+    // Dropped for a second and back: nothing to say, however often.
+    for (let time = 0; time < 3; time += 1) {
+      await status("reconnecting");
+      await page.clock.runFor(1_000);
+      await expect(foot).toBeHidden();
+      await status("connected");
+      await page.clock.runFor(1_000);
+      await expect(foot).toBeHidden();
+    }
+    await status("reconnecting");
+    await page.clock.runFor(2_000);
+    await expect(foot).toBeVisible();
+    await expect(foot).toContainText("Connecting…");
+    // The app tries by itself: grey, not amber.
+    await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
+    // It doesn't go while the keyboard is on it.
+    await foot.locator(".gateway-pill").focus();
+    await status("connected");
+    await expect(foot).toContainText("Running");
+    await page.locator("#b-section-title").focus();
+    await expect(foot).toBeHidden();
+    // What asks for the person comes at once, stays while the app tries again, and goes at once.
+    await status("disconnected");
+    await expect(foot).toBeVisible();
+    await status("reconnecting");
+    await expect(foot).toBeVisible();
+    await status("connected");
+    await expect(foot).toBeHidden();
+    await page.clock.resume();
+    // Beside the chats it always shows, and the gear has the keyboard back that opened Settings.
+    await page.keyboard.press("Escape");
+    await expect(foot).toBeVisible();
+    await foot.getByRole("button", { name: "Settings" }).click();
+    await expect(page.locator("#b-section-title")).toBeFocused();
+    await expect(foot).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(foot.getByRole("button", { name: "Settings" })).toBeFocused();
+  });
+});
 
 // The smallest window the app allows, where the list is longer than the space it has.
 test.describe("settings frame, in the smallest window", () => {

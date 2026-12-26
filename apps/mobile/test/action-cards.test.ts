@@ -32,6 +32,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { MAX_READS } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import type { ConversationRow } from "../src/presentation/run-activity.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK, FONTS, LIGHT } from "../src/theme/tokens.ts";
@@ -128,6 +129,7 @@ const leaks = (text: string) =>
   );
 const AT = 1_800_000_000_000;
 const TURN = "turn-0";
+const LATER = "turn-1";
 const KEY = "task-disk-space";
 /** The machine the engine runs on, as the screens name it. */
 const MACHINE = "Garden Mac";
@@ -188,8 +190,9 @@ const work = (id: string, kind: string, title: string, detail = "", more: Partia
   ...more,
 });
 
-/** Each task's record as the engine served it last, with its items' inputs, for Raw's reads. */
+/** Each task's record as the engine served it last, with its items' inputs by turn, for Raw's reads. */
 const HELD = new Map<string, { record: EngineRecord; inputs: Map<string, Work> }>();
+const inputKey = (turnId: string, itemId: string) => `${turnId}\0${itemId}`;
 
 const message = (
   key: string,
@@ -221,15 +224,22 @@ const message = (
 /**
  * The task `key` as the engine serves it, folded by the engine client (`fromSnapshot`,
  * `transcriptOf`): your `ask`, the bot's turn `TURN` with `works` as its items, in order, and its
- * `reply`. The turn has finished unless `turn` says otherwise.
+ * `reply`. The turn has finished unless `turn` says otherwise. With `later`, a second message and
+ * finished turn `LATER` follow, with those items.
  */
 function served(
   key: string,
   ask: string,
   works: readonly Work[],
-  options: { turn?: Partial<Turn>; reply?: string | null; replyStatus?: string } = {},
+  options: {
+    turn?: Partial<Turn>;
+    reply?: string | null;
+    replyStatus?: string;
+    later?: readonly Work[];
+  } = {},
 ): Transcript {
   const reply = options.reply === undefined ? "The library is the largest." : options.reply;
+  const later = options.later ?? [];
   const record = fromSnapshot({
     t: "task.snapshot",
     taskId: key,
@@ -259,6 +269,12 @@ function served(
     messages: [
       message(key, "m1", "person", ask, 1, null),
       ...(reply === null ? [] : [message(key, "r1", "bot", reply, 2, TURN, options.replyStatus)]),
+      ...(options.later
+        ? [
+            message(key, "m2", "person", "And now?", 3, null),
+            message(key, "r2", "bot", "Done.", 4, LATER),
+          ]
+        : []),
     ],
     turns: [
       {
@@ -278,10 +294,33 @@ function served(
         handed: true,
         ...options.turn,
       },
+      ...(options.later
+        ? [
+            {
+              id: LATER,
+              taskId: key,
+              messageId: "m2",
+              status: "finished",
+              canSteer: false,
+              stopRequested: false,
+              createdAt: AT + 10_000,
+              startedAt: AT + 11_000,
+              endedAt: AT + 19_000,
+              failureKind: null,
+              failureMessage: null,
+              resetsAt: null,
+              stopReason: null,
+              handed: true,
+            },
+          ]
+        : []),
     ],
-    items: works.map((each, i) => ({
+    items: [
+      ...works.map((each) => ({ each, turnId: TURN })),
+      ...later.map((each) => ({ each, turnId: LATER })),
+    ].map(({ each, turnId }, i) => ({
       id: each.id,
-      turnId: TURN,
+      turnId,
       taskId: key,
       kind: each.kind,
       status: each.status ?? "completed",
@@ -292,7 +331,11 @@ function served(
     requests: [],
     earlier: false,
   } as unknown as Snapshot);
-  HELD.set(key, { record, inputs: new Map(works.map((each) => [each.id, each])) });
+  const inputs = [
+    ...works.map((each) => [inputKey(TURN, each.id), each] as const),
+    ...later.map((each) => [inputKey(LATER, each.id), each] as const),
+  ];
+  HELD.set(key, { record, inputs: new Map(inputs) });
   return transcriptOf(key, record, 1);
 }
 
@@ -307,9 +350,11 @@ function readStepRaw(command: Extract<BridgeCommand, { type: "readStepRaw" }>) {
     record: () => held.record,
     // The device's own token is the one credential the engine client hides itself.
     hideOwn: (text: string) => withoutOwn(text, SECRET),
-    read: async (_kind: string, at: { itemId: string }) => {
-      const item = held.record.items.find((each) => each.id === at.itemId)!;
-      const { input, inputCut } = held.inputs.get(at.itemId) ?? {};
+    read: async (_kind: string, at: { turnId: string; itemId: string }) => {
+      const item = held.record.items.find(
+        (each) => each.id === at.itemId && each.turnId === at.turnId,
+      )!;
+      const { input, inputCut } = held.inputs.get(inputKey(at.turnId, at.itemId)) ?? {};
       return {
         item: { ...item, ...(input === undefined ? {} : { input }) },
         cut: false,
@@ -349,11 +394,13 @@ function opened(
     works?: (key: string) => readonly Work[];
     readOnly?: boolean;
     ask?: string;
+    later?: readonly Work[];
   } = {},
 ) {
   const task: Task = { ...TASK, key: `${KEY}-${(tasks += 1)}` };
   const works = options.works ?? (() => HISTORY);
-  const read = (key: string) => served(key, options.ask ?? ASK, works(key));
+  const read = (key: string) =>
+    served(key, options.ask ?? ASK, works(key), options.later ? { later: options.later } : {});
   const client = plainClient(
     connected(
       { transcripts: { [task.key]: read(task.key) } },
@@ -817,7 +864,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(one(drawn, "action-tab-raw", shell(ran)).props.accessibilityState).toEqual({
       selected: true,
     });
-    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    expect(reads()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
     const raw = () => one(drawn, "action-raw", shell(ran));
     await settle(() => textOf(raw()).includes("Arguments"));
     const words = textOf(raw());
@@ -841,7 +890,12 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(sizes);
     expect(reads()).toHaveLength(1);
     await press(one(drawn, "action-tab-raw", shell(sizes)));
-    expect(reads().at(-1)).toEqual({ type: "readStepRaw", key: task.key, stepId: "tool:c4" });
+    expect(reads().at(-1)).toEqual({
+      type: "readStepRaw",
+      key: task.key,
+      stepId: "tool:c4",
+      runId: TURN,
+    });
     const whole = () => one(drawn, "action-raw", shell(sizes));
     await settle(() => textOf(whole()).includes("collection-1/"));
     // Long, it shows eight lines with Show all, as the desktop bounds it.
@@ -871,6 +925,94 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await settle(() => raw().includes("Result"));
     expect(raw()).toContain("The engine keeps a call's input up to 64 KB.");
     expect(raw()).toContain("collection-1/");
+  });
+
+  it("#1322: the older of two turns that reuse a call id opens Raw on its own turn's call", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const older = card(drawn, "Ran cat");
+    await press(older);
+    await press(one(drawn, "action-tab-raw", shell(older)));
+    const raw = () => textOf(one(drawn, "action-raw", shell(older)));
+    await settle(() => raw().includes("Arguments"));
+    expect(raw()).toContain('"command": "cat notes/space.md"');
+    expect(raw()).toContain(TURN);
+    expect(raw()).not.toContain(LATER);
+    expect(raw()).not.toContain("du -sh");
+  });
+
+  it("#5781: each of two turns that reuse a call id reads Raw of its own turn's call, whichever opens first", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const rawOf = async (words: string) => {
+      const line = card(drawn, words);
+      await press(line);
+      await press(one(drawn, "action-tab-raw", shell(line)));
+      const raw = () => textOf(one(drawn, "action-raw", shell(line)));
+      await settle(() => raw().includes("Arguments"));
+      return raw();
+    };
+    const later = await rawOf("Ran du");
+    expect(later).toContain('"command": "du -sh /srv/media/*"');
+    expect(later).toContain(LATER);
+    expect(later).not.toContain("cat notes/space.md");
+    const older = await rawOf("Ran cat");
+    expect(older).toContain('"command": "cat notes/space.md"');
+    expect(older).not.toContain(LATER);
+    expect(drawn.commands.filter((command) => command.type === "readStepRaw")).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: LATER },
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
+  });
+
+  it("#5781 #5802: two turns that reuse a call id each draw their action as a row of its own, under its own turn", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const list = one(drawn, "transcript");
+    const rows = list.props.data as ConversationRow[];
+    const keys = rows.map((row, index) => list.props.keyExtractor(row, index) as string);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "action" ? [[row.activityId, row.calls[0]!.runId, row.text]] : [],
+      ),
+    ).toEqual([
+      [TURN, TURN, expect.stringMatching(/^Ran cat/)],
+      [LATER, LATER, expect.stringMatching(/^Ran du/)],
+    ]);
+  });
+
+  it("#5802: opening an action of one of two turns that reuse a call id leaves the other turn's closed, and on Readable", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const older = () => card(drawn, "Ran cat");
+    const later = () => card(drawn, "Ran du");
+    const tab = (line: ReactTestInstance, view: string) =>
+      one(drawn, `action-tab-${view}`, shell(line)).props.accessibilityState;
+    await press(older());
+    expect(isOpen(older())).toBe(true);
+    expect(isOpen(later())).toBe(false);
+    expect(all(drawn, "action-body")).toHaveLength(1);
+    await press(one(drawn, "action-tab-raw", shell(older())));
+    await press(later());
+    expect(isOpen(later())).toBe(true);
+    expect(tab(later(), "readable")).toEqual({ selected: true });
+    expect(tab(older(), "raw")).toEqual({ selected: true });
+    await press(older());
+    expect(isOpen(older())).toBe(false);
+    expect(isOpen(later())).toBe(true);
   });
 
   it("F-431: touch and hold offers Copy result, which copies exactly the result the readable view shows, scrubbed; a fold offers Copy list; a scroll under the finger opens nothing", async () => {
@@ -1044,7 +1186,7 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
       await press(one(drawn, "thought-raw-toggle"));
       await settle(() => all(drawn, "action-raw-block").length === 1);
       expect(drawn.commands.filter((c) => c.type === "readStepRaw")).toEqual([
-        { type: "readStepRaw", key: task.key, stepId: "reasoning:r1" },
+        { type: "readStepRaw", key: task.key, stepId: "reasoning:r1", runId: TURN },
       ]);
       const kept = { kind: "thinking", title: "Thinking" };
       expect(textOf(one(drawn, "action-raw"))).toContain("history returned it");
@@ -1388,7 +1530,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     await press(ran);
     await press(one(drawn, "action-tab-raw", shell(ran)));
     const raw = () => textOf(one(drawn, "action-raw", shell(ran)));
-    expect(reads()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:c1" }]);
+    expect(reads()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
     // On its way: switching tabs and drawing again asks nothing more.
     await press(one(drawn, "action-tab-readable", shell(ran)));
     await press(one(drawn, "action-tab-raw", shell(ran)));
@@ -1606,7 +1750,9 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     // Only the panel still showing Raw asks.
     await settle(() => asked().length === 1);
     await act(() => sleep(30));
-    expect(asked()).toEqual([{ type: "readStepRaw", key: task.key, stepId: "tool:o2" }]);
+    expect(asked()).toEqual([
+      { type: "readStepRaw", key: task.key, stepId: "tool:o2", runId: TURN },
+    ]);
     client.stop();
   });
 

@@ -23,14 +23,13 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "About you":
   - button "Back to General": General
   - heading "About you" [level=3]
+  - button "Add fact"
   - paragraph: Shared with every bot that uses your profile.
   - text: Nothing saved yet.
-  - button "Add something about you": Add
+  - paragraph: A detail meant for just one bot belongs in its own memory.
   - status
 - status

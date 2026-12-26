@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Slack":
   - button "Back to Connections": Connections
@@ -35,6 +33,6 @@
   - group "Links":
     - heading "Links" [level=4]
     - text: Your direct messages with Clawtrate Unlinked. Still removing Clawtrate from Slack.
-  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.
+  - paragraph: Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.
   - status
 - status

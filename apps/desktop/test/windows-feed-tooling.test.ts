@@ -20,7 +20,7 @@ import {
   WINDOWS_SIGNATURE_NAME,
 } from "../packaging/windows-feed.ts";
 import { parseFeed } from "../src/main/update/feed.ts";
-import { readWindowsFeed } from "../src/main/update/windows-feed.ts";
+import { readWindowsFeed, splitSignedFeed } from "../src/main/update/windows-feed.ts";
 
 function keyPair() {
   const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -292,7 +292,13 @@ describe("the site's Windows feed", () => {
     const folder = join(site, "updates/channel/beta/windows");
     expect(readFileSync(join(folder, "feed.json")).equals(newer.feed)).toBe(true);
     expect(readFileSync(join(folder, "feed.json.sig")).equals(newer.signature)).toBe(true);
-    expect(readdirSync(folder).sort()).toEqual(["feed.json", "feed.json.sig"]);
+    // Both in one file: the app takes the feed and its signature from it.
+    const one = splitSignedFeed(readFileSync(join(folder, "feed.signed")));
+    expect(one.feed.equals(newer.feed)).toBe(true);
+    expect(readWindowsFeed(one.feed, one.signature, [release.publicPem])).toMatchObject({
+      ok: true,
+    });
+    expect(readdirSync(folder).sort()).toEqual(["feed.json", "feed.json.sig", "feed.signed"]);
     expect(warnings).toEqual([]);
   });
 

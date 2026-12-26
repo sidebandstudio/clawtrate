@@ -12,7 +12,7 @@
     - button "Total tokens 33.45M" [pressed]
     - button "API equivalent $48.94 Not a bill · Prices cover 93% of tokens"
     - button "Cached input 20.74M"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - button "Filter to Codex": Codex
   - button "Filter to Claude Code": Claude Code
   - radiogroup "Compare usage by":

@@ -1404,7 +1404,12 @@ for (const theme of ["dark", "light"] as const) {
               blocks: [],
               model: null,
               messageId: "fresh-start",
-              engineLine: { kind: "fresh-start" as const, product: "openclaw" as const, at },
+              engineLine: {
+                kind: "fresh-start" as const,
+                product: "openclaw" as const,
+                at,
+                goesOn: true as const,
+              },
             };
             return {
               ...state,
@@ -1417,7 +1422,9 @@ for (const theme of ["dark", "light"] as const) {
         }, TASK);
         const line = page.getByTestId("fresh-start");
         await expect(line).toContainText("Brought over from OpenClaw on");
-        await expect(line).toContainText("Otto starts fresh from here, with its memory.");
+        await expect(line).toContainText(
+          "Otto goes on from here, with its memory and the last messages above.",
+        );
         await expect(line.getByRole("button")).toHaveCount(0);
         await line.scrollIntoViewIfNeeded();
         await picture(page, name("conversation"));

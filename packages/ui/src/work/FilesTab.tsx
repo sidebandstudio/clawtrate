@@ -37,7 +37,7 @@ import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
 import { folderOf, shownFolder, taskFileKey } from "./files-format.ts";
-import { choose, type FileRequest } from "./links.tsx";
+import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
 import { Reader, type View } from "./Reader.tsx";
@@ -106,7 +106,7 @@ export type Level =
       worksOn?: string;
       size: number | null;
       view: View | null;
-      stepId: string | null;
+      step: StepRef | null;
       from: string | null;
     }
   | { kind: "artifact"; request: ArtifactRequest; from: string | null };
@@ -215,7 +215,7 @@ export function FilesTab({
   now: number;
   announce: (text: string) => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
-  onShowInChat: ((stepId: string, from: { path: string }) => void) | null;
+  onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: ((rowId: string) => void) | undefined;
   /** The file open in the reader, or null: so a step's "Back to <file>" knows. */
@@ -335,7 +335,7 @@ export function FilesTab({
           : {}),
         size: null,
         view: request.view,
-        stepId: request.stepId,
+        step: request.step,
         from: `task:${request.path}`,
       },
     ]);
@@ -628,7 +628,7 @@ export function FilesTab({
                   : {}),
                 size: file.size,
                 view: null,
-                stepId: null,
+                step: null,
                 from: null,
               },
               taskFileKey(file),
@@ -674,7 +674,7 @@ export function FilesTab({
                     ...(connection.engine ? { name: entry.name, folder: level.shown ?? "" } : {}),
                     size: entry.size,
                     view: null,
-                    stepId: null,
+                    step: null,
                     from: null,
                   },
                   `folder:${entry.path}`,
@@ -715,10 +715,10 @@ export function FilesTab({
           list={level.source === "task" ? files.list : null}
           now={now}
           initialView={level.view}
-          focusStep={level.stepId}
+          focusStep={level.step}
           backLabel={backLabel(stack)}
           onBack={back}
-          onShowInChat={onShowInChat && ((stepId) => onShowInChat(stepId, { path: level.path }))}
+          onShowInChat={onShowInChat && ((step) => onShowInChat(step, { path: level.path }))}
           announce={announce}
           headingRef={headingRef}
           wide={wide}

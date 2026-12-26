@@ -119,10 +119,12 @@
 }
 /* On a card too narrow for the update's lines beside its button, the button goes under them. */
 @container (max-width: 400px) {
-  .update-result {
+  .update-result,
+  .update-move {
     flex-wrap: wrap;
   }
-  .update-result > .sp-words {
+  .update-result > .sp-words,
+  .update-move > .sp-words {
     flex-basis: calc(100% - 50px);
   }
 }
@@ -154,7 +156,20 @@
 }
 
 .engine-update .settings-actions {
+  /* No wider than the card, whatever a button in it says. */
+  min-width: 0;
   margin-top: var(--space-2);
+}
+
+/* A button names the computer: a long name is cut at its end. The title over it says it whole. */
+.engine-update .settings-actions .button {
+  max-width: 100%;
+}
+
+.engine-update .settings-actions .button > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Other ways, on the edge of the words over it, a step quieter than they are. */

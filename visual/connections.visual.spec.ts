@@ -19,10 +19,10 @@ import {
 const title = (page: Page) => page.locator("#b-section-title");
 
 /** Settings › Connections open on its list, in the scene's accounts. */
-async function connections(page: Page, scene: string, theme: "dark" | "light" = "dark") {
+async function connections(page: Page, scene: string, theme: "dark" | "light" = "dark", more = "") {
   await openFixture(
     page,
-    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}`,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&connections=${scene}${more}`,
     theme,
   );
   await page.keyboard.press("ControlOrMeta+,");
@@ -265,7 +265,7 @@ test.describe("Connections at phone width, with a long bot name", () => {
   test("#3689: the three permissions keep their places and are all in view, also in an account that offers only the calendar", async ({
     page,
   }) => {
-    await connections(page, "calendar");
+    await connections(page, "calendar", "dark", "&google=mail");
     const shown = await account(page, "desk@example.com");
     const switches = ["Read Gmail", "Save drafts", "Read calendar"].map((name) =>
       shown.getByRole("switch", { name, exact: true }),

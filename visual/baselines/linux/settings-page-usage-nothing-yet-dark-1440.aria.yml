@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Usage":
   - heading "Usage" [level=3]
@@ -38,7 +36,7 @@
     - button "Total tokens 0" [pressed]
     - button "API equivalent $0.00"
     - button "Cached input 0"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - radiogroup "Compare usage by":
     - radio "Providers" [checked]
     - radio "Bots"

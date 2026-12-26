@@ -6,7 +6,7 @@ import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/co
 import { createContext, useContext, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import type { HeldQuote } from "../../../../packages/ui/src/quotes.ts";
-import { QUOTE_WORDS } from "../reply-quotes.ts";
+import { QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
@@ -208,6 +208,144 @@ export function SentReplyQuotes({
           </View>
         );
       })}
+    </View>
+  );
+}
+
+/**
+ * In-place quote comment card docked above the keyboard while the quoted words stay highlighted in
+ * the conversation above (#5845). Keeps any existing draft intact; Cancel leaves the reader in place.
+ */
+export function InlineQuoteBar({
+  bot,
+  passage,
+  sends,
+  canUse,
+  onAdd,
+  onSend,
+  onCancel,
+}: {
+  bot: string;
+  passage: Passage;
+  sends: boolean;
+  canUse?: (() => boolean) | undefined;
+  onAdd: (comment: string) => boolean;
+  onSend: (comment: string) => Promise<string | null>;
+  onCancel: () => void;
+}) {
+  const { c, scheme } = useTheme();
+  const [comment, setComment] = useState("");
+  const [note, setNote] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+
+  return (
+    <View style={{ paddingHorizontal: S["space-3"], paddingBottom: S["space-2"] }}>
+      <View
+        testID="inline-quote-bar"
+        style={{
+          backgroundColor: c["bg-raised"],
+          borderRadius: S["radius-lg"],
+          borderWidth: 1,
+          borderColor: c["border-strong"],
+          padding: 10,
+          gap: S["space-2"],
+        }}
+      >
+        <View
+          testID="quote-excerpt"
+          accessible
+          accessibilityLabel={`${bot}: ${passage.text}`}
+          style={{
+            borderLeftWidth: 2,
+            borderLeftColor: c["accent-line"],
+            paddingLeft: S["space-2"],
+          }}
+        >
+          <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
+            {bot}
+          </Txt>
+          <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+            {passage.text}
+          </Txt>
+        </View>
+        {note && (
+          <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
+            {note}
+          </Txt>
+        )}
+        <TextInput
+          testID="quote-comment"
+          autoFocus
+          multiline
+          value={comment}
+          maxLength={MAX_QUOTE_CHARS}
+          placeholder={QUOTE_WORDS.comment}
+          placeholderTextColor={c["text-faint"]}
+          accessibilityLabel="Comment"
+          keyboardAppearance={scheme}
+          onChangeText={setComment}
+          style={{
+            maxHeight: 84,
+            fontFamily: FONTS.regular,
+            fontSize: TOUCH.bodyText,
+            lineHeight: lineHeight(TOUCH.bodyText),
+            color: c.text,
+            borderRadius: S["radius-md"],
+            borderWidth: 1,
+            borderColor: c.border,
+            paddingHorizontal: S["space-3"],
+            paddingVertical: 6,
+          }}
+        />
+        <View
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            justifyContent: "flex-end",
+            alignItems: "center",
+            gap: S["space-2"],
+          }}
+        >
+          <Button
+            testID="quote-cancel"
+            label="Cancel"
+            variant="quiet"
+            disabled={sending}
+            style={{ minHeight: TOUCH.taskRow }}
+            onPress={onCancel}
+          />
+          <Button
+            testID="quote-add"
+            label={QUOTE_WORDS.add}
+            variant="primary"
+            disabled={sending}
+            style={{ minHeight: TOUCH.taskRow }}
+            onPress={() => {
+              if (canUse?.() === false) return;
+              if (onAdd(comment)) onCancel();
+              else setNote(QUOTE_WORDS.full);
+            }}
+          />
+          {sends && (
+            <Button
+              testID="quote-send"
+              label={QUOTE_WORDS.send}
+              disabled={sending}
+              style={{ minHeight: TOUCH.taskRow }}
+              onPress={() => {
+                if (canUse?.() === false) return;
+                setSending(true);
+                setNote(null);
+                void onSend(comment).then((refused) => {
+                  setSending(false);
+                  if (refused === null) onCancel();
+                  else setNote(refused);
+                });
+              }}
+            />
+          )}
+        </View>
+      </View>
     </View>
   );
 }

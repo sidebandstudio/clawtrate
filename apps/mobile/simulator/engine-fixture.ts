@@ -28,6 +28,7 @@ import {
   type EngineSocket,
 } from "../../../packages/engine-client/src/index.ts";
 import { startEngine } from "../../../packages/engine/src/index.ts";
+import { AGENTS } from "../../../packages/engine/src/wire/frames.ts";
 import { askControlWithin } from "../../../packages/engine/src/control-client.ts";
 import type { StartUpdate } from "../../../packages/engine/src/update-calls.ts";
 import { pairLink } from "../../../packages/engine/src/serve.ts";
@@ -1187,6 +1188,9 @@ export async function serveEngine() {
       ownerSecret: credential,
       agents: new Map([["codex", agent]]),
       env: {},
+      // Bringing bots over finds no home here, never the person's own: a check names the folder
+      // of a made-up one (`engineBroughtOver`).
+      importFrom: { home, env: {} },
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
     served = { url: `ws://127.0.0.1:${engine.port}/ws`, credential };
@@ -1255,6 +1259,194 @@ export async function serveBehindEngine() {
   }
 }
 
+/**
+ * An engine of a check's own whose computer has Codex signed in and Claude Code signed out.
+ * `signOut` signs Codex out too, and has the engine look at both programs again.
+ */
+export async function serveSignedOutEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-signed-out-"));
+  const credential = randomBytes(32).toString("base64url");
+  let codexIn = true;
+  const codex = new LookedAgent({ turns: [] });
+  Object.assign(codex, {
+    look: async (): Promise<AgentLook> =>
+      codexIn
+        ? { found: true, signedIn: true, models: ENGINE_MODELS }
+        : { found: true, signedIn: false },
+  });
+  const claude = new ScriptedAgent({ turns: [] });
+  Object.assign(claude, {
+    look: async (): Promise<AgentLook> => ({ found: true, signedIn: false }),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map<string, AgentAdapter>([
+        ["codex", codex],
+        ["claude", claude],
+      ]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    return {
+      url,
+      credential,
+      signOut: async () => {
+        codexIn = false;
+        await asOwner(url, credential, (client) => client.call("agents.look", { fresh: true }));
+      },
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/** The page and code of Kiro's sign-in on `serveKiroEngine`, made up. */
+export const KIRO_SIGN_IN = { url: "https://device.example.test/kiro", code: "KIRO-2468" };
+
+/**
+ * An engine of a check's own with Kiro on its computer, signed out, beside Codex signed in. Kiro
+ * signs in by a code alone, once the person has said which kind of account, as its adapter does;
+ * nothing is run or fetched. `signIn` ends the sign-in under way as Kiro's program does once the
+ * person is done on its page, and Kiro is signed in from then. `asked` holds the account each
+ * sign-in was started with, and `stopped` each stopped one's.
+ */
+export async function serveKiroEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-kiro-"));
+  const credential = randomBytes(32).toString("base64url");
+  let signedIn = false;
+  const asked: unknown[] = [];
+  const stopped: unknown[] = [];
+  const underWay: (() => void)[] = [];
+  const kiro: AgentAdapter = {
+    kind: "kiro",
+    signInAccounts: ["google", "github", "builder-id"],
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { canResumeAfterRestart: true, permissionModes: [], ownPermissions: true },
+      }).capabilities(),
+    look: async () => ({ found: true, signedIn, models: [...ENGINE_MODELS] }),
+    openSession: (input) => new ScriptedAgent({ turns: [] }).openSession(input),
+    async deviceSignIn({ account }) {
+      asked.push(account);
+      const { promise: ended, resolve } = Promise.withResolvers<"completed" | "failed">();
+      underWay.push(() => resolve("completed"));
+      return {
+        started: {
+          ...KIRO_SIGN_IN,
+          ended,
+          exited: ended.then(() => {}),
+          stop: async () => {
+            stopped.push(account);
+            resolve("failed");
+          },
+        },
+      };
+    },
+  };
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map<string, AgentAdapter>([
+        ["codex", new LookedAgent({ turns: [] })],
+        ["kiro", kiro],
+      ]),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+      // The engine offers a sign-in only where it could start one: this one starts no program.
+      setUp: {
+        start: () => {
+          throw new Error("This engine starts no installer or sign-in program.");
+        },
+        home: join(home, "person"),
+        platform: "darwin",
+        canRun: () => true,
+      },
+    });
+    return {
+      url: `ws://127.0.0.1:${engine.port}/ws`,
+      credential,
+      asked,
+      stopped,
+      signIn: () => {
+        signedIn = true;
+        for (const end of underWay.splice(0)) end();
+      },
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
+ * An engine of a check's own with no bots, whose only agent is OpenCode with no sign-in, so it has
+ * only its own free models, which nobody chose yet. `freeModels` is what OpenCode's row says of
+ * them once the engine has looked at it, or, with `want`, once it says that.
+ */
+export async function serveFreeModelsEngine() {
+  const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-free-"));
+  const credential = randomBytes(32).toString("base64url");
+  const opencode: AgentAdapter = {
+    kind: "opencode",
+    capabilities: () =>
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: ["ask", "full-access"], modelPerSession: true },
+      }).capabilities(),
+    look: async () => ({ found: true, onlyFree: true, models: [...ENGINE_MODELS] }),
+    openSession: (input) => new ScriptedAgent({ turns: [] }).openSession(input),
+  };
+  // The engine lists a subscription of every agent it offers: the others' programs aren't there.
+  const absent = (kind: string): AgentAdapter => ({
+    kind,
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    look: async () => ({ found: false }),
+    openSession: (input) => new ScriptedAgent({ turns: [] }).openSession(input),
+  });
+  try {
+    const engine = await startEngine({
+      home: join(home, "engine"),
+      ownerSecret: credential,
+      agents: new Map(AGENTS.map((kind) => [kind, kind === "opencode" ? opencode : absent(kind)])),
+      env: {},
+      computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
+    });
+    const url = `ws://127.0.0.1:${engine.port}/ws`;
+    return {
+      url,
+      credential,
+      freeModels: (want?: "offered" | "chosen") =>
+        asOwner(url, credential, (client) =>
+          settled(client, `OpenCode's free models ${want ?? "looked at"}`, (state) => {
+            const said = state.engineAgents?.find((each) => each.agent === "opencode")?.freeModels;
+            return (want === undefined || said === want) && said;
+          }),
+        ),
+      close: async () => {
+        await engine.close();
+        rmSync(home, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(home, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** The machine `serveMachineEngine` joins to its engine, and what a bot's run there says first. */
 export const ENGINE_MACHINE = "Spare laptop";
 export const MACHINE_SAYS = "Watering the beds on the spare laptop";
@@ -1264,9 +1456,11 @@ export const MACHINE_SAYS = "Watering the beds on the spare laptop";
  * (`remoteTurns` is off by default), with `ENGINE_MACHINE` joined to it as a person joins one with
  * a work code. There Claude Code is signed in and Codex isn't; here only Codex is. A run there says
  * `MACHINE_SAYS`, then holds until its machine goes. `drop` ends the machine's link, as a lost
- * network would, and `remove` takes the machine away, as its owner does from Settings.
+ * network would, and `remove` takes the machine away, as its owner does from Settings. With `kiro`,
+ * Kiro is signed in here too: it decides by itself when it asks, as no agent of the shared engine
+ * does.
  */
-export async function serveMachineEngine() {
+export async function serveMachineEngine({ kiro = false } = {}) {
   const home = mkdtempSync(join(tmpdir(), "clawtrate-ios-machine-"));
   const credential = randomBytes(32).toString("base64url");
   const work = join(home, "work");
@@ -1293,12 +1487,15 @@ export async function serveMachineEngine() {
         ],
       }).openSession(input),
   });
+  const agents = new Map([["codex", new LookedAgent({ turns: [] })]]);
+  if (kiro)
+    agents.set("kiro", new LookedAgent({ turns: [], capabilities: { ownPermissions: true } }));
   try {
     const engine = await startEngine({
       home: join(home, "engine"),
       remoteTurns: true,
       ownerSecret: credential,
-      agents: new Map([["codex", new LookedAgent({ turns: [] })]]),
+      agents,
       env: {},
       computer: { host: ENGINE_COMPUTER, os: "macOS 27.0", arch: "arm64" },
     });
@@ -2085,6 +2282,15 @@ export function engineBotName(url: string, credential: string, botId: string) {
   });
 }
 
+/** The agent the bot runs on as the engine keeps it, and whether it is set to ask before changes. */
+export function engineBotAgent(url: string, credential: string, botId: string) {
+  return asOwner(url, credential, async (client) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    const bot = client.bot(botId);
+    return { agent: bot?.agent, permissions: bot?.permissions };
+  });
+}
+
 /**
  * Where the bot works as the engine keeps it, a machine's id or null for the engine's computer, and
  * whether it still needs a subscription chosen there.
@@ -2462,6 +2668,35 @@ export function engineLearnedSkill(url: string, credential: string, botId: strin
       ),
     );
     return key;
+  });
+}
+
+/**
+ * Brings Pebble over from the made-up OpenClaw home in the folder `path` (`makeHome`), as its owner
+ * does from a folder they chose, on Codex: resolves with Pebble's id once the import has ended.
+ */
+export function engineBroughtOver(url: string, credential: string, path: string) {
+  return asOwner(url, credential, async (client, session) => {
+    await settled(client, "the engine's bots", (state) => state.discovery.status === "ready");
+    await freeName(client, session, "Pebble");
+    const [home] = await session.apply({ type: "importHomes", path });
+    const { bots } = await session.apply({ type: "importPreview", home: home!.id, path });
+    const { importId } = await session.apply({
+      type: "importStart",
+      home: home!.id,
+      path,
+      bots: bots.filter((bot) => bot.name === "Pebble").map((bot) => bot.source),
+      agent: "codex",
+    });
+    const end = Date.now() + SETTLE_MS;
+    for (;;) {
+      const result = await session.apply({ type: "importResult", importId: importId! });
+      const botId = result.status === "done" ? result.bots[0]?.botId : null;
+      if (botId) return botId;
+      if (result.status !== "running" || Date.now() > end)
+        throw new Error(`Pebble didn't come over: ${JSON.stringify(result)}`);
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   });
 }
 

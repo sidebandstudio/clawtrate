@@ -1,6 +1,6 @@
 - banner:
   - text: Clawtrate
-  - button "Updating engine…"
+  - button "Updating Devbox…"
 - status
 - navigation "Bots":
   - button "Search"
@@ -53,12 +53,12 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "Devbox, engine restarting."
+  - button "Devbox, restarting."
   - button "Settings"
 - separator "Sidebar width"
 - region "Conversation":
-  - status "Engine restarting…":
-    - strong: Engine restarting…
+  - status "Restarting Clawtrate on Devbox…":
+    - strong: Restarting Clawtrate on Devbox…
   - button "Otto, Disk almost full on the media box. Show details.": Otto ·Disk almost full on the media box
   - button "Show work panel"
   - region "Transcript":

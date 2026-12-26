@@ -9,14 +9,22 @@ import { request } from "node:http";
 import {
   blockedBy,
   CantAskEveryTimeError,
+  RULES_NOT_TAKEN,
+  RulesNotTakenError,
   CARD_TEXT_MAX_CHARS,
   ENGINE_PROOF_MAX_CHARS,
   ENGINE_TICKET,
+  ASK_PARTS,
   FOLDER_PARTS,
   FolderSettingsError,
+  isAboutOffers,
   settingsRefusalOf,
   ENGINE_TICKET_ARGUMENT,
+  PROGRAM_NEEDS,
+  ProgramNeedsError,
   TOOLS_MAX,
+  untriedOf,
+  UntriedVersionError,
   tokensUsed,
   usageCount,
 } from "@clawtrate/agents";
@@ -447,9 +455,20 @@ function fitsEvent(event: Members): boolean {
         ["message", "resetsAt", "choice", "step"].every((key) => maybe(failure[key], isText)) &&
         maybe(failure.requestLimit, (flag) => flag === true) &&
         maybe(failure.tooLong, (flag) => flag === true) &&
+        maybe(failure.conversationGone, (flag) => flag === true) &&
         maybe(failure.acted, (flag) => flag === true) &&
         maybe(failure.rulesNotHeld, (flag) => flag === true) &&
+        maybe(failure.folderChanged, (flag) => flag === true) &&
+        maybe(failure.tooOldToAsk, (flag) => flag === true) &&
+        maybe(failure.rulesNotTaken, (flag) => flag === true) &&
+        maybe(failure.toolTwice, isName) &&
+        maybe(failure.stillLoading, (flag) => flag === true) &&
+        maybe(failure.rulesLeft, (flag) => flag === true) &&
+        maybe(failure.rulesOverruled, (flag) => flag === true) &&
+        maybe(failure.notChecked, (flag) => flag === true) &&
         maybe(failure.free, (flag) => flag === true) &&
+        maybe(failure.tooOld, (flag) => flag === true) &&
+        maybe(failure.withoutPlugins, (flag) => flag === true) &&
         (failure.kind !== "no_answer" || isText(failure.step))
       );
     }
@@ -484,6 +503,7 @@ function fitsEvent(event: Members): boolean {
           (notice.kind === "tool_server_failed" && isName(notice.name)) ||
           notice.kind === "folder_tools_off" ||
           notice.kind === "folder_asks_each" ||
+          notice.kind === "file_unsaid" ||
           (notice.kind === "folder_settings_off" &&
             typeof notice.helpers === "boolean" &&
             isName(notice.mark) &&
@@ -493,10 +513,18 @@ function fitsEvent(event: Members): boolean {
                 Array.isArray(missing) &&
                 missing.length <= FOLDER_PARTS.length &&
                 missing.every((part) => FOLDER_PARTS.includes(part)),
-            )) ||
+            ) &&
+            maybe(notice.skills, (skills) => skills === "some" || skills === "all")) ||
+          (notice.kind === "asks_without" &&
+            Array.isArray(notice.parts) &&
+            notice.parts.length > 0 &&
+            notice.parts.length <= ASK_PARTS.length &&
+            notice.parts.every((part) => ASK_PARTS.includes(part))) ||
           notice.kind === "engine_tools_ready")
       );
     }
+    case "loading":
+      return isText(turnId) && typeof event.loading === "boolean";
     case "limits":
       // The machine's own subscription's: the runner keeps none of it here.
       return isObject(event.limits);
@@ -537,7 +565,8 @@ function actionOf(value: unknown): RequestAction | undefined {
     ...(paths !== undefined && { paths: [...(paths as string[])] }),
     ...(tool !== undefined && { tool: tool as string }),
     ...(reason !== undefined && { reason: shortened(reason as string) }),
-    ...(exact === true && { exact: true }),
+    // Reading what a tool server offers is never exact: its tool's name says nothing of the server.
+    ...(exact === true && !(isText(tool) && isAboutOffers(tool)) && { exact: true }),
   };
 }
 
@@ -549,13 +578,29 @@ const FIELDS: Record<string, readonly string[]> = {
   work_item: ["id", "kind", "status", "within", "input", "startedTaskId", "engineReceipt"],
   request: ["id", "kind", "status", "itemId", "within", "text"],
   turn_ended: ["outcome"],
-  failure: ["kind", "message", "resetsAt", "choice", "step"],
+  failure: ["kind", "message", "resetsAt", "choice", "step", "toolTwice"],
   tools: ["tools", "unheld", "unheldTools"],
+  loading: ["loading"],
 };
 const FLAGS: Record<string, readonly string[]> = {
   session: ["conversationGone", "retired"],
   request: ["textCut", "ownerOnly", "ruleAsked", "secret", "unanswered"],
-  failure: ["requestLimit", "tooLong", "acted", "rulesNotHeld"],
+  failure: [
+    "requestLimit",
+    "tooLong",
+    "conversationGone",
+    "acted",
+    "rulesNotHeld",
+    "folderChanged",
+    "tooOldToAsk",
+    "rulesNotTaken",
+    "stillLoading",
+    "rulesLeft",
+    "rulesOverruled",
+    "notChecked",
+    "tooOld",
+    "withoutPlugins",
+  ],
 };
 /** Those of `keys` that `from` has and those of `flags` true in it, and nothing else of it. */
 const only = (from: unknown, keys: readonly string[] = [], flags: readonly string[] = []) => {
@@ -597,7 +642,8 @@ function namedFields(event: Members, rules: BotRules | undefined): Members {
       const said = {
         warning: ["text"],
         tool_server_failed: ["name"],
-        folder_settings_off: ["helpers", "mark", "missing"],
+        folder_settings_off: ["helpers", "mark", "missing", "skills"],
+        asks_without: ["parts"],
       }[kind as string];
       return { ...named, notice: only(event.notice, ["kind", ...(said ?? [])]) };
     }
@@ -1489,6 +1535,9 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
               if (body.ok === true) return waiting.resolve(body.value);
               const reason = isText(body.reason) ? body.reason : "The machine refused.";
               const refusal = settingsRefusalOf(body.folderSettings);
+              const needs = PROGRAM_NEEDS.find((each) => each === body.programNeeds);
+              const untried = untriedOf(body.programUntried);
+              const notTaken = RULES_NOT_TAKEN.find((each) => body[each] === true);
               waiting.reject(
                 body.rulesNotHeld === true
                   ? new RulesNotHeldThereError(
@@ -1497,9 +1546,16 @@ export function createMachineHub(options: MachineHubOptions): MachineHub {
                     )
                   : body.cantAsk === true
                     ? new CantAskEveryTimeError()
-                    : refusal !== undefined
-                      ? new FolderSettingsError(refusal)
-                      : (notCarriedOf(body.notCarried) ?? new Error(reason)),
+                    : notTaken !== undefined
+                      ? new RulesNotTakenError(notTaken, reason)
+                      : refusal !== undefined
+                        ? new FolderSettingsError(refusal)
+                        : (notCarriedOf(body.notCarried) ??
+                          (needs !== undefined
+                            ? new ProgramNeedsError(reason, needs)
+                            : untried !== undefined
+                              ? new UntriedVersionError(reason, untried)
+                              : new Error(reason))),
               );
               return;
             }

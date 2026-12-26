@@ -12,6 +12,7 @@ import { repairFor } from "@clawtrate/core";
 
 import { runsComputer } from "./access.ts";
 import { waitsForBots } from "./engine-update.ts";
+import { botsElsewhere, machineName } from "./format.ts";
 import { downloadBlocked, handoffLocked, restartCapability } from "./update-restart.ts";
 
 type Reading = {
@@ -19,6 +20,8 @@ type Reading = {
   localChoice: UpdateTrack | null;
   working: boolean;
   message: string | null;
+  /** Clawtrate copies itself to Applications (#5730). */
+  moving?: boolean;
 };
 
 type Command =
@@ -219,6 +222,13 @@ export class UpdateReading {
       (reply) => this.accept(reply.snapshot),
       () => {},
     );
+  moveToApplications = async () => {
+    if (this.value.moving) return;
+    this.set({ moving: true });
+    // The host says itself why nothing moved.
+    await this.host.moveToApplications().catch(() => {});
+    this.set({ moving: false });
+  };
   setIdleInstall = (on: boolean) =>
     this.host.setIdleInstall(on).then(
       (reply) => this.accept(reply.snapshot),
@@ -291,6 +301,7 @@ export function useDesktopUpdateSnapshot(
   const engineNewest = phase === "current";
   return {
     ...reading,
+    computer: { name: machineName(connection), own: !botsElsewhere(connection) },
     ...(engine && { engine }),
     ...(engineKept && { engineKept }),
     ...(engineUpdating && { engineUpdating }),
@@ -305,5 +316,6 @@ export function useDesktopUpdateSnapshot(
     chooseTrack: store.chooseTrack,
     setBackgroundDownload: store.setBackgroundDownload,
     setIdleInstall: store.setIdleInstall,
+    moveToApplications: store.moveToApplications,
   };
 }

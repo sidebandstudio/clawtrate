@@ -87,7 +87,9 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
       host.workCalls = [];
       const { invoke } = fixture;
       fixture.invoke = async (command) => {
-        if (command.type === "machinesFound") return [];
+        // One its SSH settings name, so Add computer goes to that name first (#5715).
+        if (command.type === "machinesFound")
+          return [{ name: "attic", names: ["attic"], from: ["ssh"], windows: false, online: null }];
         if (command.type === "workCode") return code;
         if (command.type !== "workMachineRemove") return invoke(command);
         host.workCalls.push(command);

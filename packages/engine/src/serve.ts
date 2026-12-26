@@ -24,10 +24,10 @@ import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
 import { MARK_WORDS } from "./devices/mark-words.ts";
 import { isDeviceName, type ShellLan } from "./wire/frames.ts";
 import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
+import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
 import { shellWord } from "./shell-word.ts";
 import {
-  CURRENT_LINK,
   launcherLeads,
   PROGRAM_NAME,
   rootRefused,
@@ -1129,17 +1129,18 @@ export async function runStatus(
 function closedStatus(home: string, said: ControlAnswer & { ok: false }): object {
   const { version, schema } = said;
   if (said.reason === "settling") return { running: false, home, starting: true, version, schema };
-  const { why, failures, reads, detail, service } = said;
+  const { why, failures, reads, detail, service, copyGone } = said;
+  const held = { why, version, failures, schema, reads, detail, service: service === true };
   return {
     running: false,
     home,
-    held: { why, version, failures, schema, reads, detail, service: service === true },
+    held: { ...held, ...(copyGone === true && { copyGone }) },
   };
 }
 
 /** What `status` says of an engine not open to apps. */
-function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
-  const { version, failures, detail, service } = said as Record<string, unknown>;
+export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
+  const { version, failures, detail, service, copyGone } = said as Record<string, unknown>;
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
   }
@@ -1154,6 +1155,11 @@ function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME)
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
   if (said.why === "no-copy") {
     return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
+  }
+  if (copyGone === true) {
+    // The version before can't read the record as it is, so `update --back` is refused, and `update`
+    // finishes the switch to this version before it looks for another: neither is a way out.
+    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again} If it still can't start, install a newer version once there is one.\n`;
   }
   return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
 }
@@ -1196,6 +1202,12 @@ export async function runTunnelOn(options: ControlCommandOptions): Promise<void>
   );
 }
 
+/** Why `tunnel off` removed nothing; with `pending`, what the engine still does. */
+const offFailed = (reason: unknown): string =>
+  reason === "pending"
+    ? "The entry the engine added does not show yet, so nothing was removed. The engine removes it if it shows within two minutes of the add."
+    : `${tunnelReason(reason)}${reason === "slow" ? "" : " Nothing was removed."}`;
+
 /** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */
 export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
@@ -1204,7 +1216,7 @@ export async function runTunnelOff(options: ControlCommandOptions): Promise<void
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
-      ? [`${tunnelReason(off.reason)}${off.reason === "slow" ? "" : " Nothing was removed."}`]
+      ? [offFailed(off.reason)]
       : off.removed === true
         ? ["The engine's entry on Tailscale is removed."]
         : off.entry === "not-ours"

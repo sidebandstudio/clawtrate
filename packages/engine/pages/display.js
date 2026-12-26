@@ -221,6 +221,20 @@
     measure();
   });
 
+  // The conversation keeps its place while a pointer is down in here, so the press comes up on what
+  // it went down on (#5668). A finger is left out: one that rests may be about to scroll.
+  let pressed = false;
+  const tellPressed = (event) => {
+    // A field here losing the focus is no window losing it.
+    if (!event.isTrusted || (event.type === "blur" && event.target !== window)) return;
+    const down = event.type === "pointerdown";
+    if (down ? event.button !== 0 || event.pointerType === "touch" : !pressed) return;
+    pressed = down;
+    tell({ pressed });
+  };
+  for (const type of ["pointerdown", "pointerup", "pointercancel", "contextmenu", "blur"])
+    window.addEventListener(type, tellPressed, true);
+
   // Marking an edit (#3866): while the host marks, the person's pointer and keys never reach the
   // page. The part under the pointer, and the part they press, are told to the host by where they
   // are drawn, their kind and their words; and so is where each part the host pins is drawn now.

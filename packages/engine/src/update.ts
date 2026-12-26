@@ -28,12 +28,11 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Writable } from "node:stream";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -47,23 +46,32 @@ import {
   latestAside,
   latestCopy,
   removeCopies,
-  removeExpired,
   roomFor,
   type FreeBytes,
 } from "./record-copy.ts";
 import {
+  cleanUp,
+  isNeeded,
   readBack,
   readSwitch,
   retireBack,
   retireSwitch,
+  switchedAt,
   writeBack,
   writeSwitch,
   type PendingSwitch,
 } from "./record-switch.ts";
 import { updateNote, type UpdateNote } from "./last-update.ts";
-import { Refusal, type RefusalReason } from "./refusal.ts";
 import {
   CURRENT_LINK,
+  identity,
+  PREVIOUS_LINK,
+  sameFolder,
+  versionInUse,
+  versionKept,
+} from "./program-folder.ts";
+import { Refusal, type RefusalReason } from "./refusal.ts";
+import {
   packagedService,
   PROGRAM_NAME,
   rootRefused,
@@ -84,10 +92,11 @@ import { lookAtLock, processStartedAt, UPDATE_LOCK } from "./update-lock.ts";
 
 export { LOCK_STALE_MS, processStartedAt, UPDATE_LOCK, updateRunning } from "./update-lock.ts";
 
-/** The feed `update` reads, as the build set it (`ENGINE_FEED`); its signature is at the same address with `.sig`. */
+/**
+ * The feed `update` reads, as the build set it (`ENGINE_FEED`): from the one file beside it that also
+ * holds its signature (`signedFeedAddress`), else with its signature at the same address with `.sig`.
+ */
 export const UPDATE_FEED = ENGINE_FEED;
-/** The link beside `current` that names the one version kept from before. */
-export const PREVIOUS_LINK = "previous";
 
 /** `feed.json` is refused past this size. */
 export const MAX_FEED_BYTES = 16 * 1024;
@@ -106,7 +115,7 @@ export const MAX_REDIRECTS = 5;
 
 /** How long each step may take, in milliseconds. */
 export const UPDATE_WAITS = {
-  /** Each of `feed.json` and its signature, redirects included. */
+  /** Each file read for the feed and its signature, redirects included. */
   feed: 30_000,
   /** The package. */
   download: 10 * 60_000,
@@ -411,29 +420,6 @@ export function updateRuns(root: string): boolean {
   }
 }
 
-/** A folder's identity, following links; undefined when there is nothing there. */
-function identity(path: string): { dev: number; ino: number } | undefined {
-  try {
-    const { dev, ino } = statSync(path);
-    return { dev, ino };
-  } catch {
-    return undefined;
-  }
-}
-
-export const sameFolder = (a: string, b: string): boolean => {
-  const [x, y] = [identity(a), identity(b)];
-  return x !== undefined && y !== undefined && x.dev === y.dev && x.ino === y.ino;
-};
-
-const isFile = (path: string): boolean => {
-  try {
-    return lstatSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
 /**
  * The packaged layout the engine runs from: `<root>/<version>/lib/{node,engine.mjs}`, with
  * `<root>/current` the version's own folder, or `inUse`, another version's beside it, as an update
@@ -459,18 +445,6 @@ function packagedRoot(
   return { root, inUse };
 }
 
-/** The version whose folder in `root` the link `current` names; undefined for anything else. */
-export function versionInUse(root: string): string | undefined {
-  const current = join(root, CURRENT_LINK);
-  try {
-    if (!lstatSync(current).isSymbolicLink()) return undefined;
-    const name = basename(readlinkSync(current));
-    return VERSION_PATTERN.test(name) && sameFolder(current, join(root, name)) ? name : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /**
  * Points the link `name` in `root` at `target` with no moment without it: a new link beside it,
  * renamed over it.
@@ -487,6 +461,8 @@ export function swapLink(root: string, name: string, target: string): void {
 }
 
 const REDIRECTS = new Set([301, 302, 303, 307, 308]);
+/** The server says there is no such file: 404 and nothing else. */
+class NotThere extends Error {}
 
 /**
  * Fetches `url` over https, following at most `MAX_REDIRECTS` redirects, each to https, and hands
@@ -516,7 +492,7 @@ async function fetchBounded(
       }
       if (response.status !== 200 || response.body === null) {
         await response.body?.cancel();
-        throw new Error("Not found.");
+        throw response.status === 404 ? new NotThere() : new Error("Not found.");
       }
       const length = response.headers.get("content-length");
       if (length !== null && Number(length) > limit) {
@@ -543,19 +519,32 @@ async function fetchBounded(
   }
 }
 
+/** The file at `url`, or undefined when the server has none there. */
+async function fetchIfThere(
+  fetch: UpdateFetch,
+  url: string,
+  limit: number,
+  deadline: number,
+): Promise<Buffer | undefined> {
+  const pieces: Uint8Array[] = [];
+  try {
+    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
+  } catch (error) {
+    if (error instanceof NotThere) return undefined;
+    throw refuse("no-feed");
+  }
+  return Buffer.concat(pieces);
+}
+
 async function fetchSmall(
   fetch: UpdateFetch,
   url: string,
   limit: number,
   deadline: number,
 ): Promise<Buffer> {
-  const pieces: Uint8Array[] = [];
-  try {
-    await fetchBounded(fetch, url, limit, deadline, (piece) => pieces.push(piece));
-  } catch {
-    throw refuse("no-feed");
-  }
-  return Buffer.concat(pieces);
+  const file = await fetchIfThere(fetch, url, limit, deadline);
+  if (file === undefined) throw refuse("no-feed");
+  return file;
 }
 
 /** Whether `signature`, the signature file's bytes, is a key's in `keys` over exactly `feed`. */
@@ -577,6 +566,44 @@ export function signedBy(
       return false;
     }
   });
+}
+
+/**
+ * The one file that holds a feed and its signature, beside a feed at `…/feed.json`; undefined for a
+ * feed at any other address. Two files can come from two releases for some minutes after one was
+ * published, as the site's cache keeps each for itself; this one can't.
+ */
+const signedFeedAddress = (feed: string): string | undefined =>
+  feed.endsWith("/feed.json") ? `${feed.slice(0, -".json".length)}.signed` : undefined;
+
+/**
+ * The exact bytes of the feed at `address`, signed by one of `keys`. The one file holds the
+ * signature, one line break and the feed. Only where the server has no such file are the feed and
+ * its signature read as two.
+ */
+export async function signedFeed(
+  { fetch, feed: address, keys }: Pick<UpdateOptions, "fetch" | "feed" | "keys">,
+  deadline: number,
+): Promise<Buffer> {
+  const beside = signedFeedAddress(address);
+  const both =
+    beside === undefined
+      ? undefined
+      : await fetchIfThere(fetch, beside, MAX_SIGNATURE_BYTES + MAX_FEED_BYTES, deadline);
+  let feed: Buffer;
+  let signature: Buffer;
+  if (both === undefined) {
+    feed = await fetchSmall(fetch, address, MAX_FEED_BYTES, deadline);
+    signature = await fetchSmall(fetch, `${address}.sig`, MAX_SIGNATURE_BYTES, deadline);
+  } else {
+    const end = both.subarray(0, MAX_SIGNATURE_BYTES).indexOf("\n");
+    if (end === -1) throw refuse("bad-signature");
+    signature = both.subarray(0, end);
+    feed = both.subarray(end + 1);
+    if (feed.length > MAX_FEED_BYTES) throw refuse("no-feed");
+  }
+  if (!signedBy(keys, feed, signature)) throw refuse("bad-signature");
+  return feed;
 }
 
 interface Release {
@@ -1643,7 +1670,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
   const lock = (): UpdateNote => {
     letGo = takeLock(root);
     const home = () => serviceFor(options, root, values.home)?.home ?? values.home;
-    return (note = updateNote(root, options.version, () => versionInUse(root), home));
+    return (note = updateNote(root, options.version, () => versionInUse(root), home, switchedAt));
   };
   try {
     if (inUse !== undefined) {
@@ -1682,7 +1709,7 @@ export async function runUpdate(options: UpdateOptions): Promise<void> {
       letInstallsIn();
     }
     const home = serviceFor(options, root, undefined)?.home;
-    if (home !== undefined) removeExpired(home, (options.clock ?? SYSTEM_CLOCK).now());
+    if (home !== undefined) cleanUp(home, (options.clock ?? SYSTEM_CLOCK).now());
     if (values.back === true) await goBack(options, root, waits, say, answer, noted);
     else await update(options, root, waits, say, answer, noted, values.home, values.now === true);
   } catch (error) {
@@ -1721,14 +1748,12 @@ async function newerRelease(
   say: Say,
   answer: Answer,
 ): Promise<Release | undefined> {
-  const { fetch, version: from } = options;
+  const { version: from } = options;
   // A build given another feed says so first, by its host.
   if (options.feed !== DEFAULT_FEED)
     say(`This engine takes its updates from ${hostOf(options.feed)}.`);
   // 1 and 2: the feed and its signature, checked over the exact bytes before they are read.
-  const feed = await fetchSmall(fetch, options.feed, MAX_FEED_BYTES, waits.feed);
-  const signature = await fetchSmall(fetch, `${options.feed}.sig`, MAX_SIGNATURE_BYTES, waits.feed);
-  if (!signedBy(options.keys, feed, signature)) throw refuse("bad-signature");
+  const feed = await signedFeed(options, waits.feed);
   // 3: the release for this system.
   const release = readFeed(feed, `${options.platform}-${options.arch}`);
   // 4: newer only.
@@ -1899,6 +1924,22 @@ function renewLock(root: string): void {
   }
 }
 
+/**
+ * What `update --back` says of the copy kept in `home`, with a space before it. An `open` engine
+ * needs none, whatever is left of a note: the copy goes at its date, and nothing is said once that
+ * has passed. One an update not finished still needs stays until that ends.
+ */
+function copyKept(home: string, open: boolean, now: number): string {
+  const copy = latestCopy(home);
+  if (copy === undefined) return "";
+  const { name, until } = copy;
+  const kept = ` A copy of the record from before the update is kept in ${home} as ${name}`;
+  const date = until > now ? readableDate(until) : undefined;
+  if (open || !isNeeded(home, name)) return date === undefined ? "" : `${kept} until ${date}.`;
+  const least = date === undefined ? "" : `, and at least until ${date}`;
+  return `${kept}. It stays until this update finishes${least}.`;
+}
+
 /** `update --back`: `current` to the version `previous` names, and `previous` to this one. */
 async function goBack(
   options: UpdateOptions,
@@ -1909,21 +1950,8 @@ async function goBack(
   note: UpdateNote,
 ): Promise<void> {
   const from = options.version;
-  let to: string;
-  try {
-    to = readlinkSync(join(root, PREVIOUS_LINK));
-  } catch {
-    throw refuse("no-previous");
-  }
-  const lib = join(root, to, "lib");
-  if (
-    !VERSION_PATTERN.test(to) ||
-    sameFolder(join(root, CURRENT_LINK), join(root, to)) ||
-    !isFile(join(lib, "node")) ||
-    !isFile(join(lib, "engine.mjs"))
-  ) {
-    throw refuse("no-previous");
-  }
+  const to = versionKept(root);
+  if (to === undefined) throw refuse("no-previous");
   // A version that reads only an older record than this one's can't open it: going back to it
   // would leave no engine running, and putting a copy from before back would lose everything
   // since. Neither is done.
@@ -1940,11 +1968,10 @@ async function goBack(
       ? (held.schema as number)
       : options.schema;
   if (reads < schema) {
-    const copy = service === undefined ? undefined : latestCopy(service.home);
     const kept =
-      service === undefined || copy === undefined
+      service === undefined
         ? ""
-        : ` A copy of the record from before the update is kept in ${service.home} as ${copy.name} until ${readableDate(copy.until)}.`;
+        : copyKept(service.home, held?.ok === true, (options.clock ?? SYSTEM_CLOCK).now());
     throw refuse(
       "record-newer",
       `Can't go back to ${to}: the update changed the engine's record, and ${to} can't read it now. Nothing is changed; the engine stays on ${from}. To move off ${from}, update when a newer version is out.${kept}`,
