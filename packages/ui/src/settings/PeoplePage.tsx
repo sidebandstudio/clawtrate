@@ -8,6 +8,7 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { inside } from "../computer-title.ts";
+import { askedAgain } from "../EngineKey.tsx";
 import { MoreIcon } from "../icons.tsx";
 import { Menu } from "../Menu.tsx";
 import { useExpired } from "../PhoneCodeSheet.tsx";
@@ -211,7 +212,9 @@ export function PeoplePage({
     void make(target, instead).then((problem) => {
       if (problem === null) return;
       setSheet((was) =>
-        was?.kind === "code" && keyOf(was.target) === key ? { ...was, problem } : was,
+        was?.kind === "code" && keyOf(was.target) === key
+          ? { ...was, problem: askedAgain(was.problem, problem) }
+          : was,
       );
     });
   };

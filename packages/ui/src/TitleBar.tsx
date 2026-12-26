@@ -80,6 +80,7 @@ function UpdatePanel({
   result,
   reading,
   onRestart,
+  onDownload,
   onMove,
 }: {
   id: string;
@@ -89,6 +90,7 @@ function UpdatePanel({
   result: EngineResult | null;
   reading: Reading;
   onRestart: (offerId: string) => void;
+  onDownload: (offerId: string) => void;
   onMove: () => void;
 }) {
   const s = reading.snapshot;
@@ -160,7 +162,7 @@ function UpdatePanel({
                 if (reading.working) return;
                 (event.currentTarget.closest("[popover]") as HTMLElement | null)?.hidePopover();
                 if (capability) onRestart(capability.offerId);
-                else if (state.kind === "offered") void reading.download(state.offerId);
+                else if (state.kind === "offered") onDownload(state.offerId);
               }}
             >
               {misplaced
@@ -228,6 +230,15 @@ export function UpdateButton({
     restartAsked.current = false;
     if (reading.message) onOpenUpdates();
   }, [reading.working, reading.message, onOpenUpdates]);
+  // The Windows check can rule out Download after the person presses it in the panel.
+  const downloadAsked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!downloadAsked.current || reading.working) return;
+    const offerId = downloadAsked.current;
+    downloadAsked.current = null;
+    if (s?.state.kind === "offered" && s.state.offerId === offerId && entry?.press === "updates")
+      onOpenUpdates();
+  }, [reading.working, s, entry?.press, onOpenUpdates]);
   const engineOnly = !!entry?.state.startsWith("engine");
   const panelKey = entry?.press === "panel" ? (engineOnly ? "engine" : entry.state) : null;
   if (openPanel && panelKey !== openPanel) setOpenPanel(null);
@@ -281,6 +292,10 @@ export function UpdateButton({
           onMove={() => {
             if (waitingMessages) setConfirmMove(true);
             else void reading.moveToApplications();
+          }}
+          onDownload={(offerId) => {
+            downloadAsked.current = offerId;
+            void reading.download(offerId);
           }}
           onRestart={(offerId) => (waitingMessages ? setConfirmId(offerId) : restart(offerId))}
         />

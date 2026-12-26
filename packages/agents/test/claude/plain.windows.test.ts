@@ -1,7 +1,9 @@
 // The bot's folder as Ask before changes takes it (`src/claude/plain.ts`), and what a session on
-// Claude Code does by it. No test here starts Claude Code: the session's query is a stand-in.
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+// Claude Code does by it: where links lead, how a folder is spelled and where the person's home
+// begins. No test here starts Claude Code: the session's query is a stand-in. How much one look
+// takes is in `plain-limits.test.ts`.
+import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { basename, delimiter, dirname, join } from "node:path";
 import type { CanUseTool, HookInput, Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -43,7 +45,7 @@ import {
   asksEveryTimeOn,
   WORKTREES_FROM,
 } from "../../src/claude/version.ts";
-import { claude, saysVersion } from "./harness.ts";
+import { bot, claude, type Files, put, saysVersion } from "./harness.ts";
 
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: () => {
@@ -54,25 +56,6 @@ vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
 afterAll(() => claude.remove());
 
 type Call = readonly [tool: string, input: Record<string, unknown>];
-type Files = Record<string, string>;
-const put = (folder: string, files: Files) => {
-  for (const [name, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(folder, name)), { recursive: true });
-    writeFileSync(join(folder, name), text);
-  }
-};
-/** A bot's folder two folders below a home of its own. */
-function bot(files: Files = {}) {
-  const home = tempDir("claude-plain-");
-  const folder = join(home, "bots", "ada");
-  put(folder, {
-    "bot.json": "{}",
-    "AGENTS.md": "Be brief.\n",
-    "CLAUDE.md": "@AGENTS.md\n",
-    ...files,
-  });
-  return { home, folder, env: { HOME: home } };
-}
 const skill = (header: string) => `---\nname: menus\n${header}---\n\nPlan a menu.\n`;
 const SKILL = ".claude/skills/menus/SKILL.md";
 
@@ -356,25 +339,11 @@ describe("what a bot that asks first works with", () => {
     expect(await without({ folder, env })).toBe("unchecked");
   });
 
-  it("#5080: is looked at whole up to 10,000 entries, and not at all past that", async () => {
-    const { folder, env } = bot({ [SKILL]: skill("") });
-    const at = join(folder, ".claude", "skills", "menus", "parts");
-    const some = Object.fromEntries(Array.from({ length: 4000 }, (_, n) => [`${n}`, ""]));
-    put(join(folder, ".claude", "agents"), some);
-    expect(await folderLook(folder, env)).toBe("set-up");
-    expect(await without({ folder, env })).toEqual([]);
-    put(at, { a: "" });
-    put(join(folder, ".claude", "agents", "more"), { ...some });
-    expect(await without({ folder, env })).toEqual([]);
-    put(folder, { [SHARED]: '{"env":{}}' });
-    expect(await without({ folder, env })).toEqual(["project"]);
-    put(join(folder, ".claude", "agents", "most"), { ...some });
-    expect(await without({ folder, env })).toBe("unchecked");
-  });
-
   const rules = (deny: unknown, ask?: unknown, more = {}) =>
     JSON.stringify({ ...more, permissions: { deny, ...(ask === undefined ? {} : { ask }) } });
   const NOT_HELD = { env: {} };
+  /** A folder as Claude Code's rules write it from the disk's root: `/C/bots` for `C:\bots`. */
+  const inRule = (path: string) => path.replace(/^([A-Za-z]):/u, "/$1").replaceAll("\\", "/");
 
   it("#5080: what its settings forbid or ask about counts on without them", async () => {
     const { folder, env } = bot({
@@ -387,10 +356,10 @@ describe("what a bot that asks first works with", () => {
     });
     const setup = await heldFolder(folder, env);
     expect(setup.without).toEqual(["project"]);
-    const at = [...new Set([folder, realpathSync(folder)])];
+    const at = [...new Set([folder, realpathSync.native(folder)])];
     expect(setup.rules).toEqual({
       deny: [
-        ...at.map((each) => `Read(/${each}/secrets/**)`),
+        ...at.map((each) => `Read(/${inRule(each)}/secrets/**)`),
         "Read(//etc/**)",
         "Read(~/notes/**)",
         "Edit(./a b/*)",
@@ -398,7 +367,7 @@ describe("what a bot that asks first works with", () => {
       ],
       ask: [
         "Bash(/usr/bin/git push *)",
-        ...at.map((each) => `Edit(/${each}/plans/**)`),
+        ...at.map((each) => `Edit(/${inRule(each)}/plans/**)`),
         "Agent(Explore)",
         "Read(.env)",
       ],
@@ -410,7 +379,7 @@ describe("what a bot that asks first works with", () => {
     put(dirname(folder), { [SHARED]: rules(["Read(/secrets/**)"], undefined, NOT_HELD) });
     const { deny } = (await heldFolder(folder, env)).rules;
     for (const each of [folder, dirname(folder)])
-      expect(deny).toContain(`Read(/${each}/secrets/**)`);
+      expect(deny).toContain(`Read(/${inRule(each)}/secrets/**)`);
   });
 
   it("#5080: a path is the folder's, whatever its name", () => {
@@ -465,7 +434,9 @@ describe("what a bot that asks first works with", () => {
       ["menus", ["menus:menus", "menus:plans"]],
       ["far", ["far:far"]],
     ]);
-    expect(setup.skills[1]!.path).toBe(join(realpathSync(folder), ".claude", "skills", "menus"));
+    expect(setup.skills[1]!.path).toBe(
+      join(realpathSync.native(folder), ".claude", "skills", "menus"),
+    );
     expect(setup.rules.deny).toContain("Skill(menus:menus)");
     expect(setup.rules.deny).toContain("Skill(menus:menus *)");
     const own = (await heldFolder(folder, env, true)).skills;
@@ -525,15 +496,6 @@ describe("what a bot that asks first works with", () => {
     const { instructions: next } = await heldFolder(folder, env);
     expect(next).toContain("Short.");
     expect(next).toMatch(/a\.md\n\nIt is too long to stand here\./u);
-  });
-
-  it("#5080: its rules count toward what one look takes", async () => {
-    const { folder, env } = bot({ [SHARED]: '{"env":{}}' });
-    const some = Object.fromEntries(Array.from({ length: 5000 }, (_, n) => [`${n}`, ""]));
-    put(join(folder, ".claude", "rules", "one"), some);
-    expect(await without({ folder, env })).toEqual(["project"]);
-    put(join(folder, ".claude", "rules", "two"), some);
-    expect(await without({ folder, env })).toBe("unchecked");
   });
 
   const NEAR = '{"mcpServers":{"near":{}}}';
@@ -855,6 +817,20 @@ describe("a bot that asks before changes", () => {
     for (const call of quiet) expect(await e.says(...call), JSON.stringify(call)).toBe(AS_IS);
   });
 
+  it("#6016: asks before looking for names beside its folder, and not before looking in it", async () => {
+    // In a folder that isn't plain, and in one that is.
+    for (const files of [{ ".claude/settings.json": "{}" }, {}]) {
+      const e = await session(files);
+      await e.turn();
+      for (const pattern of [`${e.folder}*`, `${e.folder}{,-2}/*`, `{${e.folder},/etc}/*`]) {
+        expect(await e.says("Glob", { pattern }), pattern).toBe("ask");
+        expect(await e.says("Glob", { pattern, path: e.folder }), pattern).toBe("ask");
+      }
+      for (const pattern of [`${e.folder}/*`, `${e.folder}/**/*.md`, "**/*.{md,txt}", "{a,b}/*"])
+        expect(await e.says("Glob", { pattern }), pattern).toBe(AS_IS);
+    }
+  });
+
   it("#5080: asks from the next call on when it has to", async () => {
     const e = await session({});
     await e.turn();
@@ -1074,7 +1050,7 @@ describe("a bot that asks before changes", () => {
     expect(plugins).toEqual([
       {
         type: "local",
-        path: join(realpathSync(e.folder), ".claude", "skills", "menus"),
+        path: join(realpathSync.native(e.folder), ".claude", "skills", "menus"),
         skipMcpDiscovery: true,
       },
     ]);
@@ -1525,7 +1501,9 @@ describe("what the person said, for a bot that asks before changes", () => {
     expect(await theirs.says(...RG)).toBe("ask");
     expect(await theirs.says(...LS)).toBe(AS_IS);
     const { PATH } = process.env;
-    const given = await started({ more: { env: { ...env, PATH: `${claude.dir}:${PATH}` } } });
+    const given = await started({
+      more: { env: { ...env, PATH: `${claude.dir}${delimiter}${PATH}` } },
+    });
     expect(await given.says(...RG)).toBe("ask");
     const silent = await started({ settings: async () => ({}) });
     expect(await silent.says(...RG)).toBe("ask");

@@ -126,7 +126,7 @@ export function NotificationsPage({
   const quiet = pending ?? snapshot.quiet;
   const deviceLabel = notificationsDeviceLabel(snapshot.platform);
   const offLine = notificationsOffLine(snapshot.platform);
-  const systemOff = enabled && snapshot.system === "off";
+  const systemWarning = enabled && (snapshot.system === "off" || snapshot.system === "failed");
   const saveEnabled = (next: boolean) => {
     const n = ++enabledChanges.current;
     setFailed(false);
@@ -236,7 +236,7 @@ export function NotificationsPage({
               title={<span id="device-notify-label">{deviceLabel}</span>}
               info={
                 <>
-                  {systemOff && (
+                  {systemWarning && (
                     <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
                   )}
                   <InfoTip id="device-notify-note" about={deviceLabel} />

@@ -7,7 +7,7 @@ import { DAY, MINUTE } from "../src/room.ts";
 import { FAILED, LINES } from "../src/words.ts";
 import { HIDING } from "./links.ts";
 import { engineKey, type StandInEngine } from "./stand-ins.ts";
-import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
+import { ANA, createWorld, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
 
 const HOUR = 60 * MINUTE;
 let world: World;
@@ -1306,7 +1306,7 @@ describe("what the service keeps", () => {
     await world.host.settled();
     const kept = world.host.everything();
     expect(kept).toContain("link-1");
-    for (const secret of [canary, `xoxb-${TEAM}`, "slack-code", "Team"]) {
+    for (const secret of [canary, `xoxb-${TEAM}`, "slack-code", TEAM_NAME]) {
       expect(kept).not.toContain(secret);
       expect(world.lines.join("\n")).not.toContain(secret);
     }

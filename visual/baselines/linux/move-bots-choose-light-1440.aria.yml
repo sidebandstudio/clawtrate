@@ -33,7 +33,7 @@
   - dialog "Move bots":
     - heading "Move bots" [level=2]
     - button "Close"
-    - paragraph: Bots go to office, with their chats, memory and skills.
+    - paragraph: Bots go to office, with their chats and memory. Their skills stay on this Mac; only a skill's instructions can go along.
     - list:
       - listitem:
         - checkbox "main"
