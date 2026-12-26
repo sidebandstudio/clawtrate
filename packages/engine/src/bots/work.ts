@@ -53,7 +53,6 @@ import {
   ownSkillFiles,
   skillMade,
   ownSkills,
-  purgeRemovedBot,
   readBot,
   readBotFile,
   readBotPicture,
@@ -114,6 +113,7 @@ import {
 } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
 import { carriesLinksOut, carriesLinksOutSync, folderSeen, isSkillName } from "./skills.ts";
+import { folderId } from "./purge.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
 
@@ -335,7 +335,8 @@ export function botEffectHandlers(
       await closeBot(botId);
       try {
         const { createdAt } = heldNow(botId);
-        return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt) };
+        const identity = folderId(join(botsRoot, botId));
+        return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt), identity };
       } catch (error) {
         // A failed bot is always removed: what its create left is cleared, anything else stays.
         if (payload.failed !== true) throw error;
@@ -349,7 +350,9 @@ export function botEffectHandlers(
     "bot.purge": report("purge", (payload) => {
       const entry = entryOf(payload);
       // Where its folder went; a bot whose create left no folder says nothing.
-      return entry === null ? {} : { folder: purgeRemovedBot(botsRoot, entry, trash) };
+      return entry === null
+        ? {}
+        : record.purgeFolder(botsRoot, entry, heldNow(text(payload, "botId")), trash);
     }),
   };
   // File work queued before the record named an agent this build doesn't offer never runs on that

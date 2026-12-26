@@ -113,6 +113,10 @@ const CHECKS: Record<string, (frame: Members) => boolean> = {
   "bot.purged": (f) =>
     strings(f, ["botId"]) &&
     (f.folder === undefined || f.folder === "trash" || f.folder === "deleted") &&
+    (f.filesLeft === undefined ||
+      f.filesLeft === "busy" ||
+      f.filesLeft === "unavailable" ||
+      f.filesLeft === "changed") &&
     (f.copy === undefined ||
       (isObject(f.copy) &&
         strings(f.copy, ["failure"]) &&

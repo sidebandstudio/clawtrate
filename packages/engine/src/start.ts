@@ -35,6 +35,7 @@ import {
   STARTS_ON_AGENT,
 } from "./bots/record.ts";
 import { settingChangeBot } from "./setting-changes.ts";
+import { finishPurges } from "./bots/purge.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
   BOT_WORK_POOLS,
@@ -1201,6 +1202,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       // First, before anything here writes to a bot's folder.
       keepCutOff(record, botsRoot);
       removeHalfMade(botsRoot);
+      finishPurges(opened.db, botsRoot, options.trash);
       if (!checked) checkBots({ record, botsRoot, at: clock.now() });
       retireGatewayGuides(record, botsRoot, clock.now());
       // Nothing it meets stops a start: what it left, the next one tries again.

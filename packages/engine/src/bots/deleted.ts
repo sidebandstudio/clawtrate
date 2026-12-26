@@ -3,7 +3,7 @@
 // and whether its folder went too. Kept from the first other person on, never of what the owner
 // deleted, and never while nobody else uses the engine.
 import type { DatabaseSync } from "node:sqlite";
-import type { Command, NewEvent, Payload, Projector, StateView } from "../types.ts";
+import type { Command, NewEvent, Payload, Projector, StateView, StoredEvent } from "../types.ts";
 import { nobodysDevice, type NobodysDevice } from "../turns/sender.ts";
 import type { DeletedBots } from "../wire/frames.ts";
 
@@ -30,23 +30,40 @@ export function deletedBy(state: StateView, command: Pick<Command, "from">): { b
   return { by: person === undefined ? nobodysDevice(state, command) : { person } };
 }
 
+/** Capture who asked while the bot is still in the record, even if its files must wait. */
+export function deletionFor(
+  state: StateView,
+  command: Pick<Command, "payload">,
+  botId: string,
+  folder: DeletedRow["folder"],
+): Payload | undefined {
+  const by = command.payload.by as DeletedBy | undefined;
+  if (by === undefined || by.owner || !state.severalPeople()) return undefined;
+  const bot = state.bot(botId);
+  if (bot === undefined) return undefined;
+  return { botId, botSequence: bot.botSequence, name: bot.name, by, folder };
+}
+
 /** What a delete that is done now keeps, beside the events of its report. */
 export function botsDeleted(
   state: StateView,
   command: Pick<Command, "payload">,
   events: readonly NewEvent[],
 ): NewEvent[] {
-  const by = command.payload.by as DeletedBy | undefined;
-  if (by === undefined || by.owner || !state.severalPeople()) return [];
+  if (command.payload.by === undefined) return [];
   return events.flatMap(({ kind, payload }) => {
     const removed = kind === "bot.settled" && payload.status === "removed";
-    // One that had no folder was told of as it was removed.
-    if (!removed && !(kind === "bot.purged" && payload.folder !== undefined)) return [];
-    const bot = state.bot(String(payload.botId));
-    if (bot === undefined) return [];
-    const folder: DeletedRow["folder"] = !removed ? "gone" : payload.entry === null ? "" : "kept";
-    const { id: botId, botSequence, name } = bot;
-    return [{ kind: "bot.deleted", payload: { botId, botSequence, name, by, folder } }];
+    // A replay may confirm completion without knowing the destination. A bot that had
+    // no folder was already reported when removed.
+    const purged =
+      kind === "bot.purged" &&
+      command.payload.work === "purge" &&
+      payload.filesLeft === undefined &&
+      typeof state.bot(String(payload.botId))?.removedEntry === "string";
+    if (!removed && !purged) return [];
+    const folder = !removed ? "gone" : payload.entry === null ? "" : "kept";
+    const deletion = deletionFor(state, command, String(payload.botId), folder);
+    return deletion ? [{ kind: "bot.deleted", payload: deletion }] : [];
   });
 }
 
@@ -121,31 +138,38 @@ export function deletedSaid(db: DatabaseSync, ids: readonly number[]): void {
 export const forgetDeleted = (db: DatabaseSync, botId: string): void =>
   void db.prepare("DELETE FROM deleted_bots WHERE bot_id = ? AND folder = 'kept'").run(botId);
 
+export type Deletion = Pick<StoredEvent, "payload" | "occurredAt" | "sequence">;
+
+/** Its folder gone too is told anew, in the place of the same person's delete that kept it. */
+export function recordDeletion(
+  db: DatabaseSync,
+  { payload, occurredAt, sequence }: Deletion,
+): void {
+  const { botId, botSequence, name, by, folder } = payload as Payload & { by: DeletedBy };
+  db.prepare(
+    `INSERT INTO deleted_bots
+       (bot_id, bot_sequence, name, person_id, device_id, device_name, folder, deleted_at, sequence)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT (bot_id, bot_sequence, person_id, device_id) DO UPDATE SET
+       folder = excluded.folder, deleted_at = excluded.deleted_at,
+       sequence = excluded.sequence, told = 0 WHERE folder = 'kept'`,
+  ).run(
+    String(botId),
+    Number(botSequence),
+    String(name),
+    by.person ?? "",
+    by.device ?? "",
+    by.deviceName ?? "",
+    String(folder),
+    occurredAt,
+    sequence,
+  );
+  db.prepare(
+    `DELETE FROM deleted_bots WHERE told = 1 AND sequence NOT IN
+       (SELECT sequence FROM deleted_bots ORDER BY sequence DESC LIMIT ?)`,
+  ).run(KEPT_MAX);
+}
+
 export const DELETED_PROJECTORS: Record<string, Projector> = {
-  /** Its folder gone too is told anew, in the place of the same person's delete that kept it. */
-  "bot.deleted"(db, { payload, occurredAt, sequence }) {
-    const { botId, botSequence, name, by, folder } = payload as Payload & { by: DeletedBy };
-    db.prepare(
-      `INSERT INTO deleted_bots
-         (bot_id, bot_sequence, name, person_id, device_id, device_name, folder, deleted_at, sequence)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT (bot_id, bot_sequence, person_id, device_id) DO UPDATE SET
-         folder = excluded.folder, deleted_at = excluded.deleted_at,
-         sequence = excluded.sequence, told = 0 WHERE folder = 'kept'`,
-    ).run(
-      String(botId),
-      Number(botSequence),
-      String(name),
-      by.person ?? "",
-      by.device ?? "",
-      by.deviceName ?? "",
-      String(folder),
-      occurredAt,
-      sequence,
-    );
-    db.prepare(
-      `DELETE FROM deleted_bots WHERE told = 1 AND sequence NOT IN
-         (SELECT sequence FROM deleted_bots ORDER BY sequence DESC LIMIT ?)`,
-    ).run(KEPT_MAX);
-  },
+  "bot.deleted": recordDeletion,
 };

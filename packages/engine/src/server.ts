@@ -3231,9 +3231,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
    * the bot, which `queueShell` sends a microtask later.
    */
   const purged = (payload: Payload): void => {
-    const { botId, folder, copy } = payload as unknown as BotPurged;
-    const went: Pick<BotPurged, "folder" | "copy"> = {
+    const { botId, folder, filesLeft, copy } = payload as unknown as BotPurged;
+    const went: Pick<BotPurged, "folder" | "filesLeft" | "copy"> = {
       ...((folder === "trash" || folder === "deleted") && { folder }),
+      ...(filesLeft && { filesLeft }),
       ...(copy !== undefined && { copy }),
     };
     toManagers({ t: "bot.purged", botId: String(botId), ...went });

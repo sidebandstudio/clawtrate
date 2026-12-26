@@ -1,7 +1,17 @@
 // Where a folder deleted for good goes: the person's Trash, where the system has one the engine
 // can move it into with one rename, else nowhere: it is deleted. A bot's folder can hold the
 // person's own files, so it is kept there as long as they keep it.
-import { closeSync, lstatSync, openSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import { codeOf } from "./files.ts";
 
@@ -143,7 +153,7 @@ function toFreedesktopTrash(path: string, name: string, place: TrashPlace, at: D
  */
 export function trashFolder(
   path: string,
-  options: { place?: TrashPlace; name?: string; at?: Date } = {},
+  options: { place?: TrashPlace; name?: string; at?: Date; settingsLast?: boolean } = {},
 ): FolderGone {
   const { place, name = basename(path), at = new Date() } = options;
   const moved =
@@ -153,6 +163,13 @@ export function trashFolder(
         ? toFreedesktopTrash(path, name, place, at)
         : false;
   if (moved) return "trash";
-  rmSync(path, { recursive: true });
+  if (options.settingsLast) {
+    // Without a folder birth time, a later try still needs the settings to prove ownership.
+    for (const entry of readdirSync(path)) {
+      if (entry !== "bot.json") rmSync(join(path, entry), { recursive: true });
+    }
+    unlinkSync(join(path, "bot.json"));
+    rmdirSync(path);
+  } else rmSync(path, { recursive: true });
   return "deleted";
 }

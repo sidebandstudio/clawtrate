@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   keepBefore,
@@ -24,6 +24,7 @@ import {
   lookOutside,
 } from "../src/bots/changes.ts";
 import { createBot, linkBotSkills } from "../src/bots/index.ts";
+import { finishPurges } from "../src/bots/purge.ts";
 import { botCallers, botEffectHandlers } from "../src/bots/work.ts";
 import { localPerson } from "../src/connections/record.ts";
 import { ENGINE_PROTOCOL } from "../src/index.ts";
@@ -147,8 +148,9 @@ async function engine({ team = true, account = true } = {}) {
       .get(kind) as { payload: string };
     const work = botEffectHandlers(record, botsRoot)[kind]!;
     const settled = (await work({ payload: JSON.parse(payload) } as Parameters<typeof work>[0]))!;
-    commit(settled.kind, settled.payload);
+    const { events } = commit(settled.kind, settled.payload);
     db.exec("UPDATE effects SET status = 'succeeded'");
+    return events;
   };
   const deleted = (peer: Peer) => ask(peer, "read", "bots.deleted", {}) as Promise<DeletedBots>;
   return {
@@ -241,6 +243,85 @@ it("#3617: who changed a bot goes when the bot is deleted for good", async () =>
   e.commit("bot.settle", { botId: e.otto, work: "purge", ok: true });
   expect(e.db.prepare("SELECT COUNT(*) AS n FROM bot_changes").get()).toEqual({ n: 0 });
   expect(e.record.lastLook(e.otto)).toBeUndefined();
+});
+
+async function pendingPurge(by: From | "device" = KITS, removedBy = KITS) {
+  const e = await engine();
+  await e.deletes(e.otto, removedBy);
+  const device = e.db
+    .prepare("SELECT id FROM devices WHERE person_id IS NULL AND owner_device = 0")
+    .get()!;
+  const from: From =
+    by === "device" ? { allowed: "manage", owner: false, device: String(device.id) } : by;
+  vi.spyOn(e.record, "purgeFolder").mockResolvedValueOnce({ filesLeft: "busy" });
+  const events = await e.deletes(e.otto, from, "bot.purge");
+  const purge = events.find(({ kind }) => kind === "bot.purged")!;
+  e.clock.advance(20_000);
+  return { ...e, purge };
+}
+
+it("#6116: a link in place of the bots root cannot finish a purge", async () => {
+  const e = await pendingPurge();
+  const link = join(tempDir("link-"), "bots");
+  symlinkSync(e.botsRoot, link, "junction");
+  finishPurges(e.db, link);
+  expect(existsSync(join(e.botsRoot, ".removed", "otto-5001", "bot.json"))).toBe(true);
+  expect((await e.deleted(e.me)).bots).toMatchObject([{ folderKept: true }]);
+});
+
+it("#6116: finishing a purge tells the owner only the original deletion is now for good", async () => {
+  const e = await pendingPurge();
+  const { bots } = await e.deleted(e.me);
+  expect(bots).toMatchObject([{ by: "kit", folderKept: true }]);
+  await e.ask(e.me, "call", "bots.deleted.said", { ids: [bots[0]!.id] });
+  // A later bot with the same id has its own deletion, even by the same person.
+  e.db
+    .prepare("INSERT INTO deleted_bots VALUES (?, 100, 'New', 'kit', '', '', 'kept', 6000, 101, 0)")
+    .run(e.otto);
+  finishPurges(e.db, e.botsRoot);
+  expect(e.purge.sequence).toBeGreaterThan(bots[0]!.id);
+  expect(e.purge.occurredAt).toBeGreaterThan(bots[0]!.at);
+  const completed = {
+    id: e.purge.sequence,
+    name: "Otto",
+    at: e.purge.occurredAt,
+    by: "kit",
+    forGood: true,
+  };
+  const newer = { id: 101, name: "New", at: 6000, by: "kit", folderKept: true };
+  expect((await e.deleted(e.me)).bots).toEqual([newer, completed]);
+  await e.ask(e.me, "call", "bots.deleted.said", { ids: [completed.id] });
+  finishPurges(e.db, e.botsRoot);
+  expect((await e.deleted(e.me)).bots).toEqual([newer, { ...completed, told: true }]);
+});
+
+it("#6116: a different manager who deletes the files gets a separate history entry after restart", async () => {
+  const e = await pendingPurge(THEOS);
+  const { bots } = await e.deleted(e.me);
+  expect(bots).toMatchObject([{ by: "kit", folderKept: true }]);
+  finishPurges(e.db, e.botsRoot);
+  expect((await e.deleted(e.me)).bots).toEqual([
+    { id: e.purge.sequence, name: "Otto", at: e.purge.occurredAt, by: "theo", forGood: true },
+    ...bots,
+  ]);
+});
+
+it("#6116: a purge from an unnamed person's device keeps the device when the owner removed the bot", async () => {
+  const e = await pendingPurge("device", OWNERS);
+  expect((await e.deleted(e.me)).bots).toEqual([]);
+  finishPurges(e.db, e.botsRoot);
+  expect((await e.deleted(e.me)).bots).toEqual([
+    { id: e.purge.sequence, name: "Otto", at: e.purge.occurredAt, device: "Phone", forGood: true },
+  ]);
+});
+
+it("#6116: the owner's pending purge never reports another person's removal as permanent", async () => {
+  const e = await pendingPurge(OWNERS);
+  const before = await e.deleted(e.me);
+  expect(before.bots).toMatchObject([{ by: "kit", folderKept: true }]);
+  finishPurges(e.db, e.botsRoot);
+  expect(existsSync(join(e.botsRoot, ".removed", "otto-5001"))).toBe(false);
+  expect(await e.deleted(e.me)).toEqual(before);
 });
 
 it("#3617: a deleted bot is a change of the instructions of the others in its bot teams, from who deleted it, its folder kept or not", async () => {
