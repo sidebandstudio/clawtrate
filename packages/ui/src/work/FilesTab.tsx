@@ -47,12 +47,11 @@ import {
   placeOf,
   placeWords,
   rowOf,
-  sameFile,
   steppedRequest,
   type ReaderPlace,
 } from "./reader-steps.ts";
 import { comparableName } from "./artifact.ts";
-import { useGoneChanges } from "./cited-place.ts";
+import { isGone, useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
@@ -148,6 +147,25 @@ export function shownLevels(
       opensHere(level.request),
   );
   return kept.length > 0 ? kept : [{ kind: "task" }];
+}
+
+/** The other text files handed over in this task, to compare the open one with (F-638). */
+export function filesToCompare(
+  transcript: Transcript,
+  rows: readonly SentRow[],
+  request: Pick<ArtifactRequest, "taskKey" | "file">,
+) {
+  if (transcript.sessionKey !== request.taskKey) return [];
+  // Keep the whole loaded conversation, even past the Sent in chat limit. Its older rows
+  // have no message id until their messages load, but the file id stays the same.
+  const files = handedFiles(transcript);
+  if (transcript.hasMore) files.push(...rows);
+  const seen = new Set([request.file.artifactId]);
+  return files.filter(({ file }) => {
+    if (seen.has(file.artifactId)) return false;
+    seen.add(file.artifactId);
+    return opens(file) && !isGone(file) && comparableName(file.name, file.mimeType);
+  });
 }
 
 /** The requests "Sent in chat" makes: numbered below zero, apart from the conversation's. */
@@ -407,15 +425,9 @@ export function FilesTab({
         ? sentPlace(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
-  // The other text files handed over in this task, to compare the open one with (F-638).
   const others =
     level.kind === "artifact" && level.request.taskKey === taskKey && transcript
-      ? handedFiles(transcript).filter(
-          (each) =>
-            !sameFile(each.file, level.request.file) &&
-            opens(each.file) &&
-            comparableName(each.file.name, each.file.mimeType),
-        )
+      ? filesToCompare(transcript, sent.rows, level.request)
       : [];
   const stepFocus = useRef<Step | null>(null);
   const lostStepFocus = useRef(false);
