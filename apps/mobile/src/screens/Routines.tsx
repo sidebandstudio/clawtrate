@@ -122,7 +122,8 @@ export function Routines({
   onBack: () => void;
   listBackLabel?: string;
   onRoutine: (id: string, botId?: string) => void;
-  onTask?: (target: { botId: string; key: string }) => void;
+  /** Opens a task's chat; at the run whose turn is `runId`, when given. */
+  onTask?: (target: { botId: string; key: string }, runId?: string) => void;
   backSwipe?: SwipeBackProps;
   covered?: boolean;
   /** The open Duo's own items for the vertical bar while a routine's page holds it. */
@@ -721,7 +722,7 @@ function RoutineDetail({
   confirmed: boolean;
   deleted: boolean;
   now: number;
-  onTask: (target: { botId: string; key: string }) => void;
+  onTask: (target: { botId: string; key: string }, runId?: string) => void;
   onOpenChat: () => void;
   onEdit: () => void;
   onDelete: () => void;
@@ -819,7 +820,8 @@ function RoutineDetail({
     const latest = client.store.get();
     if (!sameRoutineConnection(drawn, latest)) return;
     const task = runTask(latest, run);
-    if (task) onTask(task);
+    // On the engine, at that run in its chat, not at the chat's end.
+    if (task) onTask(task, run.turnId);
   };
   const [helpOpen, setHelpOpen] = useState(false);
   const toggle = useRoutineToggle(routine, target, covered, rereadBot);
@@ -1008,8 +1010,11 @@ function RoutineDetail({
         )}
         {history?.runs.map((each) => {
           const at = runTime(each.runAt, now, viewerZone());
-          // On the engine a run that sent its message says it started, not how the turn went.
-          const outcome = runOutcome(each, engine === true);
+          // On the engine a run that sent its message says it started, not how the turn went; one
+          // waiting for an answer says so, in the Mac's words.
+          const outcome = each.waiting
+            ? { text: "Waiting for you", mark: null }
+            : runOutcome(each, engine === true);
           const how = redactExcerpt(outcome.text);
           const key = runKey(each.jobId, each.runId, each.runAt);
           const spoken = `${at}${each.manual ? ", started by hand" : ""}, ${how}`;
