@@ -98,7 +98,7 @@ describe("a bot missing its folder", () => {
       const file = join(folder, "CLAUDE.md");
       putBack(botsRoot, true);
       unlinkSync(file);
-      const scan = vi.spyOn(skills, "carriesLinksOut").mockResolvedValue(true);
+      const scan = vi.spyOn(skills, "skillLinkCheck").mockResolvedValue("unsafe");
       onTestFinished(() => void scan.mockRestore());
       vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
       onTestFinished(() => void vi.unstubAllGlobals());
@@ -126,7 +126,7 @@ describe("a bot missing its folder", () => {
         expect(row()).toMatchObject(missing);
         expect(existsSync(file)).toBe(false);
         expect(scan).toHaveBeenCalledOnce();
-        scan.mockResolvedValue(false);
+        scan.mockResolvedValue("safe");
       }
       await checkBots({ record, botsRoot });
       expect(row()).toMatchObject({ status: "ready", failure: null, model: "newer" });
@@ -179,7 +179,7 @@ describe("a bot missing its folder", () => {
   it.each([
     ["its own folder put back runs a one-time routine", true, 1, { status: "ready" }],
     ["another bot's folder at its path leaves it missing", false, 0, { failure: "missing" }],
-  ] as const)("#3149: before a routine fires, %s", (_, own, sent, row) => {
+  ] as const)("#3149: before a routine fires, %s", async (_, own, sent, row) => {
     const { botsRoot, record } = missingBot((ready) => {
       const schedule = { kind: "once", at: T0 + HOUR };
       const created = commit(
@@ -191,12 +191,17 @@ describe("a bot missing its folder", () => {
       expect(created.receipt.error).toBeNull();
     });
     putBack(botsRoot, own);
+    let checked: ReturnType<typeof recheckFolder> = undefined;
     const scheduler = createCheckInScheduler({
       record,
       clock: { now: () => T0 + HOUR, after: () => () => {} },
-      recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+      recheckBot: (botId, signal) => (checked = recheckFolder(record, botsRoot, botId, signal)),
     });
-    expect(scheduler.tick()).toBe(sent);
+    expect(scheduler.tick()).toBe(process.platform === "win32" ? 0 : sent);
+    await checked;
+    expect(scheduler.lastError).toBeUndefined();
+    const due = record.readers()["checkins.due"]!({ now: T0 + HOUR });
+    expect(due).toMatchObject({ value: sent ? [] : [{ botId: BOT_ID }] });
     expect(record.view((state) => state.bot(BOT_ID))).toMatchObject(row);
   });
 
@@ -329,7 +334,7 @@ describe("a bot missing its folder", () => {
     ["is ready and the routine is the first to find its folder gone", false],
   ] as const)(
     "#3035: a one-time routine whose bot %s waits across a restart and runs exactly once when the folder is back",
-    (_, marked) => {
+    async (_, marked) => {
       const path = recordPath();
       const botsRoot = tempDir("bots-");
       let record = testRecord(path, { botsRoot });
@@ -344,11 +349,12 @@ describe("a bot missing its folder", () => {
       if (marked) commit(record, "bot.folder", { botId: BOT_ID, missing: true }, "folder-1");
       expect(record.view((state) => state.bot(BOT_ID)?.status)).toBe(marked ? "failed" : "ready");
       let now = T0 + HOUR;
+      let checked: ReturnType<typeof recheckFolder> = undefined;
       const scheduler = () =>
         createCheckInScheduler({
           record,
           clock: { now: () => now, after: () => () => {} },
-          recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+          recheckBot: (botId, signal) => (checked = recheckFolder(record, botsRoot, botId, signal)),
         });
       const waiting = { enabled: true, nextRunAt: T0 + HOUR };
       expect(scheduler().tick()).toBe(0);
@@ -356,14 +362,17 @@ describe("a bot missing its folder", () => {
       expect(record.view((state) => state.checkIn(checkInId))).toMatchObject(waiting);
       record.close();
       record = testRecord(path, { botsRoot });
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       now += HOUR;
       expect(scheduler().tick()).toBe(0);
       expect(record.view((state) => state.checkIn(checkInId))).toMatchObject(waiting);
       putBack(botsRoot, true);
       now += HOUR;
       const after = scheduler();
-      expect(after.tick()).toBe(1);
+      expect(after.tick()).toBe(process.platform === "win32" ? 0 : 1);
+      await checked;
+      expect(after.lastError).toBeUndefined();
+      expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({ enabled: false });
       now += HOUR;
       expect(after.tick()).toBe(0);
       expect(record.view((state) => state.checkIn(checkInId))).toMatchObject({ enabled: false });
@@ -421,7 +430,7 @@ it.each([
       record.close();
       replace();
       record = testRecord(path, options);
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       expect(record.view((s) => s.bot(BOT_ID)?.failure)).toBe("missing");
       expect(record.shell().connections?.[0]?.grants).toEqual([]);
     }
@@ -432,7 +441,7 @@ it.each([
     expect.soft(commit(record, "grant.set", grant, "late").receipt.status).toBe("refused");
     renameSync(join(botsRoot, BOT_ID), join(tempDir("other-"), BOT_ID));
     renameSync(aside, join(botsRoot, BOT_ID));
-    checkBots({ record, botsRoot });
+    await checkBots({ record, botsRoot });
     expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("ready");
     expect(commit(record, "grant.set", grant, "later").receipt.status).toBe("refused");
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
@@ -488,7 +497,7 @@ it.each([1, 2, MAX_ATTEMPTS])(
       renameSync(join(other, BOT_ID), join(botsRoot, BOT_ID));
     }
     const record = testRecord(path, options);
-    expect(() => checkBots({ record, botsRoot })).not.toThrow();
+    await expect(Promise.resolve(checkBots({ record, botsRoot }))).resolves.toBeUndefined();
     expect(record.view((s) => s.bot(BOT_ID)?.status)).toBe("removed");
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
     const worker = record.startWorker({ handlers: botEffectHandlers(record, botsRoot) });
@@ -526,7 +535,7 @@ it.each([
     putBack(botsRoot, true);
     for (const id of ["other", "kept"])
       createBot(botsRoot, { id, name: id, job: id, agent: "codex", at: 1 });
-    checkBots({ record: first, botsRoot });
+    await checkBots({ record: first, botsRoot });
     const { connectionId } = testConnection(first, BOT_ID);
     for (const botId of [BOT_ID, "other"]) {
       commit(first, "bot.remove", { botId }, `remove-${botId}`);
@@ -538,7 +547,7 @@ it.each([
     else writeFileSync(file, "{");
 
     const record = testRecord(path, options);
-    expect(() => checkBots({ record, botsRoot })).not.toThrow();
+    await expect(Promise.resolve(checkBots({ record, botsRoot }))).resolves.toBeUndefined();
     expect(record.shell().connections?.[0]?.grants).toEqual([]);
     expect(record.view((s) => s.bot("other")?.status)).toBe("removed");
     await record.startWorker({ handlers: botEffectHandlers(record, botsRoot) }).drain();
@@ -615,7 +624,7 @@ it.each(["invalid", "unavailable"])(
     }
     expect(listBots(botsRoot).notBots).toEqual([{ folder: BOT_ID, reason }]);
     const record = testRecord(path, options);
-    checkBots({ record, botsRoot });
+    await checkBots({ record, botsRoot });
     expect
       .soft(record.view((s) => s.bot(BOT_ID)))
       .toMatchObject({ status: "ready", failure: null });

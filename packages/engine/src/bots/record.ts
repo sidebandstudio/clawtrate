@@ -232,7 +232,12 @@ export interface BotRow {
   arrivalJoin: string | null;
 }
 
+/** A folder found at startup holds its id until the record accepts or rejects it. */
+type FolderChecks = Map<string, { id: string; name: string; done: Promise<void | "unchecked"> }>;
+const starting = new WeakMap<DatabaseSync, FolderChecks>();
+
 export interface BotView {
+  folderChecks: FolderChecks;
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
@@ -492,6 +497,11 @@ export const toShellBot = (row: BotRow): ShellBot => {
 };
 
 export function botView(db: DatabaseSync, botsRoot?: string): BotView {
+  let folderChecks = starting.get(db);
+  if (!folderChecks) {
+    folderChecks = new Map();
+    starting.set(db, folderChecks);
+  }
   /** The message whose line of `kind` is the change `changeId`, and when it was recorded. */
   const changeLine = (kind: string, changeId: string) => {
     // The change's own receipt says when it was recorded: receipts outlive pruned events.
@@ -509,6 +519,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       : { messageId: String(row.id), sequence: Number(row.result_sequence) };
   };
   return {
+    folderChecks,
     bot(id) {
       const row = db.prepare(`SELECT ${BOT_COLUMNS} FROM bots WHERE id = ?`).get(id);
       return row === undefined ? undefined : toBot(row, botsRoot);
@@ -649,6 +660,7 @@ const botIdOf = (command: Command): string => {
  * deleted), so a bot made later is on no one's list.
  */
 const idTaken = (state: StateView, id: string): boolean =>
+  state.folderChecks.has(id) ||
   state.bot(id) !== undefined ||
   state.bots().some(({ closedTo }) => Array.isArray(closedTo) && closedTo.includes(id));
 
@@ -665,9 +677,11 @@ export const botWorkWaitingSql = (id: string): string =>
 
 /** A bot other than `self` that has `name` or is about to; a removed bot's name is free. */
 const namedOther = (state: StateView, name: string, self?: string) =>
-  [...state.bots().filter((row) => row.status !== "removed"), ...state.botNamesComing()].find(
-    (each) => each.id !== self && sameName(each.name, name),
-  );
+  [
+    ...state.bots().filter((row) => row.status !== "removed"),
+    ...state.botNamesComing(),
+    ...state.folderChecks.values(),
+  ].find((each) => each.id !== self && sameName(each.name, name));
 
 /** Why a bot may not take a name another bot has, naming it as that bot has it. */
 const nameTaken = (other: { name: string }): string =>

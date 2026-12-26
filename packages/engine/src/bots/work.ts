@@ -407,22 +407,25 @@ export function checkBots(options: {
     }
   };
   const found: Bot[] = [];
+  const pending = record.view((state) => state.folderChecks);
   const deferred = new Map<string, () => Promise<void>>();
   for (const entry of bots) {
     const { bot, seen } = entry;
     const { id } = bot;
     const row = record.view((state) => state.bot(id));
-    if (row?.status === "ready" && row.failure === "missing") {
-      if (row.createdAt !== bot.createdAt || record.view((state) => state.botWorkWaiting(id)))
-        continue;
+    if (row && row.status !== "removed" && row.createdAt !== bot.createdAt) {
+      // Report the mismatch without repairing a different bot's files.
+      if (row.failure !== "missing") found.push(bot);
+      continue;
     }
+    if (row?.failure === "missing" && record.view((state) => state.botWorkWaiting(id))) continue;
     if (process.platform !== "win32" || (row?.status === "ready" && row.failure !== "missing")) {
       found.push(...repair(entry));
       continue;
     }
     // A removed bot's id means a move. Its absolute junctions would point at the old folder.
-    deferred.set(id, async () => {
-      const unsafe = await carriesLinksOut(
+    const check = async (): Promise<void | "unchecked"> => {
+      const result = await skillLinkCheck(
         join(botsRoot, id),
         row?.status === "removed",
         seen,
@@ -439,8 +442,21 @@ export function checkBots(options: {
       )
         return;
       // A replacement folder or a new bot.json invalidates the scan, even under the same name.
-      const own = !unsafe && folderIdentity(botsRoot, bot, id, seen) === "own";
-      settle(own ? repair(entry) : [], { checked: id });
+      const own = folderIdentity(botsRoot, bot, id, seen) === "own";
+      settle(own && result === "safe" ? repair(entry) : [], { checked: id });
+      if (own && result === "unchecked") return "unchecked";
+    };
+    // Reserve even folders still in line. A routine waits only for its own bot's repair.
+    const { promise, resolve } = Promise.withResolvers<void | "unchecked">();
+    pending.set(id, { id, name: bot.name, done: promise });
+    deferred.set(id, async () => {
+      let result: void | "unchecked" = undefined;
+      try {
+        if (!signal?.aborted) result = await check();
+      } finally {
+        pending.delete(id);
+        resolve(result);
+      }
     });
   }
   settle(found, deferred.size ? { deferred: [...deferred.keys()] } : {});
@@ -448,10 +464,7 @@ export function checkBots(options: {
   // Bound the number of Windows processes, even on a first start with many folders.
   const checks = deferred.values();
   const next = async () => {
-    for (const check of checks) {
-      if (signal?.aborted) return;
-      await check();
-    }
+    for (const check of checks) await check();
   };
   return Promise.all([next(), next()]).then(() => {});
 }
@@ -518,7 +531,11 @@ export function recheckFolder(
   botId: string,
   signal?: AbortSignal,
 ): void | Promise<void | "unchecked"> {
-  const row = record.view((state) => state.bot(botId));
+  const { pending, row } = record.view((state) => ({
+    pending: state.folderChecks.get(botId),
+    row: state.bot(botId),
+  }));
+  if (pending) return pending.done;
   if (row?.status !== "ready" && row?.failure !== "missing") return;
   const back = row.failure === "missing" && process.platform === "win32";
   const folder = join(botsRoot, botId);

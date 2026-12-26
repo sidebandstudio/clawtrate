@@ -276,10 +276,10 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
   });
 
-  it("#2112: startup checks a found folder while settling other bots and ignores a later claim", async () => {
+  it("#2112: startup reserves a found folder while a different bot claims the same id", async () => {
     const botsRoot = tempDir("junction-start-");
     const record = testRecord(recordPath(), { botsRoot });
-    const bot = { id: "found", name: "Found", agent: "codex", at: 1 } as const;
+    const bot = { id: "found", name: "Discovered", agent: "codex", at: 1 } as const;
     createBot(botsRoot, bot);
     const file = join(botsRoot, bot.id, "CLAUDE.md");
     rmSync(file);
@@ -292,13 +292,77 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(record.view((state) => state.bot(bot.id))).toBeUndefined();
     expect(existsSync(file)).toBe(false);
     const payload = { name: "Found", job: "", agent: "codex" };
+    const duplicate = record.commit({
+      id: "duplicate",
+      kind: "bot.create",
+      payload: { ...payload, name: bot.name },
+      at: 2,
+    });
+    expect(duplicate.receipt.status).toBe("refused");
     const created = record.commit({ id: "claim", kind: "bot.create", payload, at: 2 });
     expect(created.receipt.error).toBeNull();
-    expect(record.view((state) => state.bot(bot.id)?.createdAt)).toBe(2);
+    expect(record.view((state) => state.bot("found-2")?.createdAt)).toBe(2);
     await answer(last(), ["place 0 none", "place 1 none", "done"]);
     await checked;
+    expect(existsSync(file)).toBe(true);
+    expect(record.view((state) => state.bot(bot.id))).toMatchObject({
+      status: "ready",
+      createdAt: 1,
+    });
+    expect(record.view((state) => state.bot("found-2")?.status)).toBe("creating");
+  });
+
+  it("#2112: a routine due during startup shares its bot's scan and waits for repair", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const clock = manualClock();
+    const schedule = { kind: "once", at: 3_600_000 };
+    const payload = { botId, name: "Once", text: "Plan the day.", schedule };
+    expect(
+      record.commit({ id: "once", kind: "checkin.create", payload, at: 0 }).receipt.error,
+    ).toBeNull();
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    const file = join(botsRoot, botId, "CLAUDE.md");
+    rmSync(file);
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const scheduler = createCheckInScheduler({
+      record,
+      clock,
+      recheckBot: (id, signal) => recheckFolder(record, botsRoot, id, signal),
+    });
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    clock.advance(schedule.at);
+    expect(scheduler.tick()).toBe(0);
+    expect(programs()).toHaveLength(count + 1);
     expect(existsSync(file)).toBe(false);
-    expect(record.view((state) => state.bot(bot.id)?.status)).toBe("creating");
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(existsSync(file)).toBe(true);
+    expect(record.view((state) => state.bot(botId)?.status)).toBe("ready");
+    expect(record.readers()["checkins.due"]!({ now: clock.now() })).toEqual({ value: [] });
+    expect(scheduler.lastError).toBeUndefined();
+  });
+
+  it("#2112: startup leaves another bot's folder under a missing bot's id untouched", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Other", agent: "codex", at: 2 });
+    const file = join(botsRoot, botId, "CLAUDE.md");
+    rmSync(file);
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count);
+    await checked;
+    expect(existsSync(file)).toBe(false);
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
   });
 
   it("#2112: startup adopts a checked folder while another waits and stops that scan on shutdown", async () => {
