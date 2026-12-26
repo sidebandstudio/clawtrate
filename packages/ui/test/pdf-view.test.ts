@@ -40,6 +40,7 @@ import {
   ZOOM_MAX,
   ZOOM_MIN,
   zoomAfter,
+  zoomAnchor,
   zoomIn,
   zoomKey,
   zoomOut,
@@ -124,6 +125,24 @@ describe("Opening a PDF", () => {
     expect(scrollToPage(scroll, layout, { at: 0, within: 0 }, 1, "fit")).toBeNull();
     expect(scrollToPage(scroll, layout, saved, 1, 1)).toBeNull();
     expect(scrollToPage(scroll, layout, saved, 1, "fit")).toEqual(saved);
+  });
+
+  it("#1511: a wider second page keeps the view at the top of page one at Fit", () => {
+    const first = { width: 300, height: 300 };
+    const wide = { width: 600, height: 1200 };
+    const before = pageLayout([first, first], fitScale([first], 400));
+    const after = pageLayout([first, wide], fitScale([first, wide], 400));
+    const start = { left: 0, top: 0 };
+    const anchor = zoomAnchor(null, 424);
+    const next = scrollKeeping(before, after, 424, start, anchor);
+    expect(next.top).toBe(0);
+    expect(pageWindow(after, next.top, 768, false).current).toBe(0);
+
+    const scrolled = { left: 0, top: PAGE_GAP + 100 };
+    expect(scrollKeeping(before, after, 424, scrolled, anchor).top).toBe(PAGE_GAP + 50);
+    const pinch = { x: 212, y: PAGE_GAP + 100 };
+    const zoomed = pageLayout([first, wide], 1);
+    expect(scrollKeeping(after, zoomed, 424, start, pinch).top).toBe(100);
   });
 });
 
