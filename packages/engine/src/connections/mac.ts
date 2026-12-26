@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { existsSync, lstatSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isGoogleGroup } from "../wire/frames.ts";
@@ -65,14 +66,17 @@ export function macGoogle(file: string, home: string): { google?: GoogleOptions 
   }
 }
 
-/** Whether `list`, what `security list-keychains` printed, has the login keychain. */
-export const hasLoginKeychain = (list: string): boolean =>
-  /^\s*"\/[^"\n]*\/login\.keychain[^"/\n]*"\s*$/im.test(list);
+/** Whether `list`, what `security list-keychains` printed, has the login keychain of `home`. */
+export const hasLoginKeychain = (list: string, home: string): boolean =>
+  ["login.keychain-db", "login.keychain"].some((name) =>
+    list.split("\n").some((line) => line.trim() === `"${join(home, "Library/Keychains", name)}"`),
+  );
 
-/** Prints which keychains this session searches. It reads no entry and never asks a person anything. */
+/** Whether this session searches it. The program lists keychains: it reads no entry and asks nobody. */
 const searchesLogin = async (): Promise<boolean> =>
   hasLoginKeychain(
     (await promisify(execFile)("/usr/bin/security", ["list-keychains"], { timeout: 3000 })).stdout,
+    homedir(),
   );
 
 /** An entry is said to be gone only where `searched`: a session without the login keychain finds none. */

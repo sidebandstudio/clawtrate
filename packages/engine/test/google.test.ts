@@ -947,17 +947,19 @@ it("#3633: the Mac store uses one entry per connection and clears its transfer b
   await expect(store.get(id)).rejects.toThrow();
 });
 
+const SYSTEM_KEYCHAIN = "/Library/Keychains/System.keychain";
 it.each([
-  [
-    true,
-    '    "/Volumes/Homes/someone/Library/Keychains/login.keychain-db"\n    "/Library/Keychains/System.keychain"\n',
-  ],
-  [true, '    "/Volumes/Homes/someone/Library/Keychains/login.keychain"\n'],
-  [false, '    "/Library/Keychains/System.keychain"\n'],
-  [false, '    "/Volumes/Homes/someone/login.keychain/other.keychain"\n'],
-  [false, ""],
-])("#5940: whether the login keychain is searched is %s for %j", (has, list) => {
-  expect(hasLoginKeychain(list)).toBe(has);
+  [true, ["/Volumes/Homes/someone/Library/Keychains/login.keychain-db", SYSTEM_KEYCHAIN]],
+  [true, ["/Volumes/Homes/someone/Library/Keychains/login.keychain"]],
+  [false, [SYSTEM_KEYCHAIN]],
+  // A copy kept elsewhere, an older one, and another person's.
+  [false, ["/Volumes/Archive/login.keychain-db"]],
+  [false, ["/Volumes/Homes/someone/Library/Keychains/login.keychain-old"]],
+  [false, ["/Volumes/Homes/another/Library/Keychains/login.keychain-db"]],
+  [false, []],
+])("#5940: whether the person's login keychain is searched is %s for %j", (has, paths) => {
+  const list = paths.map((path) => `    "${path}"\n`).join("");
+  expect(hasLoginKeychain(list, "/Volumes/Homes/someone")).toBe(has);
 });
 
 /** The welcome `peer` gets for a hello with `credential`. */
