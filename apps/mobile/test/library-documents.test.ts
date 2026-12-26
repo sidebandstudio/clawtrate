@@ -18,6 +18,8 @@ import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { TaskInfo } from "../src/screens/TaskInfo.tsx";
 import { themeFor, ThemeContext } from "../src/theme/index.ts";
 
+const focus = vi.hoisted(() => vi.fn());
+
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
   View: "View",
@@ -39,7 +41,7 @@ vi.mock("react-native", async () => ({
   AccessibilityInfo: {
     addEventListener: () => ({ remove: () => {} }),
     isReduceMotionEnabled: async () => true,
-    sendAccessibilityEvent: () => {},
+    sendAccessibilityEvent: focus,
     announceForAccessibility: () => {},
     announceForAccessibilityWithOptions: () => {},
   },
@@ -99,31 +101,37 @@ async function draw(...items: ReturnType<typeof handed>[]) {
     shareFile: async () => "dismissed",
     engine: true,
   } as unknown as Runtime;
-  let renderer!: ReactTestRenderer;
-  await act(async () => {
-    renderer = create(
+  const tree = (shown: typeof items) =>
+    createElement(
+      RuntimeContext.Provider,
+      { value: runtime },
       createElement(
-        RuntimeContext.Provider,
-        { value: runtime },
-        createElement(
-          ThemeContext.Provider,
-          { value: themeFor("dark") },
-          createElement(TaskInfo, {
-            state,
-            opened: stamp,
-            task: { ...TASK, status: "idle", updatedAt: 1, preview: null, unread: false },
-            bot: BOT,
-            transcript: transcript(TASK.key, items),
-            onClose: () => {},
-            left: 0,
-            onPreviewChat: undefined,
-          } as Parameters<typeof TaskInfo>[0]),
-        ),
+        ThemeContext.Provider,
+        { value: themeFor("dark") },
+        createElement(TaskInfo, {
+          state,
+          opened: stamp,
+          task: { ...TASK, status: "idle", updatedAt: 1, preview: null, unread: false },
+          bot: BOT,
+          transcript: transcript(TASK.key, shown),
+          onClose: () => {},
+          left: 0,
+          onPreviewChat: undefined,
+        } as Parameters<typeof TaskInfo>[0]),
       ),
     );
+  let renderer!: ReactTestRenderer;
+  await act(async () => {
+    renderer = create(tree(items), {
+      createNodeMock: ({ props }) =>
+        (props as { accessibilityLabel?: string }).accessibilityLabel ?? null,
+    });
   });
   drawn.push(renderer);
-  return Object.assign(renderer, { open });
+  return Object.assign(renderer, {
+    open,
+    show: (...next: typeof items) => act(async () => renderer.update(tree(next))),
+  });
 }
 
 const textOf = (node: ReactTestInstance | string): string =>
@@ -228,4 +236,31 @@ it("#3372: each chip of a document's row in the iPhone Library opens its own fil
     expect.anything(),
     null,
   );
+});
+
+it("#1488: closing a document asks for focus on the format or name that opened it", async () => {
+  const renderer = await draw(
+    handed("m1", 10, file("pdf-1", "report.pdf", "application/pdf", { document })),
+    handed("m2", 20, file("docx-1", "report.docx", WORD, { document })),
+  );
+  for (const label of ["Open report.docx", "Quarterly report", "Open report.pdf"]) {
+    focus.mockClear();
+    await press(renderer, label);
+    expect(focus).toHaveBeenCalledExactlyOnceWith(label, "focus");
+  }
+});
+
+it("#1488: closing a format that left the list asks for focus on the document name", async () => {
+  const pdf = handed("m1", 10, file("pdf-1", "report.pdf", "application/pdf", { document }));
+  const word = handed("m2", 20, file("docx-1", "report.docx", WORD, { document }));
+  const text = handed("m3", 30, file("txt-1", "report.txt", "text/plain", { document }));
+  const renderer = await draw(pdf, word, text);
+  const preview = Promise.withResolvers<string>();
+  renderer.open.mockReturnValueOnce(preview.promise);
+  focus.mockClear();
+  await press(renderer, "Open report.docx");
+  await renderer.show(pdf, text);
+  expect(focus).not.toHaveBeenCalled();
+  await act(async () => preview.resolve("closed"));
+  expect(focus).toHaveBeenCalledExactlyOnceWith("Quarterly report", "focus");
 });
