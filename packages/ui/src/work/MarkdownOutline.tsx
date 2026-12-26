@@ -264,6 +264,25 @@ function OutlineControl({
 
   const placed = () => placement(bodyRef.current, outline, elements);
 
+  // A jump near the end can need room below the report. Give it back once the reader
+  // scrolls above that space, so scrolling down by hand still ends at the last paragraph.
+  useLayoutEffect(() => {
+    const report = elements[0]?.closest<HTMLElement>("[data-markdown]");
+    if (!report) return;
+    const scroller = scrollerOf(report);
+    const release = () => {
+      if (!report.style.marginBottom) return;
+      const bottom = scroller.getBoundingClientRect().bottom;
+      if (scroller.scrollTop === 0 || report.getBoundingClientRect().bottom >= bottom)
+        report.style.marginBottom = "";
+    };
+    scroller.addEventListener("scrollend", release);
+    return () => {
+      scroller.removeEventListener("scrollend", release);
+      report.style.marginBottom = "";
+    };
+  }, [elements]);
+
   // While the list is open it keeps marking the section at the top, as the view moves.
   useEffect(() => {
     const body = bodyRef.current;
@@ -362,8 +381,16 @@ function OutlineControl({
     const now = placed();
     const heading = now?.listed[index];
     if (!now || !heading) return;
+    const headingTop = heading.getBoundingClientRect().top;
+    const top = now.scroller.scrollTop + headingTop - now.top;
+    const report = heading.closest<HTMLElement>("[data-markdown]");
+    if (report) {
+      const room = now.scroller.getBoundingClientRect().bottom - now.top;
+      const remaining = report.getBoundingClientRect().bottom - headingTop;
+      report.style.marginBottom = room > remaining ? `${room - remaining}px` : "";
+    }
     now.scroller.scrollTo({
-      top: now.scroller.scrollTop + heading.getBoundingClientRect().top - now.top,
+      top,
       behavior: reducedMotion() ? "instant" : "smooth",
     });
     // Reading, and a screen reader, go on from the heading.
