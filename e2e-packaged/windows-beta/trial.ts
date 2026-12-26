@@ -12,7 +12,8 @@
 // whose certificate comes from a throwaway root the trial puts in the machine's trusted roots. The
 // app's own feed address and release keys do the rest. The trial starts the app with a named data
 // folder and a debugging port, so its engine runs the scripted agent: no agent program runs. The
-// case:
+// server has the feed's files as the site does, `feed.signed` with them, except in `busy-upgrade`,
+// where the app must read the feed and its signature from the two files (staging.ts). The case:
 //
 // - `idle-upgrade` and `busy-upgrade`: the predecessor, with a bot, its main task and a second task
 //   with history, is offered the candidate, downloads it and restarts into it, idle or with a run
@@ -39,7 +40,7 @@
 
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { createServer, type Server } from "node:https";
+import type { Server } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -91,6 +92,7 @@ import {
   walkWindow,
   withoutMarkers,
 } from "./first-window.ts";
+import { feedRead, lastFeedRead, staging, uncovered } from "./staging.ts";
 
 export const CASES = [
   "idle-upgrade",
@@ -152,8 +154,7 @@ function check(what: string, ok: boolean, seen?: unknown) {
 
 // --- The staging server, reached by the feed's own host name and trusted through the machine. ---
 
-const routes = new Map<string, Buffer>();
-const requests: string[] = [];
+const { routes, requests, listen, serve } = staging(name);
 
 /** A throwaway root in the machine's trusted roots, and a certificate it signed for the feed's host. */
 function certificate(): { pfx: Buffer; passphrase: string } {
@@ -178,18 +179,7 @@ Export-PfxCertificate -Cert $leaf -FilePath '${pfx}' -Password $secret -CryptoAl
 }
 
 async function stage(): Promise<Server> {
-  const server = createServer(certificate(), (request, response) => {
-    const path = new URL(request.url ?? "/", FEED.origin).pathname;
-    requests.push(path);
-    const body = routes.get(path);
-    if (!body) return response.writeHead(404).end();
-    response.writeHead(200, { "content-length": body.length });
-    response.end(body);
-  });
-  await new Promise<void>((resolve, reject) => {
-    server.once("error", reject);
-    server.listen(443, "127.0.0.1", resolve);
-  });
+  const server = await listen(certificate(), 443);
   appendFileSync(
     "C:\\Windows\\System32\\drivers\\etc\\hosts",
     `\r\n127.0.0.1 ${FEED.hostname}\r\n`,
@@ -217,15 +207,6 @@ const feed = (feedName: StagingFeed) => ({
   feed: file(`${feedName}.json`),
   signature: file(`${feedName}.json.sig`),
 });
-
-/** Serves `served` at the feed's address, its signature beside it, and `installer` where it says. */
-function serve(served: { feed: Buffer; signature: Buffer }, at: string, installer: Buffer) {
-  routes.clear();
-  routes.set(FEED.pathname, served.feed);
-  routes.set(`${FEED.pathname}.sig`, served.signature);
-  routes.set(new URL(at).pathname, installer);
-  requests.length = 0;
-}
 
 // --- The app, through its window. ---
 
@@ -375,16 +356,23 @@ async function setUp(page: PlaywrightPage): Promise<Holdings> {
 const snapshot = (page: PlaywrightPage) =>
   page.evaluate(`${UPDATES}.get()`) as Promise<UpdateSnapshot>;
 
-/** A check on the running track, to its answer. */
+/** A check on the running track, to its answer, which must come from the files the case serves. */
 async function checkForUpdate(page: PlaywrightPage): Promise<UpdateSnapshot> {
   const first = await snapshot(page);
   await page.evaluate(
     `${UPDATES}.check(${JSON.stringify(first.selectedTrack)}, ${first.revision})`,
   );
-  return until("the check", 120_000, async () => {
+  const checked = await until("the check", 120_000, async () => {
     const now = await snapshot(page);
     return ["checking", "not-checked"].includes(now.state.kind) ? null : now;
   });
+  const read = lastFeedRead(requests);
+  check(
+    `the app read the feed from ${feedRead(name).length === 1 ? "the one file" : "the two files, without the one"}`,
+    read.join() === feedRead(name).join(),
+    read,
+  );
+  return checked;
 }
 
 async function download(page: PlaywrightPage, offerId: string): Promise<UpdateSnapshot> {
@@ -824,11 +812,9 @@ async function refuse(kind: "changed-installer" | "bad-signature" | "older-versi
     installerPath = stagingAddress("changed-installer", builds.candidate);
     serve(feed("changed-installer"), installerPath, changed);
   } else if (kind === "bad-signature") {
-    // The candidate's signed feed with bytes its signature does not cover.
-    const signed = feed("candidate");
-    const tampered = Buffer.concat([signed.feed, Buffer.from(" ")]);
+    // The candidate's signed feed with bytes its signature does not cover, in the one file too.
     installerPath = stagingAddress("candidate", builds.candidate);
-    serve({ feed: tampered, signature: signed.signature }, installerPath, file("candidate.exe"));
+    serve(uncovered(feed("candidate")), installerPath, file("candidate.exe"));
   } else {
     installerPath = stagingAddress("older-version", builds.predecessor);
     serve(feed("older-version"), installerPath, file("predecessor.exe"));
