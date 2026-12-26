@@ -622,7 +622,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(
         sheet.getByText(
-          "Otto moves from its next task. A task that's running finishes where it started.",
+          "Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.",
         ),
       ).toBeVisible();
       await expect(sheet.getByText("Add a subscription")).toHaveCount(0);

@@ -2069,12 +2069,18 @@ const SETTING_COLUMNS: Record<string, (value: unknown) => string | number | null
 
 /** Writes the settings `set` names into the bot's row. */
 function setColumns(db: DatabaseSync, id: string, set: Payload, sequence: number): void {
-  if ("agent" in set)
-    db.prepare("UPDATE bots SET grant_since = ? WHERE id = ? AND agent <> ?").run(
-      sequence,
-      id,
-      String(set.agent),
-    );
+  if ("agent" in set) {
+    const changed = db
+      .prepare("UPDATE bots SET grant_since = ? WHERE id = ? AND agent <> ?")
+      .run(sequence, id, String(set.agent));
+    // A task's choices belong to the old program, including Fast set to Off. Clear them
+    // even on archived tasks, without changing the order of the chats or a turn in progress.
+    if (changed.changes)
+      db.prepare(
+        `UPDATE tasks SET model = NULL, effort = NULL, fast = NULL
+          WHERE bot_id = ? AND (model IS NOT NULL OR effort IS NOT NULL OR fast IS NOT NULL)`,
+      ).run(id);
+  }
   for (const [key, column] of Object.entries(SETTING_COLUMNS)) {
     if (!(key in set)) continue;
     db.prepare(`UPDATE bots SET ${key} = ? WHERE id = ?`).run(column(set[key]), id);

@@ -583,6 +583,8 @@ export type Bot = {
   usedAt?: number;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /** Tasks with their own model, including archived ones. Absent when none or unknown. */
+  tasksWithModel?: number;
   /**
    * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
    * engine's own computer.

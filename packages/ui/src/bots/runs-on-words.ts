@@ -26,7 +26,14 @@ export const RUNS_ON_WORDS = {
   row: "Runs on",
   sheetTitle: (bot: string) => `${bot} runs on`,
   moves: (bot: string) =>
-    `${bot} moves from its next task. A task that's running finishes where it started.`,
+    `${bot} uses this from the next message on, also in the chats you already have. What's running now finishes where it started.`,
+  programChange: (agent: string, bot: string, count = 0) => {
+    const reads = `${agent} then reads the earlier messages of a chat you continue.`;
+    if (count === 0) return reads;
+    return count === 1
+      ? `${reads} 1 chat has its own model. It goes back to ${bot}'s.`
+      : `${reads} ${count} chats have their own model. They go back to ${bot}'s.`;
+  },
   /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",

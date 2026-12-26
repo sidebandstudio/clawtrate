@@ -147,14 +147,11 @@ export const MODEL_COMMANDS = {
     const bot = client.bot(botId);
     if (bot === undefined) throw new Error("This bot no longer exists.");
     const { model, thinkingLevel, fastMode } = command.patch;
-    // The bot's own model, or the agent's default, puts back the bot's choice, where it has one.
+    // A picker still open on another program's list mustn't send its choice to the new one.
     const prefix = `${bot.agent}/`;
-    const id =
-      typeof model !== "string"
-        ? null
-        : model.startsWith(prefix)
-          ? model.slice(prefix.length)
-          : model;
+    if (model != null && !model.startsWith(prefix)) throw new Error(CHANGED_WHILE_CHOOSING);
+    // The bot's own model, or the agent's default, puts back the bot's choice, where it has one.
+    const id = model?.slice(prefix.length) ?? null;
     const own = id === null || id === DEFAULT_MODEL || (id === bot.model && !needsModel(bot));
     const before = client.state.tasksByBot[botId]?.find((each) => each.key === key);
     await client.command("task.model.set", {

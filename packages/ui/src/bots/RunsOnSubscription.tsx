@@ -1,6 +1,6 @@
 // On the engine, a bot's Runs on row: its agent and subscription, and the tightest limit left on
 // it. Pressing it opens a sheet with every subscription and what is left on each; one press moves
-// the bot, from its next task.
+// the bot, from its next message.
 
 import {
   withModelsOf,
@@ -209,14 +209,27 @@ export function RunsOnSheet({
         </header>
         <div className="b-body">
           {subscriptionGroups(accounts.accounts).map((group) => {
+            const program = agentName(group.accounts[0]!);
+            const changes = group.agent !== binding.provider;
+            const changeId = `b-runs-on-change-${group.agent}`;
             const stops = cantAsk(group.agent);
             const stopsId = `b-runs-on-stops-${group.agent}`;
             return (
-              <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
+              <div
+                key={group.agent}
+                role="radiogroup"
+                aria-labelledby={`b-runs-on-${group.agent}`}
+                aria-describedby={changes && !bot?.arriving ? changeId : undefined}
+              >
                 <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
-                  {agentName(group.accounts[0]!)}
-                  {group.agent !== binding.provider && " · Uses its default model"}
+                  {program}
+                  {changes && " · Uses its default model"}
                 </h4>
+                {changes && !bot?.arriving && (
+                  <p className="b-hint" id={changeId}>
+                    {W.programChange(program, botName, bot?.tasksWithModel)}
+                  </p>
+                )}
                 {stops && (
                   <p className="b-hint" id={stopsId}>
                     {stops}

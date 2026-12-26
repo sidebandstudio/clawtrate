@@ -167,6 +167,7 @@
             - radio "Codex Signed in on Mac mini"
           - listitem:
             - radio "Kiro Signed in on Mac mini" [checked]
+        - paragraph: Kiro then reads the earlier messages of a chat you continue.
         - status: Otto won't be held to asking first on Kiro. Kiro decides by itself when it asks.
         - button "Move to Mac mini"
     - region "Model":

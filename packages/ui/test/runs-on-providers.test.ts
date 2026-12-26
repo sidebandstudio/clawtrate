@@ -22,6 +22,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { botOf } from "../../engine-client/src/fold/shell.ts";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
 import { NAME_IN_USE, SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -408,20 +409,39 @@ describe("the sheet a bot moves from", () => {
     ]);
     expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
     expect(html).toContain(
-      "Otto moves from its next task. A task that's running finishes where it started.",
+      "Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.",
     );
     // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
   });
 
-  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
+  it("#5918: the sheet counts unloaded chats and warns only under a different program", () => {
+    const state = folded();
+    expect(SHELL.tasks).toEqual([]);
+    const shown = (tasksWithModel: number) =>
+      sheet({ ...state, bots: [botOf({ ...SHELL.bots[0]!, tasksWithModel })] });
+    const none = shown(0);
+    expect(none).not.toContain("own model");
+    expect(none).toContain("Codex then reads the earlier messages of a chat you continue.");
+    expect(shown(1)).toContain("1 chat has its own model. It goes back to Otto's.");
+    const two = shown(2);
+    const [same, other] = two.split("Codex · Uses its default model");
+    expect(same).not.toContain("own model");
+    expect(same).not.toContain("then reads");
+    const note = "2 chats have their own model. They go back to Otto's.";
+    expect(other).toContain(note);
+    expect(other!.indexOf(note)).toBeLessThan(other!.indexOf('role="radio"'));
+  });
+
+  it("#2531: the sheet of a bot whose move here hasn't ended doesn't promise a move", () => {
     const state = folded();
     const bots = state.bots.map((bot) =>
       bot.id === "otto" ? { ...bot, arriving: true as const } : bot,
     );
     const html = sheet({ ...state, bots });
     expect(html).toContain("Otto runs on");
-    expect(html).not.toContain("from its next task");
+    expect(html).not.toContain("from the next message");
+    expect(html).not.toContain("then reads");
   });
 });
 

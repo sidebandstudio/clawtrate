@@ -163,6 +163,7 @@
         - radiogroup "Runs on":
           - listitem:
             - radio "Claude Code Signed in on MacBook Air" [checked]
+        - paragraph: Claude Code then reads the earlier messages of a chat you continue. 1 chat has its own model. It goes back to Otto's.
         - button "Move to MacBook Air"
     - region "Model":
       - heading "Model" [level=3]

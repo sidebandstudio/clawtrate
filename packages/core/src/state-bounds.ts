@@ -1811,6 +1811,7 @@ const bot = flagged<Bot>()({
   weekLimit: object<WeekLimit>()({ tokens: NUMBER, pause: FLAG, until: NUMBER, held: FLAG }),
   usedAt: NUMBER,
   archivedTasks: NUMBER,
+  tasksWithModel: NUMBER,
   worksOn: ID,
   needsSubscription: FLAG,
   arriving: FLAG,

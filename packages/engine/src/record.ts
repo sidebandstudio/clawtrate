@@ -42,7 +42,7 @@ import { readSettings } from "./settings.ts";
 import { shellSubscriptions } from "./subscriptions/record.ts";
 import { READERS } from "./reads.ts";
 import { PROJECTORS, stateView } from "./state.ts";
-import { shellTasks, withArchivedTasks } from "./tasks/state.ts";
+import { shellTasks, withTaskCounts } from "./tasks/state.ts";
 import { settingsChanged } from "./bots/changes.ts";
 import { botsDeleted, deletedSaid } from "./bots/deleted.ts";
 import {
@@ -329,7 +329,7 @@ export class EngineRecord {
         tasks: withTeamChats(this.#db, this.#state(this.#db), shellTasks(this.#db, computer)),
         bots: withLastUse(
           this.#db,
-          withArchivedTasks(
+          withTaskCounts(
             this.#db,
             withCheckIns(
               this.#db,

@@ -230,6 +230,11 @@ function MoveSheet({
   const canMove = sheet.canMove && taken && !busy;
   const state = useClawtrateState();
   const agent = choices.find((each) => each.account === chosen)?.agent;
+  const current = accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const change =
+    agent && current && agent !== current && taken
+      ? RUNS_ON_WORDS.programChange(agentWord(agent), bot.name, bot.tasksWithModel)
+      : null;
   // Said above the button: pressing it is the yes.
   const held = agent !== undefined && canMove && needsYes(state, bot, agent) ? agent : null;
   const move = async () => {
@@ -277,7 +282,7 @@ function MoveSheet({
         </header>
         <div className="b-body">
           <p className="b-lead" style={{ textAlign: "left" }}>
-            {lead}
+            {sheet.same ? RUNS_ON_WORDS.moves(bot.name) : lead}
           </p>
           {choices.length > 0 && (
             <ul className="b-choices" role="radiogroup" aria-label={RUNS_ON_WORDS.row}>
@@ -318,6 +323,11 @@ function MoveSheet({
               {line}
             </p>
           ))}
+          {change && (
+            <p className="b-hint" id="b-move-change">
+              {change}
+            </p>
+          )}
           {held !== null && (
             <p className="b-hint" role="status" id="b-move-held">
               {notHeldTo(bot.name, held)}
@@ -336,7 +346,10 @@ function MoveSheet({
             data-variant="primary"
             data-size="lg"
             disabled={!canMove}
-            aria-describedby={held === null ? undefined : "b-move-held"}
+            aria-describedby={
+              [change && "b-move-change", held && "b-move-held"].filter(Boolean).join(" ") ||
+              undefined
+            }
             onClick={() => void move()}
             data-testid="move-bot-confirm"
           >

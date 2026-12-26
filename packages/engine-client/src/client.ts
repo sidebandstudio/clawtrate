@@ -1054,6 +1054,17 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         }
         listed = next;
         bots = frame.bots;
+        // A change of program can clear a whole bot's chat choices without a task event.
+        // Take the three fields from the same rows as the picker, keeping the follow's
+        // own sequence so it still receives every message.
+        for (const { id, model, effort, fast } of frame.tasks) {
+          const into = records.has(id) ? records : cachedRecords;
+          const held = into.get(id);
+          if (!held?.task || held.sequence > frame.sequence) continue;
+          const { task } = held;
+          if (task.model === model && task.effort === effort && task.fast === fast) continue;
+          into.set(id, { ...held, task: { ...task, model, effort, fast } });
+        }
         const previousSubscriptions = subscriptions;
         subscriptions = frame.subscriptions;
         offered = offeredBy(frame);

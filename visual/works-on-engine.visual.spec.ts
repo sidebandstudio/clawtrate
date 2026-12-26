@@ -227,7 +227,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       page,
     }) => {
       await openFixture(page, PANE);
-      await onEngine(page);
+      await onEngine(page, { tasksWithModel: 1 });
       const tab = page.getByTestId("bot-settings");
       const group = tab.getByRole("region", { name: "Where it works" });
       await expect(group.getByTestId("works-on")).toHaveAccessibleName("Works on: This Mac");
@@ -258,6 +258,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(choices.first()).toHaveAttribute("aria-checked", "true");
       const move = sheet.getByTestId("move-bot-confirm");
       await expect(move).toHaveText("Move to MacBook Air");
+      await expect(move).toHaveAccessibleDescription(
+        "Claude Code then reads the earlier messages of a chat you continue. 1 chat has its own model. It goes back to Otto's.",
+      );
       await expect(move).toBeEnabled();
       await picture(page, `works-on-move-one-dark-${size.name}.png`);
       await move.click();
@@ -461,7 +464,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const sheet = page.getByTestId("runs-on");
       await sheet.getByRole("radio", { name: /^Codex/ }).click();
       await expect(sheet.getByRole("alert")).toHaveText(why);
-      await expect(sheet).not.toContainText("from its next task");
+      await expect(sheet).not.toContainText("from the next message");
       await picture(page, `works-on-arriving-away-dark-${size.name}.png`);
       await sheet.getByRole("button", { name: "Close" }).click();
       await expect(sheet).toHaveCount(0);

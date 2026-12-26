@@ -191,7 +191,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(sheet).not.toContainText(TITLE);
         await sheet.getByRole("radio", { name: /^Kiro/ }).click();
         await expect(sheet.getByText(`${TITLE} ${TEXT}`)).toBeVisible();
-        await expect(move).toHaveAccessibleDescription(`${TITLE} ${TEXT}`);
+        await expect(move).toHaveAccessibleDescription(
+          `Kiro then reads the earlier messages of a chat you continue. ${TITLE} ${TEXT}`,
+        );
         await picture(page, `decides-itself-works-on-${theme}-${size.name}.png`);
         await move.click();
         await expect(sheet).toHaveCount(0);

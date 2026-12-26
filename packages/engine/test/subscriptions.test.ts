@@ -727,6 +727,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
     path,
     clock,
     worker,
+    agents,
     opened,
     named,
     scripts,
@@ -744,6 +745,134 @@ const limits = (usedPercent: number, plan?: string): AgentLimits => ({
     { id: "primary", usedPercent, resetsAt: "2026-12-07T20:00:00.000Z", windowMinutes: 300 },
   ],
   ...(plan === undefined ? {} : { plan }),
+});
+
+describe("a chat's choices when its bot moves", () => {
+  const own = { model: "chat-model", effort: "high", fast: false };
+  const follows = { model: null, effort: null, fast: null };
+
+  it("#5918: a run finishes on its old program and the next message uses the new bot model", async () => {
+    const ask: ScriptStep = { type: "ask", id: "q", kind: "question", prompt: "Go on?" };
+    const e = engine({ default: [[ask, SAY]] });
+    const next = new ScriptedAgent({ turns: [[SAY]] });
+    e.agents.set("claude", next);
+    const taskId = await e.bot("Ada");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "task.model.set", { taskId, ...own });
+    const asked = new Promise<void>((resolve) => {
+      const stop = e.record.subscribe((event) => {
+        if (event.kind !== "request.changed") return;
+        stop();
+        resolve();
+      });
+    });
+    const first = e.turn(taskId);
+    await asked;
+    const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+    const moved = commit(e.record, "bot.update", {
+      botId,
+      agent: "claude",
+      subscription: "claude",
+      model: "new-model",
+      effort: "low",
+    });
+    expect(refusal(moved)).toBeNull();
+    commit(e.record, "request.answer", { turnId, requestId: "q", answer: { text: "Yes" } });
+    await first;
+    await e.turn(taskId);
+    expect(next.started[0]?.choice).toEqual({ model: "new-model", effort: "low", fast: false });
+    expect(e.record.snapshot(taskId).turns).toMatchObject([
+      { status: "finished", subscriptionId: "codex", model: "chat-model" },
+      { status: "finished", subscriptionId: "claude", model: "new-model" },
+    ]);
+  });
+
+  it("#5918: a change of program from an older app clears even archived chats in the same write", async () => {
+    const e = engine();
+    const taskId = await e.bot("Ada");
+    const other = await e.bot("Bo");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    const archived = madeId(commit(e.record, "task.create", { botId }));
+    const speed = madeId(commit(e.record, "task.create", { botId }));
+    for (const id of [taskId, archived, other])
+      commit(e.record, "task.model.set", { taskId: id, ...own });
+    commit(e.record, "task.model.set", { taskId: speed, effort: "low", fast: true });
+    expect(refusal(commit(e.record, "task.archive", { taskId: archived }))).toBeNull();
+    const bot = () => e.record.shell().bots.find((each) => each.id === botId);
+    expect(bot()).toMatchObject({ archivedTasks: 1, tasksWithModel: 2 });
+    expect(e.record.shell().tasks.some((task) => task.id === archived)).toBe(false);
+    expect(refusal(commit(e.record, "bot.update", { botId, agent: "claude" }))).toBeNull();
+    // Before any file write, even a choice of just effort or speed has gone.
+    for (const id of [taskId, archived, speed])
+      expect(e.record.snapshot(id).task).toMatchObject(follows);
+    expect(bot()).not.toHaveProperty("tasksWithModel");
+    expect(bot()).toMatchObject({ agent: "claude", archivedTasks: 1 });
+    expect(e.record.snapshot(other).task).toMatchObject(own);
+  });
+
+  it("#5918: a move through the machine sheet clears the chat's choices on a new program", async () => {
+    const e = engine();
+    const taskId = await e.bot("Ada");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "task.model.set", { taskId, ...own });
+    const moved = commit(e.record, "bot.relocate", {
+      botId,
+      worksOn: null,
+      subscription: "claude",
+      there: { ready: ["claude"] },
+    });
+    expect(refusal(moved)).toBeNull();
+    expect(e.record.snapshot(taskId).task).toMatchObject(follows);
+  });
+
+  it("#5918: another subscription of the same program keeps the chat's model, even after removal", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    e.scripts[work.home] = [[SAY]];
+    const taskId = await e.bot("Ada");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "task.model.set", { taskId, ...own });
+    const moved = commit(e.record, "bot.update", {
+      botId,
+      agent: "codex",
+      subscription: work.id,
+      model: "bot-model",
+      effort: "low",
+    });
+    expect(refusal(moved)).toBeNull();
+    await e.turn(taskId);
+    expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
+      status: "finished",
+      subscriptionId: work.id,
+      model: own.model,
+    });
+    const remove = (moveBotsTo: string) =>
+      commit(e.record, "subscription.remove", { subscriptionId: work.id, moveBotsTo });
+    expect(refusal(remove("claude"))).toBe(
+      "Its bots can move only to another subscription of the same agent.",
+    );
+    expect(refusal(remove("codex"))).toBeNull();
+    expect(e.record.snapshot(taskId).task).toMatchObject(own);
+    expect(e.record.shell().bots.find((each) => each.id === botId)).toMatchObject({
+      subscription: "codex",
+      tasksWithModel: 1,
+    });
+  });
+
+  it("#5918: importing a bot again keeps its program and chat choices until a real move", async () => {
+    const e = engine();
+    const bring = (agent: string) =>
+      madeId(commit(e.record, "import.bot", { source: "import-test:notes", name: "Notes", agent }));
+    const botId = bring("codex");
+    await e.worker.drain();
+    const taskId = madeId(commit(e.record, "task.create", { botId }));
+    commit(e.record, "task.model.set", { taskId, ...own });
+    expect(bring("claude")).toBe(botId);
+    expect(e.record.view((state) => state.bot(botId)?.agent)).toBe("codex");
+    expect(e.record.snapshot(taskId).task).toMatchObject(own);
+    expect(refusal(commit(e.record, "bot.update", { botId, agent: "claude" }))).toBeNull();
+    expect(e.record.snapshot(taskId).task).toMatchObject(follows);
+  });
 });
 
 describe("a bot behind a subscription", () => {

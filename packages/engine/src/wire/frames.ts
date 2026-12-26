@@ -2999,6 +2999,8 @@ export interface ShellBot {
   instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
+  /** Tasks with their own model, including archived ones. Absent when none. */
+  tasksWithModel?: number;
   /**
    * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
    * with `manage` alone; not there for one that works on the engine's own computer.

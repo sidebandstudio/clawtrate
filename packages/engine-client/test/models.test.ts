@@ -2,8 +2,14 @@
 // fast mode, Refresh and a turn the agent refused to run on its model, against a real engine in
 // this process.
 import { realpathSync } from "node:fs";
-import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
-import { NO_FAST_MODE, withModelsOf, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import { ScriptedAgent, type AgentLook, type AgentModel, type LookInput } from "@clawtrate/agents";
+import {
+  CHANGED_WHILE_CHOOSING,
+  NO_FAST_MODE,
+  withModelsOf,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
@@ -195,6 +201,58 @@ describe("models on the engine", () => {
     });
     expect(row()?.modelOverride).toBeUndefined();
     expect(row()?.inheritedModel).toBe("codex/default");
+  });
+
+  it("#5918: an open chat follows its bot's new program in the picker and the followed record", async () => {
+    const { address } = await engine([], {
+      agents: new Map([
+        ["codex", Object.assign(new ScriptedAgent({ turns: [] }), listing(LISTED))],
+        ["claude", Object.assign(new ScriptedAgent({ turns: [] }), listing())],
+      ]),
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Garden" });
+    const task = { key, botId, sessionId: key };
+    const change = { type: "setTaskModel" as const, task, stamp: stamp(me.client) };
+    const patch = { model: "codex/gpt-a", thinkingLevel: "high", fastMode: true };
+    await me.apply({ ...change, patch });
+    // Open after choosing so the snapshot itself has all three choices.
+    await me.apply({ type: "openSession", key });
+    const followed = () => me.client.record(key)?.task;
+    const row = () => me.client.state.tasksByBot[botId]?.find((each) => each.key === key);
+    await until(me.client, followed);
+    expect(followed()).toMatchObject({ model: "gpt-a", effort: "high", fast: true });
+    expect(row()?.modelOverride).toBe(patch.model);
+
+    const other = await peer(address);
+    await until(other.client, (state) => state.bots.some((each) => each.id === botId));
+    await other.apply({
+      type: "changeBotAccount",
+      botId,
+      account: "claude:claude",
+      provider: "claude",
+      model: "sonnet",
+      effort: "low",
+      stamp: stamp(other.client),
+    });
+    await until(me.client, () => row()?.inheritedModel === "claude/sonnet");
+    expect(row()?.modelOverride).toBeUndefined();
+    expect(row()?.effort).toBeUndefined();
+    expect(row()?.fast).toEqual({ mode: false, from: "none" });
+    expect(followed()).toMatchObject({ model: null, effort: null, fast: null });
+
+    // An old menu can still be on screen. An effort chosen now sends only that effort.
+    const sent = () =>
+      me.sockets
+        .flatMap((socket) => socket.sent)
+        .filter((frame) => frame.kind === "task.model.set")
+        .map((frame) => frame.payload);
+    const before = sent().length;
+    await expect(me.apply({ ...change, patch })).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    await me.apply({ ...change, patch: { thinkingLevel: "medium" } });
+    expect(sent().slice(before)).toEqual([{ taskId: key, effort: "medium" }]);
+    expect(followed()).toMatchObject({ model: null, effort: "medium", fast: null });
   });
 
   it("turns a bot's fast mode on, in the bot and its binding", async () => {

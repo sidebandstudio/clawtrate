@@ -167,12 +167,13 @@
               - radio "Claude Code · Work Claude Team · 94% left"
         - radiogroup "Codex · Uses its default model":
           - heading "Codex · Uses its default model" [level=4]
+          - paragraph: Codex then reads the earlier messages of a chat you continue.
           - list:
             - listitem:
               - radio "Codex ChatGPT Plus · 12% left, resets in 38 min"
             - listitem:
               - radio "Codex · Side project"
-        - paragraph: Otto moves from its next task. A task that's running finishes where it started.
+        - paragraph: Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.
       - 'button "Model: Claude Code picks"': Claude Code picks
     - region "Routines":
       - button "Routines"

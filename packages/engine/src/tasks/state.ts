@@ -513,22 +513,30 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
-/** Each bot with how many archived tasks it has, omitted when none. */
-export function withArchivedTasks<T extends { id: string }>(
+/** Count across all the bot's tasks, including those left out of the shell. */
+export function withTaskCounts<T extends { id: string }>(
   db: DatabaseSync,
   bots: T[],
-): (T & { archivedTasks?: number })[] {
+): (T & { archivedTasks?: number; tasksWithModel?: number })[] {
   const counts = new Map(
     db
       .prepare(
-        "SELECT bot_id, COUNT(*) AS archived FROM tasks WHERE archived_at IS NOT NULL GROUP BY bot_id",
+        `SELECT bot_id, COUNT(archived_at) AS archived, COUNT(model) AS own_models
+          FROM tasks WHERE archived_at IS NOT NULL OR model IS NOT NULL GROUP BY bot_id`,
       )
       .all()
-      .map((row) => [String(row.bot_id), Number(row.archived)]),
+      .map((row) => [String(row.bot_id), row]),
   );
   return bots.map((bot) => {
-    const archived = counts.get(bot.id) ?? 0;
-    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+    const countsForBot = counts.get(bot.id);
+    if (!countsForBot) return bot;
+    const archivedTasks = Number(countsForBot.archived);
+    const tasksWithModel = Number(countsForBot.own_models);
+    return {
+      ...bot,
+      ...(archivedTasks > 0 && { archivedTasks }),
+      ...(tasksWithModel > 0 && { tasksWithModel }),
+    };
   });
 }
 
