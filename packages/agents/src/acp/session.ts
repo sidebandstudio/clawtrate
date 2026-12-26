@@ -7,10 +7,10 @@
 //
 // A turn's events come only from updates that arrive while its prompt is in flight: a replay of
 // the conversation while it loads, and anything said after a turn ended, belong to no turn and
-// are dropped. Behind its answer only a finished turn's words are still its own; the rest shows
-// nowhere, but still counts for the checks. Stop sends `session/cancel` and the turn ends when the
-// agent answers its prompt, so its last updates land in the stopped turn and a next prompt is not
-// sent before.
+// are dropped. Behind its answer only a finished turn's words, and the end of a step it shows, are
+// still its own; the rest shows nowhere, but still counts for the checks. Stop sends
+// `session/cancel` and the turn ends when the agent answers its prompt, so its last updates land in
+// the stopped turn and a next prompt is not sent before.
 
 import type {
   AgentEvent,
@@ -156,7 +156,7 @@ interface Turn {
   readonly lookingUp: Set<string>;
   /** Its prompt was sent: updates from now on are its own. */
   dispatched: boolean;
-  /** How its prompt was answered: of what the program sends then, only words may still be its own. */
+  /** How its prompt was answered: of what the program sends then, little may still be its own. */
   answered: "finished" | "over" | undefined;
   /** The read with its answer is over: what the conversation has cost by now isn't its own. */
   costKept: boolean;
@@ -1262,7 +1262,7 @@ export class AcpSession implements AgentSession {
       return this.#close({ failure: { kind: "other", rulesLeft: true, message } });
     }
     turn.heard += 1;
-    if (this.#isOf(turn, update)) for (const event of turn.updates.apply(update)) this.#emit(event);
+    for (const event of this.#shown(turn, update)) this.#emit(event);
     const ran = this.#agent.waitsForAnswer ? ranCall(update) : undefined;
     if (ran === undefined || this.#turn !== turn) return;
     if (!this.#asks.waitsOn(ran) && !turn.lookingUp.has(ran)) return;
@@ -1271,21 +1271,23 @@ export class AcpSession implements AgentSession {
   }
 
   /**
-   * Whether `update` is `turn`'s to show: all of it before the answer, and behind it what the
-   * conversation has cost so far, in the same read, and a finished turn's words. OpenCode before
-   * 1.19 can answer before its own last ones are out, and the end of a reply lost is worse than a
-   * few words too many. A cost that comes later is in the next turn's.
+   * What `update` shows in `turn`: all of it before the answer. Behind it, what the conversation has
+   * cost so far, in the same read, and of a finished turn its words and how a step that shows
+   * already ended. OpenCode before 1.19 can answer before its own last words are out, and the end
+   * of a reply lost is worse than a few words too many. A cost that comes later is in the next
+   * turn's.
    *
    * Once the next prompt is out, late words and steps join its turn: an update doesn't say which
    * prompt it is of. A message's id would tell some apart, but it is optional, and a program that
    * used one twice would lose a whole reply. The protocol has all of it sent before the answer.
    */
-  #isOf(turn: Turn, { sessionUpdate }: Record<string, unknown>): boolean {
-    if (turn.answered === undefined) return true;
-    if (sessionUpdate === "usage_update") return !turn.costKept;
-    return (
-      sessionUpdate === "agent_message_chunk" && turn.answered === "finished" && !turn.stopping
-    );
+  #shown(turn: Turn, update: Record<string, unknown>): AgentEvent[] {
+    const { answered, updates } = turn;
+    if (answered === undefined) return updates.apply(update);
+    if (update.sessionUpdate === "usage_update") return turn.costKept ? [] : updates.apply(update);
+    if (answered !== "finished" || turn.stopping) return [];
+    if (update.sessionUpdate === "agent_message_chunk") return updates.apply(update);
+    return updates.endOf(update);
   }
 
   #onRequest(id: RpcId, method: string, params: unknown) {

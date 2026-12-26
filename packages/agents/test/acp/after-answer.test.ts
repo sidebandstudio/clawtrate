@@ -1,6 +1,6 @@
 // A run on an ACP agent ends at the program's answer to its prompt (#6070). Of what stands behind it
-// in the same read, only a finished run's words join the reply. The rest shows nowhere, but still
-// counts for the checks. Scripted only.
+// in the same read, only a finished run's words join the reply, and a step it shows still ends. The
+// rest shows nowhere, but still counts for the checks. Scripted only.
 
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -114,6 +114,41 @@ describe("#6070: what comes behind a prompt's answer", () => {
     },
   );
 
+  it("#6070: a finished run's step that shows already ends as it says, with nothing else new, and one that doesn't never shows", async () => {
+    const { acp, heard, answer } = await run();
+    const step = (toolCallId: string, more: object) =>
+      acp.update({ sessionUpdate: "tool_call_update", toolCallId, ...more });
+    acp.update(STEP);
+    const file = {
+      toolCallId: "c2",
+      title: "Write",
+      kind: "edit",
+      locations: [{ path: "/work/a" }],
+    };
+    acp.update({ sessionUpdate: "tool_call", ...file, status: "in_progress" });
+    acp.say("Answer.");
+    answer("end_turn");
+    step("c1", { status: "completed", title: "Other", rawInput: { late: true } });
+    step("c2", { status: "failed" });
+    step("c3", { status: "completed", title: "Unknown" });
+    acp.say(" The end.");
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+    const [first, second, ...ends] = heard.of("work_item");
+    expect([first, second]).toMatchObject([
+      { title: "Run ls", status: "running" },
+      { title: "Write", status: "running" },
+    ]);
+    expect(ends).toEqual([
+      { ...first, status: "completed" },
+      {
+        ...second,
+        status: "failed",
+        changes: [{ path: "/work/a", kind: "changed", applied: false }],
+      },
+    ]);
+    expect(replies(heard)).toEqual(["Answer. The end."]);
+  });
+
   it("#6070: words and steps are no part of a stopped run", async () => {
     const { acp, session, heard, answer } = await run();
     acp.update({ sessionUpdate: "tool_call", ...CALL, status: "in_progress" });
@@ -150,12 +185,15 @@ describe("#6070: what comes behind a prompt's answer", () => {
     expect(replies(heard)).toEqual(["Some"]);
   });
 
-  it("#6070: words are no part of a run that was answered with an error", async () => {
+  it("#6070: words and steps are no part of a run that was answered with an error", async () => {
     const { acp, heard, id } = await run();
+    acp.update(STEP);
     acp.say("Some");
     acp.send({ jsonrpc: "2.0", id, error: { code: -32603, message: "broke" } });
     acp.say(" LATE");
+    acp.update(RAN);
     expect(await heard.ended("t1")).toMatchObject({ outcome: "failed" });
+    expect(heard.of("work_item").at(-1)).toMatchObject({ status: "interrupted" });
     expect(replies(heard)).toEqual(["Some"]);
   });
 
