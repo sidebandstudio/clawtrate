@@ -163,9 +163,13 @@ export const botsElsewhere = (
   connection: Pick<ConnectionState, "scopes" | "otherComputer">,
 ): boolean => connection.otherComputer?.current === true || !connection.scopes.includes("owner");
 
+/** The engine's own computer to its owner: "this PC" when its welcome says so, else "this Mac". */
+export const ownMac = (connection: Pick<ConnectionState, "ownComputer">): string =>
+  connection.ownComputer === "windows" ? "this PC" : "this Mac";
+
 /** This Mac to its owner. A paired manager needs the engine to offer its own screen. */
 export function availableMac(connection: ConnectionState): string | undefined {
-  if (connection.scopes.includes("owner")) return "this Mac";
+  if (connection.scopes.includes("owner")) return ownMac(connection);
   if (connection.macComputer && connection.scopes.includes("manage"))
     return machineName(connection);
   return undefined;

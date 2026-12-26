@@ -107,7 +107,12 @@ import { recoverQuestionFolders } from "./tasks/question-folders.ts";
 import { createAsker, type Asker, type AskerOptions } from "./tasks/asking.ts";
 import { createNamer, type Namer } from "./tasks/naming.ts";
 import { VIEW_UNAVAILABLE_CALLERS } from "./tools/computer-view.ts";
-import { TOOLS_RULES, TOOLS_RULES_ELSEWHERE, TOOLS_RULES_SENDING } from "./tools/index.ts";
+import {
+  TOOLS_RULES,
+  TOOLS_RULES_ELSEWHERE,
+  TOOLS_RULES_SENDING,
+  TOOLS_RULES_WINDOWS,
+} from "./tools/index.ts";
 import { createFileStore, FILE_NOT_REMOVED_LINE, sweepUnused } from "./tools/files.ts";
 import { createLibrary, type Library } from "./library/library.ts";
 import { createReplyFiles } from "./tools/reply-files.ts";
@@ -807,7 +812,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
     record.markLoggedReads();
     const live = new Live();
-    const rules = `${ENGINE_RULES}\n${TOOLS_RULES}`;
+    // The embedded engine has no control socket. It gets the system name from thisComputer().
+    const windows = options.control
+      ? options.control.platform === "win32"
+      : options.computer?.os.startsWith("Windows");
+    const ownComputer = windows && options.computerHost ? ("windows" as const) : undefined;
+    const rules = `${ENGINE_RULES}\n${ownComputer ? TOOLS_RULES_WINDOWS : TOOLS_RULES}`;
     const elsewhereRules = (machine: string) =>
       `${ENGINE_RULES}\n${sendsFiles(machine) ? TOOLS_RULES_SENDING : TOOLS_RULES_ELSEWHERE}`;
     const profile = join(folder, PROFILE_FOLDER);
@@ -893,6 +903,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ? { computerHost: null }
           : {}),
       computerName: names.own,
+      ...(ownComputer && { ownComputer }),
       canAsk: canAskOf,
       ...(t3Code && { t3Code }),
       offered: (word) => (machines || undefined)?.offered(word),
@@ -1039,6 +1050,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       ...(options.allowedOrigins === undefined ? {} : { allowedOrigins: options.allowedOrigins }),
       ...(options.computer === undefined ? {} : { computer: options.computer }),
       ...(screen && { virtualScreen: true as const }),
+      ...(ownComputer && { ownComputer }),
       ...(options.calls === undefined ? {} : { calls: options.calls }),
       ...(options.people === undefined ? {} : { people: options.people }),
       lowOnSpace: () => lowOnSpace(folder),

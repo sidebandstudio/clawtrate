@@ -67,6 +67,8 @@ export interface ToolContext {
   readonly checks?: RunChecks;
   /** What a sentence calls the engine's computer now (`computerNames`), if known. */
   computerName?(): string | undefined;
+  /** An engine on Windows with a computer host: its sentences name a PC, not a Mac. */
+  readonly ownComputer?: "windows";
   /** What a bot can be made to ask about before each use, as its Rules page offers it. */
   canAsk?(): (bot: AskingBot) => CanAsk;
   /** How T3 Code is reached on the engine's computer (#49); absent where the engine reaches none. */

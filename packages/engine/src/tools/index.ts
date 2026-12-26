@@ -1,4 +1,4 @@
-import { COMPUTER_RULES } from "./computer.ts";
+import { computerRules } from "./computer.ts";
 import { PICTURE_FILE_RULE } from "./set-bot-picture.ts";
 
 export {
@@ -111,7 +111,7 @@ export const SETTINGS_RULES = settingsRules(
  * `elsewhere`: a session on another machine, told only of the tools it has there (#2531); `sends`:
  * whether `send_file` is one of them.
  */
-const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
+const toolsRules = (elsewhere: boolean, sends = !elsewhere, own?: "windows") =>
   "The clawtrate tools act on the app for you: rename_bot and set_bot_picture change your own " +
   "name and picture; set_job and set_instructions change your own job and instructions, and " +
   "set_asking turns your own Ask before changes on; set_effort changes your own effort, and " +
@@ -194,7 +194,7 @@ const toolsRules = (elsewhere: boolean, sends = !elsewhere) =>
       "returned.\n") +
   (elsewhere
     ? settingsRules("set_bot_model moves you to another agent or model.")
-    : `${SETTINGS_RULES}\n${COMPUTER_RULES}`) +
+    : `${SETTINGS_RULES}\n${computerRules(own)}`) +
   "\n" +
   "For flashcards, a working mockup, an interactive explanation, a chart to play with or anything the " +
   "person should see and use, build a complete page. Use preview_page privately at 728 and 360 px, look " +
@@ -213,3 +213,5 @@ export const TOOLS_RULES = toolsRules(false);
 export const TOOLS_RULES_ELSEWHERE = toolsRules(true);
 /** For a session on a machine that offers the files its bot sends (`offer.ts`). */
 export const TOOLS_RULES_SENDING = toolsRules(true, true);
+/** On an engine on Windows with a computer host (`ownComputer`). */
+export const TOOLS_RULES_WINDOWS = toolsRules(false, true, "windows");

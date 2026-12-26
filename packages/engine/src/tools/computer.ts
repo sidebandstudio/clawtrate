@@ -4,6 +4,7 @@ import type { Payload } from "../types.ts";
 import type { DirectCall } from "../server.ts";
 import type { DirectRequest } from "../bots/work.ts";
 import { macLevelOf } from "../bots/mac-access.ts";
+import { macLevelRefusal } from "../bots/mac-level.ts";
 import type { MacLevel } from "../wire/frames.ts";
 import { input, actionOf, VIEW_ONLY_ACTIONS } from "./computer-actions.ts";
 import { computerActivity } from "./computer-activity.ts";
@@ -32,6 +33,13 @@ const PERSON_MS = 2 * 60_000;
 /** What the bot is told when its rules refuse computer use once its card was answered. */
 export const RULED_OUT = "Not started. A rule set while this waited doesn't allow it.";
 
+const APPROVAL_RULE =
+  "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
+  "setting for the person, ask them with ask_question, unless they already asked for exactly " +
+  "that. This is an approval: ask in a routine's run too. " +
+  "If the answer comes later as a new message, look again first, and ask again if anything has " +
+  "changed, such as the price, the recipient or the page. ";
+
 /** The session guide and the tool listing must give the same fallback rule. */
 export const COMPUTER_RULES =
   "To use a Mac desktop or app, try the computer tool first. Use AppleScript or JXA from the " +
@@ -41,17 +49,41 @@ export const COMPUTER_RULES =
   "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
   "Do not retry or use a script or another tool to get around it. " +
   "Only the person answers Mac permission dialogs. Never answer one yourself. " +
-  "Before you click something that sends, posts, buys, deletes, or changes an account or a " +
-  "setting for the person, ask them with ask_question, unless they already asked for exactly " +
-  "that. This is an approval: ask in a routine's run too. " +
-  "If the answer comes later as a new message, look again first, and ask again if anything has " +
-  "changed, such as the price, the recipient or the page. " +
+  APPROVAL_RULE +
   "If computer says the engine runs in the background, tell the person that plainly in " +
   "one line, and don't send them to permissions, System Settings or a restart: none of them " +
   "changes it. " +
   "If computer says that Clawtrate isn't installed or is too old, where it has to be, or that " +
   "there is more than one copy of it, tell the person that in its own words. Never install, " +
   "update, delete, move or open a copy yourself.";
+
+/** The same rule on Windows, where the engine's own computer is a PC (`ownComputer`). */
+export const WINDOWS_COMPUTER_RULES =
+  "To use a Windows desktop or app, try the computer tool first. Use PowerShell from the shell " +
+  "only if computer is unavailable or cannot do the job. Never use a fallback to bypass a " +
+  "permission, a refusal, Stop or Take control. If the PC is locked, has no display or has no " +
+  "one signed in, stop and say why in one line. Do not retry or ask anyone to unlock it. " +
+  "If screen capture fails or needs confirmation, stop and tell the person why in one line. " +
+  "Do not retry or use a script or another tool to get around it. " +
+  "Only the person answers a Windows administrator prompt. Never answer one yourself. " +
+  APPROVAL_RULE +
+  "If computer says the engine runs in the background, tell the person that plainly in " +
+  "one line, and don't send them to settings or a restart: neither changes it. " +
+  "If computer says that Clawtrate isn't installed or is too old, or that there is more than " +
+  "one copy of it, tell the person that in its own words. Never install, update, delete, move " +
+  "or open a copy yourself.";
+
+/** The fallback rule for the engine's own computer: a PC's on Windows, else a Mac's. */
+export const computerRules = (own?: "windows") =>
+  own === "windows" ? WINDOWS_COMPUTER_RULES : COMPUTER_RULES;
+
+/** What the bot is told when its input would land in Clawtrate's own window. */
+const OWN_WINDOW = {
+  mac: "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
+  windows:
+    "Clawtrate's own window is only for the person. Open another app from the Start menu or " +
+    "with alt+tab.",
+};
 
 /** Said first when typing stopped part-way, so the bot types nothing twice. */
 function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
@@ -70,7 +102,7 @@ function typedSoFar(action: ComputerAction, { typed }: ComputerResult) {
   );
 }
 
-function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
+function resultOf(result: ComputerResult, words: ComputerWords, typed = "", own?: "windows") {
   const refuse = (reason: string): never => {
     throw new ToolRefusal(typed + reason);
   };
@@ -94,9 +126,7 @@ function resultOf(result: ComputerResult, words: ComputerWords, typed = "") {
     case "recording":
       return refuse(words[result.status]);
     case "own-window":
-      return refuse(
-        "Clawtrate's own window is only for the person. Press cmd+space to open another app.",
-      );
+      return refuse(OWN_WINDOW[own ?? "mac"]);
     default:
       return refuse(words.failed);
   }
@@ -130,6 +160,7 @@ async function ask(
   app: "installed" | "first" | "again" | undefined,
   level: MacLevel,
   once: boolean,
+  own?: "windows",
 ) {
   const by = once
     ? context.record.view(
@@ -150,7 +181,7 @@ async function ask(
       ...(app === "again" && { reinstallFor: name }),
     },
     prompt:
-      `${name} wants to ${level === "view" ? "see" : "use"} this Mac` +
+      `${name} wants to ${level === "view" ? "see" : "use"} this ${own === "windows" ? "PC" : "Mac"}` +
       (by === undefined ? "" : ` for ${by}`),
     options:
       app === "again"
@@ -277,7 +308,12 @@ function keptTask() {
 }
 
 /** A single turn owns the display. A second call cannot queue input behind a pending approval. */
-export function computerTool(host: ComputerHost | null, name?: () => string | undefined) {
+export function computerTool(
+  host: ComputerHost | null,
+  name?: () => string | undefined,
+  /** An engine on Windows with a computer host: its sentences name a PC. */
+  own?: "windows",
+) {
   let owner:
     | {
         botId: string;
@@ -403,12 +439,14 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
     name: "computer",
     ownCard: true,
     description:
-      COMPUTER_RULES +
+      computerRules(own) +
       " Clawtrate asks for access. Take a screenshot first. Use pixels from the latest screenshot " +
-      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like cmd+space or enter, or text to type.",
+      "for x,y and drag to to_x,to_y. Scroll by lines. Give keys like " +
+      (own === "windows" ? "alt+tab" : "cmd+space") +
+      " or enter, or text to type.",
     input,
     async run(args, context) {
-      const words = computerWords(name?.());
+      const words = computerWords(name?.(), own);
       const action = actionOf(args);
       const { record, taskId, botId } = context;
       const turn = record.snapshot(taskId, 1).turns.find((t) => t.status === "running");
@@ -510,7 +548,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
             try {
               const until = AbortSignal.any([signal, card.signal]);
               const once = run.yes === false;
-              const answer = await ask(context, turn.id, bot.name, until, app, asked, once);
+              const answer = await ask(context, turn.id, bot.name, until, app, asked, once, own);
               if (card.signal.aborted && !signal.aborted) {
                 // A yes that came just before is one to the level it asked about: it gives nothing.
                 if (answer) settle(answer.requestId, false);
@@ -658,7 +696,7 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           return typed + run.stopReason;
         }
         if (result.status === "locked" || result.status === "display") run.stop.abort();
-        return resultOf(result, words, typed);
+        return resultOf(result, words, typed, own);
       } catch (error) {
         if (signal.aborted && !(error instanceof ToolRefusal)) return refuse(cutOff());
         throw error;
@@ -693,19 +731,23 @@ export function computerTool(host: ComputerHost | null, name?: () => string | un
           const { receipt } = commit("computer.permission", { botId, on });
           // The record refuses a switch only for a bot that is gone or works on another computer.
           return receipt.status === "refused"
-            ? { refused: computerWords(name?.()).otherBot }
+            ? { refused: computerWords(name?.(), own).otherBot }
             : { value: null };
         },
         "computer.level"({ botId, level }: Payload) {
           const { receipt } = commit("computer.level", { botId, level });
           return receipt.status === "refused"
-            ? { refused: computerWords(name?.()).otherBot }
+            ? { refused: computerWords(name?.(), own).otherBot }
             : { value: null };
         },
         "computer.level.undo"({ botId, changeId }: Payload) {
           const { receipt } = commit("computer.level.undo", { botId, changeId });
           return receipt.status === "refused"
-            ? { refused: receipt.error ?? computerWords(name?.()).otherBot }
+            ? {
+                refused: receipt.error
+                  ? macLevelRefusal(receipt.error, own)
+                  : computerWords(name?.(), own).otherBot,
+              }
             : { value: null };
         },
         /**

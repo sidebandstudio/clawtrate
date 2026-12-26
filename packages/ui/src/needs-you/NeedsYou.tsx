@@ -18,6 +18,7 @@ export function NeedsYou({
   tasksByBot,
   place,
   on,
+  here,
   asked,
   onOpen,
 }: {
@@ -27,6 +28,8 @@ export function NeedsYou({
   place: string | null;
   /** On a device that isn't the owner's, the computer the bots live on (`allowedOn`). */
   on: string | undefined;
+  /** The engine's own computer to its owner (`ownMac`). */
+  here?: string;
   /** A link asks for the list: all of it shows, with the keyboard on a bot's first request. */
   asked: boolean;
   onOpen: (botId: string, key: string) => void;
@@ -99,7 +102,7 @@ export function NeedsYou({
         ))}
         {computer.ask !== null && <ComputerRow ask={computer.ask} onOpen={computer.open} />}
         {shown.map((row) => {
-          const words = needsYouWords(row, row.settled, on);
+          const words = needsYouWords(row, row.settled, on, here);
           return (
             <li key={row.asking.requestId}>
               <button

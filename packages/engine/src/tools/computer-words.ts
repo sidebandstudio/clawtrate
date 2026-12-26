@@ -4,12 +4,13 @@ import { data } from "../situation.ts";
  * What the computer tool and its view say when they can't go on, to the bot and in its action's
  * card. `host` is the engine's own computer as its sentences name it (`computerNames`): a
  * sentence is read on any device, so it never says "this Mac". With no name it says the bot's.
+ * On a PC (`own`), nothing names a Mac's permissions, folders or settings.
  */
-export function computerWords(host?: string) {
+export function computerWords(host?: string, own?: "windows") {
   const name = data(host ?? "") || undefined;
   const it = name ?? "the bot's computer";
   const It = name ?? "The bot's computer";
-  return {
+  const words = {
     locked: `${It} is locked.`,
     display: `${It} has no available display.`,
     inUse: `${It} is already in use.`,
@@ -48,6 +49,24 @@ export function computerWords(host?: string) {
     // Of a bot that works on another computer, whose own this one isn't.
     otherBot: `This bot can't use ${name ?? "that Mac"}.`,
     otherTask: `This task isn't on ${name ?? "that computer"}.`,
+  };
+  if (own !== "windows") return words;
+  return {
+    ...words,
+    // Windows has no such permission to grant: the host never answers with these.
+    accessibility: words.noHost,
+    recording: words.noHost,
+    background:
+      `The engine on ${it} runs in the background, where computer use isn't available. ` +
+      "Restarting Clawtrate won't change that.",
+    copies:
+      `There is more than one copy of Clawtrate on ${it}. Keep only the installed one, then ask ` +
+      "again.",
+    absent: `Clawtrate isn't installed on ${it}. Install it there and open it once, then ask again.`,
+    outside:
+      `Clawtrate has to be installed before a bot can use ${it}. Install it, open it, then ask ` +
+      "again.",
+    otherBot: `This bot can't use ${name ?? "that PC"}.`,
   };
 }
 

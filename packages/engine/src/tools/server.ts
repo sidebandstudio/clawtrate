@@ -321,6 +321,8 @@ export interface ToolEndpointOptions {
   computerHost?: ComputerHost | null;
   /** What a sentence calls the engine's computer now (`computerNames`). */
   computerName?: () => string | undefined;
+  /** An engine on Windows with a computer host: its sentences name a PC. */
+  ownComputer?: "windows";
   /** What a bot can be made to ask about before each use (`bots/can-ask.ts`). */
   canAsk?: () => (bot: AskingBot) => CanAsk;
   /** Present only while Google sign-in is configured: the tools that use a granted account. */
@@ -556,7 +558,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
   const computer =
     options.computerHost === undefined
       ? undefined
-      : computerTool(options.computerHost, options.computerName);
+      : computerTool(options.computerHost, options.computerName, options.ownComputer);
   // Its level is offered where a bot can use the Mac at all.
   const macTools = computer
     ? [computer.tool, ...(options.computerHost ? [setMacAccess, setMacLevel] : [])]
@@ -778,6 +780,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
     ownersWords: (turnId) => record.view((state) => ownersWords(state, turnId)),
     ownWords: (turnId) => record.view((state) => ownWords(state, turnId)),
     ...(options.computerName && { computerName: options.computerName }),
+    ...(options.ownComputer && { ownComputer: options.ownComputer }),
     ...(options.canAsk && { canAsk: options.canAsk }),
     ...(options.t3Code && { t3Code: options.t3Code }),
     stillAsks,

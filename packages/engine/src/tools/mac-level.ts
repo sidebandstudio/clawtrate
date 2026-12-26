@@ -3,7 +3,12 @@
 // own message started, and only their press raises it (`bots/mac-level.ts`).
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { MAC_LEVEL_WORDS as W, macControlRequest } from "../bots/mac-level.ts";
+import {
+  MAC_LEVEL_WORDS as W,
+  macControlRequest,
+  macLevelRefusal,
+  macLevelWords,
+} from "../bots/mac-level.ts";
 import { ownersTurn } from "../turns/speaker.ts";
 import { defineTool, goesOn, refuse, type ToolContext } from "./tool.ts";
 
@@ -16,18 +21,18 @@ async function askForControl(context: ToolContext): Promise<string> {
   if (turnId === undefined) return refuse(W.stopped);
   const requestId = `mac-level-${randomUUID()}`;
   const name = record.view((state) => state.bot(botId))!.name;
-  const request = macControlRequest(turnId, requestId, name);
+  const request = macControlRequest(turnId, requestId, name, context.ownComputer);
   let refused: string | null = null;
   await context.awaitAnswer(turnId, requestId, () => {
     const { receipt, events } = context.commit("turn.request", request);
     refused = receipt.error;
     return events.length > 0;
   });
-  if (refused !== null) return refuse(refused);
+  if (refused !== null) return refuse(macLevelRefusal(refused, context.ownComputer));
   // A yes counts only as the level goes up with it.
   context.commit("computer.level.given", { turnId, requestId });
   const card = record.view((state) => state.request(turnId, requestId));
-  if (card?.action?.macControl === "given") return W.given;
+  if (card?.action?.macControl === "given") return macLevelWords(context.ownComputer).given;
   if (card?.status === "answered" || card?.status === "skipped") return W.kept;
   if (card?.status === "open") context.commit("turn.request", { ...request, status: "dismissed" });
   if (!goesOn(context)) return refuse(W.stopped);
@@ -53,12 +58,13 @@ export const setMacLevel = defineTool({
     const { record, turnId } = context;
     // With a team, what a bot may do on this Mac is the owner's to ask for, as it is in Settings.
     if (record.view((state) => state.team() && !(turnId && ownersTurn(state, turnId))))
-      return refuse(W.onlyTheOwner);
+      return refuse(macLevelWords(context.ownComputer).onlyTheOwner);
     if (level === "view_and_control")
       return viewOnlyNow(context) ? askForControl(context) : "You are already on View and control.";
     const { botId, taskId } = context;
     const { receipt, events } = context.commit("computer.level.own", { botId, taskId });
-    if (receipt.status === "refused") return refuse(receipt.error ?? W.cantHere);
+    if (receipt.status === "refused")
+      return refuse(macLevelRefusal(receipt.error ?? W.cantHere, context.ownComputer));
     return events.length === 0
       ? "You are already on View only."
       : "You are on View only now: you can take screenshots, and nothing else. The person can " +

@@ -225,7 +225,13 @@ function SentWhole({ view }: { view: ApprovalView }) {
   );
 }
 
-function macResult(card: Approval, machine: string, checking: boolean): string | null {
+function macResult(
+  card: Approval,
+  machine: string,
+  checking: boolean,
+  /** The engine's own computer, as its access is named: "PC" on Windows (`ownComputer`). */
+  kind: "Mac" | "PC",
+): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
   // A yes to a bot on View only is one to looking.
@@ -240,8 +246,8 @@ function macResult(card: Approval, machine: string, checking: boolean): string |
     if (card.status !== "allowed" || macAccess !== "granted") return null;
     return `Clawtrate is installed on ${machine}. ${reinstallFor} can still ${looks ? "see" : "use"} it in every task.`;
   }
-  if (card.status !== "allowed") return "Mac access closed";
-  const allowed = looks ? "View only Mac access allowed" : "Mac access allowed";
+  if (card.status !== "allowed") return `${kind} access closed`;
+  const allowed = looks ? `View only ${kind} access allowed` : `${kind} access allowed`;
   return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
 }
 
@@ -264,7 +270,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   const run = env.runOf(card.runId);
   const on =
     (card.action?.macControl && availableMac(env.connection)) || engineMachine(env.connection);
-  const view = approvalView(named(card, allowedOn(env.connection)), env.bots, env.bot, on);
+  const own = env.connection.ownComputer === "windows" ? "PC" : "Mac";
+  const view = approvalView(named(card, allowedOn(env.connection)), env.bots, env.bot, on, own);
   const section = useRef<HTMLElement>(null);
   const resolvedLine = useRef<HTMLElement>(null);
   const focusInside = useRef(false);
@@ -371,7 +378,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
       const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
-      const result = macResult(card, machine, checking);
+      const result = macResult(card, machine, checking, own);
       if (!result) return null;
       return (
         <p

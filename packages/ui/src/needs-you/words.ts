@@ -43,13 +43,15 @@ const USES_MAC = "uses-mac";
 export const aboutItsMac = (of: { action?: { computer?: string }; setting?: string }): boolean =>
   of.action?.computer === "consent" || of.setting === USES_MAC;
 
-/**
- * The engine's words about a bot's Mac (`aboutItsMac`), as this device reads them. The engine writes
- * "this Mac", after any name: on a device that isn't the owner's, that is the computer the bots live
- * on, `on` (`allowedOn`).
- */
-export const macAsk = (words: string, on: string | undefined): string =>
-  on === undefined ? words : words.replace(/this Mac(?!.*this Mac)/su, () => itsOwn(on));
+/** Name the bot's computer on a paired device, keeping the bot's and the person's names. */
+export function macAsk(words: string, on: string | undefined): string {
+  if (on === undefined) return words;
+  // Consent can end with whose message or routine this is. That name can include "this PC" too.
+  const consent = /^(.* wants to (?:see|use) )this (?:Mac|PC)( for .*)?$/su.exec(words);
+  if (consent) return `${consent[1]}${itsOwn(on)}${consent[2] ?? ""}`;
+  // In a setting or its Undo, the computer always follows the last name.
+  return words.replace(/this (?:Mac|PC)(?!.*this (?:Mac|PC))/su, () => itsOwn(on));
+}
 
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
@@ -112,7 +114,13 @@ const oneLine = (text: string): string => text.replace(/\s+/gu, " ").trim();
  * device that isn't the owner's: the computer the bots live on, where what only the owner may
  * allow is allowed (`allowedOn`).
  */
-export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
+export function needsYouWords(
+  row: NeedsYouRow,
+  settled = false,
+  on?: string,
+  /** The engine's own computer to its owner (`ownMac`). */
+  here?: string,
+) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
   // The engine's own question: the question, then what a yes allows.
@@ -120,7 +128,7 @@ export function needsYouWords(row: NeedsYouRow, settled = false, on?: string) {
   const prompt = asking.stopAsking
     ? stopAskingTitle(botName)
     : asking.action?.macControl
-      ? macControlTitle(botName, on === undefined ? undefined : itsOwn(on))
+      ? macControlTitle(botName, on === undefined ? here : itsOwn(on))
       : oneLine(question ?? asksWords(asking, settled));
   const asked = aboutItsMac(asking) ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");

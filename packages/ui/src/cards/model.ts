@@ -192,6 +192,7 @@ export function approvalView(
   taskBot: Bot | undefined,
   /** On the engine, the machine the request is for. */
   on?: string,
+  computer: "Mac" | "PC" = "Mac",
 ): ApprovalView {
   const own = taskBot?.name ?? "The bot";
   const asker = nameOf(bots, card.agentId, own);
@@ -200,7 +201,7 @@ export function approvalView(
     card.stopAsking !== undefined
       ? stopAskingWords(asker)
       : card.action?.macControl !== undefined
-        ? macControlWords(asker, on)
+        ? macControlWords(asker, on, computer)
         : null;
   // The engine's own question: the question on its first line, then what a yes allows.
   const [question, ...allows] = ownersLines(card, card.plugin?.title ?? "");
