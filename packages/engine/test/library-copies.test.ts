@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1289,6 +1290,33 @@ describe("a bot's own skill of a shared one's name", () => {
     expect(libraryOwnSkill(["Wren", "Otto", "Pip"], "tide")).toBe(
       `Wren, Otto and Pip already have their ${rule}`,
     );
+  });
+
+  it("#2112: a retained Windows junction blocks Undo before either original moves", async () => {
+    const at = await withOwn();
+    const link = join(at.folder(), ".agents/skills/tide");
+    rmSync(link);
+    at.put(".agents/skills/tide/SKILL.md", "The other.\n");
+    at.give();
+    await at.run();
+    const archived = at.archived();
+    expect(Object.values(archived).sort()).toEqual([MINE, "The other.\n"]);
+    const target = join(at.folder(), "skills/tide");
+    for (const place of PLACES) {
+      const path = join(at.folder(), place, "tide");
+      rmSync(path);
+      symlinkSync(target, path, "junction");
+    }
+    const before = lstatSync(link).ino;
+    at.undo();
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await at.library.copies.place("bot-2", "undo", false);
+    expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+    expect(at.archived()).toEqual(archived);
+    expect(at.skills()).toEqual(copy("One."));
+    expect(lstatSync(link).ino).toBe(before);
+    expect(readlinkSync(link)).toBe(target);
   });
 
   it("#4321: two folders of the name that stood side by side both go back to where they were", async () => {

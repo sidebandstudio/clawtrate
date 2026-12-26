@@ -343,6 +343,21 @@ export function createCopies(options: {
       (at) => folded(at) === folded(entry.at) || !beside.includes(at),
     );
   };
+  /** Check every place before taking the shared copy out or moving any original back. */
+  const checkReturns = (botId: string, own: OwnMove, copy: BotCopy) => {
+    for (const entry of own.entries) {
+      if (!copy.on && entry.copy !== undefined) continue;
+      if (staysAside(own, entry, copy) || !isArchived(botId, entry.as)) continue;
+      const name = basename(entry.at);
+      if (isTakenAgain(botId, own, entry, copy.has?.name)) throw new CopyLeft(skillBackTaken(name));
+      // A junction looks like the engine's own link to takenBy, but Windows keeps it in place.
+      const parts = entry.at.split("/").slice(0, -1);
+      if (parts.length === 1) continue;
+      const place = walk(folderOf(botId), parts, false);
+      if (place && entryAt(join(place.at(-1)!.path, name)))
+        throw new CopyLeft(skillBackTaken(name));
+    }
+  };
   /**
    * What an Undo that leaves the skill on brings at the bot's next run: `itsCopy`, the copy it had
    * changed, once its place is free; `keepsName`, one of its own at the shared one's name, which had
@@ -590,6 +605,8 @@ export function createCopies(options: {
   ): CopyRan | ToBuild => {
     const own = rows.owns(botId)[skillId];
     const undone = comingBack(own);
+    if (process.platform === "win32" && own !== undefined)
+      checkReturns(botId, own, rows.copy(skillId, botId));
     // Undone before a run moved any, or a start cut short had put them back.
     if (own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
       giveBack(botId, skillId);
