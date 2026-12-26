@@ -178,6 +178,8 @@ let idle: NodeJS.Timeout | undefined;
 let held = 0;
 let retryAt = 0;
 let engines = 0;
+/** The last engine began to close: a read still under way starts no helper. */
+let closed = false;
 let reporting = 0;
 const closing = new Set<Promise<void>>();
 /** How long one answer may take, once the helper is ready. */
@@ -220,7 +222,7 @@ function unavailable(worker: Worker): void {
 }
 
 function start(): Worker | undefined {
-  if (Date.now() < retryAt) return undefined;
+  if (closed || Date.now() < retryAt) return undefined;
   let worker: Worker;
   try {
     worker = new Worker(PIPE, {
@@ -294,15 +296,23 @@ export async function prepareReports(): Promise<() => void> {
   };
 }
 
-/** Warm the shared helper on startup. The last engine waits for its child on shutdown. */
-export async function prepareFolderReads(): Promise<() => Promise<void>> {
+/**
+ * Warm the shared helper on startup. The last engine waits for its child on shutdown: one that still
+ * starts is stopped at once, so nothing waits for it, and any other once `rest` has ended.
+ */
+export async function prepareFolderReads(): Promise<(rest?: Promise<unknown>) => Promise<void>> {
   engines++;
+  closed = false;
   await warmSoon();
-  return async () => {
+  return async (rest) => {
     if (--engines !== 0) return;
+    closed = true;
+    if (pipe && starting) stop(pipe);
+    await rest;
     // A cancelled search may still be waiting for a late answer. Closing the last
     // engine releases those handles too, even if the helper never answers.
-    if (pipe) stop(pipe);
+    // An engine that opened meanwhile keeps the helper.
+    if (pipe && engines === 0) stop(pipe);
     await Promise.all(closing);
   };
 }

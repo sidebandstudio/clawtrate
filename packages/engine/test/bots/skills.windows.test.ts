@@ -173,6 +173,37 @@ function entryOf(path: string): string {
 const shape = (left: { reason: string; name: string | null; path: string }[]) =>
   left.map(({ reason, name, path }) => [reason, name, path]).sort();
 
+/** Start the helper only when its competitor is watching. Stop the child even if the helper fails. */
+async function compete<T>(script: string, args: string[], stop: string, run: () => Promise<T>) {
+  const child = spawn(process.execPath, ["-e", script, ...args, stop], {
+    stdio: ["ignore", "pipe", "inherit", "ipc"],
+  });
+  let out = "";
+  child.stdout!.on("data", (chunk) => (out += String(chunk)));
+  const ready = Promise.withResolvers<void>();
+  child.once("message", (message) => {
+    if (message === "ready") ready.resolve();
+  });
+  child.once("error", ready.reject);
+  const ended = new Promise<number | null>((resolve) => {
+    child.once("close", (code) => {
+      ready.reject(new Error("The other program ended before it was ready."));
+      resolve(code);
+    });
+  });
+  let result: T;
+  try {
+    await ready.promise;
+    result = await run();
+  } finally {
+    writeFileSync(stop, "");
+    const code = await ended;
+    rmSync(stop);
+    expect(code).toBe(0);
+  }
+  return { result, out };
+}
+
 describe.runIf(process.platform === "win32")("a bot's skills on Windows, links refused", () => {
   it("#2112: links each skill with a junction that opens to it, and makes nothing more after", async () => {
     const { root, id, folder } = setUp();
@@ -497,14 +528,12 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     // Another program waits for the place's first junction, the first name's, whose target is held
     // from then on. Then, until the place's last junction is made, it tries over and over to put a
     // junction out of the bot's folder in place of that target.
-    const swapper = spawn(
-      process.execPath,
-      [
-        "-e",
-        `const fs = require("node:fs");
+    const { result: made, out } = await compete(
+      `const fs = require("node:fs");
          const [first, target, away, elsewhere, last, stop] = process.argv.slice(1);
          const there = (path) => fs.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
          let said = "kept", tries = 0;
+         process.send("ready");
          while (!there(stop) && !there(last)) {
            if (!there(first)) continue;
            tries += 1;
@@ -512,24 +541,10 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
            catch (error) { said = error.code; }
          }
          process.stdout.write(JSON.stringify({ said, tries }));`,
-        join(place, names[0] as string),
-        target,
-        `${target}-away`,
-        elsewhere,
-        join(place, names.at(-1) as string),
-        stop,
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] },
+      [join(place, names[0]!), target, `${target}-away`, elsewhere, join(place, names.at(-1)!)],
+      stop,
+      () => makeJunctions(folder, idOf(folder), [lackingAt(folder, PLACE_PARTS[1], names)]),
     );
-    let out = "";
-    swapper.stdout.on("data", (chunk) => (out += String(chunk)));
-    const ended = new Promise((resolve) => swapper.on("close", resolve));
-    const made = await makeJunctions(folder, idOf(folder), [
-      lackingAt(folder, PLACE_PARTS[1], names),
-    ]);
-    writeFileSync(stop, "");
-    await ended;
-    rmSync(stop);
     expect(made).toEqual([{ made: names, taken: [], stopped: false }]);
     const { said, tries } = JSON.parse(out) as { said: string; tries: number };
     console.log(
@@ -648,45 +663,30 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     // The second place is the bot's folder itself. Windows refuses to rename a folder while one
     // below it is open, so between two of its junctions only the run's hold on the bot's folder
     // keeps another program from taking its path.
-    const run = makeJunctions(folder, idOf(folder), [
-      lackingAt(folder, PLACE_PARTS[0], ["alpha"]),
-      lackingAt(folder, [], names),
-    ]);
     const second = () => readdirSync(folder).filter((name) => name.startsWith("s-"));
-    // Once the second place has its first junction, the first place's folders are let go.
-    await vi.waitFor(() => expect(second().length).toBeGreaterThan(0), {
-      timeout: 30_000,
-      interval: 2,
-    });
-    const during = second().length;
     const away = `${folder}-away`;
-    // Another program tries to rename the bot's folder, over and over, until half the second
-    // place's junctions are made, while the run still holds it; once it can, it puts a folder of its
-    // own at the bot's path.
-    const renamer = spawn(
-      process.execPath,
-      [
-        "-e",
-        `const fs = require("node:fs"); const { join } = require("node:path");
-         const [folder, away, half] = process.argv.slice(1);
+    // Try to rename the bot between the first junction in the second place and the halfway mark.
+    const { out } = await compete(
+      `const fs = require("node:fs"); const { join } = require("node:path");
+         const [folder, away, half, stop] = process.argv.slice(1);
+         const there = (path) => fs.lstatSync(path, { throwIfNoEntry: false }) !== undefined;
          let said = "kept", tries = 0;
-         while (fs.lstatSync(join(folder, half), { throwIfNoEntry: false }) === undefined) {
+         process.send("ready");
+         while (!there(stop) && !there(join(folder, half))) {
+           if (!there(join(folder, "s-0"))) continue;
            tries += 1;
            try { fs.renameSync(folder, away); fs.mkdirSync(join(folder, "skills"), { recursive: true }); said = "renamed"; break; }
            catch (error) { said = error.code; }
          }
          process.stdout.write(JSON.stringify({ said, tries }));`,
-        folder,
-        away,
-        `s-${names.length / 2}`,
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] },
+      [folder, away, `s-${names.length / 2}`],
+      `${folder}-stop`,
+      () =>
+        makeJunctions(folder, idOf(folder), [
+          lackingAt(folder, PLACE_PARTS[0], ["alpha"]),
+          lackingAt(folder, [], names),
+        ]),
     );
-    let out = "";
-    renamer.stdout.on("data", (chunk) => (out += String(chunk)));
-    const ended = new Promise((resolve) => renamer.on("close", resolve));
-    await run;
-    await ended;
     const { said: renamed, tries } = JSON.parse(out) as { said: string; tries: number };
     // Each junction, in whichever folder it is now, leads into that folder.
     for (const tree of [folder, away]) {
@@ -703,10 +703,8 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
         expect(readlinkTarget(link), link).toBe(join(tree, "skills", name));
       }
     }
-    console.log(
-      `renaming the bot's folder from ${during} of ${names.length} made: ${tries} tries, ${renamed}`,
-    );
-    expect(during).toBeLessThan(names.length);
+    console.log(`renaming the bot's folder during linking: ${tries} tries, ${renamed}`);
+    expect(tries).toBeGreaterThan(0);
     expect(renamed).not.toBe("renamed");
     expect(second()).toHaveLength(names.length);
   });
@@ -953,7 +951,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     ]);
   });
 
-  it("at start writes nothing in a found folder it holds back for a link out of it, though it lacks the engine's files", () => {
+  it("at start writes nothing in a found folder it holds back for a link out of it, though it lacks the engine's files", async () => {
     const { root, id, folder, outside } = setUp(["alpha"]);
     // A junction out of the folder where the agent's program looks, no CLAUDE.md, and its bot.json
     // as a person saved it: a repair would write both.
@@ -970,7 +968,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     const was = [contentsOf(folder), entryOf(join(folder, "bot.json"))];
     const record = testRecord();
     for (let start = 0; start < 2; start++) {
-      checkBots({ record, botsRoot: root });
+      await checkBots({ record, botsRoot: root });
       expect(record.shell().bots.map((bot) => bot.id)).not.toContain(id);
       expect([contentsOf(folder), entryOf(join(folder, "bot.json"))]).toEqual(was);
       expect(readFileSync(join(folder, "bot.json")).equals(bytes)).toBe(true);
@@ -981,7 +979,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
   // by its path, the place, or the folder above it, is swapped for a junction to a folder with no
   // links in it, whose listing would hide the link out.
   for (const swapped of [".claude/skills", ".claude"] as const) {
-    it(`at start holds back a folder with a link out of it, though ${swapped} is swapped for a junction as its place is read`, () => {
+    it(`at start holds back a folder with a link out of it, though ${swapped} is swapped for a junction as its place is read`, async () => {
       const { root, id, folder, outside } = setUp(["alpha"]);
       const place = join(folder, ".claude", "skills");
       mkdirSync(place, { recursive: true });
@@ -1001,7 +999,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
         if (at === place && !existsSync(`${path}-away`)) swapForJunction(path, clean);
       };
       const record = testRecord();
-      checkBots({ record, botsRoot: root });
+      await checkBots({ record, botsRoot: root });
       hooks.opendir = null;
       const adopted = record.shell().bots.some((bot) => bot.id === id);
       if (existsSync(`${path}-away`)) {
@@ -1091,7 +1089,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     writeFileSync(join(folder, ".claude", "skills", "made", "SKILL.md"), "the agent's");
     const before = contentsOf(folder);
     const record = testRecord();
-    checkBots({ record, botsRoot: root });
+    await checkBots({ record, botsRoot: root });
     expect(record.shell().bots.map((bot) => bot.id)).toContain(id);
     expect(contentsOf(folder)).toEqual(before);
   });
@@ -1107,14 +1105,16 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     // Once the first place gets links, it goes through the other's names from the last, over and
     // over: a folder at every fourth name, a junction elsewhere at the next, and at the next a file
     // put in whatever folder is there, the helper's new one included. It removes nothing.
-    const agent = spawn(
-      process.execPath,
-      [
-        "-e",
-        `const fs = require("node:fs"); const { join } = require("node:path");
-         const [first, place, elsewhere, stop, count] = process.argv.slice(1);
+    const { out } = await compete(
+      `const fs = require("node:fs"); const { join } = require("node:path");
+         const [first, place, elsewhere, count, stop] = process.argv.slice(1);
          const put = [];
-         const log = (kind, at) => put.push({ kind, at, ino: String(fs.lstatSync(at, { bigint: true }).ino) });
+         let during = false;
+         const log = (kind, at) => {
+           put.push({ kind, at, ino: String(fs.lstatSync(at, { bigint: true }).ino) });
+           if (put.length === 1) during = fs.readdirSync(place).length < Number(count);
+         };
+         process.send("ready");
          while (fs.readdirSync(first).length === 0 && !fs.existsSync(stop));
          while (!fs.existsSync(stop)) {
            for (let n = Number(count) - 1; n >= 0; n--) {
@@ -1126,22 +1126,19 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
              } catch {}
            }
          }
-         process.stdout.write(JSON.stringify(put));`,
-        first,
-        place,
-        join(outside, "elsewhere"),
-        stop,
-        String(names.length),
-      ],
-      { stdio: ["ignore", "pipe", "inherit"] },
+         process.stdout.write(JSON.stringify({ put, during }));`,
+      [first, place, join(outside, "elsewhere"), String(names.length)],
+      stop,
+      async () => {
+        for (let step = 0; step < 3; step++) await linkBotSkills(root, id);
+      },
     );
-    let out = "";
-    agent.stdout.on("data", (chunk) => (out += String(chunk)));
-    const ended = new Promise((resolve) => agent.on("close", resolve));
-    for (let step = 0; step < 3; step++) await linkBotSkills(root, id);
-    writeFileSync(stop, "");
-    await ended;
-    const put = JSON.parse(out) as { kind: string; at: string; ino: string }[];
+    const { put, during } = JSON.parse(out) as {
+      put: { kind: string; at: string; ino: string }[];
+      during: boolean;
+    };
+    expect(during).toBe(true);
+    expect(put.length).toBeGreaterThan(0);
     // What it put is all there as it was.
     for (const { at, ino } of put) {
       expect(lstatSync(at, { bigint: true }).ino, at).toBe(BigInt(ino));
@@ -1164,7 +1161,6 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
         `${put.filter((each) => each.kind === "file").length} files put`,
     );
     expect(counts.engine).toBeGreaterThan(0);
-    rmSync(stop);
   });
 });
 

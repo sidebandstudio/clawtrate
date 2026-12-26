@@ -84,6 +84,8 @@ export type OpenClawHomeCandidate = {
   dir: string;
   /** `state-dir` is the folder `OPENCLAW_STATE_DIR` names. */
   from: "state-dir" | "default" | "profile" | "legacy";
+  /** The other paths that gave this folder. */
+  names?: string[];
 };
 
 export type OpenClawPicture =
@@ -224,6 +226,8 @@ export type HermesHomeCandidate = {
   dir: string;
   /** `hermes-home` is the folder `HERMES_HOME` names; `local-app-data` is Windows's `%LOCALAPPDATA%\hermes`. */
   from: "hermes-home" | "default" | "local-app-data";
+  /** The other paths that gave this folder. */
+  names?: string[];
   /** The profile `HERMES_HOME` names: Hermes runs it whatever `active_profile` says. */
   profile?: string;
 };

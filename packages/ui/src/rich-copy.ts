@@ -479,17 +479,44 @@ export const htmlQuote = (text: string) => tag("blockquote", htmlParagraph(text)
  * `MAX_COPY_BUILD_MS`, or when building it fails.
  */
 export function htmlTable(head: string[] | null, rows: string[][]): string | null {
-  const row = (cells: string[], cell: "th" | "td") => {
-    inTime();
-    return tag("tr", cells.map((each) => tag(cell, cellOf(each))).join(""));
-  };
-  return built(
-    () =>
-      tag(
-        "table",
-        (head ? tag("thead", row(head, "th")) : "") +
-          tag("tbody", rows.map((each) => row(each, "td")).join("")),
-      ),
-    MAX_COPY_BUILD_MS,
-  );
+  return built(() => {
+    // One row can exceed the whole copy. Check the clock once per ordinary row and at
+    // intervals within large ones, even when the text all belongs to one cell.
+    const chunk = 8_192;
+    let html = "<table>";
+    let checked = html.length;
+    const append = (part: string) => {
+      if (html.length + part.length > MAX_COPY_HTML_CHARS) throw new Error("table too long");
+      html += part;
+      if (html.length - checked >= chunk) {
+        inTime();
+        checked = html.length;
+      }
+    };
+    const row = (cells: string[], cell: "th" | "td") => {
+      append("<tr>");
+      for (let text of cells) {
+        append(`<${cell}>`);
+        while (text.length > chunk) {
+          // Keep a CRLF together so it still gives one line break.
+          const end = text[chunk - 1] === "\r" && text[chunk] === "\n" ? chunk + 1 : chunk;
+          append(cellOf(text.slice(0, end)));
+          text = text.slice(end);
+        }
+        append(cellOf(text));
+        append(`</${cell}>`);
+      }
+      append("</tr>");
+      inTime();
+      checked = html.length;
+    };
+    if (head) {
+      append("<thead>");
+      row(head, "th");
+      append("</thead>");
+    }
+    append("<tbody>");
+    for (const cells of rows) row(cells, "td");
+    return html + "</tbody></table>";
+  }, MAX_COPY_BUILD_MS);
 }

@@ -88,6 +88,24 @@ describe("the rail's arrangement on the gateway", () => {
     ).toThrow(`at most ${MAX_SIDEBAR_SECTIONS}`);
   });
 
+  it("#1642: moving into a full section is refused and the bot stays in its old section", () => {
+    const bots = Array.from({ length: MAX_SIDEBAR_BOTS }, (_, index) => `b${index}`);
+    const sections = [
+      { name: "Research", bots: ["otto"] },
+      { name: "Planning", bots },
+    ];
+    let prefs = parseSidebar({ sections });
+    expect
+      .soft(() => {
+        prefs = applySidebarChange(prefs, { op: "section", botId: "otto", section: "Planning" });
+      })
+      .toThrow(`A section can hold at most ${MAX_SIDEBAR_BOTS} bots.`);
+    expect(prefs.sections).toEqual(sections);
+
+    const moved = applySidebarChange(prefs, { op: "section", botId: "b0", section: "Planning" });
+    expect(moved.sections[1]?.bots).toEqual([...bots.slice(1), "b0"]);
+  });
+
   it("F-014: pinning past the cap is refused in plain words rather than dropped", () => {
     const pins = Array.from({ length: MAX_SIDEBAR_BOTS }, (_, index) => `b${index}`);
     expect(() =>

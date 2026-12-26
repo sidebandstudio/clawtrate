@@ -437,6 +437,8 @@ export interface StateView
   sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */
   lastTurn(taskId: string): Turn | undefined;
+  /** The turn before this one in its task. */
+  turnBefore(turnId: string): Turn | undefined;
   /** A failed turn's retry, if a person asked for one. */
   retryOf(turnId: string): Retry | undefined;
   /** The retries not yet run, of a task, of a bot's tasks or of one message, oldest first. */
@@ -557,6 +559,16 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
   attempt(turnId: string): TurnAttempt | undefined;
+  /**
+   * What the worker had taken to give a turn's agent here, a message or an answer, and has no
+   * outcome of: read at a start, before the worker runs, what the last process was giving as it
+   * ended. One still waiting to be taken, or put back as not given, is not among them.
+   */
+  givingAtStop(): {
+    turnId: string;
+    messageId?: string;
+    requestId?: string;
+  }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
@@ -683,7 +695,7 @@ export interface UntoldUnlink {
 export type Decision =
   /**
    * `made`: ids the decider chose itself, given back before those `newId` made. `seal`: for
-   * `import.settle` and `call.settle`, the start id whose receipt is written now as settled.
+   * `import.settle`, `call.settle` and `message.settle`, the id whose receipt is written now as settled.
    * Any other kind that gives one fails its commit, and nothing of it is written.
    */
   | { events: NewEvent[]; effects: NewEffect[]; made?: string[]; seal?: string }

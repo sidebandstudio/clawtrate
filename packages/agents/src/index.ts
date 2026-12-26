@@ -5,6 +5,7 @@ export {
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
   STOP_TASKS_WAIT_MS,
+  UnansweredError,
 } from "./adapter.ts";
 export type { Clock } from "./clock.ts";
 export type { AgentTransport, ProgramExit } from "./transport.ts";

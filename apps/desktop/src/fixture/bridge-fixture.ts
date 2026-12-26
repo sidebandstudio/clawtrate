@@ -1436,6 +1436,7 @@ export function createFixtureBridge(
       case "helpReadAgain":
       case "helpCheck":
       case "helpRepair": {
+        if (command.type === "helpReadAgain" && !state.help) return;
         const subject =
           command.type === "helpCheck" ? (command.subject ?? state.help?.subject ?? null) : null;
         set({ ...state, help: engineHelp(state, subject, Date.now()) });

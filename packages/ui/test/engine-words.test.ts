@@ -297,6 +297,21 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     }
   });
 
+  it("#5957: words the bot may already have say so on the card, with Try again to send them once more", () => {
+    const line =
+      "Clawtrate restarted before it could tell whether Otto got this. " +
+      "Check what Otto did before you send it again.";
+    const { ending, said, html } = card(
+      { message: line, kind: "other", detail: line },
+      { reportedStartAt: NOW, anchorItemId: "m1" },
+    );
+    expect(ending).toBe("failed");
+    // Not the way it leads: sending twice is what the line warns of.
+    expect(said).toMatchObject({ reason: line, details: null, retryLeads: false });
+    expect(html).toContain(shown(line));
+    expect(html).toContain(">Try again</button>");
+  });
+
   it("shows the line whole where a server is named for a model, and offers no other model", () => {
     const line =
       "This bot's rules are not enforced on Codex: using model. Change its rules or what it runs on.";
@@ -638,7 +653,7 @@ describe("each changed line, on the engine and on a gateway", () => {
       connection: { ...initialState.connection, ...connection },
       bots: [{ id: "otto", name: "Otto" }],
       tasksByBot: { otto: [{ key: "task" }] },
-      transcripts: { task: { outbox: [{ status: "queued" }] } },
+      transcripts: { task: { outbox: [{ status: "queued", onItsWay: true }] } },
     });
     expect(restartWaitingMessages(waiting(MAC) as never)).toBe(
       "1 message to Otto hasn't been sent yet. Restarting discards it: it isn't kept as a draft. Runs on this Mac keep going.",

@@ -206,7 +206,7 @@ it("F-762: a session opening when the folder goes missing gets no message", asyn
 it("F-762: a reply from another bot is kept without a turn while the folder is missing", async () => {
   const e = engine();
   createBot(e.botsRoot, { name: "Other", job: "", agent: "codex" });
-  checkBots({ record: e.record, botsRoot: e.botsRoot });
+  await checkBots({ record: e.record, botsRoot: e.botsRoot });
   e.send("Ask Other");
   const turnId = e.turns()[0]!.id;
   e.commit("turn.begin", { turnId });

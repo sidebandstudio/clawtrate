@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import {
@@ -53,30 +53,54 @@ function setUp() {
 const TIDE = { name: "tide-table", description: "Read the harbour's tide table", text: "Steps." };
 
 describe("a bot's own skills, changed from its settings", () => {
+  function beforeEdit(action: string) {
+    const { call, folder, commandsRev } = setUp();
+    const link = vi.spyOn(skills, "linkSkills").mockReturnValue([]);
+    onTestFinished(() => {
+      link.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    let edit = () => call("bot.skill.add", TIDE);
+    if (action === "restore") {
+      expect(edit()).toEqual({ value: {} });
+      const removed = call("bot.skill.remove", { name: TIDE.name }) as {
+        value: { archived: string };
+      };
+      edit = () => call("bot.skill.undo", removed.value);
+    }
+    link.mockClear();
+    const file = join(folder, "skills", TIDE.name, "SKILL.md");
+    return { edit, link, file, commandsRev };
+  }
+
   it.each(["add", "restore"])(
     "#2112: %s reports a synchronous linking error to the caller",
     (action) => {
-      const { call, folder, commandsRev } = setUp();
-      let edit = () => call("bot.skill.add", TIDE);
-      if (action === "restore") {
-        expect(edit()).toEqual({ value: {} });
-        const removed = call("bot.skill.remove", { name: TIDE.name }) as {
-          value: { archived: string };
-        };
-        edit = () => call("bot.skill.undo", removed.value);
-      }
+      const { edit, link, file, commandsRev } = beforeEdit(action);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "linux" } }));
       const rev = commandsRev();
-      const link = vi.spyOn(skills, "linkSkills").mockImplementationOnce(() => {
+      link.mockImplementationOnce(() => {
         throw Object.assign(new Error("link failed"), { code: "EACCES" });
       });
-      try {
-        expect(edit()).toEqual({ refused: "Bot bot-1: EACCES." });
-        expect(link).toHaveBeenCalledOnce();
-        expect(existsSync(join(folder, "skills", TIDE.name, "SKILL.md"))).toBe(true);
-        expect(commandsRev()).toBe(rev);
-      } finally {
-        link.mockRestore();
-      }
+      expect(edit()).toEqual({ refused: "Bot bot-1: EACCES." });
+      expect(link).toHaveBeenCalledOnce();
+      expect(existsSync(file)).toBe(true);
+      expect(commandsRev()).toBe(rev);
+    },
+  );
+
+  it.each(["add", "restore"])(
+    "#2112: Windows %s succeeds before a background link fails",
+    async (action) => {
+      const { edit, link, file } = beforeEdit(action);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      const pending = Promise.withResolvers<skills.LeftSkill[]>();
+      link.mockReturnValueOnce(pending.promise);
+      expect(edit()).toEqual({ value: action === "restore" ? { name: TIDE.name } : {} });
+      expect(link).toHaveBeenCalledOnce();
+      pending.reject(Object.assign(new Error("link failed"), { code: "EACCES" }));
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(existsSync(file)).toBe(true);
     },
   );
 
