@@ -4,7 +4,7 @@
 // bots and ends in Remove, whose sheet says which bots need a subscription chosen on the engine's
 // computer. Add a computer makes the code another computer joins with.
 import type { WorkCode, WorkMachine } from "@clawtrate/core";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { runsComputer } from "../access.ts";
 import { decidesItself } from "../bots/decides-itself.ts";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -13,7 +13,14 @@ import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { clockTime, hereOf } from "../format.ts";
-import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
+import {
+  askedAgain,
+  KEY_WORDS,
+  keyLine,
+  keyUnreadable,
+  MakeNewKey,
+  makesKeyHere,
+} from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
@@ -297,12 +304,14 @@ export function AddPage({
   const make = () => {
     if (asking) return;
     setAsking(true);
+    // What stopped the last ask goes while this one runs, so the same answer is said again.
+    setCode(null);
     bridge
       .invoke({ type: "workCode" })
       .catch(() => ({ kind: "failed" }) as const)
       .then((answer) => {
         setAsking(false);
-        setCode(answer);
+        setCode(askedAgain(code, answer));
       });
   };
   const made = code?.kind === "made" ? code : null;
@@ -310,6 +319,8 @@ export function AddPage({
   const noKey = code?.kind === "no-key" ? code : null;
   // Only the person at the engine's own computer makes its key again.
   const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
+  const unreadable = makesKey && keyUnreadable(noKey);
+  const main = useRef<HTMLButtonElement>(null);
   return (
     <div className="settings-cards mh-cards" data-testid="add-computer">
       <div className="facts settings-card" data-testid="work-code">
@@ -335,13 +346,27 @@ export function AddPage({
               type="button"
               className="button"
               data-variant="primary"
+              ref={main}
               aria-disabled={asking || undefined}
-              onClick={makesKey && !asking ? () => setAskingKey(true) : make}
+              onClick={makesKey && !unreadable ? () => setAskingKey(true) : make}
             >
-              {asking ? W.making : makesKey ? KEY_WORDS.make : code ? W.tryAgain : W.makeCode}
+              {asking
+                ? W.making
+                : makesKey && !unreadable
+                  ? KEY_WORDS.make
+                  : code
+                    ? W.tryAgain
+                    : W.makeCode}
             </button>
           )}
         </div>
+        {unreadable && (
+          <div className="settings-card-row other-actions">
+            <button type="button" className="button" onClick={() => setAskingKey(true)}>
+              {KEY_WORDS.make}
+            </button>
+          </div>
+        )}
         {made && (
           <div className="settings-card-row mh-work-code">
             <div className="fr-code" data-face="code">
@@ -379,6 +404,7 @@ export function AddPage({
       {askingKey && (
         <MakeNewKey
           here={connection.computer ?? "this Mac"}
+          after={main}
           onMade={make}
           onClose={() => setAskingKey(false)}
         />

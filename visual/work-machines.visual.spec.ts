@@ -391,10 +391,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
-  test.describe(`#4551: Add a computer while the engine's key is gone, at ${size.name}`, () => {
+  test.describe(`#4551: Add a computer while the engine's key is gone or can't be read, at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
-    const add = async (page: Page, owner: boolean) => {
-      const settings = await open(page, "dark", { kind: "no-key", why: "gone" }, owner);
+    const add = async (page: Page, owner: boolean, why: "gone" | "unreadable" = "gone") => {
+      const settings = await open(page, "dark", { kind: "no-key", why }, owner);
       await settings.getByRole("button", { name: /^Add computer/ }).click();
       const card = settings.getByTestId("work-code");
       await card.getByRole("button", { name: "Make a code" }).click();
@@ -406,6 +406,19 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card.getByRole("alert")).toContainText("This computer lost the key");
       await expect(card.getByRole("button", { name: "Make a new key" })).toBeVisible();
       await picture(page, `work-machines-no-key-dark-${size.name}.png`);
+    });
+
+    test("#5752: a key that can't be read has Try again as the main button, and Make a new key under it", async ({
+      page,
+    }) => {
+      const card = await add(page, true, "unreadable");
+      await expect(card.getByRole("button")).toHaveText(["Try again", "Make a new key"]);
+      await picture(page, `work-machines-key-unreadable-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Try again" }).click();
+      await expect(card.getByRole("alert")).toContainText("Tried again, with the same result.");
+      await expect(card.getByRole("button", { name: "Try again" })).toBeFocused();
+      await card.getByRole("button", { name: "Make a new key" }).click();
+      await expect(page.getByTestId("new-key").getByRole("heading")).toHaveText("Make a new key?");
     });
 
     test("#4551: on another computer's engine it names that computer, and how a key is made there", async ({

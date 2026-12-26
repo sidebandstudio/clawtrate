@@ -287,6 +287,40 @@ test.describe("#2112: With Tailscale, refused once and then made, and the rest o
         expect(await sentOf(page, "phoneTailscaleCode")).toBe(2);
       });
 
+      test("#5752: with a key that can't be read, Try again is the main button and says that it tried, then makes the code", async ({
+        page,
+      }) => {
+        const words =
+          "Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.";
+        const shown = await sheet(page, "key-unreadable", "dark");
+        await shown.getByRole("button", { name: "Turn on" }).click();
+        const why = shown.getByTestId("tailscale-problem");
+        await expect(why).toHaveText(words);
+        const again = shown.getByRole("button", { name: "Try again" });
+        await expect(again).toBeFocused();
+        await expect(again).toHaveAttribute("data-variant", "primary");
+        await expect(shown.getByRole("button", { name: "Make a new key" })).toBeVisible();
+        await picture(page, `this-pc-tailscale-key-unreadable-dark-${size.name}.png`);
+        await again.click();
+        await expect(why).toHaveText(`Tried again, with the same result. ${words}`);
+        await again.click();
+        await expect(shown.getByTestId("phone-leads")).toHaveText(leads(PC_NAME));
+        expect(await sentOf(page, "phoneTailscaleCode")).toBe(3);
+        expect(await sentOf(page, "engineKeyRenew")).toBe(0);
+      });
+
+      test("#5752: on This Mac each way that can't read the key has its own Try again and Make a new key", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "key-unreadable", "dark", "key-unreadable");
+        await shown.getByRole("button", { name: "Turn on, Tailscale" }).click();
+        for (const way of ["Wi-Fi", "Tailscale"]) {
+          await expect(shown.getByRole("button", { name: `Try again, ${way}` })).toBeVisible();
+          await expect(shown.getByRole("button", { name: `Make a new key, ${way}` })).toBeVisible();
+        }
+        await picture(page, `this-mac-tailscale-key-unreadable-dark-${size.name}.png`);
+      });
+
       test("the phone that joined, and Remove's question", async ({ page }) => {
         const shown = await sheet(page, "joined", "dark");
         await shown.getByRole("button", { name: "Turn on" }).click();
