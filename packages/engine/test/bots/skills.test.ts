@@ -67,7 +67,7 @@ interface Probe {
   listed?: (dir: fs.Dir) => void;
   beforeOpen?: (path: string) => void;
   beforeList?: () => void;
-  afterStat?: (path: string) => void;
+  afterStat?: (path: string, stat: fs.Stats | fs.BigIntStats) => void;
 }
 const probe = vi.hoisted(() => ({ current: undefined as Probe | undefined }));
 vi.mock("node:fs", async (original) => {
@@ -100,14 +100,15 @@ vi.mock("node:fs", async (original) => {
         check.opened?.(actual.statSync(String(target)));
         if (key === "opendirSync") check.listed?.(result as fs.Dir);
       }
-      if (key === "lstatSync") check.afterStat?.(String(target));
+      if (key === "lstatSync")
+        check.afterStat?.(String(target), result as fs.Stats | fs.BigIntStats);
       return result;
     };
   }
   return { ...wrapped, default: wrapped };
 });
 
-async function observe(read: () => Promise<SkillInventory>, check: Probe) {
+async function observe<T>(read: () => Promise<T>, check: Probe) {
   probe.current = check;
   try {
     return await read();
@@ -1374,6 +1375,29 @@ describe("the turn runner and a bot's skills", () => {
     );
     await turn();
     expect(lines()).toHaveLength(1);
+  });
+
+  it("#2112: a skill clash with a large file ID is not reported again after an update", async () => {
+    const { folder, record, taskId, turn, lines } = runnerWith(["alpha", "beta"]);
+    const place = join(folder, ".claude", "skills");
+    mkdirSync(place, { recursive: true });
+    for (const name of ["alpha", "beta"]) writeFileSync(join(place, name), "in the way");
+    const path = ".claude/skills/alpha";
+    record.commit({
+      id: `effect:skill-left:bot-1:in-the-way:7:9007199254740992:${path}`,
+      kind: "turn.skill.left",
+      payload: { taskId, reason: "in-the-way", name: "alpha", path },
+      at: 2000,
+    });
+    expect(lines()).toHaveLength(1);
+    await observe(turn, {
+      afterStat(file, stat) {
+        if (file !== join(place, "alpha") || typeof stat.ino !== "bigint") return;
+        stat.dev = 7n;
+        stat.ino = 9_007_199_254_740_993n;
+      },
+    });
+    expect(lines().map((each) => each.line)).toMatchObject([{ name: "alpha" }, { name: "beta" }]);
   });
 
   it("opens a session only once its step has ended, and runs a bot's steps one after another", async () => {
