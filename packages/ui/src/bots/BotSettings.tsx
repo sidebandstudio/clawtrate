@@ -293,11 +293,12 @@ export function BotSettings({
   useLayoutEffect(() => {
     saveAttempt.current = null;
   }, [bot.id]);
-  const focusIn = useCallback((selector: string) => {
+  // Within the page, keep focus where a key moved it. For a request from outside, the shell
+  // may focus the drawer's Close button or restore focus as Settings closes before this frame.
+  const focusIn = useCallback((selector: string, unmoved?: () => boolean) => {
     const forBot = drawnBot.current;
-    const unmoved = focusUnmoved();
     requestAnimationFrame(() => {
-      if (drawnBot.current !== forBot || !unmoved()) return;
+      if (drawnBot.current !== forBot || (unmoved && !unmoved())) return;
       rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
@@ -340,7 +341,7 @@ export function BotSettings({
     setPick(pick);
     setPickModel(null);
     setPickEffort(null);
-    if (focus) focusIn(focus);
+    if (focus) focusIn(focus, focusUnmoved());
   };
 
   // "Change model" or "Change account" under a message the bot couldn't run (#663), or "Set what
@@ -1047,7 +1048,7 @@ export function BotSettings({
                 requestAnimationFrame(() => {
                   const at = document.activeElement;
                   if (drawnBot.current === bot.id && (at === null || at === document.body))
-                    focusIn("[data-testid='model-select']");
+                    focusIn("[data-testid='model-select']", focusUnmoved());
                 });
               }}
             />
