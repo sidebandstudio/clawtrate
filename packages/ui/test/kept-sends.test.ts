@@ -15,7 +15,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
 import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
 import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
-import { keepsSend, type KeptSend } from "../src/kept-sends.ts";
+import { keepsSend, keepSend, type KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotesAt } from "../src/quotes.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { setReadingAsk } from "../src/work/reading-ask.ts";
@@ -726,5 +726,150 @@ it("#5864: the same words typed behind a message before it is out are the next o
   await at.press();
   expect(sends(at.sent)).toMatchObject([{ linkKeys: ["t9"] }, { text: "ok" }]);
   expect(at.words()).toBe("");
+  await at.close();
+});
+
+it.each([
+  ["and none is lost", null],
+  ["and each keeps its bot", JUNIPER],
+])(
+  "#5864: a message refused after all its words were replaced comes back beside the new ones, %s",
+  async (_, handTo) => {
+    const engine = engineId();
+    const key = `engine:${engine}|t1`;
+    kept.set(`clawtrate.draft-tasks.${key}`, JSON.stringify(["t9"]));
+    if (handTo) writeDraftHandTo(key, handTo);
+    const [read, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<unknown>()];
+    linking = read.promise;
+    const at = await box(engine, () => answer.promise);
+    await at.type("First");
+    await at.press();
+    // While its linked chat is read, the person writes something else.
+    await at.type("Second");
+    await act(async () => read.resolve());
+    expect(sends(at.sent)).toMatchObject([{ text: expect.stringMatching(/^First/) }]);
+    expect(at.words()).toBe("Second");
+    await act(async () => answer.reject(new Error("Not now.")));
+    await looked();
+    if (!handTo) expect(at.words()).toBe("First\nSecond");
+    else {
+      // Its own bot's words never go in with those for this one.
+      expect([at.words(), at.goesTo()]).toEqual(["Second", null]);
+      expect(sendings()).toMatchObject([{ text: "First", handTo, said: { reason: "Not now." } }]);
+      await at.type("");
+      expect([at.words(), at.goesTo()]).toEqual(["First", "Juniper"]);
+    }
+    expect(sendings()).toEqual([]);
+    await at.close();
+  },
+);
+
+it("#5864: another bot chosen while a message still reads its links is kept for the words typed since", async () => {
+  const engine = engineId();
+  const key = `engine:${engine}|t1`;
+  kept.set(`clawtrate.draft-tasks.${key}`, JSON.stringify(["t9"]));
+  const [read, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<unknown>()];
+  linking = read.promise;
+  const at = await box(engine, () => answer.promise);
+  await at.type("First");
+  await at.press();
+  await at.type("Second");
+  writeDraftHandTo(key, JUNIPER);
+  await act(async () => read.resolve());
+  expect(sends(at.sent)[0]).not.toHaveProperty("handTo");
+  await act(async () => answer.reject(new Error("Not now.")));
+  await looked();
+  expect([at.words(), at.goesTo()]).toEqual(["Second", "Juniper"]);
+  expect(sendings()).toMatchObject([{ text: "First", handTo: null, said: { reason: "Not now." } }]);
+  await at.close();
+});
+
+it("#5864: while its chat is open, a message whose engine doesn't answer in time is asked for again, less and less often", async () => {
+  const engine = engineId();
+  left(engine);
+  const late = Promise.withResolvers<unknown>();
+  let answer: (() => unknown) | undefined;
+  const slow = () => Promise.reject(new Error("No answer in time."));
+  const at = await box(engine, () => answer?.() ?? late.promise);
+  const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    answer = slow;
+    await act(async () => late.reject(new Error("No answer in time.")));
+    for (const pause of [5_000, 10_000, 20_000, 40_000, 60_000, 60_000]) {
+      const asked = at.sent.length;
+      await wait(pause - 1);
+      expect(at.sent).toHaveLength(asked);
+      await wait(1);
+      expect(at.sent).toHaveLength(asked + 1);
+    }
+    expect([at.words(), sendings().length]).toEqual(["", 1]);
+    answer = () => ({ found: "not-sent" });
+    await wait(60_000);
+    expect(at.words()).toBe("Water the beds");
+    expect(sendings()).toEqual([]);
+    const all = at.sent.length;
+    expect(at.sent.every((each) => each.type === "findSent" && each.sendId === "send-1")).toBe(
+      true,
+    );
+    await wait(300_000);
+    expect(at.sent).toHaveLength(all);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#5864: a chat that was closed asks no more", async () => {
+  const engine = engineId();
+  left(engine);
+  const late = Promise.withResolvers<unknown>();
+  const at = await box(engine, () => late.promise);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    await at.close();
+    await act(async () => late.reject(new Error("No answer in time.")));
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)));
+    expect(at.sent).toHaveLength(1);
+    expect(sendings()).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#5864: one that comes back to wait while the box is empty goes into it at once", async () => {
+  const engine = engineId();
+  const at = await box(engine, () => new Promise(none));
+  const send = { id: "send-1", at: 1, text: "Water the beds", handTo: null };
+  // Sent by the box this chat had before it was opened again.
+  const before = keepSend(`engine:${engine}|t1`, {
+    ...send,
+    ...{ chips: [], tasks: [], files: [], quotes: [] },
+  });
+  const said = { title: "Couldn't send this message.", reason: "Not now." };
+  await act(async () => void expect(before.waits(said, [])).toBe(true));
+  await looked();
+  expect(at.words()).toBe("Water the beds");
+  expect(at.said).toEqual([{ ...said, back: true }]);
+  expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#5864: nothing is written any more for a chat deleted while its message reads its links", async () => {
+  const engine = engineId();
+  kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const [read, answer] = [Promise.withResolvers<void>(), Promise.withResolvers<unknown>()];
+  linking = read.promise;
+  const at = await box(engine, () => answer.promise);
+  await at.type("Water the beds");
+  await at.press();
+  expect(sendings()).toHaveLength(1);
+  await act(async () => forgetWords(engine, "t1"));
+  await act(async () => read.resolve());
+  expect(sendings()).toEqual([]);
+  await act(async () => answer.reject(new Error("Not now.")));
+  await looked();
+  expect(sendings()).toEqual([]);
+  expect([...kept.values()].join("\n")).not.toContain("Water the beds");
   await at.close();
 });

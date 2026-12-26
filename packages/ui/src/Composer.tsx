@@ -90,7 +90,14 @@ import {
 } from "./kept-drafts.ts";
 import { asPressed, cameBack } from "./came-back.ts";
 import { attachedAs, keepFiles, keepsFilesAway, keptFilesOf, type Attached } from "./kept-files.ts";
-import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
+import {
+  keepSend,
+  onKeptSends,
+  recoverSends,
+  sendsBack,
+  type Became,
+  type KeptSend,
+} from "./kept-sends.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdFiles, holdRecording } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -522,7 +529,7 @@ export const whyCameBack = (became: Exclude<Became, { found: "sent" }>) =>
       : CAME_BACK[became.found];
 
 /** What is said over the reason of a message that didn't go. */
-export const refusedTitle = (error: unknown, newTask: boolean) =>
+const refusedTitle = (error: unknown, newTask: boolean) =>
   unsureSend(error)
     ? UNCONFIRMED
     : takenBackSend(error)
@@ -1581,11 +1588,12 @@ export function Composer({
     !asks &&
     handTo === null &&
     !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
+  const cameToWait = useSyncExternalStore(onKeptSends, sendsBack, sendsBack);
   useEffect(() => {
     if (!engine || !keepsFilesAway(gateway)) return;
     const keys = [draftKey, ...(isMain ? [`${gateway}|${mainTaskKey(bot.id)}`] : [])];
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
-    void recoverSends(keys, ask, comeBack, storeDraft);
+    return recoverSends(keys, ask, comeBack, storeDraft);
   }, [
     engine,
     connected,
@@ -1598,6 +1606,7 @@ export function Composer({
     comeBack,
     storeDraft,
     boxFree,
+    cameToWait,
   ]);
 
   // Checked as drawn, against the gateway's current policy: a reconnect that changed it
@@ -2042,6 +2051,7 @@ export function Composer({
       // press stays, also in a composer drawn meanwhile where the draft went (a stand-in's, its
       // conversation arrived).
       const before = readDraft(draftHome(draftNow.current));
+      const toSame = readDraftHandTo(draftHome(draftNow.current))?.botId === goingTo?.botId;
       const left =
         before === words
           ? ""
@@ -2056,7 +2066,8 @@ export function Composer({
       setQueueFor(null);
       changeFiles((current) => current.filter((file) => !taken.includes(file)));
       setTokens((current) => current.filter((token) => !chips.includes(token)));
-      setHandTo(null);
+      // Another bot chosen since is for what is typed there now.
+      if (toSame) setHandTo(null);
       setTaskKeys((current) => current.filter((key) => !sentKeys.includes(key)));
       setRefusedLinks({});
       setPicker(null);
@@ -2082,14 +2093,16 @@ export function Composer({
         return back;
       };
       // A send that doesn't go puts back what it took where the draft is now: the field as it was
-      // when nothing was typed since, else its words above what is there; and its files. False when
-      // the box has none of it: it waits, with why, until an answer or a message for another bot is
-      // out of there, or its chat was deleted meanwhile.
+      // when nothing was typed since it left, else its words above what is there; and its files.
+      // False when the box has none of it: it waits, with why, until an answer or a message for
+      // another bot is out of there, or its chat was deleted meanwhile.
       const putBack = (said: Pick<Notice, "title" | "reason">, back: Attached[]): boolean => {
         tookOut.current = null;
         if (keptSend?.dropped()) return false;
         const home = draftHome(draftNow.current);
-        const asBefore = left !== "" && readDraft(home) === left && readDraftHandTo(home) === null;
+        // Only where its words were taken from in front of those: else they'd be lost with it.
+        const partLeft = left !== "" && was !== null && toSame;
+        const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
         const full = asBefore ? boxAnswers(queuedOn) : boxTaken(goingTo, queuedOn);
         const { title, reason } = said;
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
