@@ -1657,16 +1657,6 @@ export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
 export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
 const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
 
-/** A plain file with no other name, with its exact ID for the Windows check. */
-function onlyName(path: string): BigIntStats | undefined {
-  try {
-    const entry = idAt(path);
-    return entry?.isFile() && entry.nlink === 1n ? entry : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 /** Lower case one character at a time, so a match in the fold is one between whole characters. */
 const fold = (text: string): string => {
   let folded = "";
@@ -1683,8 +1673,8 @@ const fold = (text: string): string => {
  * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
  * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
  * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
- * by `now`, with a folder left out past the depth limit or when Windows cannot hold a folder
- * or check a matching file.
+ * by `now`, with a folder left out past the depth limit, when a matching file cannot be checked
+ * or when Windows cannot hold a folder.
  * The walk's clock starts once the root is held. A folder that cannot be read, or
  * changes as it is read, is passed over, as is every one once the bot's folder is not the very one
  * its `bot.json` was read from.
@@ -1772,8 +1762,14 @@ export async function searchBotFolder(
           const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
           if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
           // A file with a name elsewhere too is listed as another kind and never read: no hit.
-          const file = onlyName(join(at, entry.name));
-          if (!file) continue;
+          let file: BigIntStats | undefined;
+          try {
+            file = idAt(join(at, entry.name));
+          } catch {
+            complete = false;
+            continue;
+          }
+          if (!file?.isFile() || file.nlink !== 1n) continue;
           if (process.platform === "win32" && !(await checkFolderFile(folders, entry.name, file))) {
             complete = false;
             continue;

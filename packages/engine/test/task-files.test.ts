@@ -421,7 +421,7 @@ describe("a task's files", () => {
     expect((await readAll(e.peer, taskId, "ready.md", 20)).bytes).toBe(NOTES);
     expect(await read(e.peer, "bot.workspace.search", { botId, query: "first.md" })).toEqual({
       hits: [],
-      complete: true,
+      complete: false,
     });
   });
 
@@ -3148,6 +3148,26 @@ describe("a bot's folder", () => {
 });
 
 describe("a search of a bot's folder by file name", () => {
+  it("#2111: search keeps later matches and reports an incomplete result after a lookup error", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const first = join(folder, "first-report.txt");
+    const last = "last-report.txt";
+    writeFileSync(first, "");
+    writeFileSync(join(folder, last), "");
+    onTestFinished(() => looking.before.clear());
+    const search = () => read(e.peer, "bot.workspace.search", { botId, query: "report.txt" });
+    const hits = [{ path: last, name: last }];
+    looking.before.set(first, () => {
+      throw Object.assign(new Error("Unavailable"), { code: "EACCES" });
+    });
+    expect(await search()).toEqual({ hits, complete: false });
+    looking.before.set(first, () => {
+      throw Object.assign(new Error("Gone"), { code: "ENOENT" });
+    });
+    expect(await search()).toEqual({ hits, complete: true });
+  });
+
   it("#2111 F-033: stops between empty folders when the walk runs out of time", async () => {
     const root = tempDir("engine-search-");
     const { id } = createBot(root, { name: "Ada", agent: "codex" });
