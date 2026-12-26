@@ -56,6 +56,50 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
       const name = (state: string) => `connections-by-bot-${state}-${theme}-${size.name}.png`;
 
+      test("#5506: By bot shows that access is loading until the engine reports it", async ({
+        page,
+      }) => {
+        await byBot(page, "mixed", theme, "&google=mail,calendar");
+        await page.evaluate(() => {
+          const host = window as unknown as Host;
+          host.clawtrateFixture.setState(({ connections, ...rest }) => {
+            host.was = connections;
+            return rest;
+          });
+        });
+        await expect(row(page, "Pip")).toHaveAccessibleDescription("Loading access…");
+        await expect(row(page, "Quartermaster")).toHaveAccessibleDescription("Loading access…");
+        await page.evaluate(() => {
+          const { clawtrateFixture, was } = window as unknown as Host;
+          clawtrateFixture.setState((state) => ({ ...state, connections: was! }));
+        });
+        await expect(row(page, "Pip")).toContainText("Gmail and Calendar");
+        await expect(row(page, "Quartermaster")).toContainText("No access");
+      });
+
+      test("#5506: By bot stops showing access as loading when the engine refuses the connection", async ({
+        page,
+      }) => {
+        await byBot(page, "mixed", theme, "&google=mail,calendar");
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as Host;
+          clawtrateFixture.setState(({ connections: _accounts, ...state }) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              status: "error",
+              retryAt: null,
+              error: {
+                code: "AUTH_TOKEN_MISMATCH",
+                message: "The engine did not take this app's key.",
+                hint: null,
+              },
+            },
+          }));
+        });
+        await expect(row(page, "Pip")).toHaveText("Pip");
+      });
+
       test("#4249: each bot's row says what it can use, and opens a card for each account", async ({
         page,
       }) => {

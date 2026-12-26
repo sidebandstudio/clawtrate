@@ -630,6 +630,9 @@
   font-size: 13px;
   color: var(--u-detail);
 }
+.u-bot-name small {
+  overflow-wrap: anywhere;
+}
 .u-plan-line {
   grid-column: 2 / -2;
   color: var(--u-detail);

@@ -4,6 +4,7 @@
 // Disconnect with what became of it. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -65,6 +66,82 @@ async function disconnect(page: Page) {
   await expect(ask).toBeVisible();
   return ask;
 }
+
+test.describe("Google on a phone in landscape", () => {
+  test.use(contextFor({ name: "landscape", width: 844, height: 390, phone: true }));
+
+  // Only a swipe proves a finger can reach the row. A click can scroll hidden overflow.
+  async function swipe(page: Page, from: number, to: number) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x: 422, y }],
+      });
+    await touch("touchStart", from);
+    for (let step = 1; step <= 5; step++) {
+      await touch("touchMove", from + ((to - from) * step) / 5);
+    }
+    await touch("touchEnd");
+    await cdp.detach();
+  }
+
+  test("#5506: scrolling Connect Google reaches the Calendar choice", async ({ page }) => {
+    await connections(page, "on");
+    await connect(page);
+    const choices = card(page).getByRole("group", { name: "What to connect" });
+    await expect(card(page)).toBeInViewport({ ratio: 1 });
+    await swipe(page, 335, 55);
+    await expect(google(page)).toBeInViewport({ ratio: 1 });
+    await swipe(page, 55, 335);
+    await expect(choices.locator("label").last()).toBeInViewport({ ratio: 1 });
+    const calendar = choices.getByRole("checkbox", { name: "Calendar" });
+    await calendar.tap();
+    await expect(calendar).toBeChecked();
+  });
+
+  test("#5506: scrolling Manage Google reaches the last account choice and the last access action", async ({
+    page,
+  }) => {
+    await connections(page, "granted");
+    await page.evaluate(() => {
+      type Fixture = { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const connections = state.connections!;
+        const extra = ["three", "four", "five", "six"].map((id) => ({
+          ...connections.accounts[0]!,
+          id,
+          address: `${id}@example.com`,
+        }));
+        return {
+          ...state,
+          connections: { ...connections, accounts: [...connections.accounts, ...extra] },
+        };
+      });
+    });
+    const shown = await account(page);
+    await shown.getByRole("button", { name: "Switch, desk@example.com" }).tap();
+    const lastAccount = page.getByTestId("connections-accounts").getByRole("button").last();
+    await expect(lastAccount).toHaveText("six@example.com");
+    await expect(page.getByTestId("connections-accounts")).toBeInViewport({ ratio: 1 });
+    await expect(lastAccount).not.toBeInViewport();
+    await swipe(page, 335, 55);
+    await expect(lastAccount).toBeInViewport({ ratio: 1 });
+    await lastAccount.tap();
+    await expect(shown.getByTestId("access-address")).toHaveText("six@example.com");
+
+    await page.getByRole("button", { name: "Manage Google" }).tap();
+    const more = page.getByTestId("connections-more");
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await expect(more.getByRole("button", { name: /^Disconnect Google/ })).not.toBeInViewport();
+    for (let i = 0; i < 3; i++) await swipe(page, 335, 55);
+    for (const name of ["Add another account", /^Disconnect Google/]) {
+      const last = more.getByRole("button", { name });
+      await expect(last).toBeInViewport({ ratio: 1 });
+    }
+  });
+});
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of ["dark", "light"] as const) {

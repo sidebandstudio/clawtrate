@@ -945,6 +945,10 @@ export function useConnectionsSection({
       foot: null,
     };
 
+  const { status } = state.connection;
+  const loadingAccounts =
+    listedAccounts === undefined &&
+    (status === "connecting" || status === "reconnecting" || status === "connected");
   // Only once the engine has said there are none, and where one can be connected.
   const none = adds && listedAccounts?.length === 0 && services.places.length === 0 && !t3.row;
   // Only T3 Code is here, which is one switch for every bot: there is no access to show by bot, and
@@ -1015,6 +1019,7 @@ export function useConnectionsSection({
             {by === "bot" && !t3Alone ? (
               <ByBot
                 accounts={listedAccounts}
+                loading={loadingAccounts}
                 bots={bots}
                 offer={offer}
                 answersIn={(id) => [...new Set(placesOf(id).map(({ service }) => service))]}

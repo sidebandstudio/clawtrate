@@ -345,6 +345,7 @@
 /* The cards over the page. */
 .b-dialog[data-kind="confirm"]:has(.cx-sheet) {
   width: min(462px, calc(100vw - 32px));
+  overflow-y: auto;
   border-radius: 22px;
 }
 

@@ -1296,7 +1296,7 @@ function ByBot({
           );
         })}
         {idle.map(({ bot, account }) => {
-          const where = account === null ? null : names.account(account);
+          const where = account === null ? bot.theme : names.account(account);
           const counted = known || (bot.createdAt ?? 0) >= since;
           const none = valueText(figure, counted ? 0 : null);
           return (

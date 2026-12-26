@@ -30,6 +30,7 @@ export const botPage = (id: string) => `connection-bot:${id}`;
 
 export function ByBot({
   accounts,
+  loading,
   bots,
   offer,
   answersIn,
@@ -38,6 +39,7 @@ export function ByBot({
 }: {
   /** None while no engine has said which there are. */
   accounts: readonly GoogleAccount[] | undefined;
+  loading: boolean;
   bots: readonly Bot[];
   offer: GoogleOffer | undefined;
   /** The services a bot answers in. */
@@ -67,7 +69,11 @@ export function ByBot({
                         {bot.name}
                       </span>
                     }
-                    line={uses(botLine(accounts, bot.id, offer, services), services)}
+                    line={
+                      loading
+                        ? BY_WORDS.loading
+                        : uses(botLine(accounts, bot.id, offer, services), services)
+                    }
                     page={botPage(bot.id)}
                     onOpen={() => onOpen(bot.id)}
                   />

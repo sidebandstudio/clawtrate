@@ -15,7 +15,7 @@
     - heading "How they work" [level=4]
     - button "Edit team"
     - paragraph: Say whether this week's version is ready.
-    - text: Otto Lead Decide, and say why. Marlow
+    - text: Otto Lead Decide, and say why. Marlow editing
   - group "Collaboration":
     - heading "Collaboration" [level=4]
     - text: Messages Each bot sends its replies to Otto only. Through the lead
