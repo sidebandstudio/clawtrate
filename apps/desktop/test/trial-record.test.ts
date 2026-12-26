@@ -224,10 +224,13 @@ describe("GitHub's proof of a trial record", () => {
     ["GitHub refuses the connection", { download: said(1, "", `failed to fetch: ${refused}`) }],
     ["GitHub answers 503", { download: said(1, "", "HTTP 503: Service Unavailable") }],
     [
-      "the token can't read the proofs, which GitHub answers as if there were none",
+      "GitHub answers 404 for the record and for the installer",
       { download: NONE, control: NOT_FOUND },
     ],
-    ["an empty list comes with no right to read", { download: EMPTY, control: NOT_FOUND }],
+    [
+      "GitHub lists no proof of the record and answers 404 for the installer",
+      { download: EMPTY, control: NOT_FOUND },
+    ],
     ["the installer has no proof either", { download: NONE, control: said(0, "0\n") }],
     [
       "GitHub goes away between the two questions",

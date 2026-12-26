@@ -9,9 +9,9 @@
 // network. Only an answer known to mean no counts as one. Anything else is `NotReachable`: the site
 // then deploys nothing and stays as it is.
 //
-// For a file nobody attested, GitHub answers 404, as it does when the token can't read the proofs or
-// the repository isn't there. So "none" counts only once GitHub, asked the same way, has said that it
-// holds a proof of the beta's installer, which its build attested (windows-beta.yml).
+// For a file nobody attested, GitHub answers 404. A 404 alone isn't certain. So "none" counts only once
+// GitHub, asked the same way, has said that it holds a proof of the beta's installer, which its build
+// attested (windows-beta.yml).
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
