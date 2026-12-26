@@ -18,8 +18,11 @@ export const GIVEN_FILE_REFUSED = {
   character: (quoted: string) => `Its file ${quoted} holds a character Clawtrate can't read.`,
 };
 
-/** Said in place of making a bot where the review can't show the files that come with it. */
-export const GIVEN_FILES_UNSHOWN = "This bot comes with files. Import it on your Mac.";
+/**
+ * Said in place of making a bot where the review can't show the files that come with it: on an
+ * iPhone, which can't know whether the person's computer is a Mac or a PC.
+ */
+export const GIVEN_FILES_UNSHOWN = "This bot comes with files. Import it on your computer.";
 
 /** A file of a later format than this version reads. */
 export const NEEDS_NEWER = "This file needs a newer Clawtrate. Update Clawtrate, then try again.";
