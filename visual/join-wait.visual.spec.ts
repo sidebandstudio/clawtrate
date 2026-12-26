@@ -382,6 +382,27 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect.poll(() => sent(page, "otherComputerConnect")).toBe(2);
     });
 
+    test("#6058: Add names a computer to reconnect to when cancelled devices cannot be saved", async ({
+      page,
+    }) => {
+      await firstRun(page, "other=waiting");
+      await page.getByRole("button", { name: "Use studio" }).click();
+      const connect = { state: "removals-full", waiting: "workshop" };
+      await adding(page, { status: "stopped", results: { connect } }, false);
+      const shown = page.getByTestId("machine-run");
+      await expect(
+        shown.getByRole("heading", { name: "Clawtrate can't add a computer right now." }),
+      ).toBeVisible();
+      await expect(
+        shown.getByText(
+          "It still has to remove devices from connections you cancelled, and it can't save that list on this computer. Connect to workshop again so Clawtrate can finish removing them, then try again.",
+          { exact: true },
+        ),
+      ).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `join-wait-ssh-removals-full-dark-${size.name}.png`);
+    });
+
     test("#4124: with nobody there to say yes, an add over SSH says what helps, with Try again", async ({
       page,
     }) => {

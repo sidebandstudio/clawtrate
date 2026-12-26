@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
@@ -31,6 +31,8 @@ import { briefOf } from "./devices/brief.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
+import { asMessage, BotError, FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
+import { sameSaveBot, type SaveCheck, SETTINGS_UNVERIFIED, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
@@ -268,6 +270,62 @@ export const CLOSE_GRACE_MS = 1000;
  * down) is given another interval.
  */
 export const PING_INTERVAL_MS = 30_000;
+
+/** Bound the number of request bodies kept while another program holds a file. */
+const MAX_WAITING_SAVES = 32;
+const SAVE_WAITING = "Another save is still waiting for this file. Try again.";
+interface FileSave {
+  connection: Connection;
+  keys?: Set<string>;
+  archive?: string;
+  sameBot?: () => boolean;
+  retries: number;
+  cancel?: () => void;
+}
+
+/** Recheck a delayed save and reserve all files it will change before writing any of them. */
+function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
+  return {
+    bot(place, botId) {
+      if (save.retries > 0) return save.sameBot?.() === true;
+      save.sameBot = sameSaveBot(place, botId);
+      return true;
+    },
+    candidates(keys, archive) {
+      if (!save.keys) {
+        save.keys = new Set(keys);
+        if (archive) save.archive = archive;
+      }
+      return save.keys;
+    },
+    reserve(key, archive) {
+      save.keys = new Set([key]);
+      if (archive) save.archive = archive;
+      else delete save.archive;
+      for (const earlier of saves) {
+        if (earlier === save) break;
+        const blocks = (file: string) => earlier.keys?.has(file) || earlier.archive === file;
+        if (blocks(key) || (archive && blocks(archive)))
+          throw new BotError("unavailable", asMessage(SAVE_WAITING));
+      }
+    },
+  };
+}
+
+/** Saving a skill first reads its file to keep the rest of the front matter. */
+function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
+  if (frame.t === "read") {
+    const { name } = frame.payload;
+    return frame.kind === "bot.file" && typeof name === "string" && name.startsWith("skills/");
+  }
+  return (
+    frame.kind === "bot.file.write" ||
+    frame.kind === "bot.memory.item" ||
+    frame.kind === "bot.memory.add" ||
+    frame.kind === "profile.memory.item" ||
+    frame.kind === "profile.memory.add"
+  );
+}
 
 /** The time and the timers the server uses; tests pass one they move by hand. */
 export interface ServerClock {
@@ -996,6 +1054,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     };
   };
   let closing: Promise<void> | undefined;
+  // In arrival order across all peers. Waiting behind another save uses the same five waits.
+  const saves = new Set<FileSave>();
+  const cancelSaves = (connection?: Connection) => {
+    for (const save of saves) {
+      if (connection && save.connection !== connection) continue;
+      save.cancel?.();
+      saves.delete(save);
+    }
+  };
   let lastError: unknown;
 
   const sendText = (connection: Connection, text: string, out?: () => void): void => {
@@ -1022,6 +1089,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     connection.refused = true;
     // Revocation ends control immediately, even when the peer takes time to close its socket.
     connection.gone.abort();
+    cancelSaves(connection);
     connection.work?.close();
     // One that waited waits no more: a yes meanwhile would open a session nobody takes.
     if (connection.waiting !== undefined) devices.drop(connection.waiting);
@@ -3521,17 +3589,26 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ))
     watchDrop(startedBy);
 
-  const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
-    if (connection.socket.readyState !== WebSocket.OPEN) return;
-    if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
-      return refuse(connection, "malformed");
+  const receive = (connection: Connection, frame: ClientFrame, pending?: FileSave): void => {
+    if (
+      closing ||
+      connection.socket.readyState !== WebSocket.OPEN ||
+      connection.gone.signal.aborted
+    ) {
+      if (pending) saves.delete(pending);
+      return;
     }
-    let frame: ClientFrame;
     try {
-      frame = decodeClientFrame(data.toString("utf8"));
-    } catch {
-      return refuse(connection, "malformed");
+      dispatch(connection, frame, pending);
+    } catch (error) {
+      if (pending) saves.delete(pending);
+      // The record could not answer (it was closed): this socket can do nothing more.
+      lastError = error;
+      connection.socket.close(1011);
     }
+  };
+
+  const dispatch = (connection: Connection, frame: ClientFrame, pending?: FileSave): void => {
     const { scopes: most, deviceId } = connection;
     // One that waits for a yes can do nothing meanwhile.
     if (connection.waiting !== undefined) return;
@@ -3696,7 +3773,30 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
               : value,
           };
         };
+        const save: FileSave | undefined =
+          pending ?? (savesFile(frame) ? { connection, retries: 0 } : undefined);
         const reply = (answer: ServerFrame): void => {
+          // Start the save again so the session, permissions and file are checked anew.
+          // No temporary file or open handle survives the wait.
+          if (
+            save &&
+            save.retries < 5 &&
+            (pending || saves.size < MAX_WAITING_SAVES) &&
+            !closing &&
+            !connection.gone.signal.aborted &&
+            answer.t === "answer" &&
+            !answer.ok &&
+            (answer.reason === FILE_HELD ||
+              answer.reason === FILE_MAY_BE_HELD ||
+              answer.reason === SETTINGS_UNVERIFIED ||
+              answer.reason === SAVE_WAITING)
+          ) {
+            saves.add(save);
+            save.retries++;
+            save.cancel = clock.after(100, () => receive(connection, frame, save));
+            return;
+          }
+          if (pending) saves.delete(pending);
           const text = JSON.stringify(
             viewed(
               archived(
@@ -3727,7 +3827,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           ...(!seesAccounts(connection) && { signsInByCode: true }),
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
-        const answer = direct(scopes, frame, connection, caller, role);
+        const call = () => direct(scopes, frame, connection, caller, role);
+        const answer = save ? withSaveCheck(record, checkSave(save, saves), call) : call();
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
@@ -3819,17 +3920,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     socket.on("message", (data, isBinary) => {
       connection.answered = true;
-      try {
-        receive(connection, data, isBinary);
-      } catch (error) {
-        // The record could not answer (it was closed): this socket can do nothing more.
-        lastError = error;
-        socket.close(1011);
+      if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
+        return refuse(connection, "malformed");
       }
+      let frame: ClientFrame;
+      try {
+        frame = decodeClientFrame(data.toString("utf8"));
+      } catch {
+        return refuse(connection, "malformed");
+      }
+      receive(connection, frame);
     });
     socket.on("close", () => {
       cancelDeadline();
       connection.gone.abort();
+      cancelSaves(connection);
       if (connection.waiting !== undefined) devices.drop(connection.waiting);
       if (connection.scopes?.includes("work") === true) queueShell();
       connection.work?.close();
@@ -4238,6 +4343,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeLoading = loading?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
+    cancelSaves();
     unsubscribe();
     cancelPing();
     for (const cancel of drops.values()) cancel();

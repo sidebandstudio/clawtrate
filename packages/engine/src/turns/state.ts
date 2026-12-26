@@ -31,6 +31,7 @@ import { askedOfCall, keptInput, type Asked } from "./call-asked.ts";
 import { keptMadeOn, readMadeOn } from "./made-on.ts";
 import { conversationUsage, keepBegun, keepUsed } from "./usage.ts";
 import { keepRunUse } from "./use.ts";
+import { PROGRAM_ENDED_WAIT_MS } from "./recovery.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
@@ -390,6 +391,7 @@ type TurnView = Pick<
   | "turnOfMessage"
   | "sentElsewhere"
   | "lastTurn"
+  | "turnBefore"
   | "turnsOfMessage"
   | "callCount"
   | "handoffsOf"
@@ -417,6 +419,7 @@ type TurnView = Pick<
   | "mailAsked"
   | "sendingMail"
   | "unfinishedTurns"
+  | "givingAtStop"
   | "attempt"
   | "firstAttempt"
   | "recoveriesSince"
@@ -489,6 +492,13 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
       ).get(taskId) !== undefined,
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
+    turnBefore: (turnId) =>
+      turn(
+        `${TURNS} WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
+           AND rowid < (SELECT rowid FROM turns WHERE id = ?) ORDER BY rowid DESC LIMIT 1`,
+        turnId,
+        turnId,
+      ),
     turnsOfMessage: (messageId) =>
       db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
     callCount: (turnId) =>
@@ -798,6 +808,16 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId, taskId)
           .map((row) => String(row.id)),
       ),
+    givingAtStop: () =>
+      db
+        .prepare(
+          `SELECT payload_json FROM effects WHERE status = 'running' AND dies_with_agent = 0
+             AND kind IN ('turn.steer', 'request.respond') ORDER BY rowid`,
+        )
+        .all()
+        .map(
+          (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
+        ),
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -1127,6 +1147,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       event.payload.stopReason === "limit" ? "limit" : null,
       turnId,
     );
+    // Its program ended by itself: what waits in the task doesn't go at once (`recovery.ts`). One
+    // that never began had none (`message.requeue`).
+    if (event.payload.failureKind === "process-ended")
+      db.prepare(
+        `UPDATE effects SET available_at = MAX(available_at, ?), updated_at = ?
+         WHERE kind = 'turn.start' AND status = 'pending' AND task_id = ?
+           AND EXISTS (SELECT 1 FROM turns WHERE id = ? AND started_at IS NOT NULL)`,
+      ).run(event.occurredAt + PROGRAM_ENDED_WAIT_MS, event.occurredAt, event.taskId, turnId);
     keepRecovery(db, turnId, event.payload.recovery);
     keepUsed(db, event);
     keepRunUse(db, event);

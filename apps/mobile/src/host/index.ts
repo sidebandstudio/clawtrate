@@ -256,7 +256,7 @@ export function createIosHost(): IosHost {
     randomUUID,
   );
   previews.sweep();
-  // Files chosen in an earlier launch and not sent: they don't outlast it (`attached.ts`).
+  // Copies an earlier launch left in the cache; those kept with a draft are elsewhere (`attached.ts`).
   const camera = requireNativeModule<CameraCheck>("ClawtrateCamera");
   const pickers = createPickers(camera, requireNativeModule<NativePaste>("ClawtratePaste"));
   pickers.sweep();

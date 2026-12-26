@@ -1,0 +1,26 @@
+- region "site-notes.docx":
+  - paragraph: Tracked changes are shown as accepted.
+  - group "Page 1 of 1":
+    - heading "Spring crew rota" [level=1]
+    - table:
+      - rowgroup:
+        - row "Trail Day":
+          - cell "Trail":
+            - paragraph: Trail
+          - cell "Day":
+            - paragraph: Day
+        - row "Ridge loop Monday":
+          - cell "Ridge loop":
+            - paragraph: Ridge loop
+          - cell "Monday":
+            - paragraph: Monday
+        - row "Fern gully Tuesday":
+          - cell "Fern gully":
+            - paragraph: Fern gully
+          - cell "Tuesday":
+            - paragraph: Tuesday
+        - row "Lake path Wednesday":
+          - cell "Lake path":
+            - paragraph: Lake path
+          - cell "Wednesday":
+            - paragraph: Wednesday

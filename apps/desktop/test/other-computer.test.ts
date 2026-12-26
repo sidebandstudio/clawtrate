@@ -1491,6 +1491,37 @@ it("#3971: the chat a window has open stays open when the computer in use is add
   await until(runtime.client.store, read);
 });
 
+it("#6091: the other computer's engine hears which of its chats somebody is at, and when nobody is", async () => {
+  const other = await otherComputer();
+  await seedOther(other.owner);
+  const said: unknown[] = [];
+  const store = sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox());
+  const { runtime } = await app(await thisMac(), store, undefined, (url) => {
+    const socket = new WebSocket(url);
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as { kind?: string; payload?: { taskId: string | null } };
+      if (frame.kind === "task.present") said.push(frame.payload!.taskId);
+      send(data);
+    }) as typeof socket.send;
+    return socket as unknown as EngineSocket;
+  });
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  const key = await until(
+    runtime.client.store,
+    (state) =>
+      Object.values(state.tasksByBot)
+        .flat()
+        .find((task) => task.title === "Water the roses")?.key,
+  );
+  await window.apply({ type: "openSession", key });
+  window.present!(key);
+  window.present!(null);
+  expect(said).toEqual([key, null]);
+});
+
 it("#6129: a reply in a chat a window only previews is left unread after the computer in use is added again, and one in the chat it shows is read", async () => {
   const other = await otherComputer(undefined, undefined, [
     [{ type: "say", pieces: ["Done"] }],

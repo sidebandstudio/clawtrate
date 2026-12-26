@@ -26,6 +26,13 @@ export const ATTACH_WORDS = {
   noCamera: "This device has no camera. Choose Photos or Files instead.",
   /** A copy that couldn't be read as its message was sent. */
   unread: "Couldn't be read. Remove it and add it again.",
+  /** A file kept with its draft that is gone, as after 30 days: the desktop's words. */
+  notKept: "Wasn't kept. Add it again.",
+  /** A file whose copy couldn't be kept with its draft; on a full iPhone or iPad, it says so. */
+  notKeptIfClosed: (device: "iPhone" | "iPad" | true) =>
+    device === true
+      ? "Won't be kept if Clawtrate closes."
+      : `Won't be kept if Clawtrate closes. This ${device} is full.`,
   /** A name or type the gateway can't be given (`validateAttachmentMeta`). */
   cannotName: "Its name or type can't be sent.",
   /** Send's reason while a file is over its limit: the desktop's words. */
@@ -36,6 +43,13 @@ export const ATTACH_WORDS = {
   filesNotKept:
     "Files sent just before the app closed weren't kept. Look in the task before you add them again.",
 } as const;
+
+/** Above the box, the files of its draft that weren't kept, as the desktop says them. */
+export function notKeptNote(names: readonly string[]): string {
+  if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
+  const what = names.length === 2 ? names.join(" and ") : `${names.length} files`;
+  return `${what} weren't kept. Add them again, or send without them.`;
+}
 
 /** The name of the button that takes a file away, the desktop's. */
 export const removeName = (name: string) => `Remove ${name}`;
@@ -99,27 +113,35 @@ export function attachedView(
     bytes: number;
     uri: string;
     error: string | null;
+    gone?: true;
+    unkept?: "iPhone" | "iPad" | true;
   }>,
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
 ): AttachedView {
   const limits = given ?? DEFAULT_LIMITS;
   let overLimit = false;
+  // A gone one doesn't go: the message is sent without it.
+  const going = chips.filter((chip) => !chip.gone);
+  let refused = false;
   const rows = chips.map((chip): ChipRow => {
-    const over = refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, limits);
+    const over = chip.gone
+      ? null
+      : refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, limits);
     if (over) overLimit = true;
-    const refusal = chip.error ?? over;
+    const refusal = chip.gone ? ATTACH_WORDS.notKept : (chip.error ?? over);
+    if (refusal !== null && !chip.gone) refused = true;
     return {
       key: chip.key,
       name: chip.name,
-      line: refusal ?? size(chip.bytes),
+      line: refusal ?? (chip.unkept ? ATTACH_WORDS.notKeptIfClosed(chip.unkept) : size(chip.bytes)),
       refused: refusal !== null,
-      picture: isImageType(chip.mimeType),
+      picture: !chip.gone && isImageType(chip.mimeType),
       uri: chip.uri,
     };
   });
   const note =
-    chips.length === 0
+    going.length === 0
       ? null
       : messageRefusal(
           {
@@ -128,7 +150,7 @@ export function attachedView(
             idempotencyKey: "x".repeat(36),
             queueMode: message.steer ? "steer" : "followup",
             replyToId: message.replyToId ?? null,
-            files: chips.map((chip) => ({
+            files: going.map((chip) => ({
               fileName: chip.name,
               mimeType: chip.mimeType,
               bytes: chip.bytes,
@@ -136,7 +158,6 @@ export function attachedView(
           },
           limits,
         );
-  const refused = rows.some((row) => row.refused);
   return {
     rows,
     note,

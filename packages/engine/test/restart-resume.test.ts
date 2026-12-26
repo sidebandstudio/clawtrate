@@ -411,7 +411,7 @@ describe("a restart after the engine was killed", () => {
     }, 30_000);
   }
 
-  it("#4390: a message sent into the run, which had not said it took it, is given in its own run alone", async () => {
+  it("#5957: a message sent into the run, which had not said it took it, isn't given again", async () => {
     const { home, taskId } = await seeded();
     queued(home, taskId, ["First", "Second"]);
     await cutAt(home, "giving");
@@ -428,22 +428,19 @@ describe("a restart after the engine was killed", () => {
     db.close();
     expect(taken.changes).toBe(1);
 
-    const again = scripted([say("Second back"), say("Third back")]);
+    const again = scripted([say("Second back")]);
     const engine = await start(home, again.agents);
     await allEnded(engine, taskId, 3);
     await engine.close();
-    expect(kept(home).turns.map((turn) => turn.status)).toEqual([
-      "stopped",
-      "finished",
-      "finished",
-    ]);
-    // The new conversation is told of the first, and of the third only by its own run.
-    const [second, third] = again.agent.prompts;
-    expect(second).toContain(HISTORY_OPEN);
-    expect(second).toContain("First");
-    expect(second).not.toContain("Third");
-    expect(third?.endsWith("Third")).toBe(true);
-    expect(again.agent.prompts).toHaveLength(2);
+    expect(kept(home).turns.map((turn) => turn.status)).toEqual(["stopped", "finished", "failed"]);
+    // The new conversation is told of both as history, as of any words given before the kill.
+    const [history, request] = again.agent.prompts[0]!.split("</task-history>");
+    expect(history).toContain(HISTORY_OPEN);
+    expect(history).toContain("First");
+    expect(history).toContain("Third");
+    expect(request?.endsWith("Second")).toBe(true);
+    expect(request).not.toContain("Third");
+    expect(again.agent.prompts).toHaveLength(1);
   }, 30_000);
 
   it.each<[string, readonly ScriptStep[], string, string | null]>([

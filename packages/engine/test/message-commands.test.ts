@@ -673,7 +673,7 @@ describe("a steered message", () => {
     commit("request.answer", { turnId, requestId: "q1", answer: { text: "Friday" } });
     commit("turn.end", { turnId, status: "failed" });
 
-    commit("message.requeue", { messageId: steered });
+    commit("message.requeue", { messageId: steered, refused: true });
     const own = record.view((state) => state.turnOfMessage(steered));
     expect(own).toMatchObject({ status: "failed", failureMessage: LEFT_ITS_MACHINE });
     const before = record.snapshot(taskId).messages.length;

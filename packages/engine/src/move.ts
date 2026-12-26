@@ -40,7 +40,7 @@ import {
   referenceFiles,
   REFERENCES_FOLDER,
 } from "./bots/references.ts";
-import { recheckFolder } from "./bots/work.ts";
+import { FOLDER_UNCHECKED, recheckFolder } from "./bots/work.ts";
 import type { CheckIn } from "./checkins/state.ts";
 import { isGoogleReads, markGoogleReadIn, type GoogleRead } from "./connections/google-models.ts";
 import { IMPORT_WORK_DECIDERS, newEntries, type Carry, type ChatEntry } from "./import/record.ts";
@@ -357,7 +357,7 @@ export interface OwnBots {
    * Puts back a bot's folder that an earlier try moved into `parent`, where `work` runs the home's
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
    */
-  bringBack(botId: string, parent: string): void;
+  bringBack(botId: string, parent: string, signal?: AbortSignal): void | Promise<void>;
   /**
    * The bot as it goes, or why it can't. `names`: which names of files the home it goes to holds;
    * without it only plain ones, and none that differ only in capitals.
@@ -656,7 +656,7 @@ export function ownBots(options: {
   const look = (botId: string, home: DiskNames | null = PLAIN_NAMES): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
     const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
-    if (row?.status === "failed" && row.failure === "missing") return FOLDER_GONE;
+    if (row?.failure === "missing") return FOLDER_GONE;
     if (row === undefined || !(row.status === "ready" || dropped) || !isOffered(row.agent)) {
       return NOT_OURS;
     }
@@ -820,7 +820,7 @@ export function ownBots(options: {
   };
 
   return {
-    bringBack(botId, parent) {
+    async bringBack(botId, parent, signal) {
       const row = record.view((state) => state.bot(botId));
       if (row === undefined || row.status === "removed") return;
       const here = join(botsRoot, botId);
@@ -835,7 +835,11 @@ export function ownBots(options: {
           return;
         }
       }
-      recheckFolder(record, botsRoot, botId);
+      const checked = await recheckFolder(record, botsRoot, botId, signal);
+      signal?.throwIfAborted();
+      if (checked === "unchecked") {
+        throw new MoveRefused(FOLDER_UNCHECKED);
+      }
     },
 
     read: look,
@@ -922,7 +926,7 @@ export function ownBots(options: {
 export type Ask = (body: Payload) => Promise<unknown>;
 
 /** One bot as it goes to its home, told as in `moveOut`; refused before anything of it goes. */
-export function leavingFor(
+export async function leavingFor(
   own: OwnBots,
   parent: string,
   joinKey: string,
@@ -931,8 +935,11 @@ export function leavingFor(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
-): Leaving {
-  own.bringBack(from, parent);
+  signal?: AbortSignal,
+): Promise<Leaving> {
+  signal?.throwIfAborted();
+  await own.bringBack(from, parent, signal);
+  signal?.throwIfAborted();
   const leaving = own.read(from, names);
   if (typeof leaving === "string") throw new MoveRefused(leaving);
   // Only the engine it was dropped for holds what came of it: another would take it as removed.
@@ -975,6 +982,7 @@ export async function moveOut(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
+  signal?: AbortSignal,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -982,7 +990,18 @@ export async function moveOut(
     compareVersions(homeVersion, "0.2.190") < 0;
   const moved: Moved[] = [];
   for (const from of botIds) {
-    const leaving = leavingFor(own, parent, joinKey, from, weekLimits, askFirst, limits, names);
+    const leaving = await leavingFor(
+      own,
+      parent,
+      joinKey,
+      from,
+      weekLimits,
+      askFirst,
+      limits,
+      names,
+      signal,
+    );
+    signal?.throwIfAborted();
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.

@@ -14,7 +14,7 @@
 // inside the bot's folder that the target names walked from the bot's folder down, as far as
 // anything is there, each part opened the same way. Nothing is opened for writing, and nothing is
 // changed. What it found it says as lines, ending with `done`; names and targets go in base64.
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { type SeenId } from "./junctions.ts";
@@ -438,8 +438,10 @@ export function scanPlaces(
   id: SeenId,
   places: readonly (readonly string[])[],
   most: number,
+  signal?: AbortSignal,
 ): Promise<PlaceRead[] | undefined> {
   return new Promise((settle) => {
+    if (signal?.aborted) return settle(undefined);
     const program = powershell();
     if (program === undefined) return settle(undefined);
     const { path, root } = program;
@@ -461,6 +463,7 @@ export function scanPlaces(
     const done = (answer: PlaceRead[] | undefined) => {
       if (answered) return;
       answered = true;
+      signal?.removeEventListener("abort", stop);
       clearTimeout(timer);
       clearTimeout(letGo);
       settle(answer);
@@ -471,6 +474,7 @@ export function scanPlaces(
       letGo ??= setTimeout(() => done(undefined), SCAN_END_WAIT_MS);
     };
     const timer = setTimeout(stop, SCAN_TIMEOUT_MS);
+    signal?.addEventListener("abort", stop, { once: true });
     child.on("error", () => {
       whole = false;
       // Not started at all: answered now, without waiting for its close.
@@ -490,30 +494,4 @@ export function scanPlaces(
     });
     child.stdin?.end(request(id, places, most));
   });
-}
-
-/**
- * As `scanPlaces`, but the engine's thread waits for it: for the check at start, which runs before
- * anything else does.
- */
-export function scanPlacesSync(
-  bot: string,
-  id: SeenId,
-  places: readonly (readonly string[])[],
-  most: number,
-): PlaceRead[] | undefined {
-  const program = powershell();
-  if (program === undefined) return undefined;
-  const { path, root } = program;
-  const ran = spawnSync(path, ARGS, {
-    env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot },
-    windowsHide: true,
-    stdio: ["pipe", "pipe", "ignore"],
-    input: request(id, places, most),
-    timeout: SCAN_TIMEOUT_MS,
-    maxBuffer: SCAN_ANSWER_MAX_BYTES,
-    encoding: "latin1",
-  });
-  if (ran.error !== undefined || ran.status !== 0) return undefined;
-  return readScan(ran.stdout, places.length);
 }

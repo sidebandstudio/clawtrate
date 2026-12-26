@@ -323,6 +323,8 @@ const ALLOWED: Record<string, string> = {
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/save.ts:replacing":
+    "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "the handed files being saved, one alone or several into a folder, keyed by task and file, removed when their save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":
@@ -384,6 +386,12 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.disconnect":
     "static, the four outcomes of a disconnect",
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
+    "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":
+    "one per file being sealed or deleted, dropped as soon as that operation settles",
+  "apps/desktop/src/host/machines.ts:withMachines>endings":
+    "one per engine still ending a cancelled pairing, dropped when the wait, removal and forward close finish",
   "apps/desktop/src/host/machines.ts:STARTS_NEXT":
     "static, the four failures Connect again answers by starting Clawtrate there first",
   "apps/desktop/src/host/machines.ts:withMachines>dials":

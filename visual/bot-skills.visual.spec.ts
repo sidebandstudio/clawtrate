@@ -309,6 +309,53 @@ for (const size of skillSizes)
     });
 
 for (const size of skillSizes)
+  test.describe(`shared skills with the same name at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#2112: one shared skill row shows both warnings when another skill takes the old name", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE, "dark");
+      await onEngine(page);
+      const warnings = [
+        "Clawtrate can't write to this bot's skills folder, so this skill isn't up to date there. The next run tries again.",
+        "This bot has its own skill with this name. Rename or remove it to get the shared one.",
+      ];
+      // The renamed copy still occupies its old name. Both answers use that name on the bot page.
+      await page.evaluate((warnings) => {
+        const { clawtrateFixture: fixture } = window as unknown as {
+          clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+        };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = async (command) => {
+          if (command.type !== "listBotSkills") return invoke(command);
+          const name = "tide-table";
+          return {
+            own: [{ name, editable: true, shared: true }],
+            agent: [],
+            left: warnings.map((why) => ({ name, why })),
+          };
+        };
+      }, warnings);
+      await asksFirst(page, false);
+      const skills = skillsOf(page);
+      const row = skills.getByRole("button", { name: /^tide-table/ });
+      await expect(skills.getByText("tide-table", { exact: true })).toHaveCount(1);
+      await expect(row.locator("small")).toHaveText(warnings);
+      await expect(row.getByText("Shared", { exact: true })).toBeVisible();
+      await skills.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      expect(
+        await row.evaluate(
+          (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+        ),
+      ).toBe(true);
+      await expect(skills).toHaveScreenshot(`bot-skills-same-name-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of skillSizes)
   test.describe(`failed skill removals at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 

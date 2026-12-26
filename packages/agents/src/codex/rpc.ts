@@ -1,6 +1,7 @@
 // Codex's JSON-RPC over a transport: our requests and their answers, its notifications, and its
 // requests to us. Codex leaves out the "jsonrpc" field, and so do we.
 
+import { UnansweredError } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNeedsError, programNeedsLine } from "../find.ts";
 import { refuseUntried, TRIED } from "../tried.ts";
@@ -132,7 +133,7 @@ export class Rpc {
     }
   }
 
-  /** Stops listening; requests still waiting fail. */
+  /** Stops listening; requests still waiting fail, each as one Codex may have (`UnansweredError`). */
   detach(): void {
     for (const unsubscribe of this.#unsubscribe) unsubscribe();
     this.#end(new Error("the session is closed"));
@@ -140,7 +141,7 @@ export class Rpc {
 
   #end(error: Error) {
     this.#ended ??= error;
-    for (const { reject } of this.#pending.values()) reject(this.#ended);
+    for (const { reject } of this.#pending.values()) reject(new UnansweredError(error.message));
     this.#pending.clear();
   }
 

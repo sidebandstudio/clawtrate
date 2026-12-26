@@ -623,7 +623,7 @@ describe("bots in the record", () => {
 
     // Edited by hand while the engine was stopped: not taken at start, put back at the next write.
     tamper("all");
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(shown("notes")).toMatchObject({ status: "ready", closedTo: ["pens"] });
     expect(kept()).toMatchObject({ closedTo: "all" });
     await e.command("bot.rename", { botId: "notes", name: "Journal" });
@@ -639,7 +639,7 @@ describe("bots in the record", () => {
         closedTo: "all",
       }),
     );
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(shown("quill")).toMatchObject({ status: "ready" });
     expect(Object.keys(shown("quill") ?? {})).not.toContain("closedTo");
     await e.command("bot.update", { botId: "quill", model: "m-1" });
@@ -660,7 +660,7 @@ describe("bots in the record", () => {
     await e.settle("pens");
     // A pens folder put back while the engine was stopped.
     createBot(e.root, { name: "Pens", job: "", agent: "codex" });
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     const shown = (id: string) => e.record.shell().bots.find((each) => each.id === id);
     expect(shown("pens")).toMatchObject({ status: "ready" });
     expect(shown("notes")).toMatchObject({ closedTo: ["ink"] });
@@ -722,7 +722,7 @@ describe("bots in the record", () => {
 
     // Edited by hand while the engine was stopped: not taken at start, put back at the next write.
     tamper();
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(shown("notes")).toMatchObject({ status: "ready", ...settings, agent: "codex" });
     expect(kept()).toMatchObject(tampered);
     await e.command("bot.rename", { botId: "notes", name: "Journal" });
@@ -731,7 +731,7 @@ describe("bots in the record", () => {
 
     // A folder with no row is taken in as its file says.
     createBot(e.root, { name: "Quill", job: "", agent: "claude", ...settings });
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(shown("quill")).toMatchObject({ status: "ready", agent: "claude", ...settings });
   });
 
@@ -1401,7 +1401,7 @@ describe("bots in the record", () => {
     commit(first, "bot.create", { ...NOTES, name: "Half" }, "create-half");
     createBot(root, { name: "Found", job: "", agent: "claude" });
 
-    checkBots({ record: first, botsRoot: root });
+    await checkBots({ record: first, botsRoot: root });
     const status = (record: EngineRecord) =>
       Object.fromEntries(record.shell().bots.map((bot) => [bot.id, [bot.status, bot.failure]]));
     expect(status(first)).toEqual({
@@ -1426,7 +1426,7 @@ describe("bots in the record", () => {
     const entry = String(e.row("notes")?.removed_entry);
     cpSync(join(e.root, ".removed", entry), join(e.root, "notes"), { recursive: true });
 
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("notes-2")).toMatchObject({ status: "ready", name: "Notes" });
     expect(e.history("notes").at(-1)).toMatchObject({ status: "removed" });
     expect(JSON.parse(readFileSync(join(e.root, "notes-2", "bot.json"), "utf8")).id).toBe(
@@ -1455,13 +1455,13 @@ describe("bots in the record", () => {
     const read = (id: string) =>
       readFileSync(join(e.root, id, ".claude", "skills", "alpha", "SKILL.md"), "utf8");
 
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     if (process.platform === "win32") {
       // Its links are junctions to `<root>\notes\...`, where the first bot comes back: moved to a
       // new id, they would lead into that bot's skills. It stays as it is, and is not adopted.
       expect(await e.settle("notes-2")).toBeUndefined();
       expect(asWas(link)).toEqual(was);
-      checkBots({ record: e.record, botsRoot: e.root });
+      await checkBots({ record: e.record, botsRoot: e.root });
       const ids = e.record.shell().bots.map((bot) => bot.id);
       expect(ids.filter((id) => id.startsWith("notes"))).toEqual(["notes"]);
       // Its person puts it aside, as the bots root's own folders are, and the first bot comes back.
@@ -1521,7 +1521,7 @@ describe("bots in the record", () => {
       if (existsSync(join(removed, file))) cpSync(join(removed, file), join(e.root, "notes", file));
     }
     writeFileSync(join(e.root, "notes", "skills", "alpha", "SKILL.md"), "# the copy's alpha\n");
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("notes-2")).toMatchObject({ status: "ready" });
     await e.command("bot.restore", { botId: "notes" });
     expect(await e.settle("notes")).toMatchObject({ status: "ready" });
@@ -1551,7 +1551,7 @@ describe("bots in the record", () => {
         : "../../skills/alpha";
     symlinkSync(target, join(place, "alpha"), process.platform === "win32" ? "junction" : "dir");
     const was = lstatSync(join(place, "alpha"), { bigint: true }).ino;
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("found")).toMatchObject({ status: "ready" });
     expect(await linkBotSkills(e.root, "found")).toEqual([]);
     expect(lstatSync(join(place, "alpha"), { bigint: true }).ino).toBe(was);
@@ -2175,7 +2175,7 @@ describe("a bot made with its instructions", () => {
     writeFileSync(join(root, "notes", "AGENTS.md"), "Shared.");
     commit(first, "bot.create", { ...NOTES, name: "Given", instructions: "Mine." }, "c-given");
     commit(first, "bot.create", { ...NOTES, name: "Copy", instructionsFrom: "notes" }, "c-copy");
-    checkBots({ record: first, botsRoot: root });
+    await checkBots({ record: first, botsRoot: root });
     const status = (record: EngineRecord, id: string) =>
       record.shell().bots.find((bot) => bot.id === id)?.status;
     expect([status(first, "given"), status(first, "copy")]).toEqual(["creating", "creating"]);
@@ -2745,7 +2745,7 @@ describe("a copy of a bot", () => {
     await worker.stop();
     write(join(root, "notes"), "skills/plan/SKILL.md", "Plans.");
     commit(first, "bot.duplicate", { botId: "notes", name: "Copy" }, "c-copy");
-    checkBots({ record: first, botsRoot: root });
+    await checkBots({ record: first, botsRoot: root });
     const status = (record: EngineRecord) =>
       record.shell().bots.find((bot) => bot.id === "copy")?.status;
     expect(status(first)).toBe("creating");
