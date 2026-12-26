@@ -1666,59 +1666,94 @@ describe("the main process's save handler", () => {
       return electron.window!;
     }
 
-    it("#6117: closing a Mac window cancels export and handed file retries, hiding or minimizing it leaves them running", async () => {
-      const win = await start("darwin");
-      const sender = await opened(win.webContents);
-      for (const action of ["close", "hide", "minimize"] as const) {
-        for (const handed of [false, true]) {
+    it.each(["export", "handed file"])(
+      "#6117: a chosen %s keeps saving when the Mac window closes during marking or a retry",
+      async (kind) => {
+        const win = await start("darwin");
+        const sender = await opened(win.webContents);
+        const handed = kind === "handed file";
+        const expected = handed ? piece(4, 1) : supplied();
+        for (const action of ["mark", "close", "hide", "minimize"] as const) {
           const dir = folder();
           const target = join(dir, "kept.bin");
           writeFileSync(target, "earlier");
-          if (handed) serving(4, [piece(4, 1)]);
+          if (handed) serving(expected.length, [expected]);
+          const pending = handed
+            ? saveHanded(sender, named())
+            : save(sender, "plan.clawtrate-bot.json", expected.slice().buffer);
+          await dialogOpened();
+          const preventDefault = vi.fn();
+          if (action === "mark") marking.during = () => win.emit("close", { preventDefault });
+          else {
+            vi.mocked(rename).mockImplementationOnce(async () => {
+              win.emit(action, { preventDefault });
+              throw Object.assign(new Error("held"), { code: "EBUSY" });
+            });
+          }
+          answer({ canceled: false, filePath: target });
+          expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+          expect(readFileSync(target).equals(expected)).toBe(true);
+          expect(readdirSync(dir)).toEqual(["kept.bin"]);
+          if (action === "close" || action === "mark") {
+            expect(preventDefault).toHaveBeenCalledOnce();
+            expect(win.hide).toHaveBeenCalled();
+            win.emit("show");
+          } else expect(preventDefault).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it.each(["export", "handed file"])(
+      "#6117: quitting the Mac app stops a chosen %s before a busy rename can retry",
+      async (kind) => {
+        const win = await start("darwin");
+        const sender = await opened(win.webContents);
+        const dir = folder();
+        const target = join(dir, "kept.bin");
+        writeFileSync(target, "earlier");
+        serving(4, [piece(4, 1)]);
+        const pending =
+          kind === "handed file"
+            ? saveHanded(sender, named())
+            : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        vi.mocked(rename).mockImplementationOnce(async () => {
+          appEvents.emit("before-quit", { preventDefault: vi.fn() });
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+        answer({ canceled: false, filePath: target });
+        expect(await pending).toEqual({ status: "cancelled" });
+        expect(readFileSync(target, "utf8")).toBe("earlier");
+        expect(readdirSync(dir)).toEqual(["kept.bin"]);
+        await vi.waitFor(() => expect(electron.quit).toHaveBeenCalledOnce());
+      },
+    );
+
+    it.each(["navigate", "close", "cancel"])(
+      "#6117: leaving an unanswered Mac save dialog starts no write for either kind of file (%s)",
+      async (action) => {
+        const win = await start("darwin");
+        for (const handed of [false, true]) {
+          const sender = await opened(win.webContents);
+          const dir = folder();
+          const served = serving(4, [piece(4, 1)]);
           const pending = handed
             ? saveHanded(sender, named())
             : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
           await dialogOpened();
-          const preventDefault = vi.fn();
-          vi.mocked(rename).mockImplementationOnce(async () => {
-            win.emit(action, { preventDefault });
-            throw Object.assign(new Error("held"), { code: "EBUSY" });
-          });
-          answer({ canceled: false, filePath: target });
-          if (action === "close") {
-            expect(await pending).toEqual({ status: "cancelled" });
-            expect(preventDefault).toHaveBeenCalledOnce();
-            expect(win.hide).toHaveBeenCalled();
-            expect(readFileSync(target, "utf8")).toBe("earlier");
-            win.emit("show");
-          } else {
-            expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
-            expect(preventDefault).not.toHaveBeenCalled();
-          }
-          expect(readdirSync(dir)).toEqual(["kept.bin"]);
+          marks.length = 0;
+          if (action === "close") win.emit("close", { preventDefault: vi.fn() });
+          answer({ canceled: action === "cancel", filePath: join(dir, "kept.bin") });
+          if (action === "navigate")
+            sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+          expect(await pending).toEqual({ status: "cancelled" });
+          expect(marks).toHaveLength(0);
+          expect(served.reads()).toBe(0);
+          expect(readdirSync(dir)).toEqual([]);
+          if (action === "close") win.emit("show");
         }
-      }
-    });
-
-    it("#6117: navigating away as either save dialog answers starts no write", async () => {
-      const win = await start("darwin");
-      for (const handed of [false, true]) {
-        const sender = await opened(win.webContents);
-        const dir = folder();
-        const served = serving(4, [piece(4, 1)]);
-        const pending = handed
-          ? saveHanded(sender, named())
-          : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
-        await dialogOpened();
-        marks.length = 0;
-        answer({ canceled: false, filePath: join(dir, "kept.bin") });
-        sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
-        expect(await pending).toEqual({ status: "cancelled" });
-        expect(marks).toHaveLength(0);
-        expect(served.reads()).toBe(0);
-        expect(readdirSync(dir)).toEqual([]);
-      }
-    });
+      },
+    );
 
     it("#6117: a file already arriving keeps saving when the Mac window is put away", async () => {
       const win = await start("darwin");
