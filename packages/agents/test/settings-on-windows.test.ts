@@ -64,14 +64,14 @@ describe("a bot's settings on Windows", () => {
     ["one in a folder that is there", ".claude\\settings.json"],
     ["one not made yet in a folder that is there", ".claude\\settings.local.json"],
     ["one in a folder not made yet", ".codex\\config.toml"],
-  ])("#NNNN: are known however the path is written: %s", (_, file) => {
+  ])("#6034: are known however the path is written: %s", (_, file) => {
     for (const path of placed(file).flatMap(ended)) {
       expect(own.path(path), path).toBe(true);
       expect(own.command(`echo {} > "${path}"`, [BOT]), path).toBe("named");
     }
   });
 
-  it("#NNNN: are known by their folder's other names too", () => {
+  it("#6034: are known by their folder's other names too", () => {
     for (const path of [
       "CLAUDE~1\\SETTIN~1.JSO",
       "CLAUDE~1\\settings.local.json",
@@ -91,7 +91,7 @@ describe("a bot's settings on Windows", () => {
       expect(own.covers(path), path).toBe(true);
   });
 
-  it("#NNNN: are known in a command as Windows' shells take its words", () => {
+  it("#6034: are known in a command as Windows' shells take its words", () => {
     for (const command of [
       "echo {} > bot.json.",
       "copy evil.json bot.json::$DATA",
@@ -110,7 +110,7 @@ describe("a bot's settings on Windows", () => {
     ["that asks", own],
     ["with rules alone", ruled],
   ])(
-    "#NNNN: are known in a command with a brace or a plus beside the name, for a bot %s",
+    "#6034: are known in a command with a brace or a plus beside the name, for a bot %s",
     (_, held) => {
       for (const file of ["bot.json", ".mcp.json", ".claude\\settings.json"]) {
         for (const command of [
@@ -138,7 +138,7 @@ describe("a bot's settings on Windows", () => {
   it.each([
     ["that asks", own],
     ["with rules alone", ruled],
-  ])("#NNNN: are known behind a folder that ends with a backslash, for a bot %s", (_, held) => {
+  ])("#6034: are known behind a folder that ends with a backslash, for a bot %s", (_, held) => {
     for (const file of ["bot.json", ".mcp.json", ".claude\\settings.json"]) {
       for (const command of [
         `copy C:\\src\\ ${file}`,
@@ -163,7 +163,7 @@ describe("a bot's settings on Windows", () => {
       expect(held.command(command, [BOT]), command).toBe("none");
   });
 
-  it("#NNNN: are refused, not asked about, for a bot with rules that doesn't ask", async () => {
+  it("#6034: are refused, not asked about, for a bot with rules that doesn't ask", async () => {
     const asks = new Asks(() => {}, false, undefined, BOT, undefined, { deny: ["web"] });
     const says = async (tool: string, input: Record<string, unknown>) => {
       const output = await asks.beforeTool("turn-1", {
@@ -190,7 +190,7 @@ describe("a bot's settings on Windows", () => {
   it.each([
     ["that asks", new OwnSettings(BOT, disk, [], "C:\\bots")],
     ["with rules alone", new OwnSettings(BOT, disk, [], "C:\\bots", [])],
-  ])("#NNNN: are known by the home's everyday names, for a bot %s", (_, held) => {
+  ])("#6034: are known by the home's everyday names, for a bot %s", (_, held) => {
     for (const home of ["~", "$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"]) {
       for (const name of [home, home.toLowerCase()]) {
         for (const file of ["bot.json", ".mcp.json", ".claude\\settings.json"]) {
@@ -218,7 +218,7 @@ describe("a bot's settings on Windows", () => {
   it.each([
     ["that asks", undefined],
     ["with rules alone", []],
-  ])("#NNNN: are known by a path of up to 512 characters, for a bot %s", (_, folders) => {
+  ])("#6034: are known by a path of up to 512 characters, for a bot %s", (_, folders) => {
     // A link to the bot's folder that lies deep in another one.
     const link = `C:\\${"deep folder\\".repeat(40)}link`;
     const far = windowsDisk([`${BOT}\\bot.json`], {}, { [link]: BOT });
@@ -235,7 +235,7 @@ describe("a bot's settings on Windows", () => {
   it.each([
     ["that asks", undefined],
     ["with rules alone", []],
-  ])("#NNNN: are known in a folder that is itself deeper than that, for a bot %s", (_, folders) => {
+  ])("#6034: are known in a folder that is itself deeper than that, for a bot %s", (_, folders) => {
     const bot = `C:\\${"deep folder\\".repeat(60)}pip`;
     expect(bot.length).toBeGreaterThan(700);
     const deep = windowsDisk([
@@ -260,7 +260,7 @@ describe("a bot's settings on Windows", () => {
     expect(held.command("echo hi > notes.txt", [bot])).toBe("none");
   });
 
-  it("#NNNN: let a bot with rules alone write a file of 12 KB in one command", () => {
+  it("#6034: let a bot with rules alone write a file of 12 KB in one command", () => {
     let count = 0;
     const look = {
       entry: (path: string) => {
@@ -283,14 +283,14 @@ describe("a bot's settings on Windows", () => {
     }
   });
 
-  it("#NNNN: are held for a bot with rules alone as well", () => {
+  it("#6034: are held for a bot with rules alone as well", () => {
     for (const path of placed("bot.json").flatMap(ended)) {
       expect(ruled.path(path), path).toBe(true);
       expect(ruled.command(`echo {} > "${path}"`, [BOT]), path).toBe("named");
     }
   });
 
-  it("#NNNN: leave the bot's other files alone", () => {
+  it("#6034: leave the bot's other files alone", () => {
     for (const path of [
       "notes.txt",
       "notes.txt.",
@@ -311,7 +311,7 @@ describe("a bot's settings on Windows", () => {
   });
 });
 
-it("#NNNN: a bot that may write in one folder alone stays in it on Windows, however the path is written", () => {
+it("#6034: a bot that may write in one folder alone stays in it on Windows, however the path is written", () => {
   const rules = { deny: [], writeOnly: ["notes"] };
   const refused = (path: string) =>
     ruleRefusal(rules, BOT, "Write", { file_path: path }, `${BOT}\\notes`) !== undefined;
@@ -321,7 +321,7 @@ it("#NNNN: a bot that may write in one folder alone stays in it on Windows, howe
   for (const path of outside) expect(refused(path), path).toBe(true);
 });
 
-it("#NNNN: a folder that differs by case alone is another one where the disk has both", () => {
+it("#6034: a folder that differs by case alone is another one where the disk has both", () => {
   const usual = (path: string) => leadsOut(BOT, BOT, path, disk);
   const names = ["C:", BOT, "C:\\bots", "C:\\bots\\Pip", "C:\\Bots", "C:\\Bots\\pip"];
   const telling = {
@@ -354,7 +354,7 @@ describe("what a path can mean on Windows", () => {
     ["..", [`${BOT}\\..`, "C:\\bots"]],
     ["... \\a", [`${BOT}\\... \\a`, `${BOT}\\a`, "C:\\bots\\a"]],
     [" D:\\a\n", ["D:\\a", `${BOT}\\ D:\\a\n`, `${BOT}\\ D\\a\n`]],
-  ])("#NNNN: is every place it can lead to: %s", (path, places) => {
+  ])("#6034: is every place it can lead to: %s", (path, places) => {
     expect(pathReadings(path, BOT)).toEqual(places);
   });
 });

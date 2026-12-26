@@ -142,7 +142,7 @@ describe("#3548: a bot's rules as a person sets them", () => {
 
 describe("#3548: Claude Code's hook holds a bot's rules", () => {
   // By Windows' limit this command isn't too long, so the case isn't in `rules.windows.test.ts`.
-  it("#NNNN: refuses a command that takes too many look-ups to check", async () => {
+  it("#6034: refuses a command that takes too many look-ups to check", async () => {
     const folder = tempDir("bot-rules-");
     const asks = new Asks(() => {}, false, undefined, folder, undefined, { deny: ["web"] });
     const deep = Array.from({ length: 300 }, (_, n) => `${n}${"/a".repeat(20)}/bot.json`).join(" ");

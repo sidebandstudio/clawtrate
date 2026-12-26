@@ -161,7 +161,7 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     expect(await says("ReadMcpResourceTool", { ...read, server: "docs" })).toEqual({});
   });
 
-  it("#NNNN: refuses a command too long to check, and says to split it up", async () => {
+  it("#6034: refuses a command too long to check, and says to split it up", async () => {
     const { folder } = botFolder();
     const asks = new Asks(() => {}, false, undefined, folder, undefined, { deny: ["web"] });
     // From a folder below the bot's own: each word is looked up from both.
@@ -177,14 +177,14 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
         expect(await says(tool, command), tool).toEqual({});
   }, 30_000);
 
-  it("#NNNN: runs a command too long to check for a bot without rules that doesn't ask", async () => {
+  it("#6034: runs a command too long to check for a bot without rules that doesn't ask", async () => {
     const { folder } = botFolder();
     const asks = new Asks(() => {}, false, undefined, folder);
     const command = `echo ${"x".repeat(20_000)}`;
     expect(await asks.beforeTool("turn-1", hook(folder, "Bash", { command }))).toEqual({});
   });
 
-  it("#NNNN: puts a long command to the person where each command asks", async () => {
+  it("#6034: puts a long command to the person where each command asks", async () => {
     const { folder } = botFolder();
     const askFirst = ["shell"];
     const asks = new Asks(
@@ -197,7 +197,7 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     });
   });
 
-  it("#NNNN: takes a file tool's path without the spaces and line ends around it", async () => {
+  it("#6034: takes a file tool's path without the spaces and line ends around it", async () => {
     const { folder } = botFolder();
     const says = async (rules: BotRules, path: string) => {
       const asks = new Asks(() => {}, false, undefined, folder, undefined, rules);

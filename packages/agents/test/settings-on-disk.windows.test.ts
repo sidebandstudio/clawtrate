@@ -121,7 +121,7 @@ function check(by: string, all: readonly Try[], sure: readonly string[]): void {
 }
 
 describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk", () => {
-  it("#NNNN: are known by every path the Command Prompt reaches them by", () => {
+  it("#6034: are known by every path the Command Prompt reaches them by", () => {
     const all = tries(tempDir("own-cmd-"));
     for (const { bot, path } of all)
       spawnSync(CMD, ["/d", "/s", "/c", `"echo changed>"${path}""`], {
@@ -133,7 +133,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     check("cmd", all, ["dot", "space", "stream", "case", "drive", "junction"]);
   }, 120_000);
 
-  it("#NNNN: are known by every path PowerShell reaches them by", () => {
+  it("#6034: are known by every path PowerShell reaches them by", () => {
     const root = tempDir("own-powershell-");
     const all = tries(root);
     const [list, script] = [join(root, "list.json"), join(root, "write.ps1")];
@@ -153,7 +153,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     check("PowerShell", all, ["case", "junction"]);
   }, 120_000);
 
-  it("#NNNN: are known by every path Node reaches them by, as a file tool resolves it", () => {
+  it("#6034: are known by every path Node reaches them by, as a file tool resolves it", () => {
     const all = tries(tempDir("own-node-"));
     for (const { bot, path } of all) {
       try {
@@ -165,7 +165,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     check("Node", all, ["stream", "case", "drive", "long", "junction"]);
   }, 60_000);
 
-  it("#NNNN: are known by every path Git Bash reaches them by", () => {
+  it("#6034: are known by every path Git Bash reaches them by", () => {
     const all = tries(tempDir("own-bash-"));
     expect(existsSync(GIT_BASH)).toBe(true);
     const lines = all.map(
@@ -178,7 +178,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     check("Git Bash", all, ["case", "bash", "junction"]);
   }, 120_000);
 
-  it("#NNNN: are known by the home's names that the shells reach them by", () => {
+  it("#6034: are known by the home's names that the shells reach them by", () => {
     const home = tempDir("own-home-");
     const bot = join(home, "pip");
     const env = {
@@ -230,7 +230,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
       expect(reachedBy).toContain(sure);
   }, 120_000);
 
-  it("#NNNN: let a command that writes a file of 12 KB through, without a long wait", () => {
+  it("#6034: let a command that writes a file of 12 KB through, without a long wait", () => {
     const home = tempDir("own-long-");
     const bot = botIn(home, "bot");
     let count = 0;
@@ -263,7 +263,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     expect(count).toBeGreaterThan(24_000);
   }, 30_000);
 
-  it("#NNNN: leaves another file alone, which changes no settings file", () => {
+  it("#6034: leaves another file alone, which changes no settings file", () => {
     const bot = botIn(tempDir("own-other-"), "bot");
     const own = new OwnSettings(bot);
     for (const path of ["notes.txt", "notes.txt.", `${bot.slice(0, 2)}notes.txt`]) {

@@ -315,7 +315,7 @@ describe("the check's cost and its edges", () => {
     ["that asks", OWN_SETTINGS_FOLDERS],
     ["with rules alone", []],
   ])(
-    "#NNNN: looks into a command that writes a file of 12 KB to its end, for a bot %s",
+    "#6034: looks into a command that writes a file of 12 KB to its end, for a bot %s",
     (_, all) => {
       const { bot, other } = folders();
       const { look, count } = counted();
@@ -333,7 +333,7 @@ describe("the check's cost and its edges", () => {
     30_000,
   );
 
-  it("#NNNN: looks into a command that writes a table of 12 KB, for a bot with rules alone", () => {
+  it("#6034: looks into a command that writes a table of 12 KB, for a bot with rules alone", () => {
     const { bot, other } = folders();
     const { look, count } = counted();
     const own = new OwnSettings(bot, look, [], undefined, []);
@@ -345,7 +345,7 @@ describe("the check's cost and its edges", () => {
     }
   }, 30_000);
 
-  it("#NNNN: looks up no path longer than any can be, and still finds one that is short once tidied", () => {
+  it("#6034: looks up no path longer than any can be, and still finds one that is short once tidied", () => {
     const { bot } = folders();
     const { look, count } = counted();
     for (const all of [OWN_SETTINGS_FOLDERS, []]) {
@@ -391,7 +391,7 @@ describe("a bot's own settings below the user's home", () => {
   it.each([
     ["that asks", OWN_SETTINGS_FOLDERS],
     ["with rules alone", []],
-  ])("#NNNN: are known by the home's everyday names, for a bot %s", (_, folders) => {
+  ])("#6034: are known by the home's everyday names, for a bot %s", (_, folders) => {
     const { bot, own } = below(folders);
     for (const home of ["~", "$HOME", "${HOME}"]) {
       for (const file of ["bot.json", ".mcp.json", ".claude/settings.json"]) {
@@ -415,7 +415,7 @@ describe("a bot's own settings below the user's home", () => {
   it.each([
     ["that asks", OWN_SETTINGS_FOLDERS],
     ["with rules alone", []],
-  ])("#NNNN: leave ordinary commands at the home alone, for a bot %s", (_, folders) => {
+  ])("#6034: leave ordinary commands at the home alone, for a bot %s", (_, folders) => {
     const { bot, own } = below(folders);
     for (const command of [
       "ls ~",
@@ -435,7 +435,7 @@ describe("a bot's own settings below the user's home", () => {
       expect(own.command(command, [bot]), command).toBe("none");
   });
 
-  it("#NNNN: are still known where a folder itself is named like the home", () => {
+  it("#6034: are still known where a folder itself is named like the home", () => {
     const { bot, own } = below();
     symlinkSync(bot, join(bot, "~"));
     expect(own.command("echo {} > './~/bot.json'", [bot])).toBe("named");
