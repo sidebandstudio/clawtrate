@@ -7,7 +7,8 @@
 // Remove refused; `sharing-off-fails`, on, with Turn off sharing refused; `not-listening`, on and
 // not listening because another program holds its port; `no-key`, the same because the engine's key
 // is gone, with Make a new key; `key-by-hand`, one that can't be read and the engine can't move,
-// until the second press. Every address, code and pin here is made
+// until the second press; `key-unreadable`, one that can't be read, also by the first ask here, and
+// that the next one can. Every address, code and pin here is made
 // up for pictures.
 
 import type {
@@ -38,7 +39,7 @@ export function onThisMac(state: ClawtrateState, wifi: string): ClawtrateState {
       ? { ...stopped, reason: "port-taken" as const }
       : wifi === "no-key"
         ? { ...stopped, reason: "no-certificate" as const }
-        : wifi === "key-by-hand"
+        : wifi === "key-by-hand" || wifi === "key-unreadable"
           ? { ...stopped, reason: "key-unreadable" as const }
           : { on, listening: on };
   return {
@@ -56,6 +57,12 @@ export function onThisMac(state: ClawtrateState, wifi: string): ClawtrateState {
 
 /** The first press of Make a new key was answered with the command. */
 let movedByHand = false;
+
+const UNREADABLE = { kind: "no-key", why: "unreadable" } as const;
+/** How many asks with `key-unreadable` still can't read the key, unless a new one is made. */
+let unreadableAsks = 1;
+const keyUnreadable = (scene: string) =>
+  scene === "key-unreadable" && !keyRenewed && unreadableAsks-- > 0;
 
 /** The answer to a Wi-Fi command, or undefined for any other command. */
 export function phoneWifiAnswer(
@@ -80,6 +87,7 @@ export function phoneWifiAnswer(
         "no-network": { kind: "no-network" },
         failed: { kind: "failed" },
       };
+      if (keyUnreadable(wifi)) return answered(UNREADABLE);
       const answer: PhoneWifiCode = refused[wifi] ?? {
         kind: "made",
         link: PICTURE_LINK,
@@ -106,6 +114,12 @@ export function phoneWifiAnswer(
       });
     }
     case "phoneWifiOn":
+      if (keyUnreadable(wifi)) return answered(UNREADABLE);
+      if (wifi === "key-unreadable")
+        return answered({ kind: "on" }, () => {
+          const now = state();
+          set({ ...now, connection: { ...now.connection, lan: { on: true, listening: true } } });
+        });
       // The port stays taken: the shell still says why.
       return answered(
         wifi === "not-listening" ? { kind: "port-taken", port: 4791 } : { kind: "on" },
@@ -126,6 +140,7 @@ export function phoneWifiAnswer(
         const command = `sudo mv ${lan}/key.pem ${lan}/key-unreadable-1.pem`;
         return answered({ kind: "by-hand", command });
       }
+      keyRenewed = true;
       return answered({ kind: "made" }, () => {
         const now = state();
         set({ ...now, connection: { ...now.connection, lan: { on: true, listening: true } } });
@@ -154,6 +169,7 @@ export function phoneWifiAnswer(
 // answers it; `no-port`, `pending`, `slow`, `failed`, `refused` or `busy`, Turn on refused that
 // way; `retry`, the first Turn on `slow`, the next a code; `new-code-fails`, a code, then Make a
 // new code `slow`; `no-key`, the engine's key gone, so Turn on makes no code until Make a new key;
+// `key-unreadable`, one that Turn on and the first Try again can't read, and the next one can;
 // `joined`, a code, then the phone that joined with it; `expiring`, a code that expires as it is shown; `off-fails`, `off-changed` and
 // `off-not-running`, on, with Turn off refused or the entry left; `off-fails-once`, on, the first
 // Turn off refused and the next one taking it down; `off-pending`, on, with Turn off answered while
@@ -261,6 +277,8 @@ export function tailscaleAnswer(
         return answered({ kind: "no-key", why: "gone" } satisfies PhoneTailscaleCode, () =>
           setTunnel(on),
         );
+      if (tailscale === "key-unreadable" && !keyRenewed && asks < 2)
+        return answered(UNREADABLE satisfies PhoneTailscaleCode, () => setTunnel(on));
       const reason = refusedNow ? "slow" : ON_REFUSED.find((each) => each === tailscale);
       if (reason !== undefined)
         return answered({ kind: "failed", reason } satisfies PhoneTailscaleCode);

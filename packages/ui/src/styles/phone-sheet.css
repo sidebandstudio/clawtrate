@@ -183,6 +183,13 @@
   text-wrap: pretty;
 }
 
+/* The second choice under a key that can't be read. */
+.phone-new-key {
+  display: flex;
+  width: fit-content;
+  margin-top: 10px;
+}
+
 /* Words that unfold the typed address in place: no fill, a small chevron that turns. */
 .phone-address-toggle {
   display: inline-flex;
