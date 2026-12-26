@@ -27,6 +27,7 @@ import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
 import { ownZone } from "../turns/run-limit.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
+import { zonedTime } from "./schedule-check-in.ts";
 import {
   askable,
   elsewhere,
@@ -413,39 +414,106 @@ function fitted<T>(fields: Record<string, unknown>, key: string, items: T[]): st
 /** The tool server gives every call its account (`withAccount`), so no tool gets one without. */
 const account = z.string().min(3).max(254);
 
-const instant = (value: string | undefined, fallback: number): string | undefined => {
-  if (value === undefined) return new Date(fallback).toISOString();
-  const at = Date.parse(value);
-  return Number.isNaN(at) ? undefined : new Date(at).toISOString();
-};
+const CALENDAR_TOOL = "read_calendar";
+const NO_RANGE =
+  "Give from and to as ISO 8601 times with Z or an offset from UTC, with from before to.";
+
+/**
+ * The two instants a list of events is between, to the second, as they go to Google: from now and
+ * for 7 days where the call doesn't say. Undefined for times that name no instant, as a date alone,
+ * which begins at another hour in each time zone, or that are not one after the other.
+ */
+function calendarRange(input: { from?: unknown; to?: unknown }):
+  | {
+      from: string;
+      to: string;
+    }
+  | undefined {
+  const from = input.from === undefined ? Date.now() : zonedTime(String(input.from));
+  if (from === undefined) return undefined;
+  const to = input.to === undefined ? from + 7 * DAY_MS : zonedTime(String(input.to));
+  if (to === undefined) return undefined;
+  const [start, end] = [from, to].map((at) => Math.floor(at / 1000) * 1000) as [number, number];
+  if (end <= start) return undefined;
+  return { from: new Date(start).toISOString(), to: new Date(end).toISOString() };
+}
+
+/**
+ * A calendar read's input with the times it lists events between settled, before any card: the ones
+ * its card names are the ones it reads, however long that waits. Those the tool refuses stay as they
+ * are.
+ */
+export function withTimes(tool: string, input: Record<string, unknown>): Record<string, unknown> {
+  if (tool !== CALENDAR_TOOL || input.event_id !== undefined) return input;
+  return { ...input, ...calendarRange(input) };
+}
+
+/** "Nov 1 at 12:00 AM", in the engine's time zone, with the year where it isn't this one. */
+function dayAndTime(time: string): string {
+  const say = (at: number, options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-US", { timeZone: ownZone(), ...options }).format(at);
+  const at = Date.parse(time);
+  const [year, thisYear] = [at, Date.now()].map((each) => say(each, { year: "numeric" }));
+  const day = say(at, {
+    month: "short",
+    day: "numeric",
+    ...(year !== thisYear && { year: "numeric" }),
+  });
+  return `${day} at ${say(at, { hour: "numeric", minute: "2-digit" })}`.replace(/\s/gu, " ");
+}
+
+/**
+ * A calendar read in its card's words: the whole address, as two can begin alike, and what the yes
+ * covers. That the bot looks only for some events is said, and never the words it looks for, which
+ * are the bot's own. Undefined for another tool, and for a call the tool refuses.
+ */
+export function calendarAsked(
+  state: StateView,
+  tool: string,
+  input: Record<string, unknown>,
+): string | undefined {
+  if (tool !== CALENDAR_TOOL) return undefined;
+  const id = accountOf(state, tool, input);
+  const address = id && state.connection(id)?.address;
+  if (!address) return undefined;
+  const read = (what: string) => `Read calendar: ${address}. ${what}`;
+  if (input.event_id !== undefined) return read("One event, with its description and guests.");
+  const range = calendarRange(input);
+  if (range === undefined) return undefined;
+  const events = `Events from ${dayAndTime(range.from)} to ${dayAndTime(range.to)}.`;
+  return read(input.query ? `${events} Only those that match a search.` : events);
+}
 
 const readCalendar = (use: GoogleUse) =>
   defineTool({
-    name: "read_calendar",
+    name: CALENDAR_TOOL,
     description:
       "Reads the primary calendar of a connected Google account, if the owner allowed you to read " +
       "Calendar on it. With event_id, returns that event as JSON: id, title, start, end, " +
       "location, description and attendees. Without it, lists events between from and to " +
-      `(ISO 8601 times; by default the next 7 days), at most ${MAX_EVENTS}, as JSON: id, title, ` +
+      "(ISO 8601 times with Z or an offset from UTC, so give a day's start and end in the person's " +
+      `time zone; by default the next 7 days), at most ${MAX_EVENTS}, as JSON: id, title, ` +
       "start, end and location for each, and left_out. Long text is cut. " +
       UNTRUSTED,
     input: {
       account,
       event_id: z.string().min(1).max(1024).optional().describe("One event's id, to read it."),
-      from: z.string().max(64).optional().describe("The earliest time, ISO 8601."),
-      to: z.string().max(64).optional().describe("The latest time, ISO 8601."),
+      from: z
+        .string()
+        .max(64)
+        .optional()
+        .describe("The earliest time, such as 2026-12-24T00:00:00+01:00."),
+      to: z.string().max(64).optional().describe("The latest time, written the same way."),
       query: z.string().max(200).optional().describe("Words the events must contain."),
       max: z.number().int().min(1).max(MAX_EVENTS).optional().describe("At most this many events."),
     },
-    refusal: refusedFirst(use, "calendar-read"),
+    refusal: (input, context) =>
+      refusedFirst(use, "calendar-read")(input, context) ??
+      (input.event_id === undefined && !calendarRange(input) ? NO_RANGE : undefined),
     allowed: switchedOn(use, "calendar-read"),
     run({ account: address, event_id, from, to, query, max }, context) {
-      const start = instant(from, Date.now());
-      const end = start === undefined ? undefined : instant(to, Date.parse(start) + 7 * DAY_MS);
-      const invalid =
-        event_id === undefined && (!start || !end || end <= start)
-          ? "from and to must be ISO 8601 times, with from before to."
-          : undefined;
+      const range = calendarRange({ from, to });
+      const invalid = event_id === undefined && !range ? NO_RANGE : undefined;
       return using(
         context,
         use,
@@ -457,8 +525,8 @@ const readCalendar = (use: GoogleUse) =>
             const event = await use.api.event(access, event_id, signal);
             return { text: JSON.stringify({ account: named, event }), count: 1 };
           }
-          const range = { from: start!, to: end!, query, max: max ?? MAX_EVENTS };
-          const events = await use.api.events(access, range, signal);
+          const asked = { ...range!, query, max: max ?? MAX_EVENTS };
+          const events = await use.api.events(access, asked, signal);
           return { text: fitted({ account: named }, "events", events), count: events.length };
         },
         invalid,
@@ -703,6 +771,16 @@ function saveDraft(use: GoogleUse) {
 export const usedFor = (tool: string): Ability | "send" | undefined =>
   Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
 
+/** The account a call of a tool that uses one names, by the engine's own id; undefined for none. */
+export const accountOf = (
+  state: StateView,
+  tool: string,
+  { account: named }: Record<string, unknown>,
+): string | undefined =>
+  usedFor(tool) !== undefined && typeof named === "string"
+    ? state.connectionFor(named.trim())?.id
+    : undefined;
+
 /**
  * A call's input with the account it is for. A call may leave the account out: with one open to the
  * bot for this that its words may use, it is for that one, settled here before any card and never
@@ -739,18 +817,20 @@ export function withAccount(
  * and `blocked`, never anything the call holds. One that names no account the engine knows goes in
  * the history of those. One that left the account out was a try on each account open to the bot for
  * this, else on each it has access to, else on each one connected. A call of another tool has none
- * to go in.
+ * to go in. `shown`: the account its card named, whatever that account's address is by now.
  */
 export function refusedAccess(
   record: EngineRecord,
   botId: string,
   tool: string,
   input: unknown,
+  shown?: string,
 ): void {
   const capability = usedFor(tool);
   const named = typeof input === "object" && input !== null ? Reflect.get(input, "account") : null;
   if (capability === undefined || (typeof named !== "string" && named !== undefined)) return;
   const tried = (): readonly { id: string }[] => {
+    if (shown !== undefined) return [{ id: shown }];
     if (named !== undefined) {
       const found = record.view((state) => state.connectionFor(named.trim()));
       return found ? [found] : [];

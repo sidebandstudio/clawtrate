@@ -19,7 +19,7 @@ const ZONED =
   /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?:Z|([+-])(\d{2}):(\d{2}))$/i;
 
 /** The time `text` names, or undefined when it has no offset or is not on the calendar or clock. */
-function zonedTime(text: string): number | undefined {
+export function zonedTime(text: string): number | undefined {
   const parts = ZONED.exec(text);
   if (parts === null) return undefined;
   const [year, month, day, hour, minute, second = 0, , offsetHour = 0, offsetMinute = 0] = parts
