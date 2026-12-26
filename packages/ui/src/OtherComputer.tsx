@@ -48,7 +48,14 @@ import { Dialog, FromSettings } from "./bots/Dialog.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
 import { homeInside, otherInside } from "./computer-title.ts";
 import { CommandLine } from "./ConnectScreen.tsx";
-import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "./EngineKey.tsx";
+import {
+  askedAgain,
+  KEY_WORDS,
+  keyLine,
+  keyUnreadable,
+  MakeNewKey,
+  makesKeyHere,
+} from "./EngineKey.tsx";
 import { restartingOn } from "./engine-update.ts";
 import { marksOnOf, PHONE_SHEET_WORDS, usePressOnAsk } from "./PhoneCodeSheet.tsx";
 import { clockTime, daysAgo, fullDate, hereOf } from "./format.ts";
@@ -2199,14 +2206,18 @@ export function OtherPhone({
   >(null);
   const made = typeof code === "object" && code?.kind === "made" ? code : null;
   const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
-  // Its key is made again here, from the button that otherwise makes a code.
-  const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
+  // Its key is made again here: from the button that otherwise makes a code when it is gone, and
+  // under Try again when it can't be read.
+  const keyHere = makesKeyHere(bridge.info, connection, botHomes);
+  const makesKey = noKey !== null && keyHere;
+  const unreadable = makesKey && keyUnreadable(noKey);
+  const main = useRef<HTMLButtonElement>(null);
   const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
   const marksOn = made ? marksOnOf(made, connection) : undefined;
   // What stopped the last ask on this Mac: the button says Try again until another answer comes.
   const [stop, setStop] = useState<Extract<
     OtherComputerPhoneCode,
-    { kind: "port-taken" | "no-network" }
+    { kind: "port-taken" | "no-network" | "no-key" }
   > | null>(null);
   // A code past its time is no use: Make a code takes its place.
   useEffect(() => {
@@ -2227,10 +2238,16 @@ export function OtherPhone({
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
       (answer) => {
-        setStop(answer.kind === "port-taken" || answer.kind === "no-network" ? answer : null);
+        setStop(
+          answer.kind === "port-taken" ||
+            answer.kind === "no-network" ||
+            (keyHere && keyUnreadable(answer))
+            ? answer
+            : null,
+        );
         settled(
           answer.kind === "made" || answer.kind === "no-key" || answer.kind === "no-mark"
-            ? answer
+            ? askedAgain(noKey, answer)
             : "failed",
         );
       },
@@ -2262,10 +2279,11 @@ export function OtherPhone({
               type="button"
               className="button"
               data-variant="primary"
+              ref={main}
               aria-disabled={code === "asking" || undefined}
-              onClick={makesKey ? () => setAskingKey(true) : make}
+              onClick={makesKey && !unreadable ? () => setAskingKey(true) : make}
             >
-              {makesKey
+              {makesKey && !unreadable
                 ? KEY_WORDS.make
                 : stop === null
                   ? OTHER_WORDS.makeCode
@@ -2279,22 +2297,39 @@ export function OtherPhone({
           </div>
         )}
         {(code === "failed" || noKey || noMark) && (
-          <p className="form-error" role="alert">
-            {noMark
-              ? cannotMark(noMark.why, other.name)
-              : noKey
-                ? makesKey
-                  ? keyLine(noKey)
-                  : KEY_WORDS.there[noKey.why](other.name)
-                : stop === null
-                  ? OTHER_WORDS.problems.phone
-                  : problemLine(stop, hereOf(connection))}
-          </p>
+          <div className="form-error">
+            <p role="alert">
+              {noMark
+                ? cannotMark(noMark.why, other.name)
+                : noKey
+                  ? makesKey
+                    ? keyLine(noKey)
+                    : KEY_WORDS.there[noKey.why](other.name)
+                  : stop === null
+                    ? OTHER_WORDS.problems.phone
+                    : problemLine(stop, hereOf(connection))}
+            </p>
+            {unreadable && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                onClick={() => setAskingKey(true)}
+              >
+                {KEY_WORDS.make}
+              </button>
+            )}
+          </div>
         )}
       </div>
       {sharingOff}
       {askingKey && (
-        <MakeNewKey here={hereOf(connection)} onMade={make} onClose={() => setAskingKey(false)} />
+        <MakeNewKey
+          here={hereOf(connection)}
+          after={main}
+          onMade={make}
+          onClose={() => setAskingKey(false)}
+        />
       )}
     </>
   );

@@ -34,6 +34,7 @@ import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort, ownWindow } from "./desktop-driver.ts";
+import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
@@ -1179,6 +1180,19 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
     },
   );
   expect(running(second), "the second process's engine, still running").toEqual([]);
+});
+
+test("#311: a first Windows chat keeps the sent file, approved edit and reply after reopening", async () => {
+  test.skip(!WINDOWS, "the installed Windows app");
+  const task = firstTask("Allow");
+  await withCopy(task.dir, [], () => {}, task.send);
+  await withCopy(task.dir, [], () => {}, task.reopen);
+});
+
+test("#311: denying the first edit on Windows leaves the file unchanged and tells the bot", async () => {
+  test.skip(!WINDOWS, "the installed Windows app");
+  const task = firstTask("Don't allow");
+  await withCopy(task.dir, [], () => {}, task.send);
 });
 
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {

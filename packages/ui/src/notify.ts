@@ -123,7 +123,10 @@ export function notificationsNote(
   snapshot: Pick<NotificationsSnapshot, "system" | "platform"> & { enabled?: boolean },
   kept = "Kept on this device.",
 ) {
-  return snapshot.enabled !== false && snapshot.system === "off"
+  if (snapshot.enabled === false) return kept;
+  if (snapshot.system === "failed")
+    return `Windows couldn't show the last notification. If none show, look ${SYSTEM_PLACE.win32}. ${kept}`;
+  return snapshot.system === "off"
     ? `Your system has notifications off for Clawtrate. Turn them on ${SYSTEM_PLACE[snapshot.platform]}. ${kept}`
     : kept;
 }

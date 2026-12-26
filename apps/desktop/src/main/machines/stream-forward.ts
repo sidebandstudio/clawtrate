@@ -37,18 +37,29 @@ function streamOf({ stdin, stdout }: ChildProcess): Duplex {
 }
 
 /**
- * Ends `stream` once nothing more came for `END_GRACE_MS`, after its program's own clean end: another
- * that one started may hold its output for longer. A slow reader still gets all there is.
+ * Ends `stream` `END_GRACE_MS` after its program's own clean end: another that one started may hold
+ * its output for longer, or go on writing to it. All the program wrote is in its output by then, so
+ * what was there is read first, however busy this process was, and a slow reader gets all of it.
  */
-function endOnceQuiet(stream: Duplex, stdout: NonNullable<ChildProcess["stdout"]>) {
+function endAfterGrace(stream: Duplex, stdout: NonNullable<ChildProcess["stdout"]>) {
+  let last: NodeJS.Immediate | undefined;
   const timer = setTimeout(() => {
-    if (stdout.isPaused()) return void timer.refresh();
-    stdout.destroy();
-    stream.push(null);
+    // Node runs a timer that is due before it reads what came, and an immediate after.
+    last = setImmediate(() => {
+      if (stdout.isPaused()) return void timer.refresh();
+      stdout.destroy();
+      stream.push(null);
+    });
   }, END_GRACE_MS);
-  const later = () => void timer.refresh();
-  stdout.on("data", later).on("resume", later);
-  stdout.once("close", () => clearTimeout(timer));
+  // What a reader left there is only read from now on.
+  stdout.on("resume", () => {
+    clearImmediate(last);
+    timer.refresh();
+  });
+  stdout.once("close", () => {
+    clearImmediate(last);
+    clearTimeout(timer);
+  });
 }
 
 /**
@@ -130,7 +141,7 @@ export function streamForward(options: {
           stderr!.destroy();
           // After its own clean end, what it wrote last may still have to be read.
           if (code !== 0) stream.destroy();
-          else if (!stdout!.closed) endOnceQuiet(stream, stdout!);
+          else if (!stdout!.closed) endAfterGrace(stream, stdout!);
           resolve();
         };
         child.once("exit", gone);

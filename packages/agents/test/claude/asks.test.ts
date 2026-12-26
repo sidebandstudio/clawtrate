@@ -1,5 +1,5 @@
 import { existsSync, linkSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -872,6 +872,72 @@ describe("the hook before each tool is used, when asking", () => {
     for (const [tool, input] of outside) {
       expect(await ordinary.beforeTool("turn-1", hookInput(at, tool, input))).toEqual({});
     }
+  });
+
+  it("#6016: a session kept to the bot's folder looks for no names beside or above it, and still for any in it", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const above = join(at, "..");
+    const name = basename(at);
+    mkdirSync(join(at, "notes"));
+    symlinkSync(above, join(at, "out"));
+    const beside = [
+      ...[`${at}*`, `${at}?`, `${at}**/*.md`, `${at}[-_]2/*`, `${at}{,-2}/*.md`],
+      ...[at, `${at}/`, `${at}//`, `{${at}/,notes}`],
+      ...[`${above}/{${name},bot-2}/*`, `${above}/[a-z]*`, `${above}/${name}*/**`],
+      ...[`{${at},${above}}/*`, `{notes,${above}/x}/*.md`, "{~,notes}/*"],
+      ...["{,notes}/*", "{{,a},b}/*"],
+      ...["{.,notes}./*", "{notes,{a,.}.}/*", "{out,notes}/*", `${at}/{notes,out}/*`],
+      ...["[.][.]/*", ".[.]/*", "[.][.]/bot-2/*", `${at}/[.][.]/*`, "\\.\\./*", "[\\.]./*"],
+      ...["[.-.][.-.]/*", `${at}/[o-o]ut/*`],
+      ...["{[.],a}[.]/*", "{[}],.}./*", "{[}],/etc}/*", "{[]}],.}./*", "{\\},.}./*"],
+      ...["\\/etc/*", `${at}/[o]ut/*`, `${at}/\\out/*`],
+      ...["{a},.}./*", "{notes},b}/*", "\\./*", "{\\./*,notes}", "{notes,\\.}/*"],
+    ];
+    const inside = [
+      ...["*", "**", "*.md", "**/*.md", "./**/*.md", "*.{md,txt}", "**/*.{ts,tsx,js,jsx}"],
+      ...["{notes,plans}/**/*.md", "notes/{a,b}/{c,d}/*.md", "[a-z]*.md", "**/[Rr]eadme*"],
+      ...["notes.md", "notes/", "notes*", "notes/2026-*/**", ".claude/**"],
+      ...[`${name}*`, "**/{a,b{1,2}}.md"],
+      ...["src/[!.]*", "[!.]*", "app/[id]/*", "[a,b]*.md", "{a,b}[0-9].[jt]s", "notes\\ 1/*"],
+      ...[`${at}/*`, `${at}/**`, `${at}/notes*`, `${at}/notes/*.md`, `${at}/{notes,plans}/**`],
+      ...[`${at}/notes.md`, `${at}/notes/`, `${at}/[a-z]*`],
+    ];
+    const says = (input: Record<string, unknown>) =>
+      asks.beforeTool("turn-1", hookInput(at, "Glob", input));
+    for (const path of [undefined, at, "notes", join(at, "notes")]) {
+      const from = path === undefined ? {} : { path };
+      for (const pattern of beside)
+        // A link is one only from the folder it is in.
+        if (path === undefined || path === at || !pattern.startsWith("{out"))
+          expect(await says({ pattern, ...from }), `${pattern} ${path}`).toEqual(
+            refusedWith(OUTSIDE_FOLDER),
+          );
+      for (const pattern of inside)
+        expect(await says({ pattern, ...from }), `${pattern} ${path}`).toEqual({});
+    }
+  });
+
+  it("#6016: a session kept to the bot's folder searches for many names at once, up to a limit", async () => {
+    const at = folder();
+    const { asks } = keptToFolder(at);
+    const says = (pattern: string) => asks.beforeTool("turn-1", hookInput(at, "Glob", { pattern }));
+    const endings = "ts,tsx,js,jsx,mjs,cjs,json,md,mdx,css,scss,html,yml,yaml,toml,sh,txt";
+    const ten = "{a,b,c,d,e,f,g,h,i,j}";
+    for (const pattern of [
+      `{src,test,lib,app}/**/*.{${endings}}`,
+      `${at}/{src,test,lib,app}/**/*.{${endings}}`,
+      `${ten}${ten}${ten}/*`,
+    ])
+      expect(await says(pattern), pattern).toEqual({});
+    for (const pattern of [
+      `${ten}${ten}{${"a,".repeat(10)}a}/*`,
+      `${"{a,b}".repeat(63)}/*`,
+      `${"{".repeat(100_000)}/*`,
+      `{${",a".repeat(100_000)}}/*`,
+      `{${"a,".repeat(900)}a}${"/x".repeat(3000)}/*`,
+    ])
+      expect(await says(pattern), pattern.slice(0, 60)).toEqual(refusedWith(OUTSIDE_FOLDER));
   });
 
   it("#4187: a session kept to the bot's folder takes a relative path from where the program is, and refuses one from elsewhere", async () => {
