@@ -96,6 +96,17 @@ describe("a spreadsheet read into tables", () => {
     expect(shapeOf(0, "General")).toEqual({ kind: "plain" });
   });
 
+  it("#1531: spreadsheet formats 32 and 33 show a clock, with seconds only for 33", () => {
+    const minutes = shapeOf(32, undefined);
+    const seconds = shapeOf(33, undefined);
+    if (minutes.kind !== "date" || seconds.kind !== "date") throw new Error("clock");
+    expect([dateText(0.5, minutes, false), dateText(46_000.51, seconds, false)]).toEqual([
+      "12:00",
+      "12:14:24",
+    ]);
+    expect(shapeOf(32, "yyyy-mm-dd")).toMatchObject({ date: true, time: false });
+  });
+
   it("F-651: dates at the calendars' edges: the last day, a time rounding up to midnight, and day zero", () => {
     const stamp = { kind: "date", date: true, time: true, seconds: false } as const;
     const day = { kind: "date", date: true, time: false, seconds: false } as const;
