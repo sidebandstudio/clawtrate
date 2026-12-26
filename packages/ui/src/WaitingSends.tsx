@@ -11,6 +11,7 @@ import { CopyFace, useCopied } from "./copied.tsx";
 import { size } from "./file-limits.ts";
 import { HAND_TO_WORDS } from "./hand-to.ts";
 import { FileIcon } from "./icons.tsx";
+import { heldOf, letGoIds } from "./kept-files.ts";
 import {
   endWaiting,
   keptSendsVersion,
@@ -39,9 +40,9 @@ const repliesOf = ({ quotes }: KeptSend) =>
   quotes.flatMap(({ reply, text, cut }) =>
     reply ? [{ ...reply, text, ...(cut && { cut }) }] : [],
   );
-const missingOf = ({ name, info, missing = "gone" }: KeptSendFile) => ({
+const missingOf = ({ name, info, held, missing = "gone" }: KeptSendFile) => ({
   name,
-  ...(info === null && { missing }),
+  ...(info === null && !held && { missing }),
 });
 
 const FILE_MISSING = "A file from this message is missing.";
@@ -72,7 +73,11 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
       names.split("\n"),
       connected,
       ask,
-      (send, became) => (became.found === "sent" ? null : (send.said ?? whyCameBack(became))),
+      (send, became) => {
+        if (became.found !== "sent") return send.said ?? whyCameBack(became);
+        letGoIds(heldOf(send.files), bridge);
+        return null;
+      },
       () => {},
     );
   }, [bridge, names, taskKey, box, connected]);
@@ -114,8 +119,8 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
   );
   const drop = async () => {
     if (!(await endWaiting(name, send))) return;
-    const attachmentIds = send.files.flatMap(({ info }) => (info ? [info.id] : []));
-    if (attachmentIds.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds });
+    const engines = send.files.flatMap(({ info }) => (info ? [info.id] : []));
+    letGoIds([...engines, ...heldOf(send.files)], bridge);
   };
   return (
     <div className="turn" data-role="user" data-testid="waiting-send">
@@ -127,12 +132,14 @@ function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waitin
       {replies.length > 0 && <SentReplyQuotes messageKey={send.id} quotes={replies} />}
       {send.files.length > 0 && (
         <div className="sent-files">
-          {send.files.map(({ name, bytes, info, missing = "gone" }, at) => (
+          {send.files.map((file, at) => (
             <p key={at} className="sent-file">
               <FileIcon aria-hidden="true" />
-              <span className="sent-file-name">{name}</span>
-              <span className="sent-file-size">{size(bytes)}</span>
-              {info === null && <span className="sent-file-note">{MISSING_CHIP[missing]}</span>}
+              <span className="sent-file-name">{file.name}</span>
+              <span className="sent-file-size">{size(file.bytes)}</span>
+              {file.info === null && !file.held && (
+                <span className="sent-file-note">{MISSING_CHIP[file.missing ?? "gone"]}</span>
+              )}
             </p>
           ))}
         </div>
