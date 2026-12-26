@@ -2124,7 +2124,7 @@ Other work of the engine goes on between two files of the copy being built. Once
 
 A bot deleted for good (`bot.purged`) leaves the library: its switches stay in each skill's history with no bot named, its copies go, and no version names it as where it came from. A bot made later under its id has none of them.
 
-A welcome with `library: true` offers these to a connection that may read. An app asks for none of them without it. `libraryOwn: true` beside it says the engine also has what [a bot's own skill](#shared-skills) needs: `archiveOwn`, `library.undo`, `library.files` and `library.edit` with a `botId`.
+A welcome with `library: true` offers these to a connection that may read, and `library.files` to one that may operate. An app asks for none of them without it. `libraryOwn: true` beside it says the engine also has what [a bot's own skill](#shared-skills) needs: `archiveOwn`, `library.undo`, `library.files` and `library.edit` with a `botId`.
 
 Reads, scope `read` as `bot.skill`, apart from `library.files`. The first two look in the bots' folders, one skill at a time with other work between, and name only ready bots that work on this computer.
 

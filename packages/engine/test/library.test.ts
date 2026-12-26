@@ -681,7 +681,7 @@ describe("shared skills", () => {
     });
   });
 
-  it("#2112: another computer bots work on asks for no skill: its session is for work alone", async () => {
+  it("#2112: another computer bots work on is given no skill: its session is for work alone", async () => {
     const { record, db, skillId, ask, hello, files, start } = filesAskedBy();
     const token = addDevice(record, db, null, ["work"]);
     const { port } = await start();
