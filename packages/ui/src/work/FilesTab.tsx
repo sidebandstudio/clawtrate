@@ -12,6 +12,7 @@ import {
   type WorkspaceEntry,
 } from "@clawtrate/core";
 import {
+  Fragment,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -1061,8 +1062,10 @@ function TaskLevel({
       </ul>
     </>
   );
+  // Keep the same rows mounted while the task list loads or fails. The sent group goes
+  // from the only child of the keyed list to the first of several.
   const sentGroup = (
-    <>
+    <Fragment key="sent">
       {pinnedGroup}
       <SentInChat
         list={sent}
@@ -1076,7 +1079,7 @@ function TaskLevel({
         pinFor={(entry) => entryPin(entry) ?? undefined}
         cover={documentCover}
       />
-    </>
+    </Fragment>
   );
   const pinFor = (file: TaskFile) => rowPin(taskPin(file));
   const commands =
@@ -1115,7 +1118,7 @@ function TaskLevel({
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
         {shown > 0 && (
-          <div onKeyDown={onRowKeys} ref={listRef}>
+          <div key="rows" onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
         )}
@@ -1128,7 +1131,7 @@ function TaskLevel({
     return (
       <>
         {shown > 0 && (
-          <div onKeyDown={onRowKeys} ref={listRef}>
+          <div key="rows" onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
         )}
@@ -1203,6 +1206,7 @@ function TaskLevel({
         </div>
       ) : (
         <div
+          key="rows"
           className={total === 0 ? "work-empty" : undefined}
           onKeyDown={onRowKeys}
           aria-busy={loading || undefined}
