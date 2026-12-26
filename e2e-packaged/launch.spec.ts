@@ -261,13 +261,13 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad, `chatOnScreen` says which chat is on
-  // screen, by its id, or none, `setUnsent` says whether the window
+  // On both, `chatOnScreen` says which chat is on screen, by its id, or none.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, `setUnsent` says whether the window
   // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
   // screen, and opens the page of each in System Settings. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
-    ...(process.platform === "darwin" ? ["chatOnScreen"] : []),
+    "chatOnScreen",
     "chooseFolder",
     "computerKeys",
     "desktopUpdates",
@@ -304,6 +304,13 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   ]);
   expect(page_.csp).toContain("default-src 'self'");
   expect(page_.csp).toContain("script-src 'self'");
+});
+
+test("#5864: its page can hold a lock, so one window alone gives a message back", async () => {
+  // Offered on a secure page only, which the app's own scheme has to be.
+  expect(await page.evaluate(() => navigator.locks?.request("clawtrate.check", () => "held"))).toBe(
+    "held",
+  );
 });
 
 test("opens dark, with no theme chosen yet", async () => {

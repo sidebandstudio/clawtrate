@@ -319,6 +319,50 @@ const unsupportedGroup = (count: number) => ({
   count,
 });
 
+/**
+ * Bots whose own folder isn't at its path, by the engine's codes: nothing is there (`…Missing`), or
+ * another folder is (`…Replaced`). `folder…` is one stopped part way, and what came before stays.
+ */
+const noFolder = ["botMissing", "folderMissing"];
+const otherFolder = ["botReplaced", "folderReplaced"];
+const missingFolderGroup = (
+  product: ImportProduct,
+  count: number,
+  isOther: boolean,
+  isPartWay: boolean,
+) => ({
+  title: count === 1 ? "A bot's folder is missing" : "Folders of some bots are missing",
+  line: [
+    isOther &&
+      `Nothing ${isPartWay ? "more " : ""}was changed in ${count === 1 ? "the" : "any"} folder that's there now.`,
+    count === 1
+      ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Put the bot's own folder back, then bring it over again.`
+      : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Put each bot's own folder back, then bring them over again.`,
+  ]
+    .filter(Boolean)
+    .join(" "),
+  count,
+  names: true as const,
+});
+
+/** Bots whose folder can't be told to be theirs; `isPartWay` when something came to one before. */
+const unconfirmed = ["botUnconfirmed", "folderUnconfirmed"];
+const unconfirmedGroup = (product: ImportProduct, count: number, isPartWay: boolean) => ({
+  title:
+    count === 1 ? "A bot's folder can't be confirmed" : "Folders of some bots can't be confirmed",
+  line: [
+    count === 1
+      ? "Clawtrate can't tell whether the folder is this bot's, because its settings file (bot.json) can't be read, or is damaged or missing."
+      : "Clawtrate can't tell whether the folders are these bots', because their settings files (bot.json) can't be read, or are damaged or missing.",
+    `Nothing ${isPartWay ? "more " : ""}was changed in ${count === 1 ? "it" : "them"}.`,
+    count === 1
+      ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Check that Clawtrate can open the folder. If it is this bot's folder and the file is damaged or missing, put back only that file from a backup. Then bring the bot over again.`
+      : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Check that Clawtrate can open the folders. If a folder is the bot's own and its file is damaged or missing, put back only that file from a backup. Then bring the bots over again.`,
+  ].join(" "),
+  count,
+  names: true as const,
+});
+
 /** The group every other code goes under, `unreadableChats` among them. */
 const unreadGroup = (product: ImportProduct) => ({
   title: "Couldn't be read",
@@ -335,13 +379,31 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
   const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
   const routines = ["scheduleKinds"];
   const unsupported = "botNotOffered";
-  const named = new Set([...drawn.flatMap((group) => group.codes), ...routines, unsupported]);
+  const named = new Set([
+    ...drawn.flatMap((group) => group.codes),
+    ...routines,
+    unsupported,
+    ...noFolder,
+    ...otherFolder,
+    ...unconfirmed,
+  ]);
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
   const holds = (has: (code: string) => boolean) => ({ has, count: sum(has) });
   const notOffered = holds((code) => code === unsupported);
   const kinds = holds((code) => routines.includes(code));
+  const missing = holds((code) => noFolder.includes(code) || otherFolder.includes(code));
+  const isOther = otherFolder.some((code) => (left[code] ?? 0) > 0);
+  const doubted = holds((code) => unconfirmed.includes(code));
   const groups = [
+    {
+      ...missingFolderGroup(product, missing.count, isOther, (left.folderReplaced ?? 0) > 0),
+      ...missing,
+    },
+    {
+      ...unconfirmedGroup(product, doubted.count, (left.folderUnconfirmed ?? 0) > 0),
+      ...doubted,
+    },
     ...drawn.map((group) => ({
       title: group.title,
       line: typeof group.line === "function" ? group.line(product) : group.line,

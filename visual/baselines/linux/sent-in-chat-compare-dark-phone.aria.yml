@@ -1,0 +1,25 @@
+- button "Back to this task's files"
+- heading "trail-notes.md" [level=3]
+- button "About trail-notes.md"
+- button "Find in this file"
+- button "Compare trail-notes.md with another file"
+- button "More actions"
+- button "Show in the whole window"
+- paragraph:
+  - button "Show in chat"
+- button "Previous file" [disabled]
+- text: File 1 of 9
+- button "Next file"
+- paragraph: Choose a file to compare with trail-notes.md
+- list "Choose a file to compare with trail-notes.md":
+  - listitem:
+    - button "trail-notes.md Today 5:25 PM · 1.5 KB"
+  - listitem:
+    - button "trail-notes.md 1.4 KB"
+  - listitem:
+    - button "camp-log.txt Today 5:28 PM · 219 KB"
+  - listitem:
+    - button "packing-list.txt Today 5:22 PM · 212 B"
+  - listitem:
+    - button "reviews.txt 55 B"
+- button "Cancel"

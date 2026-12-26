@@ -405,6 +405,15 @@ describe("Settings › Skills", () => {
     expect(page.row("otto")).toBe("Otto");
   });
 
+  it("#5506: a bot's own skill shows its short description under the bot's name", async () => {
+    const page = await mount(
+      { shared: [], own: [own("wren", "tide")] },
+      { state: stateOf([bot("wren", { theme: "weather" }), bot("otto")]) },
+    );
+    await page.open("own:wren:tide");
+    expect(page.row("wren")).toBe(`Wrenweather${W.itsOwn}`);
+  });
+
   it("#4321: turning a bot's own skill on for another bot shares it, and the page goes on as the shared one's", async () => {
     const page = await mount(
       { shared: [], own: [own("wren", "tide")] },

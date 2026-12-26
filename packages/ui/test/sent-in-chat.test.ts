@@ -19,6 +19,9 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BotFiles, hostReadsSave } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { markGone } from "../src/work/cited-place.ts";
+import { compareChoices } from "../src/work/compare.ts";
+import { filesToCompare } from "../src/work/FilesTab.tsx";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
 import { noteRow, placeIn, placeOf, rowOf } from "../src/work/reader-steps.ts";
 import { NO_FILTER, type LibraryFilter } from "../src/work/library.ts";
@@ -88,6 +91,55 @@ const gateway = (names: Array<[string, number]>, total = names.length): HandedFi
 });
 
 describe("F-635: the Files tab lists what the bot handed over in this task", () => {
+  it("#1583: Compare offers older handovers once, with untimed choices last in the order Sent in chat gives", () => {
+    const open = file("report.md", "latest", { artifactId: "latest" });
+    const copy = file("report.md", "previous", { artifactId: "previous" });
+    const chat = transcript(
+      [item("previous", NOW - 1, [copy, memo]), item("latest", NOW, [open])],
+      true,
+    );
+    const listed = gateway([
+      ["memo.txt", 8],
+      ["report.md", 7],
+      ["zebra.txt", 6],
+      ["table.csv", 5],
+      ["apple.txt", 4],
+    ]);
+    const { rows } = sentList(chat, listed);
+    const request = { taskKey: KEY, file: open };
+    const choices = compareChoices(open.name, filesToCompare(chat, rows, request));
+    expect(choices.named.map(({ file }) => file.artifactId)).toEqual([
+      "previous",
+      report.artifactId,
+    ]);
+    expect(choices.rest.map(({ file, sentAt }) => [file.name, sentAt])).toEqual([
+      ["memo.txt", NOW - 1],
+      ["zebra.txt", null],
+      ["apple.txt", null],
+    ]);
+    expect(filesToCompare(chat, rows, { ...request, taskKey: "other" })).toEqual([]);
+  });
+
+  it("#1583: Compare excludes the open file after its message loads and skips files confirmed gone", () => {
+    const other = file("report.md", "other", { artifactId: "other-report" });
+    const opened = sentList(transcript([], true), gateway([["report.md", 1]])).rows[0]!.file;
+    const gone = file("gone-report.txt", "gone");
+    const chat = transcript([item("m1", NOW, [report, other, gone])]);
+    markGone(gone);
+    const choices = filesToCompare(chat, sentList(chat, null).rows, { taskKey: KEY, file: opened });
+    expect(choices.map(({ file }) => file)).toEqual([other]);
+  });
+
+  it("#1583: Compare keeps loaded files beyond the Sent in chat limit", () => {
+    const files = Array.from({ length: MAX_HANDED_FILES + 1 }, (_, at) =>
+      file(`file-${at}.txt`, "many"),
+    );
+    const chat = transcript([item("many", NOW, files)], true);
+    const { rows } = sentList(chat, null);
+    const choices = filesToCompare(chat, rows, { taskKey: KEY, file: files[0]! });
+    expect(choices.map(({ file }) => file)).toEqual(files.slice(1));
+  });
+
   it("F-635: the group lists the task's handed-over files newest first, each message's files in order, with when they were sent", () => {
     const list = sentList(TASK, null);
     expect(list.rows.map((row) => row.file.name)).toEqual([

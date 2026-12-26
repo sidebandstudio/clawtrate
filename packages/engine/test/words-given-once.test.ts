@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
+import { ScriptedAgent, UnansweredError, type ScriptStep } from "@clawtrate/agents";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { createTurnRunner, Live, type Command } from "../src/index.ts";
 import { recordPath, testRecord } from "./helpers.ts";
@@ -321,7 +321,7 @@ it("#5957: a message whose note that it is being given is refused isn't given, a
   expect(lines(next, taskId)).toEqual([]);
 });
 
-it("#5957: an ordinary close and start, as for an update, says nothing of the kind", async () => {
+it("#6093: an ordinary close and start, as for an update, gives nothing again that the program had not answered", async () => {
   const { engine, taskId } = ada([[ask("question"), HOLD]]);
   send(engine, taskId, "Start");
   await vi.waitFor(() => expect(chat(engine, taskId).requests).toEqual(["open"]));
@@ -330,21 +330,20 @@ it("#5957: an ordinary close and start, as for an update, says nothing of the ki
   await vi.waitFor(() => expect(engine.held).toHaveLength(1));
   send(engine, taskId, "Also this");
   await vi.waitFor(() => expect(engine.program.steered).toHaveLength(1));
-  // One more, on its way to the program as the engine closes, which then doesn't take it.
-  let refuse = (_: Error) => {};
-  engine.program.steer = () => new Promise((_, reject) => (refuse = reject));
+  // One more, on its way to the program as the engine closes, which never answers it.
+  let fail = (_: Error) => {};
+  engine.program.steer = () => new Promise((_, reject) => (fail = reject));
   send(engine, taskId, "And this");
   await vi.waitFor(() => expect(engine.program.steered).toHaveLength(2));
   const closing = engine.close();
-  refuse(new Error("the session closed"));
+  fail(new UnansweredError("the session closed"));
   await closing;
 
   const next = killed(engine);
-  await vi.waitFor(() => expect(next.agent.prompts).toHaveLength(1));
   await settled();
-  expect(next.agent.prompts).toHaveLength(1);
-  expect(next.agent.prompts[0]).toContain("And this");
-  expect(lines(next, taskId)).toEqual([]);
+  expect(next.agent.prompts).toEqual([]);
+  const { messages } = chat(next, taskId);
+  expect(messages.at(-1)).toEqual(["person", "And this", maybe("this")]);
 });
 
 it("#5957: an approval nothing shows a bot got is closed after a restart, and is no yes", async () => {

@@ -10,6 +10,8 @@ import type { Scope } from "./protocol.ts";
 export const COMMAND_SCOPES: Readonly<Record<string, Scope>> = {
   "task.create": "operate",
   "message.send": "operate",
+  // Settles a message.send whose answer never came, by its own id.
+  "message.settle": "operate",
   "task.handTo": "operate",
   "turn.stop": "operate",
   // Scheduling a retry and moving to try again are the engine's own until clients can show a

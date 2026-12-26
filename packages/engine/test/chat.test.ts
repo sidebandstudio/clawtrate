@@ -344,6 +344,19 @@ async function asking(place = CHANNEL) {
   return { f, linked: link, seq, waiting: waiting!, digest: waiting!.reply!.digest };
 }
 
+it("#6096: Stop reaches a run that only answers while its agent program is getting ready", async () => {
+  const f = await open();
+  const link = f.link();
+  f.opening = async () => {
+    f.commit("turn.stop", { turnId: f.record.snapshot(f.taskOf(link)).turns[0]!.id });
+    await vi.waitFor(() => expect(f.opened[0]!.signal?.aborted).toBe(true));
+  };
+  await f.take(f.message(link));
+  expect(f.opened[0]).toMatchObject({ answersOnly: true, signal: { aborted: true } });
+  expect(f.turns(f.taskOf(link))).toEqual(["stopped"]);
+  expect(f.given).toEqual([]);
+});
+
 it("#4187: with chat off, nothing is linked, taken, run or posted", async () => {
   const f = await open();
   const link = f.link();
@@ -1306,7 +1319,7 @@ it("#4187: its session is held to only answering, in an empty folder of its own,
   await f.take(f.message(f.link(), { text: "/look @SOUL.md !ls" }));
   const [{ cwd, instructions, found, env, ...rest }] = f.opened as [(typeof f.opened)[0]];
   // Named one by one, so that anything more a session comes to be given is seen here.
-  expect(rest).toEqual({ answersOnly: true, fast: false });
+  expect(rest).toEqual({ answersOnly: true, fast: false, signal: expect.any(AbortSignal) });
   expect([found, env]).toEqual([[], {}]);
   expect(cwd.startsWith(f.botsRoot)).toBe(false);
   expect(f.given).toEqual([

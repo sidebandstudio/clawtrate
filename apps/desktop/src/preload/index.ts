@@ -55,7 +55,7 @@ export type DesktopHostApi = {
    */
   setUnsent?(unsent: boolean | number): void;
   /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
-  storageWritten(): void;
+  storageWritten(atOnce: boolean): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -121,7 +121,7 @@ export type DesktopHostApi = {
   notifications: DesktopNotifications;
   /** Trackpad feedback for a moment, by its kind alone. A Mac's only: absent on other systems. */
   haptic?(kind: HapticKind): void;
-  /** Which task's chat is on screen, for whether somebody is at it. A Mac's only, as `haptic`. */
+  /** Which task's chat is on screen, for whether somebody is at it. On a Mac and on Windows. */
   chatOnScreen?(key: string | null): void;
 };
 
@@ -322,7 +322,7 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
-  storageWritten: () => ipcRenderer.send("clawtrate:storage-written"),
+  storageWritten: (atOnce) => ipcRenderer.send("clawtrate:storage-written", atOnce),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),
@@ -388,11 +388,13 @@ const api: DesktopHostApi = {
     ipcRenderer.on("clawtrate:app-setting", handler);
     return () => ipcRenderer.removeListener("clawtrate:app-setting", handler);
   },
+  ...((process.platform === "darwin" || process.platform === "win32") && {
+    chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
+  }),
   // Only the kind word crosses; the main process checks it, the window and the time since the last.
   ...(process.platform === "darwin"
     ? {
         haptic: (kind: HapticKind) => ipcRenderer.send("clawtrate:haptic", kind),
-        chatOnScreen: (key: string | null) => ipcRenderer.send("clawtrate:chat-on-screen", key),
         setUnsent: (unsent: boolean | number) => ipcRenderer.send("clawtrate:unsent", unsent),
         macPermissions: {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),

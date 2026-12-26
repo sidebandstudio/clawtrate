@@ -636,6 +636,7 @@ it("#6058: a failed retry still lets Add finish and saves the removal when stora
   const later = await pc({}, { remote: box, store });
   await later.connected();
   expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  await later.runtime.written();
   expect(later.runtime.client.state.pendingRemovals).toBeUndefined();
   expect(await readdir(store.dir)).toEqual(["machine"]);
 });

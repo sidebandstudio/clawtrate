@@ -5651,6 +5651,21 @@ button.settings-card-open:hover {
   display: none;
 }
 
+/* A touch on the picture still opens the bot, and a hold starts a drag. Keep More below it
+   and leave its space in the row when the drag hides it. */
+[data-input="touch"] .rail[data-width="pictures"] .bot-head {
+  flex-direction: column;
+}
+
+[data-input="touch"] .rail[data-width="pictures"] .bot-head > .row-more {
+  position: static;
+  display: grid;
+}
+
+[data-input="touch"] .rail[data-width="pictures"] .bot-list[data-sorting] .row-more {
+  visibility: hidden;
+}
+
 .rail[data-width="pictures"] .rail-unread {
   position: absolute;
   top: 4px;

@@ -95,7 +95,7 @@ export * from "./chat-service.ts";
 export { utf8Length } from "./encoding.ts";
 export * from "./thread-link.ts";
 export * from "./composer-menus.ts";
-export { fromBase64, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
+export { fromBase64, newSendId, randomId, sha256Hex, toBase64, utf8Bytes } from "./bytes.ts";
 export { cutText, jsonTextLength, MAX_CUT_PATHS, worstCase, type Bound } from "./bounds.ts";
 export * from "./state-bounds.ts";
 export * from "./worst-case.ts";
