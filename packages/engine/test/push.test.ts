@@ -1390,11 +1390,14 @@ describe("notifications to a closed device", () => {
       const { commit, chat, runs, told, end, ask } = await people();
       const turns = [FROM.me, FROM.kit, FROM.sam].map((from) => runs(chat(from), from));
       for (const personId of ["noor", "kit", "sam"]) commit("person.remove", { personId });
-      for (const turnId of turns) {
-        for (const kind of ["question", "approval"] as const)
-          expect(await told(1, () => ask(turnId, kind))).toEqual([`${kind} marked`]);
-        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
+      const [mine, ...theirs] = turns;
+      for (const kind of ["question", "approval"] as const) {
+        expect(await told(1, () => ask(mine!, kind))).toEqual([`${kind} marked`]);
+        // Their runs were asked to stop as they were removed, so these ask nothing new (#6144).
+        for (const turnId of theirs) expect(await told(0, () => ask(turnId, kind))).toEqual([]);
       }
+      for (const turnId of turns)
+        expect(await told(1, () => end(turnId))).toEqual(["finished marked"]);
     });
 
     it("#3617: with one person on the engine every device is told of all of it", async () => {
