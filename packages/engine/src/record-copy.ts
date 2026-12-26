@@ -348,8 +348,11 @@ export function nameAgain(home: string, name: string, link: string): void {
   if (!paired(list, name, link) || !listedMade(home, link, "link", list)) return;
   try {
     linkSync(join(home, link), join(home, name));
-  } catch {
-    // A file there already, or a name that can't be given: the copy is as it was found.
+  } catch (error) {
+    // The private name disappeared or another file took the visible name. The caller checks
+    // both again. Any other failure must leave the verified copy available for another start.
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "EEXIST") throw error;
   }
 }
 

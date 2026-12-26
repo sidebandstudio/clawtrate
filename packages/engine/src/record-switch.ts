@@ -546,7 +546,11 @@ export function openForStart(home: string, options: StartOpen): Opened {
 /** Recover a lost name before deciding whether this start can still use the original copy. */
 function ownCopy(home: string, { copy, copyLink }: Attempt): boolean {
   if (copyLink === undefined) return false;
-  nameAgain(home, copy, copyLink);
+  try {
+    nameAgain(home, copy, copyLink);
+  } catch (error) {
+    throw blocked("restore", error);
+  }
   return isOwnCopy(home, copy) && isCopyOf(home, copy, copyLink);
 }
 
@@ -590,25 +594,25 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
     }
     return openLocked(home, options, lock);
   }
-  // Another version's migration that was never committed, the record still as it left it: carried
-  // on as this start's own, from the copy that version made before it migrated, so a failure puts
-  // back the record last opened to apps. Its starts count from none: this version may be the fix.
-  if (
-    mine === undefined &&
-    found !== undefined &&
-    peek !== undefined &&
-    peek.schema === found.to &&
-    peek.opened < peek.schema &&
-    found.from < found.to &&
-    found.to <= reads &&
-    ownCopy(home, found)
-  ) {
-    const { from, copy, copyLink } = found;
-    mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
-  }
   let attempt: Attempt | undefined;
   let db: DatabaseSync;
   try {
+    // Another version's migration that was never committed, the record still as it left it: carried
+    // on as this start's own, from the copy that version made before it migrated, so a failure puts
+    // back the record last opened to apps. Its starts count from none: this version may be the fix.
+    if (
+      mine === undefined &&
+      found !== undefined &&
+      peek !== undefined &&
+      peek.schema === found.to &&
+      peek.opened < peek.schema &&
+      found.from < found.to &&
+      found.to <= reads &&
+      ownCopy(home, found)
+    ) {
+      const { from, copy, copyLink } = found;
+      mine = { version, from, to: reads, failures: 0, copy, ...(copyLink && { copyLink }) };
+    }
     db = openHomeRecord(home, recordPath, (record, schema) => {
       if (mine !== undefined && mine.failures >= MAX_FAILED_STARTS) {
         throw new HeldStart("failing", mine.reason ?? "");

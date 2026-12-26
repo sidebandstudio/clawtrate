@@ -940,6 +940,45 @@ describe("three failed starts whose copy is gone", () => {
     expect(words).not.toMatch(/service install|update --back/);
   });
 
+  for (const [version, reads, code] of [
+    ["2.0.1", SCHEMA_VERSION, "EBUSY"],
+    ["2.0.0", SCHEMA_VERSION, "ENOSPC"],
+    ["1.0.0", BEFORE, "EACCES"],
+  ] as const) {
+    it(`#5673: ${version} keeps the original copy for a retry when restoring its name hits ${code}`, () => {
+      const { home, record, before } = oldHome();
+      const made = endedStarts(home);
+      const copy = join(home, made.copy);
+      rmSync(copy);
+      const files = copyFiles(home);
+      const link = fs.linkSync;
+      fs.linkSync = (from, to) => {
+        if (to === copy) throw Object.assign(new Error("blocked"), { code });
+        link(from, to);
+      };
+      syncBuiltinESMExports();
+      try {
+        const { db, lock, ...held } = openForStart(home, { version, reads, now: 8 });
+        db.close();
+        lock.release();
+        expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: `restore:${code}` });
+        expect(held).not.toHaveProperty("copyGone");
+        expect(readAttempt(home)).toEqual(made);
+        expect(markAt(record)).toBe(BEFORE);
+        expect(copyFiles(home)).toEqual(files);
+      } finally {
+        fs.linkSync = link;
+        syncBuiltinESMExports();
+      }
+      const { db, lock, ...retry } = openForStart(home, { version: "2.0.1", now: 9 });
+      db.close();
+      lock.release();
+      expect(retry).toMatchObject({ mode: "closed", attempt: { copy: made.copy, failures: 1 } });
+      expect(backAt(home, { version: "1.0.0", reads: BEFORE, now: 10 })).toBe("restored");
+      expect(rowsAt(record)).toEqual(before);
+    });
+  }
+
   it("#5673: another version keeps the way back when only the copy's visible name was removed", () => {
     const { home, record, before } = oldHome();
     const made = endedStarts(home);
