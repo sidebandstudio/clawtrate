@@ -60,6 +60,8 @@
     - text: iPhone Connected · Joined Nov 13, 5:40 PM
     - button "Rename iPhone": Rename
     - button "Remove iPhone": Remove
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

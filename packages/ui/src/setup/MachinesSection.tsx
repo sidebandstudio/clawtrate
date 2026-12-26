@@ -101,6 +101,7 @@ import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBots
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
 import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
+import { ComputerDetails, MacUse, type ComputerPages } from "../settings/ComputerDetails.tsx";
 import { PEOPLE_WORDS } from "../settings/people-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -863,6 +864,7 @@ export function MachinePage({
   hereState,
   other,
   onDetails,
+  pages,
   onRemove,
   onConnectAgain,
   onInstall,
@@ -882,6 +884,7 @@ export function MachinePage({
   /** The other computer as the connection gives it, for its cards. */
   other: OtherComputer | null;
   onDetails: (() => void) | null;
+  pages?: ComputerPages | undefined;
   onRemove: () => void;
   /** Connect again over SSH, or Paste a setup code: for this computer, in use or not. */
   onConnectAgain: () => void;
@@ -1085,6 +1088,10 @@ export function MachinePage({
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
       <ComputerBots machine={machine} />
+      {live &&
+        isThisMac(machine) &&
+        (machine.thisMac || connection.scopes.includes("owner")) &&
+        pages && <MacUse pages={pages} />}
       {/* On this Mac's own page too: the app may be a device of its background engine. */}
       {machine.current && (
         <OwnMark
@@ -1190,20 +1197,7 @@ export function MachinePage({
           onNames={setPaired}
         />
       )}
-      {onDetails && (
-        <div className="facts settings-card">
-          <div>
-            <button type="button" className="b-open settings-card-row" onClick={onDetails}>
-              <span className="settings-card-text">
-                <span className="settings-card-title">{W.details}</span>
-              </span>
-              <span className="settings-card-open" aria-hidden="true">
-                <ChevronIcon />
-              </span>
-            </button>
-          </div>
-        </div>
-      )}
+      <ComputerDetails machine={machine} live={live} pages={pages} onDetails={onDetails} />
       {removable(machine, connection) && (
         <button
           type="button"
@@ -1634,6 +1628,7 @@ export function useEngineMachines({
   phoneAsk,
   onPhone,
   machineAsk = null,
+  pages,
 }: {
   active: boolean;
   connection: ConnectionState;
@@ -1656,6 +1651,7 @@ export function useEngineMachines({
   onPhone: () => void;
   /** The computer a row on another page opens here, a new one for each press. */
   machineAsk?: Pick<Machine, "kind" | "homeId"> | null;
+  pages?: ComputerPages;
 }): SectionView {
   const bridge = useBridge();
   const [at, setAt] = useState<At>(() =>
@@ -2010,6 +2006,7 @@ export function useEngineMachines({
       <>
         <MachinePage
           machine={shown}
+          pages={pages}
           connection={connection}
           here={here}
           hereState={hereState}

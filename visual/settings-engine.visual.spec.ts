@@ -342,8 +342,51 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       ).toBeChecked();
     });
 
-    // Machines itself (This Mac where the bots live, Add a machine, the phone) is drawn by
-    // machines-settings.visual.spec.ts; here only This Mac's Details.
+    test("#5505: This Mac shows computer use and checks the app for its bundled engine", async ({
+      page,
+    }) => {
+      const settings = await inSettings(
+        page,
+        "dark",
+        ["Computers"],
+        "&platform=darwin&updates=not-checked",
+      );
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, macComputer: true, bundledEngine: true },
+          bots: state.bots.map((bot) => ({ ...bot, canUseMac: bot.id === "otto" })),
+        }));
+      });
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      const computer = settings.getByTestId("machine-page");
+      const use = computer.getByRole("button", { name: /^Computer use/ });
+      await expect(use).toContainText("1 bot can start a session without asking.");
+      await use.scrollIntoViewIfNeeded();
+      await picture(page, `settings-engine-mac-use-dark-${size.name}.png`);
+      const check = computer.getByRole("button", { name: "Check for updates" });
+      await expect(computer.getByText("Engine 0.1.0", { exact: true })).toBeVisible();
+      await check.scrollIntoViewIfNeeded();
+      await picture(page, `settings-engine-version-dark-${size.name}.png`);
+      await check.click();
+      await expect(settings.getByTestId("update-line")).toContainText("0.2.0 is available");
+      await settings.getByTestId("updates-computer").click();
+      await use.click();
+      await expect(settings.getByTestId("computer-use")).toBeVisible();
+    });
+
+    test("#5505: a separate engine answers its own update check", async ({ page }) => {
+      const settings = await inSettings(page, "dark", ["Computers"], "&engineupdate=check-no-feed");
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      const computer = settings.getByTestId("machine-page");
+      await expect(computer.getByText("Engine 0.0.9", { exact: true })).toBeVisible();
+      await computer.getByRole("button", { name: "Check for updates" }).click();
+      await expect(computer.getByText("Update available", { exact: true })).toBeVisible();
+    });
+
     test("Machines › This Mac › Details: its version alone", async ({ page }) => {
       const settings = await openSettings(page, "Computers");
       await settings.locator('[data-machine="here"] .mh-open').click();

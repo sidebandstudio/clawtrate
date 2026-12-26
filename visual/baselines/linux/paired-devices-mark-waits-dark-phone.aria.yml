@@ -31,6 +31,8 @@
       - paragraph: Laptop shows the code. If it doesn't, go to Settings › Computers there, choose Studio and press Mark as yours.
       - button "Cancel"
       - button "Yes, it's mine"
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

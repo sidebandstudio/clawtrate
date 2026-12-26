@@ -52,6 +52,8 @@
       - paragraph: iPhone will no longer open the bots on this Mac. To use it again, pair it with a new code. This is the last device that could let this app back in. Without it, only the administrator's command on this Mac can.
       - button "Cancel"
       - button "Remove"
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

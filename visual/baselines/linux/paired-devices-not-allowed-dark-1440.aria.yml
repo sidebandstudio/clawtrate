@@ -42,6 +42,7 @@
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - text: This device doesn't have permission to view, rename or remove paired devices on homelab.
+  - text: Engine 0.1.0
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

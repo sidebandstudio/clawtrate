@@ -27,6 +27,8 @@
     - text: iPad Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
     - button "Rename iPad": Rename
     - button "Remove iPad": Remove
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

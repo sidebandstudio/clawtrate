@@ -24,6 +24,8 @@
     - 'button "This is mine: Laptop"': This is mine
     - button "Rename Laptop": Rename
     - button "Remove Laptop": Remove
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

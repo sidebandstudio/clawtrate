@@ -92,10 +92,22 @@ function page(
   connection: ConnectionState,
   shown: Machine = machine(connection),
   botHomes?: BotHome[],
+  bots?: ClawtrateState["bots"],
+  platform: "darwin" | "win32" = "darwin",
 ) {
+  const { gatewayId, target, connectedAt } = connection;
   const bridge = {
-    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
-    getState: () => ({ ...initialState, connection, ...(botHomes && { botHomes }) }),
+    info: { kind: "desktop", version: "1.0.0", setup: { platform } } as HostInfo,
+    getState: () => ({
+      ...initialState,
+      connection,
+      botHomes,
+      bots: bots ?? [],
+      discovery: {
+        ...initialState.discovery,
+        botsRead: bots ? { gatewayId, target, connectedAt } : null,
+      },
+    }),
     subscribe: () => () => {},
     send: () => new Promise(() => {}),
     invoke: () => new Promise(() => {}),
@@ -110,6 +122,7 @@ function page(
         hereState: null,
         other: shown.kind === "here" ? null : (connection.otherComputer ?? null),
         onDetails: null,
+        pages: { open: () => {} },
         onRemove: () => {},
         onConnectAgain: () => {},
         onInstall: () => {},
@@ -122,6 +135,46 @@ function page(
     }),
   ).replaceAll("&#x27;", "'");
 }
+
+it("#5505: only the connected computer in use can check its engine for updates", () => {
+  const live = page(onBox());
+  expect(live).toContain("Engine 1.0.0");
+  expect(live).toContain("Check for updates");
+  for (const closed of [
+    { onlyReads: true },
+    { cantRunComputer: true },
+    { canManage: false },
+  ] as const) {
+    const restricted = page(onBox(closed));
+    expect(restricted).toContain("Engine 1.0.0");
+    expect(restricted).not.toContain("Check for updates");
+  }
+  expect(page(onBox({ status: "reconnecting" }))).not.toContain("Engine 1.0.0");
+  const away = { ...machine(onBox()), current: false, engineVersion: "0.9.0" };
+  const other = page(base, away);
+  expect(other).toContain("Engine 0.9.0");
+  expect(other).not.toMatch(/1\.0\.0|Check for updates/);
+  expect(page(base, { ...away, state: "offline" })).not.toContain("Engine 0.9.0");
+});
+
+it("#5505: only this Mac shows which bots may start a session without asking", () => {
+  const mac = { ...base, macComputer: true, scopes: ["owner", "manage"] };
+  const bots = [
+    { id: "pip", name: "Pip", canUseMac: true },
+    { id: "otto", name: "Otto", canUseMac: false },
+  ] as ClawtrateState["bots"];
+  const draw = (connection: ConnectionState) =>
+    page(connection, machine(connection), undefined, bots);
+  const html = draw(mac);
+  expect(html).toContain("1 bot can start a session without asking.");
+  expect(html.indexOf("Computer use")).toBeLessThan(html.indexOf("Phones and other computers"));
+  expect(page(mac, machine(mac), undefined, [bots[1]!])).toContain("Ask every time");
+  expect(page(mac)).not.toContain("Computer use");
+  expect(draw(onBox({ macComputer: true }))).not.toContain("Computer use");
+  expect(draw({ ...mac, scopes: ["manage"] })).not.toContain("Computer use");
+  expect(draw({ ...mac, onlyReads: true })).not.toContain("Computer use");
+  expect(page(mac, machine(mac), undefined, bots, "win32")).not.toContain("Computer use");
+});
 
 describe("a machine's state row", () => {
   it("this Mac: where its bots work, and no Remove", () => {

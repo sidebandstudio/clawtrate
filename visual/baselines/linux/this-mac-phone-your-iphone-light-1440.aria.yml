@@ -59,6 +59,8 @@
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - text: No phones or computers are paired with this Mac.
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status
