@@ -1,0 +1,2 @@
+TESTS=packages/agents/test/claude/steer-taken.test.ts packages/agents/test/codex/steer-unanswered.test.ts packages/engine/test/claude-ends-with-a-steer.test.ts packages/engine/test/message-on-its-way.test.ts
+SPECS=
