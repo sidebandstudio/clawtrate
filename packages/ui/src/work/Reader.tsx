@@ -121,6 +121,7 @@ export function checkoutCompared(
 export function Reader({
   bridge,
   source,
+  visible = true,
   bot,
   transcript,
   list,
@@ -139,6 +140,7 @@ export function Reader({
 }: {
   bridge: ClawtrateBridge;
   source: ReaderSource;
+  visible?: boolean;
   bot: string;
   transcript: Transcript | undefined;
   list: TaskFileList | null;
@@ -251,17 +253,19 @@ export function Reader({
     [bridge],
   );
 
-  // The reader is keyed by its file, so it starts empty; it reads once mounted.
+  // The task list refreshes when Library returns. A file opened through the bot's folder
+  // has no list entry to tell us it changed, so read it again when the tab comes back.
+  const shouldRead = !outside && (!engine || source.kind !== "workspace" || visible);
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
-      if (live && !outside) load();
+      if (live && shouldRead) load();
     });
     return () => {
       live = false;
       generation.current += 1;
     };
-  }, [load, outside]);
+  }, [load, shouldRead]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
