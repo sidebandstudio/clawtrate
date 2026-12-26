@@ -601,8 +601,10 @@ export function importEffectHandlers(options: {
         reported = now();
         commit("import.progress", `progress:${++commits}`, counted());
       };
+      const stopAsked = (): boolean =>
+        record.view((state) => state.importRow(importId)?.stopRequested) === true;
       const checkStop = (): void => {
-        if (record.view((state) => state.importRow(importId)?.stopRequested)) throw new Stopped();
+        if (stopAsked()) throw new Stopped();
       };
       const end = (status: string, failure?: string): EffectReport => ({
         kind: "import.end",
@@ -721,9 +723,9 @@ export function importEffectHandlers(options: {
       };
 
       /**
-       * Each skill not brought over before, copied whole: plain files only. A key file (`keyKindOf`)
-       * stays behind, named, and the skill comes without it; when that is its `SKILL.md`, none of the
-       * skill comes.
+       * Each skill not brought over before, copied whole: plain files only. A file that looks like a
+       * key (`keyKindOf`), or that can't be checked for one, stays behind, named, and the skill comes
+       * without it; when that is its `SKILL.md`, none of the skill comes.
        */
       const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
         const { came } = result;
@@ -731,6 +733,7 @@ export function importEffectHandlers(options: {
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
         for (const skill of bot.skills) {
+          if (stopAsked()) break;
           const name = skillName(skill);
           if (name === undefined) {
             left("skillNames", skill.dir);
@@ -749,6 +752,7 @@ export function importEffectHandlers(options: {
             continue;
           }
           let whole = true;
+          let kept = false;
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
@@ -756,11 +760,18 @@ export function importEffectHandlers(options: {
               whole = false;
               continue;
             }
-            if (keyKindOf(file.parts, read) !== undefined) {
-              left("skillSecretFiles", file.path);
-              if (!isSkillsOwn(file)) continue;
-              whole = false;
-              break;
+            const kind = await keyKindOf(file.parts, read);
+            // Not finished: the next import does.
+            if (stopAsked()) kept = true;
+            if (kind !== undefined && isSkillsOwn(file)) {
+              // Nothing of the skill comes, and only the person can change that.
+              left(kind === "unreadable" ? "skillsUnchecked" : "skillsWithKey", skill.dir);
+              kept = true;
+            }
+            if (kept) break;
+            if (kind !== undefined) {
+              left(kind === "unreadable" ? "skillFilesUnchecked" : "skillSecretFiles", file.path);
+              continue;
             }
             try {
               addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
@@ -770,6 +781,7 @@ export function importEffectHandlers(options: {
               whole = false;
             }
           }
+          if (kept) continue;
           // A skill with a file not written is not recorded, so the next import tries it again.
           if (!whole) {
             left("skillsIncomplete", skill.dir);

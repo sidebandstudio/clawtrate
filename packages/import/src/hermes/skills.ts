@@ -4,15 +4,18 @@
 import { join } from "node:path";
 import {
   WHY,
-  entries,
+  andFolder,
+  entriesOf,
   findInside,
-  folderId,
   isDir,
   isFile,
   readText,
+  rootFolder,
   skipUnlessMissing,
+  unchanged,
+  type SeenFolder,
 } from "../files.ts";
-import { frontMatter } from "../skills.ts";
+import { changedSkill, frontMatter } from "../skills.ts";
 import type { OpenClawSkill, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
 import { HERMES_WHY } from "./why.ts";
@@ -57,8 +60,12 @@ export function readHermesSkills(
       why: HERMES_WHY.outsideHome,
     });
   }
-  const walk = (dir: string) => {
-    for (const entry of entries(dir)) {
+  /** The skills in the last of `folders`, which are the ones on the way to it. */
+  const walk = (dir: string, folders: readonly SeenFolder[] | undefined) => {
+    const found = folders && entriesOf(folders);
+    if (folders === undefined || found === undefined)
+      return void skipped.push(changedSkill("skills", dir));
+    for (const entry of found) {
       const path = join(dir, entry.name);
       if (entry.isSymbolicLink()) skipped.push({ what: "skill", where: path, why: WHY.link });
       else if (!entry.isDirectory() || EXCLUDED.has(entry.name))
@@ -69,20 +76,20 @@ export function readHermesSkills(
         });
       else if (dir === top.path && entry.name === "_org")
         skipped.push({ what: "skills", where: path, why: HERMES_WHY.org });
-      else readSkill(path, entry.name);
+      else readSkill(path, entry.name, folders);
     }
   };
-  const readSkill = (dir: string, folder: string) => {
-    const id = folderId(dir);
+  const readSkill = (dir: string, folder: string, above: readonly SeenFolder[]) => {
+    const own = andFolder(above, dir);
     const file = findInside(dir, "SKILL.md");
-    if ("why" in file && file.why === WHY.missing) return walk(dir);
+    if ("why" in file && file.why === WHY.missing) return walk(dir, own);
     if (!isFile(file) || file.stat.size > MAX_SKILL_BYTES) {
       skipped.push({ what: "skill", where: dir, why: "why" in file ? file.why : WHY.unreadable });
       return;
     }
-    const body = readText(dir, "SKILL.md", MAX_SKILL_BYTES);
-    if (body === undefined || id === undefined || folderId(dir) !== id) {
-      skipped.push({ what: "skill", where: dir, why: WHY.changed });
+    const body = own && readText(dir, "SKILL.md", MAX_SKILL_BYTES, own);
+    if (body === undefined || own === undefined || !unchanged(own)) {
+      skipped.push(changedSkill("skill", dir));
       return;
     }
     const front = frontMatter(body);
@@ -94,12 +101,12 @@ export function readHermesSkills(
     skills.push({
       name,
       dir,
-      id,
+      id: own.at(-1)!.id,
       from: "profile",
       ...(front.description === undefined ? {} : { description: front.description }),
       ...(settings.disabled.has(name) ? { disabled: true } : {}),
     });
   };
-  walk(top.path);
+  walk(top.path, andFolder(rootFolder(profile), top.path));
   return skills;
 }

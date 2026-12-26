@@ -4,7 +4,7 @@ export type Skipped = {
   where: string;
   why: string;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
-  left?: LeftReason;
+  left?: LeftReason | GoneReason;
   count?: number;
   bot?: string;
 };
@@ -41,6 +41,12 @@ export type LeftReason =
    * one that doesn't come over included.
    */
   | "workspacesNotFound";
+
+/**
+ * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
+ * its place by now, or it can't be read any more. The next import looks again.
+ */
+export type GoneReason = "filesChanged" | "filesVanished" | "skillsUnreadable";
 
 export type OpenClawBotSummary = {
   id: string;

@@ -9,12 +9,15 @@ import { readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import {
   WHY,
+  andFolder,
   entries,
   fileFacts,
   findInside,
+  goneReason,
   isDir,
   isFile,
   readText,
+  rootFolder,
   skipUnlessMissing,
 } from "../files.ts";
 import type {
@@ -146,6 +149,7 @@ export function readHermesHome(dir: string, options: HermesReadOptions = {}): Op
 
 function readProfile(context: Context, id: string, dir: string, active: boolean): OpenClawBot {
   const { skipped } = context;
+  const before = skipped.length;
   sweep(dir, id === DEFAULT, skipped);
   const meta = readProfileMeta(dir, skipped);
   const owner = { home: context.homeId, agent: id };
@@ -153,6 +157,9 @@ function readProfile(context: Context, id: string, dir: string, active: boolean)
   context.schedules.push(...readHermesSchedules(dir, owner, skipped));
   const files = readFiles(dir, skipped);
   const settings = readProfileSettings(dir, skipped);
+  const skills = readHermesSkills(dir, settings, skipped);
+  // What is counted as left behind says whose it is.
+  for (const entry of skipped.slice(before)) if (entry.left) entry.bot = id;
   return {
     source: owner,
     id,
@@ -163,7 +170,7 @@ function readProfile(context: Context, id: string, dir: string, active: boolean)
     ...(meta.previousNames.length > 0 ? { previousNames: meta.previousNames } : {}),
     ...(settings.model === undefined ? {} : { model: settings.model }),
     files,
-    skills: readHermesSkills(dir, settings, skipped),
+    skills,
     chats: readHermesChats(dir, owner, skipped, context.gaveUp),
   };
 }
@@ -203,12 +210,25 @@ function sweep(dir: string, isHome: boolean, skipped: Skipped[]): void {
 
 function readFiles(dir: string, skipped: Skipped[]): OpenClawFile[] {
   const files: OpenClawFile[] = [];
+  const profile = rootFolder(dir);
+  const memories = andFolder(profile, join(dir, "memories"));
   for (const [rel, name] of FILES) {
     const found = findInside(dir, rel);
-    const facts = isFile(found) ? fileFacts(name, found.path) : undefined;
+    const folders = rel.startsWith("memories/") ? memories : profile;
+    const facts = !isFile(found)
+      ? undefined
+      : folders === undefined
+        ? { why: WHY.changed }
+        : fileFacts(name, found.path, folders);
     if (facts !== undefined && !("why" in facts)) files.push(facts);
     else if (facts !== undefined)
-      skipped.push({ what: "file", where: join(dir, rel), why: facts.why });
+      skipped.push({
+        what: "file",
+        where: join(dir, rel),
+        why: facts.why,
+        // One with a second name was left before it was read, and is only reported.
+        ...(facts.why === WHY.hardLink ? {} : { left: goneReason(facts.why), count: 1 }),
+      });
     else
       skipUnlessMissing(
         skipped,

@@ -16,6 +16,10 @@ export function madeUp(length: number, seed = 1): string {
   }).join("");
 }
 
+/** `length` characters as a sum or a key in hexadecimal has them. */
+export const madeUpHex = (length: number, seed = 1): string =>
+  Buffer.from(madeUp(length, seed)).toString("hex").replace(/(.)(.)/g, "$2").slice(0, length);
+
 const DASHES = "-".repeat(5);
 
 /** A key block of `kind`, its body cut into lines as programs write it. */
@@ -69,17 +73,23 @@ export function zipOf(files: Record<string, string | Buffer>): Buffer {
   return Buffer.concat([...bodies, ...list, end]);
 }
 
-/** A tar archive of `files`, packed as `.tar.gz` is. */
-export function tarGzOf(files: Record<string, string>): Buffer {
-  const parts: Buffer[] = [];
-  for (const [name, content] of Object.entries(files)) {
-    const body = Buffer.from(content);
+/** One entry of a tar archive; its size as `body` has it, or as `size` says. */
+export type TarEntry = { name: string; body?: string; type?: string; size?: string };
+
+/** A tar archive of `entries`. */
+export function tarOf(entries: TarEntry[]): Buffer {
+  const parts = entries.flatMap(({ name, body = "", type = "0", size }) => {
+    const bytes = Buffer.from(body);
     const head = Buffer.alloc(512);
-    head.write(name, 0);
-    head.write(body.length.toString(8).padStart(11, "0"), 124);
-    head.write("0", 156);
+    head.write(name, 0, 100);
+    head.write(size ?? bytes.length.toString(8).padStart(11, "0"), 124);
+    head.write(type, 156);
     head.write("ustar\0", 257);
-    parts.push(head, body, Buffer.alloc((512 - (body.length % 512)) % 512));
-  }
-  return gzipSync(Buffer.concat([...parts, Buffer.alloc(1024)]));
+    return [head, bytes, Buffer.alloc((512 - (bytes.length % 512)) % 512)];
+  });
+  return Buffer.concat([...parts, Buffer.alloc(1024)]);
 }
+
+/** A tar archive of `files`, packed as `.tar.gz` is. */
+export const tarGzOf = (files: Record<string, string>): Buffer =>
+  gzipSync(tarOf(Object.entries(files).map(([name, body]) => ({ name, body }))));

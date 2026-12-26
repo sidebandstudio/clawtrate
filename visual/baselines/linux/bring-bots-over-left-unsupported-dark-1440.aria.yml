@@ -44,7 +44,7 @@
   - list:
     - listitem:
       - paragraph: Skill files that look like keys
-      - paragraph: They stay where they are. Your bots use the agent signed in here.
+      - paragraph: Clawtrate looks for these in each skill's folder and leaves them where they are.
       - text: "6"
     - listitem:
       - paragraph: Pictures and files inside messages

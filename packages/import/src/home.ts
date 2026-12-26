@@ -12,6 +12,7 @@ import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
 import type {
+  GoneReason,
   LeftReason,
   OpenClawBot,
   OpenClawHome,
@@ -153,6 +154,10 @@ export function whyCantReadOpenClawHome(dir: string): UnreadableHome | undefined
   }
 }
 
+/** What changed while the home was read isn't counted before an import: the next look may find it. */
+const isCounted = (why: LeftReason | GoneReason): why is LeftReason =>
+  why !== "filesChanged" && why !== "filesVanished" && why !== "skillsUnreadable";
+
 /**
  * The counts a screen shows, from `home` as it now stands: call it again after reading messages
  * to count what was found then. A schedule naming no bot is the default bot's, as in OpenClaw.
@@ -177,7 +182,8 @@ export function summarize(home: OpenClawHome): OpenClawSummary {
       ...skipped.filter((entry) => owns(entry.bot)),
       ...bot.chats.flatMap((chat) => chat.skipped),
     ];
-    for (const entry of counted) if (entry.left) left[entry.left] += entry.count ?? 1;
+    for (const { left: why, count = 1 } of counted)
+      if (why !== undefined && isCounted(why)) left[why] += count;
     return {
       id: bot.id,
       files: bot.files.length,

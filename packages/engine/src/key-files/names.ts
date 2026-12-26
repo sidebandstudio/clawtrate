@@ -63,8 +63,22 @@ const SECRET_WORDS = new Set(
 const SECRET_PAIRS =
   /\b(?:api|access|private|secret|client|signing|encryption|master|deploy|auth|service|ssh|shared|account|storage|session|webhook)\s?keys?\b|\b(?:client|private) key data\b|\bnoise key\b|\bidentity key\b/;
 const NAME_PAIRS =
-  /\bservice\s?account\b|\b(?:recovery|backup) codes?\b|\bauth (?:profiles?|state|cache)\b|\bstorage state\b/;
+  /\b(?:recovery|backup) codes?\b|\bauth (?:profiles?|state|cache)\b|\bstorage state\b/;
 const NAME_WORDS = new Set("oauth oauth2 keystore keyring keychain".split(" "));
+
+/** Words that name a secret where it stands beside its value, and say too little of a file. */
+const VALUE_WORDS =
+  /^pass$|(?:password|passwd|passphrase|passcode|secret|apikey|secretkey|accesskey|privatekey|authkey|apitoken|authtoken|accesstoken|bottoken)s?$/;
+
+/** Words that make another kind of key: one that finds a row, a file or a text, or is for anyone. */
+const FINDS = new Set(
+  (
+    "public cache hash object primary foreign sort partition idempotency dedupe dedup lookup group row " +
+    "column item node content commit query map dict registry i18n translation locale message issue " +
+    "project board epic ticket file figma document sheet page table sequence routing range composite " +
+    "unique parent child event metric source config setting feature flag host shortcut hot keyboard arrow"
+  ).split(" "),
+);
 
 /** Words that make a name speak about such a thing: a limit, a price, a rule, a design. */
 const ABOUT = new Set(
@@ -76,7 +90,7 @@ const ABOUT = new Set(
     "length size expiry expires expiration ttl name names field fields header headers label hint " +
     "description placeholder required enabled url uri endpoint path file filename dir folder env var " +
     "variable id ids algorithm issuer pattern regex per input output prefix index position start end " +
-    "recipe recipes jar banner consent mode method provider source ratio rate window context"
+    "version versions recipe recipes jar banner consent mode method provider source ratio rate window context"
   ).split(" "),
 );
 
@@ -113,11 +127,31 @@ export const wordsOf = (name: string): string[] =>
     .split(/[^a-z0-9]+/)
     .filter(Boolean);
 
+/** A name longer than this is no value's name. */
+const MAX_VALUE_NAME = 200;
+
 /** Whether a value's own name says it is a secret: `apiKey`, `DB_PASSWORD`, not `max_tokens`. */
 export function namesSecret(name: string): boolean {
+  if (name.length > MAX_VALUE_NAME) return false;
   const words = wordsOf(name);
   if (words.some((word) => ABOUT.has(word))) return false;
-  return words.some((word) => SECRET_WORDS.has(word)) || SECRET_PAIRS.test(words.join(" "));
+  return (
+    words.some((word) => SECRET_WORDS.has(word) || VALUE_WORDS.test(word)) ||
+    SECRET_PAIRS.test(words.join(" "))
+  );
+}
+
+/**
+ * Whether a value's name ends in `key`, `auth` or `private`: `bare` when that is all of it, `whose`
+ * when it says whose key it is, as `elevenlabs_key` does; undefined for any other name and for a
+ * key that only finds something, such as `cache_key`.
+ */
+export function namesKey(name: string): "bare" | "whose" | undefined {
+  if (name.length > MAX_VALUE_NAME) return undefined;
+  const words = wordsOf(name);
+  if (!/^(?:key|auth|private)$/.test(words.at(-1) ?? "")) return undefined;
+  if (words.some((word) => FINDS.has(word) || ABOUT.has(word))) return undefined;
+  return words.length === 1 ? "bare" : "whose";
 }
 
 export const endOf = (name: string): string => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
@@ -152,21 +186,24 @@ export function fileNameSays(name: string): NameSays {
     SECRET_PAIRS.test(joined) ||
     NAME_PAIRS.test(joined);
   if (speaks) return words.some((word) => ABOUT.has(word)) ? "hint" : "secret";
-  return /^(?:keys?|auth|login|logins|sessions?|private)$/.test(plain.replace(/\..*$/, ""))
+  if (/\bservice\s?account\b/.test(joined)) return "hint";
+  return /^(?:auth|login|logins|sessions?|private)$|(?:^|[-_ ])keys?$/.test(
+    plain.replace(/\..*$/, ""),
+  )
     ? "hint"
     : "plain";
 }
 
-/** What a folder's name says of every file in it. */
+/**
+ * What a folder's name says of every file in it. `.ssh` or `.aws` is a program's own; the same name
+ * without its dot is as often a folder of notes about it.
+ */
 export function folderNameSays(name: string): NameSays {
+  if (/^\.(?:ssh|aws|gnupg|kube|docker|azure)$/.test(ownName(name))) return "sign-ins";
   const own = ownName(name).replace(/^\./, "");
-  if (
-    /^(?:credentials?|creds|secrets?|passwords?|mcp-tokens|google_chat_user_tokens|ssh|aws|gnupg|kube|docker|azure)$/.test(
-      own,
-    )
-  )
+  if (/^(?:credentials?|creds|secrets?|passwords?|mcp-tokens|google_chat_user_tokens)$/.test(own))
     return "sign-ins";
-  return /^(?:tokens?|cookies|keys|auth|oauth|sessions?|private|backups?)$/.test(own)
+  return /^(?:tokens?|cookies|keys|auth|oauth|sessions?|private|backups?|ssh|gnupg)$/.test(own)
     ? "hint"
     : "plain";
 }

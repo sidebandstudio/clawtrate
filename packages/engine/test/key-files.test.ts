@@ -13,7 +13,7 @@ describe("a key file, by its name", () => {
     // Settings and lists of sign-ins.
     ".env .env.local .env.txt env env.txt prod.env .npmrc .netrc .pypirc auth.json kubeconfig",
     "credentials credentials.json credentials.json.txt credentials_backup.json sub/credentials/any.txt",
-    "google-credentials.json aws_credentials creds.json client_secret.json service-account.json",
+    "google-credentials.json aws_credentials creds.json client_secret.json",
     "client_secret_123.apps.googleusercontent.com.json oauth.json oauth_creds.json cookies.txt",
     "cookies.json storage_state.json logins.json key4.db",
     // Passwords and tokens.
@@ -26,11 +26,11 @@ describe("a key file, by its name", () => {
     // OpenClaw's and Hermes's own, and what a copy adds to a name.
     "backup/openclaw.json openclaw.json.bak backup/auth-profiles.json backup/openclaw-agent.sqlite",
     "auth-profiles-old.json auth.json.2026 AUTH.JSON~ token-copy.json gateway-connections.json",
-  ])("#2112: is known in any letters and with another ending: %s", (names) => {
+  ])("#2112: is known in any letters and with another ending: %s", async (names) => {
     for (const name of names.split(" ")) {
       expect(keyKindByName(name.split("/")), name).toBeDefined();
       expect(keyKindByName(name.toUpperCase().split("/")), name.toUpperCase()).toBeDefined();
-      expect(kind(name, "anything"), name).toBe(keyKindByName(name.split("/")));
+      expect(await kind(name, "anything"), name).toBe(keyKindByName(name.split("/")));
     }
   });
 
@@ -58,20 +58,20 @@ describe("a key file, by what is in it", () => {
     "DSA PRIVATE KEY",
     "OPENSSH PRIVATE KEY",
     "PGP PRIVATE KEY BLOCK",
-  ])("#2112: has a block of %s, in lines or in one", (name) => {
+  ])("#2112: has a block of %s, in lines or in one", async (name) => {
     const block = keyBlock(name);
-    expect(kind("notes.txt", block)).toBe("private-key");
-    expect(kind("notes.md", `# Setup\n\n${block}`)).toBe("private-key");
-    expect(kind("data.json", json({ text: block }))).toBe("private-key");
-    expect(kind("notes.txt", `KEY="${block.replaceAll("\n", "\\n")}"`)).toBe("private-key");
-    expect(kind("notes.txt", block.replaceAll("\n", "\r\n"))).toBe("private-key");
-    expect(kind("notes.txt", Buffer.from(`\uFEFF${block}`, "utf16le"))).toBe("private-key");
-    expect(kind("data.yaml", `cert: ${Buffer.from(block).toString("base64")}\n`)).toBe(
+    expect(await kind("notes.txt", block)).toBe("private-key");
+    expect(await kind("notes.md", `# Setup\n\n${block}`)).toBe("private-key");
+    expect(await kind("data.json", json({ text: block }))).toBe("private-key");
+    expect(await kind("notes.txt", `KEY="${block.replaceAll("\n", "\\n")}"`)).toBe("private-key");
+    expect(await kind("notes.txt", block.replaceAll("\n", "\r\n"))).toBe("private-key");
+    expect(await kind("notes.txt", Buffer.from(`\uFEFF${block}`, "utf16le"))).toBe("private-key");
+    expect(await kind("data.yaml", `cert: ${Buffer.from(block).toString("base64")}\n`)).toBe(
       "private-key",
     );
   });
 
-  it("#2112: is a key of another form", () => {
+  it("#2112: is a key of another form", async () => {
     const putty = [
       `PuTTY-User-Key-File-3: ssh-ed25519`,
       "Encryption: none",
@@ -80,22 +80,22 @@ describe("a key file, by what is in it", () => {
       "Private-Lines: 1",
       madeUp(44, 2),
     ].join("\n");
-    expect(kind("mine.txt", putty)).toBe("private-key");
-    expect(kind("mine.txt", `AGE-SECRET-KEY-1${madeUp(58).toUpperCase()}\n`)).toBe("private-key");
+    expect(await kind("mine.txt", putty)).toBe("private-key");
+    expect(await kind("mine.txt", `AGE-SECRET-KEY-1${madeUp(58).toUpperCase()}\n`)).toBe("private-key");
     const wireguard = `[Interface]\nPrivateKey = ${madeUp(43)}=\nAddress = 192.0.2.1/32\n`;
-    expect(kind("wg0.conf", wireguard)).toBe("secret");
+    expect(await kind("wg0.conf", wireguard)).toBe("secret");
     for (const head of [
       "feedfeed00000002",
       "03d9a29a67fb4bb5",
       "3082025c02010002818100",
       "308204a3020103308204",
     ])
-      expect(kind("store.dat", Buffer.from(head + "00".repeat(200), "hex")), head).toBe(
+      expect(await kind("store.dat", Buffer.from(head + "00".repeat(200), "hex")), head).toBe(
         "private-key",
       );
   });
 
-  it("#2112: is a program's store of sign-ins", () => {
+  it("#2112: is a program's store of sign-ins", async () => {
     const stores: Record<string, unknown> = {
       "a service account": {
         type: "service_account",
@@ -133,32 +133,32 @@ describe("a key file, by what is in it", () => {
       },
     };
     for (const [what, store] of Object.entries(stores)) {
-      expect(kind("my-project-1a2b3c.json", json(store)), what).toBeDefined();
-      expect(kind("my-project-1a2b3c.json", JSON.stringify(store)), what).toBeDefined();
-      expect(kind("notes.txt", json(store)), what).toBeDefined();
+      expect(await kind("my-project-1a2b3c.json", json(store)), what).toBeDefined();
+      expect(await kind("my-project-1a2b3c.json", JSON.stringify(store)), what).toBeDefined();
+      expect(await kind("notes.txt", json(store)), what).toBeDefined();
     }
     const cookies = `# Netscape HTTP Cookie File\n.example.com\tTRUE\t/\tTRUE\t1893456000\tsid\t${madeUp(24)}\n`;
-    expect(kind("site.dat", cookies)).toBe("sign-ins");
-    expect(kind("hosts.txt", `machine example.com login sam password ${madeUp(12)}\n`)).toBe(
+    expect(await kind("site.dat", cookies)).toBe("sign-ins");
+    expect(await kind("hosts.txt", `machine example.com login sam password ${madeUp(12)}\n`)).toBe(
       "sign-ins",
     );
-    expect(kind("users.dat", `sam:$2y$10$${madeUp(53)}\n`)).toBe("sign-ins");
+    expect(await kind("users.dat", `sam:$2y$10$${madeUp(53)}\n`)).toBe("sign-ins");
   });
 
-  it("#2112: is a database with a table or a column for sign-ins", () => {
-    expect(kind("copy.db", databaseOf(AGENT_TABLES))).toBe("sign-ins");
-    expect(kind("old.dat", databaseOf("CREATE TABLE moz_cookies (id INTEGER, value TEXT);"))).toBe(
+  it("#2112: is a database with a table or a column for sign-ins", async () => {
+    expect(await kind("copy.db", databaseOf(AGENT_TABLES))).toBe("sign-ins");
+    expect(await kind("old.dat", databaseOf("CREATE TABLE moz_cookies (id INTEGER, value TEXT);"))).toBe(
       "sign-ins",
     );
-    expect(kind("app.db", databaseOf("CREATE TABLE users (id INTEGER, access_token TEXT);"))).toBe(
+    expect(await kind("app.db", databaseOf("CREATE TABLE users (id INTEGER, access_token TEXT);"))).toBe(
       "sign-ins",
     );
     expect(
-      kind("shop.db", databaseOf("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT);")),
+      await kind("shop.db", databaseOf("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT);")),
     ).toBeUndefined();
   });
 
-  it("#2112: is settings or a list with a secret in it", () => {
+  it("#2112: is settings or a list with a secret in it", async () => {
     const files: Record<string, string> = {
       "config.json": json({ url: "https://example.com", db: { user: "sam", password: "hunter2" } }),
       "config.yaml": `server:\n  host: example.com\n  api_key: ${secret}\n`,
@@ -183,37 +183,37 @@ describe("a key file, by what is in it", () => {
       "notes.md": `Use this one:\n\n    curl -H "Authorization: Bearer ${`ghp_`}${madeUp(36)}"\n`,
     };
     for (const [name, content] of Object.entries(files))
-      expect(kind(name, content), name).toBe("secret");
+      expect(await kind(name, content), name).toBe("secret");
     // As Windows PowerShell writes a file, two bytes a letter.
     const wide = "\uFEFFHOST=example.com\r\nDB_PASSWORD=decoy-7f3a\r\n";
-    expect(kind("vars.txt", Buffer.from(wide, "utf16le"))).toBe("secret");
+    expect(await kind("vars.txt", Buffer.from(wide, "utf16le"))).toBe("secret");
   });
 
-  it("#2112: is packed with a key, or packed so that nobody can say", () => {
-    expect(kind("home.zip", zipOf({ "home/.env": "A=1\n", "home/a.md": "Hi\n" }))).toBe("sign-ins");
-    expect(kind("site.zip", zipOf({ "a.txt": keyBlock() }))).toBe("private-key");
-    expect(kind("home.tar.gz", tarGzOf({ "home/openclaw.json": "{}" }))).toBe("sign-ins");
+  it("#2112: is packed with a key, or packed so that nobody can say", async () => {
+    expect(await kind("home.zip", zipOf({ "home/.env": "A=1\n", "home/a.md": "Hi\n" }))).toBe("sign-ins");
+    expect(await kind("site.zip", zipOf({ "a.txt": keyBlock() }))).toBe("private-key");
+    expect(await kind("home.tar.gz", tarGzOf({ "home/openclaw.json": "{}" }))).toBe("sign-ins");
     const nested = zipOf({ "in.zip": zipOf({ "in/config.json": json({ password: "hunter2" }) }) });
-    expect(kind("all.zip", nested)).toBe("secret");
+    expect(await kind("all.zip", nested)).toBe("secret");
     const locked = zipOf({ "a.txt": "Hi\n" });
     locked.writeUInt16LE(1, locked.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 8);
-    expect(kind("locked.zip", locked)).toBe("unreadable");
-    expect(kind("cut.zip", zipOf({ "a.txt": "Hi\n" }).subarray(0, 40))).toBe("unreadable");
+    expect(await kind("locked.zip", locked)).toBe("unreadable");
+    expect(await kind("cut.zip", zipOf({ "a.txt": "Hi\n" }).subarray(0, 40))).toBe("unreadable");
     expect(
-      kind("template.docx", zipOf({ "word/document.xml": "<w:t>Dear Sam</w:t>" })),
+      await kind("template.docx", zipOf({ "word/document.xml": "<w:t>Dear Sam</w:t>" })),
     ).toBeUndefined();
-    expect(kind("data.tar.gz", tarGzOf({ "data/a.csv": "a,b\n1,2\n" }))).toBeUndefined();
+    expect(await kind("data.tar.gz", tarGzOf({ "data/a.csv": "a,b\n1,2\n" }))).toBeUndefined();
   });
 
-  it("#2112: is known in a very large file", () => {
+  it("#2112: is known in a very large file", async () => {
     const rows = "row,1,2,3\n".repeat(300_000);
-    expect(kind("big.txt", `${rows}password=Tr0ub4dor&3\n`)).toBe("secret");
-    expect(kind("big.txt", rows)).toBeUndefined();
+    expect(await kind("big.txt", `${rows}password=Tr0ub4dor&3\n`)).toBe("secret");
+    expect(await kind("big.txt", rows)).toBeUndefined();
   });
 });
 
 describe("an ordinary file of a skill", () => {
-  it("#2112: is no key file, whatever it is about", () => {
+  it("#2112: is no key file, whatever it is about", async () => {
     const files: Record<string, string> = {
       "SKILL.md":
         "---\nname: mail\ndescription: Sends mail with an API token\n---\n\nAsk for the token.\n",
@@ -273,9 +273,9 @@ describe("an ordinary file of a skill", () => {
       "empty.txt": "",
     };
     for (const [name, content] of Object.entries(files))
-      expect(kind(name, content), name).toBeUndefined();
+      expect(await kind(name, content), name).toBeUndefined();
     const picture = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(64, 7)]);
-    expect(kind("assets/token.png", picture)).toBeUndefined();
+    expect(await kind("assets/token.png", picture)).toBeUndefined();
   });
 });
 

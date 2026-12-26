@@ -9,12 +9,13 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  statSync,
   type BigIntStats,
   type Dirent,
   type Stats,
 } from "node:fs";
 import { isAbsolute, join, normalize, sep } from "node:path";
-import type { OpenClawFile, Skipped } from "./types.ts";
+import type { GoneReason, OpenClawFile, Skipped } from "./types.ts";
 import { withoutGatewayGuides } from "./guides.ts";
 
 export const WHY = {
@@ -83,6 +84,54 @@ export function folderId(path: string): string | undefined {
   }
 }
 
+/** A folder as it was found, `root` for one taken as given: it may itself be a link. */
+export interface SeenFolder {
+  path: string;
+  id: string;
+  root?: true;
+}
+
+/** The folder a reader starts in, as it is now. */
+export function rootFolder(path: string): SeenFolder[] {
+  const id = rootId(path);
+  return id === undefined ? [] : [{ path, id, root: true }];
+}
+
+function rootId(path: string): string | undefined {
+  try {
+    return entryId(statSync(path, { bigint: true }));
+  } catch {
+    return undefined;
+  }
+}
+
+/** The folder `path` in the last of `folders`, behind them; undefined when it is no folder now. */
+export function andFolder(
+  folders: readonly SeenFolder[],
+  path: string,
+): readonly SeenFolder[] | undefined {
+  const id = folderId(path);
+  return id === undefined ? undefined : [...folders, { path, id }];
+}
+
+/** Whether each folder is still the one that was found. */
+export const unchanged = (folders: readonly SeenFolder[]): boolean =>
+  folders.every(({ path, id, root }) => (root ? rootId(path) : folderId(path)) === id);
+
+/** The entries of the last of `folders`; undefined when one of them is another by then. */
+export function entriesOf(folders: readonly SeenFolder[]): Dirent[] | undefined {
+  const last = folders.at(-1);
+  if (last === undefined) return undefined;
+  let found: Dirent[];
+  try {
+    found = entries(last.path);
+  } catch (error) {
+    if (unchanged(folders)) throw error;
+    return undefined;
+  }
+  return unchanged(folders) ? found : undefined;
+}
+
 /**
  * Why the open file `opened` is not the plain file at `path`, or undefined when it is. Asked after
  * every open, before a byte is read: a link is not followed, also where the system has no
@@ -108,19 +157,25 @@ export const OPEN_PLAIN = constants.O_RDONLY | constants.O_NOFOLLOW | constants.
 
 /**
  * A file's facts: path, size and hash, never its contents. Read from one descriptor opened
- * without following a link, or why it is not read: a file with more than one name is refused.
+ * without following a link, or why it is not read: a file with more than one name is refused, and
+ * one in a folder that is no longer the one of `folders` it was found in.
  */
-export function fileFacts(name: string, path: string): OpenClawFile | { why: string } {
+export function fileFacts(
+  name: string,
+  path: string,
+  folders: readonly SeenFolder[],
+): OpenClawFile | { why: string } {
   let fd: number;
   try {
     fd = openSync(path, OPEN_PLAIN);
   } catch (error) {
+    if (!unchanged(folders)) return { why: WHY.changed };
     const code = (error as NodeJS.ErrnoException).code;
     return { why: code === "ENOENT" ? WHY.missing : code === "ELOOP" ? WHY.link : WHY.unreadable };
   }
   try {
     const stat = fstatSync(fd, { bigint: true });
-    const why = whyNotThatFile(path, stat);
+    const why = unchanged(folders) ? whyNotThatFile(path, stat) : WHY.changed;
     if (why !== undefined) return { why };
     const bytes = readFileSync(fd);
     const copy = withoutGatewayGuides(name, bytes);
@@ -137,8 +192,16 @@ export function fileFacts(name: string, path: string): OpenClawFile | { why: str
   }
 }
 
-/** Reads a small text file at `rel` inside `root`, or undefined when it isn't a plain file. */
-export function readText(root: string, rel: string, maxBytes: number): string | undefined {
+/**
+ * Reads a small text file at `rel` inside `root`, or undefined when it isn't a plain file or is in
+ * a folder that is no longer the one of `folders`.
+ */
+export function readText(
+  root: string,
+  rel: string,
+  maxBytes: number,
+  folders: readonly SeenFolder[] = [],
+): string | undefined {
   const found = findInside(root, rel);
   if (!isFile(found) || found.stat.size > maxBytes) return undefined;
   let fd: number;
@@ -151,12 +214,18 @@ export function readText(root: string, rel: string, maxBytes: number): string | 
     throw error;
   }
   try {
-    const why = whyNotThatFile(found.path, fstatSync(fd, { bigint: true }));
+    const opened = fstatSync(fd, { bigint: true });
+    if (!unchanged(folders)) return undefined;
+    const why = whyNotThatFile(found.path, opened);
     return why === undefined || why === WHY.hardLink ? readFileSync(fd, "utf8") : undefined;
   } finally {
     closeSync(fd);
   }
 }
+
+/** What a file that was found and then not read is counted under, by why. */
+export const goneReason = (why: string): GoneReason =>
+  why === WHY.missing || why === WHY.unreadable ? "filesVanished" : "filesChanged";
 
 /** Records `found` as skipped when it exists but can't be read; a missing entry is not reported. */
 export function skipUnlessMissing(

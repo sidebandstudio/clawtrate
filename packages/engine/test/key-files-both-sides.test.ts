@@ -1,0 +1,132 @@
+// The files that stay behind and the ones that come over, side by side: a change to the check has
+// to hold for both. A file that is in doubt stays behind and is named, so the person can copy it.
+import { describe, expect, it } from "vitest";
+import { keyKindOf } from "../src/key-files/index.ts";
+import { databaseOf, madeUp, madeUpHex, zipOf } from "./key-files-made-up.ts";
+
+type File = [what: string, path: string, content: string | Buffer];
+
+const json = (value: unknown) => JSON.stringify(value, null, 2);
+const key = madeUp(40);
+const hex = madeUpHex(32);
+const id = [8, 4, 4, 4, 12].map((length, at) => madeUpHex(length, at + 2)).join("-");
+const password = "Tr0ub4dor&3x";
+const long = "k7#Vq2!mZx9@Lp4$Wn8&aB";
+
+const SESSION = `
+  CREATE TABLE version (version INTEGER PRIMARY KEY);
+  CREATE TABLE sessions (dc_id INTEGER PRIMARY KEY, server_address TEXT, port INTEGER, auth_key BLOB);
+  CREATE TABLE entities (id INTEGER PRIMARY KEY, hash INTEGER NOT NULL, username TEXT, name TEXT);
+  CREATE TABLE sent_files (md5_digest BLOB, file_size INTEGER, type INTEGER, id INTEGER);
+  CREATE TABLE update_state (id INTEGER PRIMARY KEY, pts INTEGER, date INTEGER, seq INTEGER);
+`;
+const ACCOUNTS = "CREATE TABLE accounts (id INTEGER, access_token TEXT);";
+const NOTES = "CREATE TABLE notes (id INTEGER, body TEXT);";
+
+const cell = (fields: object) => json({ cells: [{ cell_type: "code", ...fields }], nbformat: 4 });
+
+const STAYS: File[] = [
+  // Settings, by the names programs give their secrets.
+  ["a mail password", "vars.txt", `SMTP_USER=sam\nSMTP_PASS=${password}\n`],
+  ["a mail password in JSON", "config.json", json({ smtp: { user: "sam", pass: password } })],
+  ["a database's password", "vars.txt", `PGHOST=db\nPGPASSWORD=${password}\n`],
+  ["a password in one word", "app.ini", `[db]\ndbpassword = ${password}\n`],
+  ["a service's key in hexadecimal", "vars.txt", `AZURE_OPENAI_KEY=${hex}\n`],
+  ["a service's key in JSON", "config.json", json({ elevenlabs_key: hex })],
+  ["a key behind its id", "vars.txt", `FAL_KEY=${id}:${hex}\n`],
+  ["a connection's own key", "vars.txt", `TS_AUTHKEY=tskey-auth-${madeUp(12)}-${madeUp(32)}\n`],
+  [
+    "a connection string",
+    "config.json",
+    json({ storage: `DefaultEndpointsProtocol=https;AccountName=a;AccountKey=${madeUp(86)}==` }),
+  ],
+  ["a password as a number", "config.json", json({ user: "sam", password: 84_719_203 })],
+  ["a list under a secret's name", "config.json", json({ tokens: { work: key } })],
+  ["a filled-in example", ".env.example", `API_KEY=${key}\n`],
+  // A file that is one key.
+  ["a key on its own", "key.txt", `${hex}\n`],
+  ["a service's key on its own", "elevenlabs-key.txt", `${madeUpHex(64)}\n`],
+  ["a token on its own", "openai-key.txt", `${key}\n`],
+  // Programs, commands and notes.
+  ["a notebook's cell", "demo.ipynb", cell({ source: [`api_key = "${key}"\n`] })],
+  ["a notebook's output", "demo.ipynb", cell({ outputs: [{ text: [`{'api_key': '${key}'}`] }] })],
+  ["an option of a command", "mcp.json", json({ mcp: { args: ["-y", "x", "--api-key", key] } })],
+  ["an option with its value", "mcp.json", json({ mcp: { args: [`--api-key=${key}`] } })],
+  [
+    "a command in JSON",
+    "hooks.json",
+    json({ command: `curl -H 'Authorization: Bearer ${key}' https://example.com` }),
+  ],
+  ["a header of its own", "say.sh", `curl https://example.com \\\n  -H "xi-api-key: ${key}"\n`],
+  ["a header", "say.sh", `curl -H "Authorization: Bearer ${key}" https://example.com\n`],
+  ["a header in a program", "a.py", `headers = {"Authorization": "Bearer ${key}"}\n`],
+  ["a sign-in of curl", "say.sh", "curl -u sam:Tr0ub4dor3x https://example.com\n"],
+  ["an address", "a.py", `URL = "https://example.com/v1?api_key=${key}"\n`],
+  ["a variable before a command", "run.sh", `API_KEY=${key} node run.js\n`],
+  ["a Dockerfile", "Dockerfile", `FROM node\nENV API_KEY=${key}\n`],
+  ["a Dockerfile without a sign", "Dockerfile", `FROM node\nENV API_KEY ${key}\n`],
+  ["a long password in a program", "send.py", `import os\n\n\nPASSWORD = "${long}"\n`],
+  ["a line of a guide", "SKILL.md", `# Brew\n\nAPI key: ${key}\n`],
+  ["a marked line of a guide", "SKILL.md", `# Brew\n\n- **API key:** \`${key}\`\n`],
+  ["a guide's table", "SKILL.md", `| Name | Value |\n|---|---|\n| API key | ${key} |\n`],
+  // Databases, their tables in any order.
+  ["a chat's database", "anon.session", databaseOf(SESSION)],
+  ["a table of sign-ins first", "app.db", databaseOf(ACCOUNTS + NOTES)],
+  ["a table of sign-ins last", "app.db", databaseOf(NOTES + ACCOUNTS)],
+  // In doubt.
+  ["a page among sign-ins", "credentials/README.md", "# How to\n"],
+  ["a list named for tokens", "theme/tokens.json", json({ color: { primary: "#aa00ff" } })],
+  ["an archive nobody opens", "data.7z", Buffer.from("377abcaf271c0004", "hex")],
+];
+
+const COMES: File[] = [
+  // Folders named for a tool, with notes and settings about it.
+  ["a tool's recipe", "docker/Dockerfile", "FROM node:26\nRUN npm ci\nENV NODE_ENV production\n"],
+  ["a tool's program", "docker/entrypoint.sh", '#!/bin/sh\nset -e\nexec node . "$@"\n'],
+  ["a tool's settings", "docker/compose.yml", "services:\n  web:\n    image: node\n"],
+  ["a cloud's notes", "references/aws/s3.md", "# S3\n\nUse `aws s3 cp`.\n"],
+  ["another cloud's notes", "references/azure/storage.md", "# Storage\n"],
+  ["a cluster's settings", "kube/deploy.yaml", "kind: Deployment\nmetadata:\n  name: app\n"],
+  ["notes about a connection", "ssh/README.md", "# SSH\n\nRun `ssh-keygen -t ed25519`.\n"],
+  [
+    "a cluster's account",
+    "k8s/serviceaccount.yaml",
+    "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: app\n",
+  ],
+  // Keys that open nothing.
+  ["a key to a drawing", "SKILL.md", "Take the file key: `kL9xQm2TvB8nR4wYz1Pc` in the URL.\n"],
+  ["a key of a cache", "graph.json", json({ cache_key: madeUpHex(64), nodes: [] })],
+  ["a key with a sum", "graph.json", json({ key: `meta/${madeUpHex(64)}` })],
+  ["a key against doing it twice", "request.json", json({ idempotency_key: id })],
+  ["a key to a row", "schema.sql", "CREATE TABLE a (id INTEGER, PRIMARY KEY (id));\n"],
+  ["sums of files", "keys/sums.json", json({ "model.bin": madeUpHex(64) })],
+  // Words that a secret's name shares with others.
+  ["a model's marks", "special_tokens_map.json", json({ bos_token: "<s>", eos_token: "</s>" })],
+  [
+    "a model's settings",
+    "tokenizer_config.json",
+    json({ bos_token: "<|begin_of_text|>", tokenizer_class: "LlamaTokenizerFast" }),
+  ],
+  ["a program that counts", "token_count.py", "def count(text):\n    return len(text.split())\n"],
+  ["a header as a guide shows it", "docs/api.md", "Authorization: Bearer eyJhbGciOi...\n"],
+  ["a sign-in as a guide shows it", "docs/api.md", "curl -u user:password https://example.com\n"],
+  ["an option as a guide shows it", "docs/run.md", "Run it with `--api-key YOUR_API_KEY`.\n"],
+  ["a notebook that asks", "demo.ipynb", cell({ source: ['key = os.environ["API_KEY"]\n'] })],
+  ["a server's settings", "mcp.json", json({ mcp: { args: ["-y", "x", "--api-key", "$KEY"] } })],
+  ["an empty example", ".env.example", "API_KEY=\nSMTP_PASS=\nAZURE_OPENAI_KEY=<your key>\n"],
+  // Databases and archives with nothing of the kind.
+  ["a database", "shop.db", databaseOf(`${NOTES} CREATE TABLE shops (id INTEGER, city TEXT);`)],
+  ["a letter", "letter.docx", zipOf({ "word/document.xml": "<w:t>Dear Sam</w:t>" })],
+];
+
+const kindOf = ([, path, content]: File) => keyKindOf(path.split("/"), Buffer.from(content));
+
+describe("the files of a skill, both sides of the check", () => {
+  it.each(STAYS)("#2112: %s stays behind: %s", async (...file) => {
+    expect(await kindOf(file)).toBeDefined();
+  });
+
+  it.each(COMES)("#2112: %s comes over: %s", async (...file) => {
+    expect(await kindOf(file)).toBeUndefined();
+  });
+});

@@ -6,6 +6,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type * as Sync from "node:fs";
 import type * as Files from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -20,13 +21,27 @@ import { databaseOf, keyBlock, madeUp, zipOf } from "./key-files-made-up.ts";
 import { owner, SECRET } from "./socket.ts";
 
 // What another program does to the home while it is copied: once the home was read, and just
-// before and just after the import opens the file at `path`.
+// before and just after the import opens the file at `path`; `first` is that open as the home itself
+// is read.
 const during = vi.hoisted(() => ({
   read: undefined as (() => void) | undefined,
+  first: undefined as { path: string; act: () => void } | undefined,
   open: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
 }));
 // Every file the import opened.
 const opened = vi.hoisted(() => [] as string[]);
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof Sync>();
+  return {
+    ...original,
+    openSync(...args: Parameters<typeof original.openSync>) {
+      const step = during.first?.path === args[0] ? during.first : undefined;
+      if (step) during.first = undefined;
+      step?.act();
+      return original.openSync(...args);
+    },
+  };
+});
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof Files>();
   return {
@@ -56,7 +71,7 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
   };
 });
 afterEach(() => {
-  during.read = during.open = undefined;
+  during.read = during.first = during.open = undefined;
   opened.length = 0;
 });
 
@@ -83,8 +98,8 @@ async function engine(importFrom: ImportFrom) {
       return t === "command" ? frame.made : frame.value;
     }
   };
-  /** Brings every bot over; `meanwhile` is set once the bots were listed. */
-  const bringOver = async (meanwhile: Partial<typeof during> = {}): Promise<ImportRow> => {
+  /** Starts to bring every bot over; `meanwhile` is set once the bots were listed. */
+  const start = async (meanwhile: Partial<typeof during> = {}): Promise<string> => {
     const { homes } = (await ask("read", "import.homes", {})) as { homes: { id: string }[] };
     const from = homes[0]?.id;
     const { bots } = (await ask("read", "import.preview", { home: from })) as {
@@ -96,16 +111,24 @@ async function engine(importFrom: ImportFrom) {
       bots: bots.map((bot) => bot.source),
       agent: "codex",
     })) as string[];
-    return vi.waitFor(
+    return String(importId);
+  };
+  const result = async (importId: string) =>
+    (await ask("read", "import.result", { importId })) as ImportRow;
+  /** The run `importId` once it has the status `status`. */
+  const ended = (importId: string, status = "done"): Promise<ImportRow> =>
+    vi.waitFor(
       async () => {
-        const row = (await ask("read", "import.result", { importId })) as ImportRow;
-        expect(row.status).toBe("done");
+        const row = await result(importId);
+        expect(row.status).toBe(status);
         return row;
       },
       { timeout: 10_000, interval: 20 },
     );
-  };
-  return { home, bringOver };
+  const stop = (importId: string) => ask("command", "import.stop", { importId });
+  const bringOver = async (meanwhile: Partial<typeof during> = {}) =>
+    ended(await start(meanwhile));
+  return { home, start, result, ended, stop, bringOver };
 }
 
 /** The files under `folder`, each by its path with `/` between its parts. */
@@ -230,19 +253,92 @@ describe("a skill's files when bots come over", () => {
   });
 
   it("#2112: a skill whose SKILL.md holds a key stays behind, and comes over once the key is out", async () => {
-    const { bringOver, brew, copied, skills } = await withBrew({ "a.md": "Grind.\n" });
+    const { home, bringOver, brew, copied, skills } = await withBrew({ "a.md": "Grind.\n" });
     const plain = readFileSync(join(brew, "SKILL.md"), "utf8");
-    write(join(brew, "SKILL.md"), `${plain}\nAPI_KEY=${madeUp(32)}\n`);
+    const key = madeUp(32);
+    write(join(brew, "SKILL.md"), `${plain}\nAPI_KEY=${key}\n`);
     const first = await bringOver();
-    expect(left(first)).toEqual([
-      "skillSecretFiles workspace/skills/brew/SKILL.md",
-      "skillsIncomplete workspace/skills/brew",
-    ]);
+    // Said once, and as something the person can mend, not as a skill the next import finishes.
+    expect(left(first)).toEqual(["skillsWithKey workspace/skills/brew"]);
+    for (const file of filesUnder(home))
+      expect(readFileSync(join(home, file)).includes(key), file).toBe(false);
     expect(readdirSync(skills(first)).sort()).toEqual(["notes", "weather"]);
     write(join(brew, "SKILL.md"), plain);
     const second = await bringOver();
     expect(second.bots[0]?.came.skills).toBe(1);
     expect(copied(second)).toEqual(["SKILL.md", "a.md"]);
+  });
+
+  it("#2112: a skill about a tool comes over whole, whatever its folders are named", async () => {
+    const files = {
+      "docker/Dockerfile": "FROM node:26\nRUN npm ci\n",
+      "docker/compose.yml": "services:\n  web:\n    image: node\n",
+      "docker/entrypoint.sh": "#!/bin/sh\nexec node .\n",
+      "kube/deploy.yaml": "kind: Deployment\nmetadata:\n  name: app\n",
+      "kube/serviceaccount.yaml": "kind: ServiceAccount\nmetadata:\n  name: app\n",
+      "references/aws/lambda.md": "# Lambda\n",
+      "ssh/README.md": "# SSH\n",
+    };
+    const { bringOver, copied } = await withBrew(files);
+    const row = await bringOver();
+    expect(left(row)).toEqual([]);
+    expect(copied(row)).toEqual(["SKILL.md", ...Object.keys(files)].sort());
+  });
+});
+
+describe("a skill's file that can't be checked", () => {
+  /** A zip archive that opens only with a password. */
+  const locked = () => {
+    const zip = zipOf({ "a.txt": "Hi\n" });
+    zip.writeUInt16LE(1, zip.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 8);
+    return zip;
+  };
+
+  it("#2112: a locked archive stays behind under a reason of its own, and the rest comes over", async () => {
+    const { bringOver, copied } = await withBrew({ "data.zip": locked(), "notes.md": "Grind.\n" });
+    const row = await bringOver();
+    expect(left(row)).toEqual(["skillFilesUnchecked workspace/skills/brew/data.zip"]);
+    expect(copied(row)).toEqual(["SKILL.md", "notes.md"]);
+  });
+
+  it("#2112: a skill whose SKILL.md can't be checked stays behind", async () => {
+    const { bringOver, skills } = await withBrew({ "SKILL.md": locked() });
+    const row = await bringOver();
+    expect(left(row)).toEqual(["skillsUnchecked workspace/skills/brew"]);
+    expect(readdirSync(skills(row)).sort()).toEqual(["notes", "weather"]);
+  });
+
+  /** A list that takes the check a while: a million short lines. */
+  const rows = "a: b\n".repeat(1_000_000);
+
+  it("#2112: the engine answers while it checks a file, and one it can't finish is named", async () => {
+    const e = await withBrew({ "rows.yaml": rows, "zebra.md": "Grind.\n" });
+    // The check's own clock: past its limit once the engine has answered.
+    const now = performance.now.bind(performance);
+    let answered = false;
+    let ahead = 0;
+    performance.now = () => now() + (answered ? (ahead += 1000) : 0);
+    onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
+    const importId = await e.start();
+    await vi.waitFor(() => expect(opened).toContain(join(e.brew, "rows.yaml")), 10_000);
+    expect((await e.result(importId)).status).toBe("running");
+    answered = true;
+    const row = await e.ended(importId);
+    expect(left(row)).toEqual(["skillFilesUnchecked workspace/skills/brew/rows.yaml"]);
+    expect(e.copied(row)).toEqual(["SKILL.md", "zebra.md"]);
+  });
+
+  it("#2112: an import stopped while it checks a file ends, and the next one brings the skill", async () => {
+    const e = await withBrew({ "rows.yaml": rows });
+    const importId = await e.start();
+    await vi.waitFor(() => expect(opened).toContain(join(e.brew, "rows.yaml")), 10_000);
+    await e.stop(importId);
+    const row = await e.ended(importId, "stopped");
+    expect(row.bots[0]?.came.skills).toBeUndefined();
+    expect(left(row)).toEqual([]);
+    const next = await e.bringOver();
+    expect(next.bots[0]?.came.skills).toBe(3);
+    expect(e.copied(next)).toEqual(["SKILL.md", "rows.yaml"]);
   });
 });
 
@@ -333,6 +429,43 @@ describe("a skill's folder is checked again as it is copied", () => {
       expect(e.copied(row)).toEqual(["SKILL.md"]);
     },
   );
+});
+
+describe("what is replaced while the home is first read", () => {
+  it("#2112: a bot's file is named, and the next import brings what is there", async () => {
+    const e = await withBrew();
+    const soul = join(e.made.mainWorkspace, "SOUL.md");
+    const act = () => {
+      renameSync(soul, `${soul}-before`);
+      symlinkSync(`${soul}-before`, soul);
+      renameSync(soul, `${soul}-link`);
+      write(soul, "# Another\n");
+      renameSync(dirname(soul), `${dirname(soul)}-before`);
+      mkdirSync(dirname(soul));
+    };
+    const row = await e.bringOver({ first: { path: soul, act } });
+    expect(row.bots[0]?.items).toContainEqual({
+      code: "filesChanged",
+      where: join("workspace", "SOUL.md"),
+    });
+    renameSync(dirname(soul), `${dirname(soul)}-other`);
+    renameSync(`${dirname(soul)}-before`, dirname(soul));
+    const next = await e.bringOver();
+    const own = join(e.home, "bots", String(next.bots[0]?.botId), "SOUL.md");
+    expect(readFileSync(own, "utf8")).toBe("# Another\n");
+  });
+
+  it("#2112: a skill is named, none of the same name takes its place, and the next import brings it", async () => {
+    const e = await withBrew({ "notes.md": "Grind.\n" });
+    const act = () => replaceFolder(e.brew, { "SKILL.md": `# ${DECOY}\n` });
+    const row = await e.bringOver({ first: { path: join(e.brew, "SKILL.md"), act } });
+    expect(left(row)).toEqual(["skillsUnreadable workspace/skills/brew"]);
+    expect(readdirSync(e.skills(row)).sort()).toEqual(["notes", "weather"]);
+    renameSync(e.brew, join(e.made.root, "other"));
+    renameSync(`${e.brew}-before`, e.brew);
+    const next = await e.bringOver();
+    expect(e.copied(next)).toEqual(["SKILL.md", "notes.md"]);
+  });
 });
 
 describe("a bot's own file is checked again as it is copied", () => {

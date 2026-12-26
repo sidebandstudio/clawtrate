@@ -236,7 +236,7 @@ export const LEFT_GROUPS: readonly {
 }[] = [
   {
     title: "Skill files that look like keys",
-    line: "They stay where they are. Your bots use the agent signed in here.",
+    line: "Clawtrate looks for these in each skill's folder and leaves them where they are.",
     codes: ["skillSecretFiles"],
   },
   {
@@ -254,6 +254,16 @@ export const LEFT_GROUPS: readonly {
     line: (product) =>
       `${PRODUCT_NAMES[product]} was writing while they were read. Bring over again to fetch them.`,
     codes: ["messagesNotReadYet", "chatsCutShort"],
+  },
+  {
+    title: "Skills with what looks like a key in SKILL.md",
+    line: "Take the key out of that file, then bring the skill over again.",
+    codes: ["skillsWithKey"],
+  },
+  {
+    title: "Skill files that couldn't be checked for keys",
+    line: "They are locked or packed in a way that can't be checked, or take too long to check. Copy the ones your bot needs by hand.",
+    codes: ["skillFilesUnchecked", "skillsUnchecked"],
   },
   {
     title: "Skills not finished copying",

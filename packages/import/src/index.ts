@@ -11,7 +11,15 @@ export type * from "./types.ts";
 export { storeKey } from "./session-key.ts";
 export { isDirect, writerByKey } from "./writers.ts";
 export { withoutGatewayGuides } from "./guides.ts";
-export { entryId, folderId, OPEN_PLAIN, whyNotThatFile, WHY } from "./files.ts";
+export {
+  entryId,
+  folderId,
+  OPEN_PLAIN,
+  unchanged,
+  whyNotThatFile,
+  WHY,
+  type SeenFolder,
+} from "./files.ts";
 export {
   canReadHermesHome,
   findHermesHomes,

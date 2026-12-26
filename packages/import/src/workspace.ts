@@ -1,6 +1,17 @@
 // A bot's workspace: the instruction and memory files that come over, and its picture.
 import { join } from "node:path";
-import { WHY, entries, fileFacts, findInside, isFile } from "./files.ts";
+import {
+  WHY,
+  andFolder,
+  entries,
+  entriesOf,
+  fileFacts,
+  findInside,
+  goneReason,
+  isFile,
+  rootFolder,
+  type SeenFolder,
+} from "./files.ts";
 import type { OpenClawFile, OpenClawPicture, Skipped } from "./types.ts";
 
 const ROOT_FILES = new Set(["AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "MEMORY.md"]);
@@ -18,13 +29,16 @@ export function readWorkspaceFiles(
 ): OpenClawFile[] {
   const files: OpenClawFile[] = [];
   const skipped: Skipped[] = outside ? [] : into;
-  for (const entry of entries(workspace)) {
+  const folders = rootFolder(workspace);
+  const found = entriesOf(folders);
+  if (found === undefined) skipped.push(gone("folder", workspace, WHY.changed));
+  for (const entry of found ?? []) {
     const path = join(workspace, entry.name);
     if (entry.isSymbolicLink()) skipped.push(linked(path));
     else if (ROOT_FILES.has(entry.name) && entry.isFile())
-      take(fileFacts(entry.name, path), path, files, skipped);
+      take(fileFacts(entry.name, path, folders), path, files, skipped);
     else if (entry.name === "memory" && entry.isDirectory())
-      readMemory(workspace, "memory", files, skipped);
+      readMemory(path, "memory", folders, files, skipped);
     else if (entry.name === ".agents" && entry.isDirectory()) {
       for (const inner of entries(path).filter((each) => each.name !== "skills")) {
         skipped.push({ what: "file", where: join(path, inner.name), why: WHY.notTaken });
@@ -43,7 +57,7 @@ export function readWorkspaceFiles(
       what: `${left.length} ${left.length === 1 ? "file" : "files"}`,
       where: workspace,
       why,
-      ...(LINKED.has(why) ? { left: "linkedFiles" as const, count: left.length } : {}),
+      ...(left[0]?.left === undefined ? {} : { left: left[0].left, count: left.length }),
     });
   }
   return files;
@@ -60,6 +74,15 @@ const linked = (path: string, why: string = WHY.link): Skipped => ({
   count: 1,
 });
 
+/** Something that was there, and by now can't be read or is another. */
+const gone = (what: string, where: string, why: string): Skipped => ({
+  what,
+  where,
+  why,
+  left: goneReason(why),
+  count: 1,
+});
+
 /** A file read for its facts, or counted as left behind with why. */
 function take(
   facts: OpenClawFile | { why: string },
@@ -69,26 +92,30 @@ function take(
 ): void {
   if (!("why" in facts)) files.push(facts);
   else if (LINKED.has(facts.why)) skipped.push(linked(path, facts.why));
-  else skipped.push({ what: "file", where: path, why: facts.why });
+  else skipped.push(gone("file", path, facts.why));
 }
 
 /** Markdown under `memory/`, all of it but the dreaming notes in `memory/.dreams/`. */
 function readMemory(
-  workspace: string,
+  folder: string,
   rel: string,
+  above: readonly SeenFolder[],
   files: OpenClawFile[],
   skipped: Skipped[],
 ): void {
-  for (const entry of entries(join(workspace, rel))) {
+  const folders = andFolder(above, folder);
+  const found = folders && entriesOf(folders);
+  if (found === undefined) return void skipped.push(gone("folder", folder, WHY.changed));
+  for (const entry of found) {
     const name = `${rel}/${entry.name}`;
-    const path = join(workspace, name);
+    const path = join(folder, entry.name);
     if (entry.isSymbolicLink()) skipped.push(linked(path));
     else if (entry.isDirectory()) {
       if (name === "memory/.dreams")
         skipped.push({ what: "folder", where: path, why: WHY.notTaken });
-      else readMemory(workspace, name, files, skipped);
+      else readMemory(path, name, folders ?? [], files, skipped);
     } else if (entry.isFile() && entry.name.toLowerCase().endsWith(".md"))
-      take(fileFacts(name, path), path, files, skipped);
+      take(fileFacts(name, path, folders ?? []), path, files, skipped);
     else skipped.push({ what: "file", where: path, why: WHY.notMarkdown });
   }
 }

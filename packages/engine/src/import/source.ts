@@ -1,24 +1,20 @@
 // How the import reads what it copies out of the other product's home: a bot's single files, and a
 // skill's folder. The home was read before, so each file and folder is checked to be the one read
 // then, and the bytes come from the file that was checked, never from its path again.
-//
-// What it cannot give: Node opens by path only (`bots/files.ts`), so a folder swapped for another
-// and put back between two checks is not seen.
 import { lstatSync, readdirSync } from "node:fs";
 import { open, type FileHandle } from "node:fs/promises";
 import { join } from "node:path";
-import { entryId, folderId, OPEN_PLAIN, WHY, whyNotThatFile } from "@clawtrate/import";
+import {
+  entryId,
+  folderId,
+  OPEN_PLAIN,
+  unchanged,
+  WHY,
+  whyNotThatFile,
+  type SeenFolder,
+} from "@clawtrate/import";
 import { codeOf, isNewPlainName, isSampleEnv } from "../bots/files.ts";
 import { keyKindByName } from "../key-files/index.ts";
-
-/** A folder as it was read before, or as it was first listed. */
-export interface SeenFolder {
-  path: string;
-  id: string;
-}
-
-const unchanged = (folders: readonly SeenFolder[]): boolean =>
-  folders.every(({ path, id }) => folderId(path) === id);
 
 export type Read =
   | Uint8Array

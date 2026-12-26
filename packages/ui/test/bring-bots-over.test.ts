@@ -640,7 +640,7 @@ describe("the desk's round 2", () => {
     expect(leftGroups({ skillSecretFiles: 1 }, "openclaw").groups).toMatchObject([
       {
         title: "Skill files that look like keys",
-        line: "They stay where they are. Your bots use the agent signed in here.",
+        line: "Clawtrate looks for these in each skill's folder and leaves them where they are.",
         count: 1,
       },
     ]);
