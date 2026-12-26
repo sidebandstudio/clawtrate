@@ -25,6 +25,7 @@ import { noteFilesChanged } from "../files-read.ts";
 import { stillMotion } from "../rail-motion.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { holdWords } from "../unsent-here.ts";
+import { Confirm as ConfirmDiscard } from "./Dialog.tsx";
 import {
   ADD_FILE,
   CAME_WITH_IMPORT,
@@ -133,6 +134,8 @@ type Draft = {
   text: string;
   /** The file picked, by its plain name; null for text pasted. */
   file: string | null;
+  /** Its text has been edited by hand since the pick. */
+  corrected: boolean;
   /** The name the bot's file gets. */
   fileName: string;
   scope: Extract<MemoryScope, "bot" | "personal">;
@@ -148,6 +151,7 @@ const DRAFT: DraftKind<Draft> = {
     use: "file",
     text: "",
     file: null,
+    corrected: false,
     fileName: PASTED_NAME,
     scope: "bot",
     stepsName: null,
@@ -159,21 +163,30 @@ const DRAFT: DraftKind<Draft> = {
     draft.fileName !== PASTED_NAME ||
     draft.stepsName !== null ||
     draft.stepsWhen !== null,
-  // What a picked file holds stays in memory, as a message's files do: its typed names are kept.
+  // A file stays in memory until the person edits its text. A name alone never saves its contents.
   stored: (draft) =>
-    draft.file === null
+    draft.file === null || draft.corrected
       ? draft
       : draft.fileName === draft.file && draft.stepsName === null && draft.stepsWhen === null
         ? null
         : { ...draft, file: null, text: "" },
-  parse: ({ use, text, fileName, scope, stepsName, stepsWhen }) =>
+  parse: ({ use, text, file, corrected, fileName, scope, stepsName, stepsWhen }) =>
     (use === "file" || use === "memory" || use === "steps") &&
     typeof text === "string" &&
     typeof fileName === "string" &&
     (scope === "bot" || scope === "personal") &&
     textOrNull(stepsName) &&
     textOrNull(stepsWhen)
-      ? { use, text, file: null, fileName, scope, stepsName, stepsWhen }
+      ? {
+          use,
+          text,
+          file: corrected === true && typeof file === "string" ? file : null,
+          corrected: corrected === true,
+          fileName,
+          scope,
+          stepsName,
+          stepsWhen,
+        }
       : null,
 };
 
@@ -258,8 +271,7 @@ export function KnowledgePage({
   const card = useRef<HTMLDivElement>(null);
   const [draft, changeDraft] = usePageDraft(DRAFT, connection, botId);
   const { use, text, file, fileName, scope, stepsName, stepsWhen } = draft;
-  // A picked file's text isn't kept: while it is here, it holds what a restart would end.
-  const picked = file !== null;
+  const picked = file !== null && !draft.corrected;
   useEffect(() => {
     holdWords("knowledge", picked);
     return () => holdWords("knowledge", false);
@@ -276,6 +288,7 @@ export function KnowledgePage({
   const [reads, setReads] = useState(0);
   const [options, setOptions] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [replacing, setReplacing] = useState<{ over: Draft; next: Draft } | null>(null);
   // The file whose Remove card closed because the file changed.
   const [notRemoved, setNotRemoved] = useState<string | null>(null);
   const [open, setOpen] = useState<Open | null>(null);
@@ -362,12 +375,23 @@ export function KnowledgePage({
   // hooks want it called on every render, not only when the give form is drawn.
   const limit = useLimit(use, name);
 
+  const replace = (next: Draft) => {
+    const losesWords =
+      (!picked && text !== "") ||
+      fileName !== (file ?? PASTED_NAME) ||
+      stepsName !== next.stepsName ||
+      stepsWhen !== next.stepsWhen;
+    if (losesWords) setReplacing({ over: draft, next });
+    // The person may have edited the page since reopening it while the file was read.
+    else changeDraft((was) => (was === draft ? next : was));
+  };
   const choose = async (picked: File | undefined) => {
     edited();
     const mine = edits.current;
     setError(null);
     setDone(null);
     if (picked === undefined) return;
+    if (picker.current) picker.current.value = "";
     if (picked.size > FILE_MAX_BYTES) return setError(FILE_TOO_LARGE);
     let words: string;
     try {
@@ -386,12 +410,15 @@ export function KnowledgePage({
     });
     if (notText) return setError(NOT_TEXT_FILE);
     const plain = plainName(picked.name, PASTED_NAME);
-    changeDraft((was) =>
-      // The page may have closed meanwhile, and the person typed on it since it opened again.
-      was.text === text
-        ? { ...was, text: words, file: plain, fileName: plain, stepsName: null, stepsWhen: null }
-        : was,
-    );
+    replace({
+      ...draft,
+      text: words,
+      file: plain,
+      corrected: false,
+      fileName: plain,
+      stepsName: null,
+      stepsWhen: null,
+    });
   };
 
   const give = async () => {
@@ -749,8 +776,13 @@ export function KnowledgePage({
                     aria-label={clearFile(file)}
                     onClick={() => {
                       edited();
-                      change({ file: null, text: "", fileName: PASTED_NAME });
-                      if (picker.current) picker.current.value = "";
+                      replace({
+                        ...draft,
+                        file: null,
+                        corrected: false,
+                        text: "",
+                        fileName: PASTED_NAME,
+                      });
                     }}
                   >
                     <CloseIcon />
@@ -758,6 +790,19 @@ export function KnowledgePage({
                 </span>
               )}
             </div>
+            {replacing && (
+              <ConfirmDiscard
+                title="Discard changes?"
+                text={fileName || file || TEXT_LABEL}
+                cancel="Keep editing"
+                action="Discard"
+                onCancel={() => setReplacing(null)}
+                onAction={() => {
+                  changeDraft((was) => (was === replacing.over ? replacing.next : was));
+                  setReplacing(null);
+                }}
+              />
+            )}
             <label className="b-field">
               <span>{TEXT_LABEL}</span>
               <textarea
@@ -767,7 +812,8 @@ export function KnowledgePage({
                 disabled={busy}
                 onChange={(event) => {
                   edited();
-                  change({ text: event.target.value });
+                  const value = event.target.value;
+                  if (value !== text) change({ text: value, corrected: file !== null });
                   setDone(null);
                 }}
               />
