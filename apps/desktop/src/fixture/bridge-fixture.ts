@@ -1812,6 +1812,13 @@ export function createFixtureBridge(
       return other.value as BridgeResultFor<C>;
     }
     switch (command.type) {
+      case "keepAttachments":
+        return command.attachmentIds.filter((id) => !files.has(id)) as BridgeResultFor<C>;
+      // Nothing here outlives a reload.
+      case "storeAttachments":
+        return [] as string[] as BridgeResultFor<C>;
+      case "sweepAttachments":
+        return undefined as BridgeResultFor<C>;
       case "readApprovalText": {
         const whole = wholeApproval(name, now, command.approvalId);
         if (!whole) throw new Error("That approval is no longer open.");

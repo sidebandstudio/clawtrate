@@ -31,20 +31,25 @@ export function draftKeys(start: string): string[] {
   }
   return [...keys].filter((key) => key.startsWith(start));
 }
+/** Two drafts for one box, one under the other. */
+export const both = (first: string, then: string): string =>
+  first && then ? `${first}\n${then}` : first || then;
 /**
  * `secret`: for this page alone, never in the browser's storage, such as a key. A draft once
- * written so stays so until it is empty: part of the key may still be in it.
+ * written so stays so until it is empty: part of the key may still be in it. `earlier`: a message
+ * set aside from this draft, which the browser keeps meanwhile, ahead of what else it keeps.
  */
-export function writeDraft(key: string, text: string, secret = false): void {
+export function writeDraft(key: string, text: string, secret = false, earlier = ""): void {
   drafts.set(key, text);
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
-    if (text && !memoryOnly) storage().setItem(`clawtrate.draft.${key}`, text);
+    const kept = memoryOnly ? earlier : both(earlier, text);
+    if (kept) storage().setItem(`clawtrate.draft.${key}`, kept);
     else storage().removeItem(`clawtrate.draft.${key}`);
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
-    if (text && !memoryOnly) since = Infinity;
+    if (!since && (text || earlier)) since = Infinity;
   }
   if (since === (unkept.get(key) ?? 0)) return;
   if (since) unkept.set(key, since);
@@ -63,7 +68,15 @@ export function onUnkept(listener: () => void): () => void {
   return () => void unkeptReaders.delete(listener);
 }
 /** What the browser keeps of a message's draft, each part under its own name. */
-const PARTS = ["", "-hand-to", "-chips", "-tasks", "-files", "-engine-files"] as const;
+const PARTS = [
+  "",
+  "-hand-to",
+  "-chips",
+  "-tasks",
+  "-files",
+  "-engine-files",
+  "-held-files",
+] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
@@ -107,6 +120,9 @@ export function keptDraft(key: string): string {
     return "";
   }
 }
+/** Whether the browser keeps anything of the draft of `key`: words, or a chip, a chat or a file. */
+export const holdsKept = (key: string): boolean =>
+  PARTS.some((part) => storage().getItem(partAt(part, key)) !== null);
 /** Whether the words at `key` are for this page alone (`secret`). */
 export const isSecretDraft = (key: string): boolean => (unkept.get(key) ?? Infinity) < Infinity;
 /** This window holds no words of its own for `key` any more; what the browser keeps stays. */
@@ -152,9 +168,11 @@ export function moveKept(from: string, to: string): boolean {
   }
 }
 
-/** Who is told which drafts were dropped: those that hold a copy of them. */
-const holders = new Set<(which: (key: string) => boolean) => void>();
-export function onDropped(listener: (which: (key: string) => boolean) => void): void {
+/** Told which drafts were dropped, and what the browser kept of them, by its name there. */
+type Dropped = (which: (key: string) => boolean, kept: ReadonlyMap<string, string>) => void;
+/** Who is told: those that hold a copy of them. */
+const holders = new Set<Dropped>();
+export function onDropped(listener: Dropped): void {
   holders.add(listener);
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
@@ -162,17 +180,20 @@ export function dropDrafts(which: (key: string) => boolean): void {
   for (const key of [...drafts.keys()]) if (which(key)) drafts.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
+  const dropped = new Map<string, string>();
   try {
     const kept = storage();
     const names = Array.from({ length: kept.length }, (_, at) => kept.key(at) ?? "");
     for (const name of names) {
       const [, key] = /^clawtrate\.draft(?:-[a-z-]+)?\.(.*)$/s.exec(name) ?? [];
-      if (key !== undefined && which(key)) kept.removeItem(name);
+      if (key === undefined || !which(key)) continue;
+      dropped.set(name, kept.getItem(name) ?? "");
+      kept.removeItem(name);
     }
   } catch {
     // Storage may be unavailable: then none is kept there.
   }
-  for (const tell of holders) tell(which);
+  for (const tell of holders) tell(which, dropped);
 }
 
 // Words with no page of their own to end them: a question answered on another device, or a page

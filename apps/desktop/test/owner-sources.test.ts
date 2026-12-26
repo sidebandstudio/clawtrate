@@ -44,6 +44,9 @@ const ALLOWED: Record<string, string> = {
     "static, the one setting of the app's updates a bot changes",
   "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
     "one line for a chat and a speech service, gone with a key for it or as the person closes it",
+  // The files added to a message, kept on the disk over a restart (#6134).
+  "apps/desktop/src/host/waiting-files.ts:filesIn>stored":
+    "capped, the ids of at most MAX_PENDING_ATTACHMENTS files on the disk, each gone with its file",
   // Static: built once from constants, never grown.
   "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
     "static, the fields a request must have",
@@ -144,6 +147,10 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>going":
+    "one per send the windows wait on, gone with its answer",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>untold":
+    "one per send cut off as the app quits, gone with the app",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":

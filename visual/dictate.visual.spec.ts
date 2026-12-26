@@ -999,7 +999,7 @@ for (const how of ["Done", "leaving", "pending Edit"] as const) {
         const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
         w.clawtrateFixture.invoke = async (command) => {
           const result = await invoke(command);
-          if (command.type === "takeBackMessage")
+          if (command.type === "takeBackMessage" && !command.look)
             await new Promise<void>((resolve) => {
               w.releaseEdit = resolve;
             });

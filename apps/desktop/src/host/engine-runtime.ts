@@ -23,6 +23,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { googleHost } from "./google.ts";
 import { WebSocket } from "ws";
 import type { EngineHostRuntime, EngineRuntimeOptions } from "./runtime.ts";
+import { windowFiles } from "./waiting-files.ts";
 
 /**
  * What a window may not send: the one client holds the owner's secret and is every window's, so
@@ -212,9 +213,12 @@ export async function startEngineRuntime(
       engine: true,
     },
     // The engine's file limits and words: the desktop window and the web host on the engine both
-    // hold their files here.
+    // hold their files here. A browser's page can go without a word: its files have a time limit.
     policy: {
-      attachments: new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
+      attachments:
+        options.kind === "desktop"
+          ? windowFiles()
+          : new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
     },
     // The client reconnects to an engine of this process by itself; to one the host started, a
     // window's retry asks the host.

@@ -296,6 +296,10 @@ export function ImportBot({
     return (await bridge.attach({ name: "bot.json", type: "application/json", data })).id;
   };
 
+  /** The host takes the file as it answers: one it never came to is let go. */
+  const letGo = (attachmentId: string) =>
+    void bridge.send({ type: "releaseAttachments", attachmentIds: [attachmentId] });
+
   // One try of a press: sent once, on the connection there is now, and always under its own id.
   const send = async (press: Added) => {
     const added = onNow(press, latest.current);
@@ -322,6 +326,7 @@ export function ImportBot({
       });
       ended(added, outcome);
     } catch (error) {
+      letGo(attachmentId);
       halfWay(added, leftBy(error, added.earlier));
     }
   };
@@ -354,7 +359,12 @@ export function ImportBot({
       .then((attachmentId) => {
         const { gatewayId, target } = onNow(added, latest.current).stamp;
         const stamp = { gatewayId, target };
-        return bridge.invoke({ type: "giveBotFiles", botId, stamp, attachmentId });
+        return bridge
+          .invoke({ type: "giveBotFiles", botId, stamp, attachmentId })
+          .catch((error: unknown) => {
+            letGo(attachmentId);
+            throw error;
+          });
       })
       .catch(() => ({ notAdded: files.map((file) => file.name), unsure: true as const }));
     if (!live.current) return;

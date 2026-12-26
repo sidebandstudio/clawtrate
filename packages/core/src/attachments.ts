@@ -21,6 +21,8 @@ export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_ATTACHMENTS_PER_MESSAGE = 20;
 /** Most files the host keeps waiting at once, counting ones still arriving. */
 export const MAX_PENDING_ATTACHMENTS = 64;
+/** Most files a page may name as its drafts' and kept messages' (`sweepAttachments`). */
+export const MAX_SWEPT_ATTACHMENTS = 1_024;
 /** Bytes the host keeps waiting at once, counting ones still arriving. */
 export const MAX_PENDING_ATTACHMENT_BYTES = 32 * 1024 * 1024;
 /**
@@ -28,7 +30,10 @@ export const MAX_PENDING_ATTACHMENT_BYTES = 32 * 1024 * 1024;
  * confirms them or the user deletes them.
  */
 export const MAX_RETAINED_ATTACHMENT_BYTES = 32 * 1024 * 1024;
-/** How long an added file waits for a message. */
+/**
+ * How long an added file waits for a message with no word from the page that shows it (`renew`),
+ * unless its host is told when that page goes and gives no limit (`releasePage`).
+ */
 export const ATTACHMENT_TTL_MS = 15 * 60_000;
 
 /** Room held for a file while its bytes arrive. Release it on failure, or commit it. */
@@ -83,6 +88,8 @@ export function validateAttachmentMeta(
 
 type Entry = {
   homeId?: string;
+  /** The page that handed it over, where its host is told when that goes. */
+  page?: number;
   info: AttachmentInfo;
   attachment: OutgoingAttachment;
   expiresAt: number;
@@ -199,9 +206,10 @@ export class AttachmentStore {
     sizeBytes: number,
     encode: () => string,
     homeId?: string,
+    page?: number,
   ): AttachmentInfo {
     const { fileName, mimeType } = this.check(meta, sizeBytes);
-    return this.keep(fileName, mimeType, sizeBytes, encode(), homeId);
+    return this.keep(fileName, mimeType, sizeBytes, encode(), homeId, page);
   }
 
   private keep(
@@ -210,10 +218,13 @@ export class AttachmentStore {
     sizeBytes: number,
     base64: string,
     homeId?: string,
+    page?: number,
+    id = this.options.newId(),
   ): AttachmentInfo {
-    const info: AttachmentInfo = { id: this.options.newId(), fileName, mimeType, sizeBytes };
+    const info: AttachmentInfo = { id, fileName, mimeType, sizeBytes };
     this.entries.set(info.id, {
       ...(homeId && { homeId }),
+      ...(page !== undefined && { page }),
       info,
       attachment: {
         type: isImageType(mimeType) ? "image" : "file",
@@ -226,6 +237,20 @@ export class AttachmentStore {
     return info;
   }
 
+  /** A file the store holds and whose it is, for a host that keeps it elsewhere too (`holdAgain`). */
+  held(id: string): { info: AttachmentInfo; content: string; homeId?: string } | undefined {
+    const entry = this.entries.get(id);
+    if (!entry) return undefined;
+    const { info, attachment, homeId } = entry;
+    return { info, content: attachment.content, ...(homeId && { homeId }) };
+  }
+
+  /** Holds such a file again under the id it had. Checked as a new one is. */
+  holdAgain(info: AttachmentInfo, content: string, homeId?: string, page?: number): void {
+    const { fileName, mimeType } = this.check(info, info.sizeBytes);
+    this.keep(fileName, mimeType, info.sizeBytes, content, homeId, page, info.id);
+  }
+
   /** Engine-held files are checked by their own viewer. Only host-held files share this store. */
   belongTo(ids: readonly string[], homeId: string | undefined): boolean {
     return ids.every((id) => !this.entries.has(id) || this.entries.get(id)?.homeId === homeId);
@@ -235,6 +260,19 @@ export class AttachmentStore {
   missing(ids: readonly string[]): string[] {
     this.sweep();
     return ids.filter((id) => !this.entries.has(id));
+  }
+
+  /**
+   * The page that shows these files is still there: each waits its whole time again, also one whose
+   * time ran out while the computer slept, if it is still here. Those that aren't are answered.
+   */
+  renew(ids: readonly string[]): string[] {
+    const expiresAt = this.options.now() + this.options.ttlMs;
+    return ids.filter((id) => {
+      const entry = this.entries.get(id);
+      if (entry) entry.expiresAt = expiresAt;
+      return !entry;
+    });
   }
 
   /** The files for these ids, in order. Throws if any is unknown or expired. */
@@ -304,6 +342,11 @@ export class AttachmentStore {
   /** Forget files once a message has taken them. */
   release(ids: readonly string[]): void {
     for (const id of ids) this.entries.delete(id);
+  }
+
+  /** Forget what a page handed over and no message took: it is gone, and nothing else names it. */
+  releasePage(page: number): void {
+    for (const [id, entry] of this.entries) if (entry.page === page) this.entries.delete(id);
   }
 
   private sweep(): void {

@@ -2,14 +2,15 @@
 import {
   type BridgeCommand,
   type ReplyQuote,
+  takenBackSend,
   unansweredSend,
   unsureSend,
   type QuestionAnswer,
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
-import { NotAvailable, OutcomeUnknownError, Withdrawn } from "../errors.ts";
-import { NOT_CONNECTED } from "../requests.ts";
+import { arrivedSend, BACK, type EngineClient, type Outgoing } from "../client.ts";
+import { GivenBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "../errors.ts";
+import { EngineRefusal, NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
 import { wordsOf } from "../fold/transcript.ts";
 import type { Handlers } from "../session.ts";
@@ -236,6 +237,7 @@ export const TASK_COMMANDS = {
         queue,
         command.engineFiles,
         command.pastWeekLimit,
+        command.sendId,
       ),
     };
   },
@@ -288,27 +290,50 @@ export const TASK_COMMANDS = {
     if (client.endWait(mine(command.key), command.messageId, "now")) return;
     await client.command("queued.send-now", { messageId: command.messageId });
   },
+  // One still on its way here is waited for first: until then nothing can be said of it. One that
+  // ended here says why; of one that couldn't be known then, the engine may know by now.
+  async findSent({ key, sendId, edit }, { client, mine }) {
+    const taskId = mine(key);
+    if (edit !== undefined) {
+      const payload = { messageId: edit, replyQuotes: true };
+      try {
+        // Asked again under its own id: the engine answers as it did before, or takes it out now.
+        await client.commandOnce("queued.take-back", payload, sendId);
+        return { found: "taken-back", reason: "" };
+      } catch (error) {
+        // Refused then or now, and so for good under this id. Nothing else says that it stays.
+        if (error instanceof EngineRefusal && error.reason === NOT_WAITING)
+          return { found: "sent" };
+        throw error;
+      }
+    }
+    const end = await client.ended(sendId);
+    if (end === null) return { found: "sent" };
+    if (end !== undefined && !unsureSend(end))
+      return { found: takenBackSend(end) ? "taken-back" : "not-sent", reason: end.message };
+    if (end !== undefined && !client.sendsNow()) return { found: "unsure" };
+    const became = await client.settleSend(taskId, sendId);
+    if (became === false) return { found: "not-sent", ...(end && { reason: BACK.lost }) };
+    if (became !== null) return { found: "sent" };
+    // Its chat may have it all the same. Not there, it may still arrive.
+    const held = await client.holds(taskId, sendId);
+    if (held === null && !client.sendsNow()) throw new Error(NOT_CONNECTED);
+    return { found: held === true ? "sent" : "unsure" };
+  },
   // Read before anything is sent: the engine gives nothing back but the files, under their ids.
   async takeBackMessage(command, { client, mine, taken }) {
     const key = mine(command.key);
     const going = client.going(key, command.messageId);
     if (going?.quotes?.length && !command.replyQuotes) throw new Error(QUOTES_KEPT);
-    if (going?.files.length === 0 && client.endWait(key, command.messageId, new Withdrawn())) {
+    const waits = going?.files.length === 0;
+    if (waits && (command.look || client.endWait(key, command.messageId, new Withdrawn()))) {
       const links = [...(going.links ?? [])];
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
       return { text, attachments: [], links };
     }
     const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
-    await client.command("queued.take-back", {
-      messageId: message.id,
-      ...(command.replyQuotes && { replyQuotes: true }),
-    });
-    for (const file of message.files) {
-      const info = { fileName: file.name, mimeType: file.type, sizeBytes: file.size };
-      taken.set(file.id, { info, from: message.id });
-    }
-    return {
+    const back = {
       text: wordsOf(message),
       attachments: message.files.map((file) => ({
         id: file.id,
@@ -318,6 +343,23 @@ export const TASK_COMMANDS = {
       })),
       links: message.links.map((link) => link.taskId),
     };
+    if (command.look) return back;
+    const { editId } = command;
+    if (editId === undefined)
+      await client.command("queued.take-back", {
+        messageId: message.id,
+        ...(command.replyQuotes && { replyQuotes: true }),
+      });
+    else {
+      const payload = { messageId: message.id, replyQuotes: true };
+      await client.commandOnce("queued.take-back", payload, editId).catch((error: unknown) => {
+        // The page has a copy, and asks for it under this id.
+        if (!(error instanceof OutcomeUnknownError)) throw error;
+        throw new GivenBack(error.message, "send-unsure");
+      });
+    }
+    for (const { id, ...info } of back.attachments) taken.set(id, { info, from: message.id });
+    return back;
   },
   // The chip's state comes from the engine's record, never from the press.
   async unlinkThread(command, { client, mine }) {

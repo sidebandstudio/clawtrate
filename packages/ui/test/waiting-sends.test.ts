@@ -1,0 +1,328 @@
+// A message that came back and waits for its box to be free stands in its chat (#5864), with why, and
+// can be copied or deleted there. The real rows; the bridge is a stand-in.
+import { randomUUID } from "node:crypto";
+import {
+  initialState,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
+import { createElement } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BACK } from "../../engine-client/src/client.ts";
+import { BridgeProvider } from "../src/bridge.tsx";
+import { CAME_BACK } from "../src/Composer.tsx";
+import type { KeptSend } from "../src/kept-sends.ts";
+import { useWaitingSends, WaitingSends } from "../src/WaitingSends.tsx";
+import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
+
+setUpRailWorld();
+const kept = new Map<string, string>();
+beforeEach(() => {
+  vi.stubGlobal("localStorage", {
+    get length() {
+      return kept.size;
+    },
+    key: (at: number) => [...kept.keys()][at] ?? null,
+    getItem: (name: string) => kept.get(name) ?? null,
+    setItem: (name: string, value: string) => void kept.set(name, value),
+    removeItem: (name: string) => void kept.delete(name),
+  });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  kept.clear();
+});
+
+const SENDING = "clawtrate.draft-sending.";
+const sendings = () =>
+  [...kept].flatMap(([name, value]) =>
+    name.startsWith(SENDING) ? [JSON.parse(value) as KeptSend] : [],
+  );
+/** An engine of the test's own, by the id a linked chat's address takes. */
+const engineId = () => randomUUID();
+const JUNIPER = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
+const WHY = {
+  title: "Couldn't send this message.",
+  reason: "The connection was lost. Your message is back here.",
+};
+/** What the row says of it: where the message goes, it says itself. */
+const REASON = "The connection was lost.";
+/** One that is back in the chat `t1` of `engine` and waits there. */
+const waits = (engine: string, more: Partial<KeptSend> = {}) => {
+  const send = { id: "send-1", at: 1, emptied: true, text: "Water the beds", handTo: null };
+  const all = { ...send, said: WHY, chips: [], tasks: [], files: [], quotes: [], ...more };
+  kept.set(`${SENDING}engine:${engine}|t1|${all.id}`, JSON.stringify(all));
+};
+const file = (id: string, name: string) => {
+  const mimeType = "application/pdf";
+  return { name, mimeType, bytes: 9, info: { id, fileName: name, mimeType, sizeBytes: 9 } };
+};
+
+/** The rows of the chat `t1`, on a bridge that answers with `take`. */
+async function rows(
+  engine: string,
+  take: (command: BridgeCommand) => unknown = () => ({ found: "not-sent" }),
+  { box = true, connected = true, inChat = [] as readonly string[] } = {},
+) {
+  const sent: BridgeCommand[] = [];
+  const announced: string[] = [];
+  const invoke = async (command: BridgeCommand) => {
+    if (command.type === "linkTasks")
+      return command.keys.map((key) => ({ link: { gateway: engine, key }, title: "Beds" }));
+    sent.push(command);
+    return take(command);
+  };
+  const connection = { ...initialState.connection, gatewayId: engine, engine: true };
+  const state = { ...initialState, connection } as unknown as ClawtrateState;
+  const bridge = {
+    ...{ getState: () => state, subscribe: () => () => {}, info: { kind: "desktop" } },
+    ...{ invoke, send: invoke },
+  } as unknown as ClawtrateBridge;
+  const keys = [`engine:${engine}|t1`];
+  const Rows = () =>
+    createElement(WaitingSends, {
+      waiting: useWaitingSends(keys, (id) => inChat.includes(id)),
+      ...{ taskKey: "t1", keys, box, connected },
+      onAnnounce: (words: string) => void announced.push(words),
+    });
+  let tree!: ReturnType<typeof create>;
+  await act(
+    async () =>
+      void (tree = create(
+        createElement(BridgeProvider, { bridge, children: createElement(Rows) }),
+      )),
+  );
+  const settled = () => act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+  await settled();
+  const all = () => tree.root.findAllByProps({ "data-testid": "waiting-send" });
+  const buttons = () =>
+    tree.root
+      .findAllByProps({ type: "button", className: "link-button" })
+      .map((each) => ({ each, name: textOf(each) }));
+  const named = (name: string) => buttons().find((each) => each.name === name)?.each;
+  return {
+    sent,
+    announced,
+    count: () => all().length,
+    has: (words: string) =>
+      JSON.stringify((tree as unknown as { toJSON(): unknown }).toJSON()).includes(words),
+    offers: () => buttons().map(({ name }) => name),
+    /** Presses the button, as often as `times` says before it is drawn again. */
+    async press(name: string, times = 1) {
+      const { onClick } = named(name)!.props as { onClick(): void };
+      await act(async () => {
+        for (let at = 0; at < times; at += 1) onClick();
+      });
+      await settled();
+    },
+    close: () => act(() => tree.unmount()),
+  };
+}
+
+it("#5864: a message that waits for its box stands in its chat with its bot, its files and why, also after a restart", async () => {
+  const engine = engineId();
+  const lost = { ...file("a2", "beds.png"), info: null };
+  waits(engine, { handTo: JUNIPER, files: [file("a1", "plan.pdf"), lost] });
+  for (const _start of ["first", "second"]) {
+    const at = await rows(engine);
+    expect(at.count()).toBe(1);
+    const shown = ["Water the beds", "Goes to Juniper", "plan.pdf", "beds.png", WHY.title, REASON];
+    for (const words of [...shown, "Wasn't kept. Add it again."]) expect(at.has(words)).toBe(true);
+    // Nothing goes, and nothing is asked, by itself.
+    expect(at.sent).toEqual([]);
+    await at.close();
+  }
+  expect(sendings()).toHaveLength(1);
+});
+
+it("#5864: several that wait stand in the order they were pressed", async () => {
+  const engine = engineId();
+  waits(engine, { id: "send-2", at: 2, text: "Then rake them" });
+  waits(engine);
+  // One still on its way has its own row.
+  waits(engine, { id: "send-3", at: 3, text: "Mist the ferns", said: undefined as never });
+  const at = await rows(engine);
+  expect(at.count()).toBe(2);
+  expect(at.has("Mist the ferns")).toBe(false);
+  await at.press("Delete");
+  expect(
+    sendings()
+      .map(({ id }) => id)
+      .sort(),
+  ).toEqual(["send-2", "send-3"]);
+  await at.close();
+});
+
+it("#5864: Copy copies the words of one that waits, and it stays", async () => {
+  const engine = engineId();
+  const writeText = vi.fn(async () => {});
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  waits(engine);
+  const at = await rows(engine);
+  await at.press("Copy");
+  expect(writeText).toHaveBeenCalledWith("Water the beds");
+  expect(at.announced).toEqual(["Copied message"]);
+  expect(at.count()).toBe(1);
+  await at.close();
+});
+
+it("#5864: one with a file nothing is left of says so, and each says when it goes back to the box", async () => {
+  const engine = engineId();
+  const line = "A file from this message is missing.";
+  const goesBack = "The message goes back to the message box once that's empty.";
+  const whole = "It goes back to the message box once that's empty.";
+  waits(engine, { files: [file("a1", "plan.pdf"), { ...file("a2", "beds.png"), info: null }] });
+  const at = await rows(engine);
+  expect([REASON, line, goesBack, whole].map(at.has)).toEqual([true, true, true, false]);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+  // With no box there, it goes back to none.
+  const closed = await rows(engine, undefined, { box: false });
+  expect([line, goesBack].map(closed.has)).toEqual([true, false]);
+  await closed.close();
+  waits(engine);
+  const none = await rows(engine);
+  expect([line, goesBack, whole].map(none.has)).toEqual([false, false, true]);
+  expect(none.offers()).toEqual(["Copy", "Delete"]);
+  await none.close();
+});
+
+it.each([
+  [BACK.lost, REASON],
+  [BACK.newer, "The connection was lost, and there's a newer message in this chat."],
+  [BACK.old, "The connection was gone for more than 10 minutes."],
+  [CAME_BACK["not-sent"].reason, "Clawtrate closed before it went out."],
+  [CAME_BACK.unsure.reason, CAME_BACK.unsure.reason],
+])("#5864: the row says once where the message goes, after %j", async (reason, shown) => {
+  const engine = engineId();
+  waits(engine, { said: { title: WHY.title, reason } });
+  const at = await rows(engine);
+  expect(at.has(`"${shown}"`)).toBe(true);
+  expect(at.has("back here")).toBe(false);
+  await at.close();
+});
+
+const CHECKING = "Clawtrate is checking whether it arrived.";
+const TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const;
+it("#5864: one whose engine is slow to say whether it arrived is shown meanwhile, to be copied", async () => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never });
+    const answer = Promise.withResolvers<unknown>();
+    const at = await rows(engine, () => answer.promise, { box: false });
+    const checking = ["This message isn't confirmed yet.", CHECKING];
+    expect(at.count()).toBe(0);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(at.count()).toBe(1);
+    expect(checking.map(at.has)).toEqual([true, true]);
+    expect(at.offers()).toEqual(["Copy"]);
+    await act(async () => answer.resolve({ found: "sent" }));
+    expect([at.count(), sendings()]).toEqual([0, []]);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#5864: with no connection one that isn't confirmed says only that", async () => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never });
+    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const at = await rows(engine, gone, { box: false, connected: false });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)));
+    const shown = ["This message isn't confirmed yet.", CHECKING, "It may have arrived."];
+    expect(shown.map(at.has)).toEqual([true, false, false]);
+    expect(at.offers()).toEqual(["Copy"]);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([
+  ["still in its chat isn't there a second time", ["m2"], 0],
+  ["out of its chat can be read and copied", [], 1],
+])("#5884: a message whose Edit isn't confirmed that is %s", async (_, inChat, count) => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never, edit: "m2" });
+    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const at = await rows(engine, gone, { box: false, connected: false, inChat });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)));
+    expect(at.count()).toBe(count);
+    expect(at.offers()).toEqual(count === 0 ? [] : ["Copy"]);
+    expect(sendings()).toHaveLength(1);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#5884: in a chat with no box, a message Edit took out as the app closed stands there with Copy and Delete", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never, edit: "m2" });
+  const at = await rows(engine, () => ({ found: "taken-back", reason: "" }), { box: false });
+  expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: "send-1", edit: "m2" }]);
+  expect(at.has("Message taken back.")).toBe(true);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+});
+
+it("#5864: Copy includes my comment on a quote that waits, also with no words beside it", async () => {
+  const engine = engineId();
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("navigator", { clipboard: { writeText } });
+  const reply = { at: 0, messageId: "m1", comment: "Start with this one" };
+  const quote = { id: "q1", title: "Ada", where: null, text: "Three are dry.", cut: false, reply };
+  for (const [text, copied] of [
+    ["", "Start with this one"],
+    ["Water the beds", "Start with this one\n\nWater the beds"],
+  ] as const) {
+    waits(engine, { text, quotes: [quote] });
+    const at = await rows(engine);
+    await at.press("Copy");
+    expect(writeText).toHaveBeenLastCalledWith(copied);
+    await at.close();
+  }
+});
+
+it("#5864: Delete ends one that waits, and lets go of its files", async () => {
+  const engine = engineId();
+  waits(engine, { files: [file("a1", "plan.pdf"), { ...file("a2", "beds.png"), info: null }] });
+  const at = await rows(engine);
+  await at.press("Delete", 2);
+  expect(at.sent).toEqual([{ type: "releaseAttachments", attachmentIds: ["a1"] }]);
+  expect([at.count(), sendings()]).toEqual([0, []]);
+  await at.close();
+});
+
+it("#6134: a file this device has isn't said to be lost there, and goes with Delete", async () => {
+  const engine = engineId();
+  const { info: held, ...plan } = file("a1", "plan.pdf");
+  waits(engine, { files: [{ ...plan, info: null, held }] });
+  const at = await rows(engine);
+  expect(at.has("plan.pdf")).toBe(true);
+  expect(at.has("Wasn't kept. Add it again.")).toBe(false);
+  expect(at.sent).toEqual([]);
+  await at.press("Delete");
+  expect(at.sent).toEqual([{ type: "releaseAttachments", attachmentIds: ["a1"] }]);
+  await at.close();
+});
+
+it("#5864: in a chat with no box, one on its way as the app ended stands there with Copy and Delete", async () => {
+  const engine = engineId();
+  waits(engine, { said: undefined as never });
+  const at = await rows(engine, undefined, { box: false });
+  expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: "send-1" }]);
+  expect(at.count()).toBe(1);
+  expect(at.has("This message wasn't sent.")).toBe(true);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+});

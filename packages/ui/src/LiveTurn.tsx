@@ -62,6 +62,7 @@ import {
   type Resend,
 } from "./live.ts";
 import { useKeptCall, useReasonInView } from "./actions/feed.tsx";
+import { NO_ROOM, useNoRoom } from "./kept-sends.ts";
 import { useShowCommands } from "./preferences.ts";
 import { requestBotSettings } from "./bots/settings-request.ts";
 import { requestRunModel } from "./task-model-request.ts";
@@ -128,6 +129,7 @@ export function OutgoingBubble({
   );
   const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
   const still = useStillSending(goes && connected && !message.carried);
+  const noRoom = useNoRoom(message);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
   const hasText = message.text.trim() !== "";
@@ -154,7 +156,8 @@ export function OutgoingBubble({
     case "sending":
       // One the engine took, whose own message is still to come, waits for nothing.
       if (message.unanswered) break;
-      if (!connected || message.carried === "waiting")
+      if (message.takingBack) caption = <span>Taking it back…</span>;
+      else if (!connected || message.carried === "waiting")
         caption = (
           <>
             <span>Sends when reconnected</span>
@@ -237,6 +240,11 @@ export function OutgoingBubble({
       {caption && (
         <div className="msg-caption" data-tone={message.status === "failed" ? "danger" : undefined}>
           {caption}
+        </div>
+      )}
+      {noRoom && (
+        <div className="msg-caption" data-testid="no-room">
+          {NO_ROOM}
         </div>
       )}
     </div>

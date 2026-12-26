@@ -1903,6 +1903,12 @@ export function liveCommand(
       );
       if (!taken || (taken.status !== "held" && taken.status !== "queued"))
         return Promise.reject(new Error("That message can no longer be edited."));
+      const attachments = taken.attachments.map((file, index) => {
+        const info = { id: `back-${command.messageId}-${index}`, ...file };
+        files.set(info.id, file);
+        return info;
+      });
+      if (command.look) return Promise.resolve({ text: taken.text, attachments });
       update((transcript) => ({
         ...transcript,
         outbox: transcript.outbox.map((each) =>
@@ -1914,11 +1920,6 @@ export function liveCommand(
             : each,
         ),
       }));
-      const attachments = taken.attachments.map((file, index) => {
-        const info = { id: `back-${command.messageId}-${index}`, ...file };
-        files.set(info.id, file);
-        return info;
-      });
       return Promise.resolve({ text: taken.text, attachments });
     }
     case "dismissNotRun":

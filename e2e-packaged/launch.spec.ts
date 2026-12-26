@@ -12,6 +12,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -304,6 +305,13 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   ]);
   expect(page_.csp).toContain("default-src 'self'");
   expect(page_.csp).toContain("script-src 'self'");
+});
+
+test("#5864: its page can hold a lock, so one window alone gives a message back", async () => {
+  // Offered on a secure page only, which the app's own scheme has to be.
+  expect(await page.evaluate(() => navigator.locks?.request("clawtrate.check", () => "held"))).toBe(
+    "held",
+  );
 });
 
 test("opens dark, with no theme chosen yet", async () => {
@@ -1198,6 +1206,83 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
   await withCopy(task.dir, [], () => {}, task.send);
 });
 
+test("#6134: files added to a message are there after a quit and after a forced end, and go with it", async () => {
+  test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "files-kept-")),
+  );
+  const folder = join(dir, "data", "waiting-files");
+  const onDisk = () => (existsSync(folder) ? readdirSync(folder).length : 0);
+  const name = `Tansy ${randomBytes(4).toString("hex")}`;
+  const picture = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64",
+  );
+  const files = [
+    { name: "image.png", mimeType: "image/png", buffer: picture },
+    { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("Rows one to four") },
+  ];
+  const open = async (shown: Page) => {
+    await shown
+      .getByTestId("bot-list")
+      .getByRole("button", { name: new RegExp(`^${name}(,|$)`) })
+      .click({ timeout: 30_000 });
+  };
+  /** Opens the bot's chat, whose box holds the words and both files, none said to be lost. */
+  const whole = async (shown: Page) => {
+    await open(shown);
+    await expect(shown.getByTestId("composer-input")).toHaveValue("Both of these");
+    await expect(shown.locator(".composer .attachments .chip")).toHaveText([
+      /image\.png/,
+      /plan\.txt/,
+    ]);
+    await expect(shown.locator(".composer .chip[data-tone=danger]")).toHaveCount(0);
+    expect(onDisk()).toBe(2);
+  };
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot(name, shown);
+      await open(shown);
+      await shown.getByTestId("composer-input").fill("Both of these");
+      await shown.locator('.composer input[type="file"]').setInputFiles(files);
+      await expect.poll(onDisk).toBe(2);
+      await whole(shown);
+    },
+  );
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await whole(shown);
+      // What the page keeps is on the disk within seconds, with no quit to say so.
+      await sleep(5_000);
+    },
+    true,
+  );
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown) => {
+      await whole(shown);
+      await shown.getByTestId("composer-input").press("Enter");
+      const transcript = shown.getByTestId("transcript");
+      await expect(transcript.getByText("Both of these", { exact: true })).toHaveCount(1);
+      await expect(transcript.getByText("plan.txt").first()).toBeVisible();
+      await expect(shown.locator(".composer .attachments .chip")).toHaveCount(0);
+      await expect.poll(onDisk).toBe(0);
+    },
+  );
+});
+
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const dir = realpathSync.native(
@@ -1234,13 +1319,14 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
 
 /**
  * Another launch, in its own sandbox, recorded and reaped even if the check fails. `check` gets
- * the copy's window and its PID.
+ * the copy's window and its PID. It is quit after it, or ended with no word (`forced`).
  */
 async function withCopy(
   dir: string,
   copyFlags: string[],
   prepare: (data: string) => void,
   check: (page: Page, pid: number) => Promise<void>,
+  forced = false,
 ) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
@@ -1314,6 +1400,8 @@ async function withCopy(
         })
         .toBe("Clawtrate");
     await check(shown, copy.pid!);
+    // Ended below, as a person's Force Quit does.
+    if (forced) return;
     const quit = await quitWithin(
       () => {
         if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();

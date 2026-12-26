@@ -36,3 +36,19 @@ it("#5865: each change to the page's storage is told once it is made, and anothe
   expect(told).toHaveLength(3);
   expect(other.getItem("a")).toBe("b");
 });
+
+it("#5864: a message about to leave its box is told to go to the disk at once, and nothing else is", () => {
+  class Storage {
+    setItem() {}
+    removeItem() {}
+  }
+  const page = new Storage() as unknown as globalThis.Storage;
+  vi.stubGlobal("Storage", Storage);
+  vi.stubGlobal("localStorage", page);
+  const told: boolean[] = [];
+  followStorageWrites((atOnce) => told.push(atOnce));
+  page.setItem("clawtrate.draft-sending.engine:e1|t1|s1", "{}");
+  page.setItem("clawtrate.draft.engine:e1|t1", "Water the beds");
+  page.removeItem("clawtrate.draft-sending.engine:e1|t1|s1");
+  expect(told).toEqual([true, false, false]);
+});

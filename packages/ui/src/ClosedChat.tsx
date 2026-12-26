@@ -1,7 +1,7 @@
 import type { BridgeCommand, OutgoingMessage } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { useBridge, useClawtrateSelector } from "./bridge.tsx";
-import { command, fieldEscape, keepTakenBack, reachable, ShelfRow } from "./Composer.tsx";
+import { command, fieldEscape, keepEdit, keepTakenBack, reachable, ShelfRow } from "./Composer.tsx";
 import { EyeIcon } from "./icons.tsx";
 import { menuInSight } from "./Menu.tsx";
 import type { QuotePlace } from "./quotes.ts";
@@ -135,6 +135,7 @@ export function ChatBar({
                   if (result instanceof Promise) result.catch(() => {});
                   toBar();
                 }}
+                keep={(back) => keepEdit(scope, place.taskKey, message, back)}
                 onTakenBack={(back) => {
                   keepTakenBack(scope, place, message, back);
                   tell({ text: TAKEN_BACK_WORDS, tone: "info" });

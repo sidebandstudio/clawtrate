@@ -212,6 +212,7 @@ import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
+import { answerWaitingFiles, WindowFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
   backgroundEngineHome,
@@ -360,7 +361,7 @@ let serviceSettings: ReturnType<typeof bindSpeechServices> | undefined;
 let calls: CallCheck | undefined;
 let calling: ReturnType<typeof bindCall> | undefined;
 /** The messages the windows sent that no engine has answered yet. */
-const sendsGoing = createSendsGoing();
+const sendsGoing = createSendsGoing(() => quitting);
 const callChecks = new AbortController();
 let endingSession = false;
 let refreshMenuBar: (() => void) | undefined;
@@ -1394,8 +1395,10 @@ async function startInterface(): Promise<void> {
     autoUpdater.on("before-quit-for-update", typed.now);
     powerMonitor.on("shutdown", typed.now);
   }
-  ipcMain.on("clawtrate:storage-written", (event) => {
-    if (fromAppPage(event)) typed.written();
+  ipcMain.on("clawtrate:storage-written", (event, atOnce: unknown) => {
+    if (!fromAppPage(event)) return;
+    if (atOnce === true) typed.now();
+    else typed.written();
   });
   const menu = applicationMenu(
     process.platform,
@@ -1554,6 +1557,9 @@ async function startInterface(): Promise<void> {
   const { client, info } = engine!;
   const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
+  // The files added to a message and not sent yet are there after a restart, as its words are.
+  if (policy.attachments instanceof WindowFiles)
+    policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
   const updates = await startDesktopUpdates({
@@ -1621,6 +1627,7 @@ async function startInterface(): Promise<void> {
           idleMs: powerMonitor.getSystemIdleTime() * 1000,
           engine: thisMac?.state ?? null,
           unsent: unsentHere(),
+          sending: sendsGoing.any(),
           // A client that can't read the list leaves it unread, so the update waits.
           devices: thisMac
             ? await (thisMac as HostClient & Partial<Pick<EngineClient, "read">>)
@@ -1648,6 +1655,16 @@ async function startInterface(): Promise<void> {
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
+    // The files a page added are this app's to keep or let go, whichever computer is in use by now.
+    const store = policy.attachments;
+    const files =
+      store &&
+      answerWaitingFiles(
+        command,
+        store,
+        (ids) => origin !== originOf(client.state) || !store.belongTo(ids, client.state.botHomeId),
+      );
+    if (files) return files.answer;
     if (
       command.type !== "useBotHome" &&
       command.type !== "retryBotHome" &&
@@ -1663,6 +1680,9 @@ async function startInterface(): Promise<void> {
         : "attachmentId" in command
           ? [command.attachmentId]
           : [];
+    // Those from before this start are read from the disk now, and stay with this page.
+    if (store instanceof WindowFiles && command.type !== "releaseAttachments")
+      store.bring(ids, event.sender.id);
     if (ids.length && !policy.attachments?.belongTo(ids, client.state.botHomeId))
       throw new NotAvailable();
     const contents = event.sender;
@@ -1675,6 +1695,8 @@ async function startInterface(): Promise<void> {
         if (window && !window.isDestroyed() && window.webContents === contents)
           notifications.calling(null);
         old?.dispose();
+        // Nothing can name the files that page added and didn't send any more.
+        policy.attachments?.releasePage(id);
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
@@ -1729,7 +1751,7 @@ async function startInterface(): Promise<void> {
     return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
-  ipcMain.handle("clawtrate:attach", (_event, raw: unknown, origin: unknown) => {
+  ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
     if (origin !== originOf(client.state)) throw new NotAvailable();
     const file = raw as { name?: unknown; type?: unknown; data?: unknown } | null;
     const data = file?.data;
@@ -1742,6 +1764,7 @@ async function startInterface(): Promise<void> {
       data.byteLength,
       () => Buffer.from(data).toString("base64"),
       client.state.botHomeId,
+      event.sender.id,
     );
   });
   // Saving a file the Work pane holds: its bytes arrive, never a path; the person picks
