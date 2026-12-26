@@ -136,7 +136,13 @@ export function MediaPlayer({
       {kind === "audio" ? (
         <audio {...props} />
       ) : (
-        <video {...props} playsInline disablePictureInPicture />
+        // Reserve the frame before metadata arrives. Fit other shapes without cropping them.
+        <video
+          {...props}
+          style={{ ...props.style, aspectRatio: "16 / 9", minWidth: 0, objectFit: "contain" }}
+          playsInline
+          disablePictureInPicture
+        />
       )}
       <div className="media-speed">
         <button

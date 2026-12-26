@@ -121,6 +121,67 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`artifact-audio-dark-${size.name}.png`);
     });
 
+    test("#1623: loading and reopening a video keeps the frame and playback speed button in place", async ({
+      page,
+    }) => {
+      await open(page);
+      // Measure the new player before the browser reads the local video's dimensions.
+      const before = await page.evaluateHandle(() => {
+        const seen: number[][] = [];
+        let previous: HTMLVideoElement | null = null;
+        new MutationObserver((_, observer) => {
+          const video = document.querySelector<HTMLVideoElement>(".media-player video");
+          if (!video || video === previous) return;
+          previous = video;
+          const speed = document.querySelector('[data-testid="media-speed"]')!;
+          const { width, height, top } = video.getBoundingClientRect();
+          seen.push([video.readyState, width, height, speed.getBoundingClientRect().top - top]);
+          if (seen.length === 2) observer.disconnect();
+        }).observe(document.body, { childList: true, subtree: true });
+        return seen;
+      });
+      await show(page, "ridge-clip.webm", "video");
+      const video = await loaded(page);
+      const layout = () =>
+        video.evaluate((element) => {
+          const { width, height, top } = element.getBoundingClientRect();
+          const speed = document.querySelector('[data-testid="media-speed"]')!;
+          return [width, height, speed.getBoundingClientRect().top - top];
+        });
+      const loadedSize = await layout();
+      await video.evaluate(async (element: HTMLVideoElement) => {
+        element.currentTime = element.duration * 0.4;
+        await new Promise((done) => element.addEventListener("seeked", done, { once: true }));
+      });
+      await reader(page).getByRole("button", { name: /^Back/ }).first().click();
+      await page
+        .getByTestId("sent-in-chat")
+        .getByRole("button", { name: /^ridge-clip.webm,/ })
+        .click();
+      await loaded(page);
+      await expect(video).toBeVisible();
+      expect(await before.jsonValue()).toEqual([
+        [0, ...loadedSize],
+        [0, ...loadedSize],
+      ]);
+      expect(await layout()).toEqual(loadedSize);
+
+      // A portrait frame wider than the pane must still fit without moving the button.
+      await video.evaluate((element: HTMLVideoElement) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 720;
+        canvas.height = 1280;
+        element.srcObject = canvas.captureStream();
+        canvas.getContext("2d")!.fillRect(0, 0, canvas.width, canvas.height);
+      });
+      await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.videoHeight)).toBe(1280);
+      await expect(video).toHaveCSS("object-fit", "contain");
+      expect(await layout()).toEqual(loadedSize);
+      await video.evaluate((element: HTMLVideoElement) => {
+        for (const track of (element.srcObject as MediaStream).getTracks()) track.stop();
+      });
+    });
+
     test("#1370 F-117: a video, with its speed, matches its baseline", async ({ page }) => {
       await open(page);
       await show(page, "ridge-clip.webm", "video");
