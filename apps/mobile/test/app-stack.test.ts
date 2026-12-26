@@ -29,6 +29,7 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
+import type { PickedFile } from "../src/host/pickers.ts";
 import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
@@ -58,6 +59,8 @@ const native = vi.hoisted(() => ({
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
+  /** The listener for files opened in Clawtrate. */
+  openedFile: null as ((file: PickedFile) => void) | null,
   /** How many times a Duplicate sheet was mounted. */
   duplicateSheets: 0,
 }));
@@ -118,6 +121,12 @@ vi.mock("../src/runtime.ts", async () => ({
         };
       },
     };
+    const opened = (listener: (file: PickedFile) => void) => {
+      native.openedFile = listener;
+      return () => {
+        native.openedFile = null;
+      };
+    };
     return () => {
       const runtime = useContext(RuntimeContext);
       return runtime?.client
@@ -133,6 +142,7 @@ vi.mock("../src/runtime.ts", async () => ({
             }),
             setupCodes,
             taps,
+            opened,
             send: native.send,
             redact: (s: string) => s,
           };
@@ -667,6 +677,39 @@ describe("#3272: screens on the system's stack", () => {
     await act(async () => shown(root, "ImportSheet").props.onClose(null));
     expect(shown(root, "Home")).toBeDefined();
   });
+});
+
+it("#6036: a file opened in Clawtrate waits for an engine and its connection, then opens Import with the file", async () => {
+  const file = {
+    uri: "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
+    name: "wren.clawtrate-bot.json",
+    mimeType: "application/json",
+    bytes: 120,
+  };
+  const renderer = await shell();
+  const { root } = renderer;
+  await act(async () => native.openedFile!(file));
+  expect(host(root, "ImportSheet")).toHaveLength(0);
+  // Back from the app the file came from, the engine's connection opens again first.
+  const connection = (status: "connecting" | "connected") => {
+    const now = client.store.get();
+    client.store.set({
+      ...now,
+      connection: { ...now.connection, engine: true, canOperate: true, status },
+    });
+    // This mock's state is read as the app draws: drawn again, as the store's change would.
+    return act(async () => renderer.update(createElement(App, {})));
+  };
+  await connection("connecting");
+  expect(host(root, "ImportSheet")).toHaveLength(0);
+  await connection("connected");
+  expect(front(root).props).toMatchObject({
+    name: "import",
+    options: { presentation: "formSheet" },
+  });
+  expect(shown(root, "ImportSheet").props.opened).toEqual(file);
+  await act(async () => shown(root, "ImportSheet").props.onClose(null));
+  expect(shown(root, "Home")).toBeDefined();
 });
 
 it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {

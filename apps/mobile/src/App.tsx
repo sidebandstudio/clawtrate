@@ -151,6 +151,7 @@ import {
 } from "./runtime.ts";
 import { machineLabel, useMachines } from "./machine.ts";
 import { dismissSheet, showSheet } from "./system-sheet.ts";
+import type { PickedFile } from "./host/pickers.ts";
 import type { NoticeAnswer, Tap } from "./host/push.ts";
 import type { SetupCodeSource } from "./engine-join.ts";
 import { ThemeContext, themeFor, useAppearance, useTheme, type Appearance } from "./theme/index.ts";
@@ -186,7 +187,7 @@ type StackParams = {
   routines: RoutinesRoute;
   settings: undefined;
   newBot: undefined;
-  import: undefined;
+  import: { file?: PickedFile } | undefined;
   deleteBot: { bot: Bot; name: string };
 };
 type StackRoute = { name: keyof StackParams; key?: string; params?: object | undefined };
@@ -310,6 +311,7 @@ function Screens({
     redactExcerpt,
     arrangements,
     taps,
+    opened,
   } = runtime;
   const [adding, setAdding] = useState(false);
   const now = useMinuteClock();
@@ -591,6 +593,16 @@ function Screens({
       setKeptBot((before) => keptAfterOpening(client.store.get(), before, tappedTo.botId));
     jump(nav, tappedTo, split, client.store.get());
   }, [tappedTo, nav, client, split]);
+  // A file opened in Clawtrate goes to Import once there's an engine to add its bot to. Coming
+  // back from another app reconnects, and Import keeps the connection it opened on: it waits.
+  const [openedFile, setOpenedFile] = useState<PickedFile | null>(null);
+  useEffect(() => opened?.(setOpenedFile), [opened]);
+  const takesFile = !!engine && !sample && state.connection.status === "connected";
+  useEffect(() => {
+    if (!openedFile || !takesFile || !ready || !nav.isReady()) return;
+    setOpenedFile(null);
+    nav.navigate("import", { file: openedFile });
+  }, [openedFile, takesFile, ready, nav]);
   const threadLinks = useMemo(
     () => ({
       ...homeThreadList(state, keptBot),
@@ -1756,12 +1768,14 @@ function Screens({
               }
             </Stack.Screen>
             <Stack.Screen name="import" options={FORM_SHEET}>
-              {({ navigation }) =>
+              {({ navigation, route }) =>
                 screen(
                   () => (
                     <ImportSheet
+                      key={route.params?.file?.uri}
                       onStack
                       state={state}
+                      {...(route.params?.file && { opened: route.params.file })}
                       onClose={(open) =>
                         open === null ? navigation.goBack() : goTo(mainRoute(state, open))
                       }

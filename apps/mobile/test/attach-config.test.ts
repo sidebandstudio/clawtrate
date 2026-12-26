@@ -26,6 +26,20 @@ describe("the app's configuration for files", () => {
     );
   });
 
+  it("#6036: offers Clawtrate for a JSON file, such as a shared bot file, and opens a copy of it", () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    // iOS types a file by the last part of its name: a `.clawtrate-bot.json` file is JSON to it.
+    expect(app.expo.ios.infoPlist.CFBundleDocumentTypes).toEqual([
+      {
+        CFBundleTypeName: "Clawtrate bot",
+        CFBundleTypeRole: "Viewer",
+        LSHandlerRank: "Alternate",
+        LSItemContentTypes: ["public.json"],
+      },
+    ]);
+    expect(app.expo.ios.infoPlist.LSSupportsOpeningDocumentsInPlace).toBe(false);
+  });
+
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {
     const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8")) as {
       expo: {

@@ -55,6 +55,7 @@ import {
 } from "../../../../packages/ui/src/bots/file-words.ts";
 import { JOB_PROMPT, jobGiven } from "../../../../packages/ui/src/bots/setup-ask.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
+import type { PickedFile } from "../host/pickers.ts";
 import type { ShareFile, Viewer } from "../host/share.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -374,10 +375,13 @@ function Unfold({ id, title, lines }: { id: string; title: string; lines: readon
 /** Import a bot file: choose a file, review what Add Bot would make, then Add Bot. */
 export function ImportSheet({
   state,
+  opened,
   onClose,
   onStack = false,
 }: {
   state: ClawtrateState;
+  /** A file opened in Clawtrate from another app, read as one chosen here. */
+  opened?: PickedFile;
   onStack?: boolean;
   /** `open`: the new bot, once it is made. */
   onClose: (open: string | null) => void;
@@ -397,12 +401,12 @@ export function ImportSheet({
   const offer = copyOffer(state.connection);
 
   // The file read in core's order; nothing of a refused file is used or shown but its reason.
-  const choose = async () => {
+  const choose = async (given?: PickedFile) => {
     setPhase({ at: "choose", refused: null, reading: true });
     const refuse = (reason: string) => live.current && setPhase({ at: "choose", refused: reason });
     let picked;
     try {
-      picked = await pickers.files();
+      picked = given ? ({ status: "picked", files: [given] } as const) : await pickers.files();
     } catch (error) {
       return refuse(message(error));
     }
@@ -441,6 +445,9 @@ export function ImportSheet({
         }),
     );
   };
+
+  // A file opened in Clawtrate is read once, as the sheet opens.
+  useEffect(() => void (opened && choose(opened)), []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const ended = (chosen: Chosen, check: ImportModelCheck | null, outcome: BotCopyOutcome) => {
     if (!live.current) return;

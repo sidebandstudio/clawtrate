@@ -851,3 +851,53 @@ it("#3718: the iPhone screens use the installed app’s version", async () => {
     vi.doUnmock("expo-notifications");
   }
 });
+
+it("#6036: a file that opened the app goes to the first listener alone, then each file opened while it runs", async () => {
+  vi.resetModules();
+  const inbox = "file:///app/Documents/Inbox";
+  let deliver!: (event: { url: string }) => void;
+  vi.doMock("expo-notifications", () => ({}));
+  vi.doMock("react-native", () => ({
+    Settings: { get: () => undefined, set: () => {} },
+    Linking: {
+      getInitialURL: async () => `${inbox}/wren.clawtrate-bot.json`,
+      addEventListener: (_: "url", listener: typeof deliver) => {
+        deliver = listener;
+        return { remove: vi.fn() };
+      },
+    },
+  }));
+  vi.doMock("expo-file-system", () => ({
+    Directory: class {},
+    Paths: {},
+    File: class {
+      size = 120;
+    },
+  }));
+  try {
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const file = (name: string) => ({
+      uri: `${inbox}/${name}`,
+      name,
+      mimeType: "application/octet-stream",
+      bytes: 120,
+    });
+    const first = vi.fn();
+    createIosHost().opened(first);
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith(file("wren.clawtrate-bot.json")));
+    // A screen drawn again listens again: the file that opened the app is already taken.
+    const again = vi.fn();
+    createIosHost().opened(again);
+    deliver({ url: "https://example.invalid/otto" });
+    deliver({ url: `${inbox}/otto.clawtrate-bot.json` });
+    await vi.waitFor(() => expect(again).toHaveBeenCalledTimes(1));
+    expect(again).toHaveBeenCalledWith(file("otto.clawtrate-bot.json"));
+    expect(first).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.doUnmock("expo-notifications");
+    vi.doUnmock("react-native");
+    vi.doUnmock("expo-file-system");
+  }
+});

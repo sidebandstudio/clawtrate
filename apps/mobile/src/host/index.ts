@@ -22,7 +22,7 @@ import {
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
-import type { ViewProps } from "react-native";
+import { Linking, type ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type PinnedSockets, type WebSocketConstructor } from "./socket.ts";
@@ -30,7 +30,14 @@ import { prepareScanner, type ScannerStatus } from "./scanner.ts";
 import { createKeychainStore } from "./store.ts";
 import { READS_STORE } from "../reads-store.ts";
 import { createDocumentPreviews, type DocumentPreviews, type NativePreview } from "./preview.ts";
-import { createPickers, type CameraCheck, type NativePaste, type Pickers } from "./pickers.ts";
+import {
+  createPickers,
+  openedFile,
+  type CameraCheck,
+  type NativePaste,
+  type PickedFile,
+  type Pickers,
+} from "./pickers.ts";
 import {
   apnsEnvironment,
   APPROVAL_ACTIONS,
@@ -83,6 +90,8 @@ export type IosHost = {
   push: PushHost | null;
   /** Notifications tapped, for the task each names (`host/push.ts`). */
   taps: Taps;
+  /** Files opened in Clawtrate from another app, such as a shared bot file. */
+  opened: Opened;
   /** Approvals answered from their notifications' actions (`host/push.ts`). */
   answers: NoticeAnswers;
 };
@@ -181,6 +190,23 @@ const iosTaps: Taps = {
   },
 };
 
+/** Each file opened in the app: the one that launched it, to the first listener only, then each. */
+export type Opened = (listener: (file: PickedFile) => void) => () => void;
+
+let launchFileTaken = false;
+const iosOpened: Opened = (listener) => {
+  // The app declares no URL scheme: iOS opens it only with a copy of a file (app.json).
+  const take = (url: string | null | undefined) => {
+    if (url?.startsWith("file:")) listener(openedFile(url));
+  };
+  if (!launchFileTaken) {
+    launchFileTaken = true;
+    void Linking.getInitialURL().then(take, () => {});
+  }
+  const subscription = Linking.addEventListener("url", ({ url }) => take(url));
+  return () => subscription.remove();
+};
+
 const iosAnswers: NoticeAnswers = {
   launched: () => {
     const answer = answerIn(getLastNotificationResponse());
@@ -244,6 +270,7 @@ export function createIosHost(): IosHost {
                 : null,
           },
     taps: iosTaps,
+    opened: iosOpened,
     answers: iosAnswers,
     createWebSocket: createSocketFactory(WebSocket as unknown as WebSocketConstructor, {
       native: fetch,

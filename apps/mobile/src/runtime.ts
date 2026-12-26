@@ -109,6 +109,8 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
+  opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
   answers?: IosHost["answers"];
   /**
@@ -216,7 +218,8 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, answers } = ios;
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, opened, answers } =
+    ios;
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
@@ -508,6 +511,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
     // takes none.
