@@ -1037,6 +1037,7 @@ export function MachinePage({
     <WaitCard
       connection={connection}
       restarting={engineUpdate?.phase === "restarting"}
+      long={engineUpdate?.phase === "restarting" && engineUpdate.long === true}
       check={own}
       nameRow={nameRow}
     />

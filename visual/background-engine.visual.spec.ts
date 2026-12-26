@@ -29,6 +29,11 @@ const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const NO_FEED =
   "Couldn't reach the update server. Check your internet connection, then press Try again.";
+const LONG_LINE =
+  "This is taking longer than usual. With a long chat history it can take up to 25 minutes. Your chats are safe.";
+/** What stands at the message box while they are away: on a restart, and otherwise. */
+const AFTER_RESTART = "You can keep writing. Sending works again after the restart.";
+const AWAY = "Can't reach this bot's computer right now.";
 const PORT_TAKEN =
   "Another program on this Mac is in the way (port 4790). Quit it, or restart this Mac, then press Try again.";
 
@@ -311,6 +316,20 @@ const STATES: {
     title: "Your bots on this Mac need an update",
     line: "This can take a few minutes.",
     buttons: ["Updating…", "Open without them"],
+  },
+  {
+    name: "restarting",
+    foot: "Restarting…",
+    title: "Restarting your bots on this Mac…",
+    line: "This can take a few minutes.",
+    buttons: ["Open without them"],
+  },
+  {
+    name: "restarting-long",
+    foot: "Restarting…",
+    title: "Restarting your bots on this Mac…",
+    line: LONG_LINE,
+    buttons: ["Open without them"],
   },
   {
     name: "update-waits",
@@ -2133,6 +2152,37 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await drop(page, { state: "stopped", service: true, launcher: true, app: "on" });
       await expect(strip.getByRole("button")).toHaveText("Start");
       await expect(why).toHaveCount(0);
+    });
+
+    test("#6007: the strip over the chat says that an update restarts the bots, then that it may take a while, and offers Start only once it ended without them", async ({
+      page,
+    }) => {
+      await ready(page);
+      const stopped = { state: "stopped", service: true, launcher: true, app: "on" } as const;
+      const update = { state: "running", restarting: true } as const;
+      await drop(page, { ...stopped, update });
+      const strip = page.getByTestId("status-strip");
+      await expect(strip.locator("strong")).toHaveText("Restarting your bots on this Mac…");
+      await expect(strip).not.toContainText("longer than usual");
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      await picture(page, `this-mac-strip-restarting-dark-${size.name}.png`);
+      await drop(page, { ...stopped, update: { ...update, long: true } });
+      await expect(strip).toContainText(LONG_LINE);
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      await picture(page, `this-mac-strip-restarting-long-dark-${size.name}.png`);
+      // At the message box the same restart, and why Send waits.
+      const box = page.getByTestId("composer");
+      await page.getByTestId("composer-input").fill("Is the backup done?");
+      await expect(box.getByText(AFTER_RESTART).filter({ visible: true })).toHaveCount(1);
+      await expect(page.getByTestId("send")).toBeDisabled();
+      await expect(page.getByTestId("send")).toHaveAccessibleDescription(AFTER_RESTART);
+      await expect(page.getByText(AWAY)).toHaveCount(0);
+      await page.getByTestId("composer-input").fill("");
+      await drop(page, stopped);
+      await expect(strip).toContainText("Your bots on this Mac aren't running");
+      await expect(strip.getByRole("button")).toHaveText("Start");
+      await expect(box.getByText(AWAY).filter({ visible: true })).toHaveCount(1);
+      await expect(page.getByText(AFTER_RESTART)).toHaveCount(0);
     });
 
     test("#4124: where the app can't start the bots, the strip has Try again, which looks at once", async ({

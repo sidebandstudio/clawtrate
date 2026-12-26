@@ -2,7 +2,7 @@
 // Mac, and tells the window what it found there. `background` names it: a state (`starting`,
 // `no-answer`, `stopped-both`, `stopped-launcher`, `stopped-service`, `stopped-neither`, `held`,
 // `too-old`, `too-old-by-hand` where the app can't update it, `too-new`, `gone`), its update as it
-// goes on (`updating`, `update-waits`) or didn't go through (`update-failed`), one held closed after an
+// goes on (`updating`, `update-waits`), restarts it (`restarting`, `restarting-long`) or didn't go through (`update-failed`), one held closed after an
 // update that has no way back from here (`held-by-hand`) or whose data couldn't be copied
 // (`held-no-copy`), and its way back as it goes on (`going-back`) or failed (`back-failed`), the app on its bots
 // while they load (`loading`) or with them read (`ready`), or an open one with an offer
@@ -98,6 +98,11 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (state === "too-old") return old;
   if (name === "too-old-by-hand") return { state: "too-old", version: "1.4.0", app };
   if (name === "updating") return { ...old, update: { state: "running" } };
+  if (name === "restarting" || name === "restarting-long") {
+    const long = name === "restarting-long" && { long: true as const };
+    const update = { state: "running", restarting: true, ...long } as const;
+    return { state: "stopped", service: true, launcher: true, update, app };
+  }
   if (name === "update-waits") return { ...old, update: { state: "waiting" } };
   if (name === "update-failed") return { ...old, update: { state: "failed", why: "no-feed" } };
   if (state === "too-new") return { state, version: "1.6.0", app };

@@ -6,6 +6,7 @@ import { initialState, type ConnectionState, type Transcript } from "@clawtrate/
 import { describe, expect, it } from "vitest";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
 import {
+  awayReason,
   confirmedNow,
   nextConfirmations,
   reconnectHold,
@@ -67,6 +68,26 @@ describe("F-287: Send while its engine connection comes back", () => {
   it("waits while offline on the engine the task was confirmed on", () => {
     expect(hold()).toBe(OTHER_WORDS.away);
     expect(hold({ connection: connection({ status: "connecting" }) })).toBe(OTHER_WORDS.away);
+  });
+
+  it("#6007: while a restart is known it waits with the words that sending works again after it, and back with the chat's own", () => {
+    const words = "You can keep writing. Sending works again after the restart.";
+    for (const status of ["connecting", "reconnecting"] as const)
+      expect(hold({ connection: connection({ status }), restarting: true })).toBe(words);
+    // Any other wait keeps today's words.
+    expect(hold({ restarting: false })).toBe("Can't reach this bot's computer right now.");
+    const back = { connection: connection(), interactive: true, restarting: true };
+    expect(hold({ ...back, transcript: ready({ behind: true }) })).toBe(OTHER_WORDS.holding);
+    expect(hold({ ...back, transcript: ready() })).toBeNull();
+  });
+
+  it("#6007: while the engine is away there is always one reason Send waits, and none once it is there or on a gateway", () => {
+    for (const status of ["connecting", "reconnecting", "error", "disconnected"] as const) {
+      expect(awayReason(connection({ status }), true)).toBe(OTHER_WORDS.awayRestarting);
+      expect(awayReason(connection({ status }), false)).toBe(OTHER_WORDS.away);
+      expect(awayReason(connection({ status }, true), true)).toBeNull();
+    }
+    expect(awayReason(connection(), true)).toBeNull();
   });
 
   it("waits once back until this chat's catch-up has come, then lets go", () => {

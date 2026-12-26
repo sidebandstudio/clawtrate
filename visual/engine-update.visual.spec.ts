@@ -522,6 +522,54 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page.locator(".settings-updates"), shot("restarting-updates"));
     });
 
+    test("#5984: a long restart says that it may take a while, over the chat, in the panel and on Updates", async ({
+      page,
+    }) => {
+      const line =
+        "This is taking longer than usual. With a long chat history it can take up to 25 minutes. Your chats are safe.";
+      await open(page, "restarting-long");
+      const surface = await openPanel(page);
+      const row = surface.locator(".engine-update");
+      await expect(row.locator(".settings-card-title")).toHaveText(
+        "Restarting Clawtrate on Devbox…",
+      );
+      await expect(row.getByRole("status").locator("small")).toHaveText([line]);
+      await expect(row.getByRole("button")).toHaveCount(0);
+      await picture(surface, shot("restarting-long-panel"));
+      await page.keyboard.press("Escape");
+      if (size.phone)
+        await page
+          .getByTestId("bot")
+          .and(page.getByRole("button", { name: /^Otto\b/ }))
+          .click();
+      const strip = page.getByTestId("status-strip");
+      await expect(strip.locator("strong")).toHaveText("Restarting Clawtrate on Devbox…");
+      await expect(strip).toContainText(line);
+      await expect(strip.getByRole("button")).toHaveCount(0);
+      // The whole line shows, inside the conversation, with nothing cut off.
+      expect(
+        await strip.evaluate((el) => {
+          const pill = el.getBoundingClientRect();
+          const around = el.closest(".conversation")!.getBoundingClientRect();
+          const words = [...el.querySelectorAll(".status-strip-text, .status-strip-text > *")];
+          return (
+            pill.left >= around.left &&
+            pill.right <= around.right &&
+            words.every(
+              (each) =>
+                each.scrollWidth <= each.clientWidth + 1 &&
+                each.scrollHeight <= each.clientHeight + 1,
+            )
+          );
+        }),
+      ).toBe(true);
+      await picture(page, shot("restarting-long"));
+      await openUpdates(page);
+      await expect(card(page)).toHaveAttribute("aria-busy", "true");
+      await expect(card(page).getByRole("status").locator("small")).toHaveText([line]);
+      await picture(page.locator(".settings-updates"), shot("restarting-long-updates"));
+    });
+
     test("F-790: updated: the rail says so, and the button is gone", async ({ page }) => {
       await open(page, "updated");
       const notice = page.getByTestId("engine-updated");

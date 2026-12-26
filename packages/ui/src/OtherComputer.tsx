@@ -5,6 +5,7 @@
 import {
   firstChoice,
   GIVE_UP_MS,
+  longRestartLine,
   loopbackHost,
   type AvatarChoice,
   type AvatarVariation,
@@ -196,6 +197,8 @@ export const OTHER_WORDS = {
   /** In the chat of a kept view whose words weren't kept, until they come. */
   loadingMessages: "Loading messages…",
   away: "Can't reach this bot's computer right now.",
+  /** The same while its engine is known to restart: it is back by itself, and so is Send. */
+  awayRestarting: "You can keep writing. Sending works again after the restart.",
   holding: "You can send when this chat finishes syncing.",
   lastSynced: (at: number) =>
     daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,
@@ -649,7 +652,9 @@ export function useWait(connection: ConnectionState) {
     const timer = setTimeout(() => setNow(Date.now()), since + SLOW_MS - Date.now());
     return () => clearTimeout(timer);
   }, [since, now]);
-  const stage = waitStage(connection, now, trying, seen);
+  // An engine that restarts on its own update may be away longer: the end of that wait says so.
+  const restarting = bridge.getState?.()?.engineUpdate?.phase === "restarting";
+  const stage = waitStage(connection, now, trying, restarting ? { ...seen, long: false } : seen);
   const tryNow = () => {
     if (backgroundStopped(connection)) return void bridge.send({ type: "retry" });
     if (trying || wait?.stopped) return;
@@ -1848,17 +1853,19 @@ export const waitLine = (stage: WaitStage, name: string) =>
 /**
  * The machine's page in Settings while the app waits for it: the wait's line and Try now, there
  * all along; once nothing tries, what stopped it and Try again. While its engine restarts on its
- * own update (`restarting`) it says so, with nothing to press: the app tries every second until
- * the engine is back. Focus stays where it is.
+ * own update (`restarting`, and `long` once that takes longer than usual) it says so, with nothing
+ * to press: the app tries every second until the engine is back. Focus stays where it is.
  */
 export function WaitCard({
   connection,
   restarting = false,
+  long = false,
   check,
   nameRow,
 }: {
   connection: ConnectionState;
   restarting?: boolean;
+  long?: boolean;
   /** Its Name row, on its page. */
   nameRow?: ReactNode;
   /** The check of the computer in use, in place of the window's (`ownCheck`). */
@@ -1903,6 +1910,8 @@ export function WaitCard({
           {checked === null &&
             (stopped ? (
               <small>{OTHER_WORDS.removeAndAddAgain}</small>
+            ) : restart ? (
+              long && <small>{longRestartLine()}</small>
             ) : (
               unreached && (
                 <small>

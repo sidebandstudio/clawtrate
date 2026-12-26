@@ -1,12 +1,14 @@
 // The engine's own update from the app (`engineUpdate`, packages/engine-client/src/engine-update.ts)
 // in the words the title bar's panel and Settings › Updates show: one card for each phase.
 
-import type {
-  ClawtrateState,
-  EngineUpdateDetail,
-  EngineUpdateFailure,
-  EngineUpdateSsh,
-  EngineUpdateState,
+import {
+  longRestartLine,
+  notBackLine,
+  type ClawtrateState,
+  type EngineUpdateDetail,
+  type EngineUpdateFailure,
+  type EngineUpdateSsh,
+  type EngineUpdateState,
 } from "@clawtrate/core";
 import {
   ENGINE_REASONS,
@@ -21,6 +23,7 @@ import {
   updateUnfinished,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
+import { BACKGROUND_WORDS, onBackground } from "./background-engine.ts";
 import { botsElsewhere, hereOf, machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -37,6 +40,7 @@ export const updatedElsewhere = (connection: ClawtrateState["connection"]): stri
 
 /** The restart in the window's own lines: over a chat, and at the foot of the bots' list. */
 export const restartingSaid = (connection: ClawtrateState["connection"]): string => {
+  if (onBackground(connection)) return BACKGROUND_WORDS.restarting;
   const there = updatedElsewhere(connection);
   return there === null ? ENGINE_RESTARTING : restartingOn(there);
 };
@@ -137,8 +141,8 @@ const FAILURES: Record<
     retry: true,
   },
   "not-running": {
-    why: () => "The engine hasn't come back after 25 minutes.",
-    there: (on) => `Clawtrate on ${on} hasn't come back after 25 minutes.`,
+    why: () => notBackLine("The engine"),
+    there: (on) => notBackLine(`Clawtrate on ${on}`),
     retry: true,
   },
   // The command refuses an engine not installed from a release too.
@@ -316,7 +320,12 @@ export function engineCard(
           busy: true,
         };
       case "restarting":
-        return { title: it ? restartingOn(on) : "Restarting the engine…", actions: [], busy: true };
+        return {
+          title: it ? restartingOn(on) : "Restarting the engine…",
+          ...(update.long && { line: longRestartLine() }),
+          actions: [],
+          busy: true,
+        };
       case "rolled-back":
         return {
           title: it

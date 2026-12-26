@@ -1,4 +1,9 @@
-import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import {
+  LIVE_UPDATES_NOT_STARTED,
+  longRestartLine,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { computerTitle, otherInside } from "./computer-title.ts";
@@ -16,7 +21,12 @@ import {
 import { detailText } from "./strip-detail.ts";
 import { restartingSaid } from "./engine-update.ts";
 import { OpenLoginItems, type StartHere } from "./BackgroundEngine.tsx";
-import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
+import {
+  BACKGROUND_WORDS,
+  backgroundRestarting,
+  backgroundStopped,
+  onBackground,
+} from "./background-engine.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -109,6 +119,38 @@ export type Strip = {
   whole?: true;
 };
 
+/** An engine that restarts on its own update: nothing to press, and more to say once it is `long`. */
+const restartStrip = (text: string, long: boolean): Strip => ({
+  tone: "busy",
+  text,
+  more: long ? longRestartLine() : null,
+  action: null,
+  countdown: false,
+  scene: true,
+  ...(long && { whole: true as const }),
+});
+
+/**
+ * The strip while the engine is known to restart on its update, or null: this Mac's background
+ * bots, whoever began it and however long it takes, or any engine whose update this window follows.
+ * The line at the message box asks the same (`awayReason`).
+ */
+export function engineRestart(
+  { connection, engineUpdate }: Pick<ClawtrateState, "connection" | "engineUpdate">,
+  stage: WaitStage | null,
+): Strip | null {
+  if (!connection.engine || unreachedWords(connection)) return null;
+  if (backgroundRestarting(connection))
+    return restartStrip(
+      BACKGROUND_WORDS.restarting,
+      connection.backgroundEngine?.update?.long === true,
+    );
+  if (backgroundStopped(connection) || engineUpdate?.phase !== "restarting") return null;
+  const tries = connection.status === "connecting" || connection.status === "reconnecting";
+  if (!tries || stage === null || stage === "unreached" || stage === "stopped") return null;
+  return restartStrip(restartingSaid(connection), engineUpdate.long === true);
+}
+
 /**
  * The one strip for the conversation, from state the shell already has. The
  * footer's dot and words and the composer read the same connection state, so
@@ -149,6 +191,9 @@ export function stripFor(
       ...(otherComputer?.lan && { whole: true as const }),
       ...(unreached.settings && { settings: true as const }),
     };
+  // Nothing to press: the client tries again every second until the engine is back.
+  const restart = engineRestart(state, stage);
+  if (restart) return restart;
   // This Mac's background bots, the app on them: their engine stopped.
   if (backgroundStopped(connection))
     return {
@@ -197,16 +242,13 @@ export function stripFor(
           countdown: false,
         };
       // On the engine, one calm wait through every try: its bot at work, no countdown, and
-      // Retry now as before. The restart of its own update is said as such, with nothing to
-      // press: the client tries again every second until the engine is back.
+      // Retry now as before.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
-        const restarting = state.engineUpdate?.phase === "restarting";
-        const name = machineName(connection);
         return {
           tone: "busy",
-          text: restarting ? restartingSaid(connection) : waitLine(stage, name),
+          text: waitLine(stage, machineName(connection)),
           more: null,
-          action: restarting ? null : "retry",
+          action: "retry",
           countdown: false,
           scene: true,
         };

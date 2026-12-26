@@ -28,7 +28,7 @@ import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
@@ -144,6 +144,21 @@ export function gatewayWords(connection: ConnectionState): string {
   const state = gatewayState(connection);
   const trying = connection.status === "connecting" || connection.status === "reconnecting";
   return trying && state === "Offline" ? OFFLINE_TRYING_AGAIN : state;
+}
+
+/** What the row of the computer the bots run on says of it, beside its `dot`. */
+export function hereWords(
+  connection: ConnectionState,
+  dot: ReturnType<typeof connectionDot>,
+): string {
+  if (connection.status === "connected") return "Running";
+  return (
+    backgroundFoot(connection) ??
+    backgroundUpdating(connection) ??
+    (dot === "error" && connection.status !== "error"
+      ? OTHER_WORDS.notResponding
+      : gatewayWords(connection))
+  );
 }
 
 type Section = SettingsSection;
@@ -638,12 +653,7 @@ export function Settings({
     hereState: (
       <span className="settings-state" data-testid="gateway-state">
         <span className="status-dot" data-status={dot} aria-hidden="true" />
-        {connection.status === "connected"
-          ? "Running"
-          : (backgroundFoot(connection) ??
-            (dot === "error" && connection.status !== "error"
-              ? OTHER_WORDS.notResponding
-              : gatewayWords(connection)))}
+        {hereWords(connection, dot)}
       </span>
     ),
     toNav,

@@ -6,6 +6,8 @@ import {
   botMainConversation,
   createStore,
   initialState,
+  LONG_RESTART_MS,
+  RESTART_WAIT_MS,
   type ClawtrateState,
   type EngineUpdateState,
   type Task,
@@ -18,12 +20,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { askControl } from "../../engine/src/control.ts";
 import { UPDATE_WAITS } from "../../engine/src/update.ts";
 import { RESTART_RETRY_MS, RETRY_FIRST_MS, RETRY_MAX_MS, retryWait } from "../src/clock.ts";
-import {
-  createEngineUpdates,
-  RESTART_WAIT_MS,
-  TURNS_WAIT_MS,
-  WAIT_AGAIN_MS,
-} from "../src/engine-update.ts";
+import { createEngineUpdates, TURNS_WAIT_MS, WAIT_AGAIN_MS } from "../src/engine-update.ts";
 import { NotAvailable, OutcomeUnknownError } from "../src/errors.ts";
 import { createEngineClient, type EngineSocket } from "../src/index.ts";
 import { EngineRefusal, NOT_CONNECTED } from "../src/requests.ts";
@@ -328,9 +325,57 @@ describe("updating", () => {
     s.calls[0]!.fail(new OutcomeUnknownError());
     await s.settle();
     s.clock.advance(RESTART_WAIT_MS - 1);
-    expect(s.shown()).toEqual({ phase: "restarting" });
+    expect(s.shown()).toEqual({ phase: "restarting", long: true });
     s.clock.advance(1);
     expect(s.shown()).toEqual({ phase: "failed", reason: "not-running", asked: true });
+  });
+
+  it("#5984: a restart that has gone on for five minutes is a long one, until the engine is back", async () => {
+    const s = stand();
+    s.updates.update(true);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(LONG_RESTART_MS - 1);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.clock.advance(1);
+    expect(s.shown()).toEqual({ phase: "restarting", long: true });
+    s.welcome("start-2", "2.0.0");
+    expect(s.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+    // One that is back sooner is never called long.
+    const quick = stand();
+    quick.updates.update(true);
+    quick.calls[0]!.fail(new OutcomeUnknownError());
+    await quick.settle();
+    quick.clock.advance(LONG_RESTART_MS - 1);
+    quick.welcome("start-2", "2.0.0");
+    quick.clock.advance(LONG_RESTART_MS);
+    expect(quick.shown()).toEqual({ phase: "updated", from: "1.0.0", to: "2.0.0" });
+  });
+
+  it("#5984: the five minutes count from when the restart began, not from the drop of the connection", async () => {
+    const s = stand();
+    s.updates.update(false);
+    s.updates.waits(true);
+    s.clock.advance(LONG_RESTART_MS);
+    expect(s.shown()).toEqual({ phase: "updating", waitsForBots: true });
+    // Its wait for the bots ended: the restart is next, and the connection goes a minute later.
+    s.updates.waits(false);
+    s.clock.advance(60_000);
+    s.calls[0]!.fail(new OutcomeUnknownError());
+    await s.settle();
+    s.clock.advance(LONG_RESTART_MS - 60_001);
+    expect(s.shown()).toEqual({ phase: "restarting" });
+    s.clock.advance(1);
+    expect(s.shown()).toEqual({ phase: "restarting", long: true });
+    // Asked for now while it waited, the same.
+    const now = stand();
+    now.updates.update(false);
+    now.updates.waits(true);
+    now.updates.update(true);
+    now.clock.advance(LONG_RESTART_MS - 1);
+    expect(now.shown()).toEqual({ phase: "restarting" });
+    now.clock.advance(1);
+    expect(now.shown()).toEqual({ phase: "restarting", long: true });
   });
 
   it("#5465: puts away how an update ended once the engine is on another version, updated another way", async () => {
