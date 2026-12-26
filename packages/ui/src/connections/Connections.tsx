@@ -206,7 +206,7 @@ export function useConnectionsSection({
   // takes its place under a switch, nor a later one of its id: the person chooses. With no bot yet
   // (null), the first to come is the one.
   const [botId, setBotId] = useState<string | null>(null);
-  const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
+  const bot = bots.find((each) => each.id === botId) ?? bots[0];
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
