@@ -213,7 +213,11 @@ it("#5884: Edit goes under the page's own id, and is asked for by it", () => {
     expect(parseBridgeCommand(command)).toEqual(command);
   for (const look of [false, "yes", 1, null])
     expect(parseBridgeCommand({ ...edit, look })).toEqual(edit);
-  for (const command of [{ ...edit, editId: "" }, { ...edit, editId: 1 }, { ...asked, edit: 1 }])
+  for (const command of [
+    { ...edit, editId: "" },
+    { ...edit, editId: 1 },
+    { ...asked, edit: 1 },
+  ])
     expect(() => parseBridgeCommand(command)).toThrow("invalid");
 });
 
