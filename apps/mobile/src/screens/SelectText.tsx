@@ -58,8 +58,11 @@ export function SelectText({
   whole: boolean;
   canUse?: (() => boolean) | undefined;
   onRetry?: (() => void) | undefined;
-  /** Where the connection writes: the words go into the composer as a block quote. */
-  onAddToChat: ((words: string) => void) | null;
+  /**
+   * Where the connection writes: the words go into the composer as a block quote, or nothing
+   * does and it says why.
+   */
+  onAddToChat: ((words: string) => string | null) | null;
   /** In a bot's reply, where the engine takes quotes and the connection writes. */
   quote?: {
     bot: string;
@@ -67,6 +70,8 @@ export function SelectText({
     offersSend: () => boolean;
     /** False when the draft can't take another. */
     onAdd: (passage: Passage, comment: string) => boolean;
+    /** Where an unsent comment and its passage wait once the sheet goes. */
+    keep: (passage: Passage, comment: string) => void;
     /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
     onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
@@ -78,6 +83,7 @@ export function SelectText({
   const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
+  const [addNote, setAddNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
   const mounted = useRef(false);
   useEffect(() => {
@@ -86,6 +92,10 @@ export function SelectText({
       mounted.current = false;
     };
   }, []);
+  // A comment typed for a quote is kept with its passage (`keep`) once the sheet goes while it
+  // holds it, by Done or with the chat (#5864). Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
   // Only a whole reply's words can be checked against the engine's.
   const passage =
     quote && result && result.failure === undefined && selection
@@ -163,7 +173,10 @@ export function SelectText({
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
-                onChangeText={setComment}
+                onChangeText={(text) => {
+                  setComment(text);
+                  unsent.current = text.trim() ? () => quote.keep(quoting.passage, text) : null;
+                }}
                 style={{
                   maxHeight: 120,
                   fontFamily: FONTS.regular,
@@ -186,8 +199,10 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (quote.onAdd(quoting.passage, comment)) onClose();
-                    else setQuoteNote(QUOTE_WORDS.full);
+                    if (!quote.onAdd(quoting.passage, comment))
+                      return setQuoteNote(QUOTE_WORDS.full);
+                    unsent.current = null;
+                    onClose();
                   }}
                 />
                 {quoting.sends && (
@@ -200,13 +215,16 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
+                      const kept = unsent.current;
+                      unsent.current = null;
                       void quote
                         .onSend(quoting.passage, comment, () => mounted.current)
                         .then((refused) => {
                           if (!mounted.current) return;
                           setQuoteSending(false);
-                          if (refused === null) onClose();
-                          else setQuoteNote(refused);
+                          if (refused === null) return onClose();
+                          unsent.current = kept;
+                          setQuoteNote(refused);
                         });
                     }}
                   />
@@ -309,6 +327,16 @@ export function SelectText({
             )}
           </>
         )}
+        {addNote && (
+          <Txt
+            testID="add-to-chat-note"
+            size={S["text-sm"]}
+            color="text-muted"
+            style={{ paddingHorizontal: S["space-4"] }}
+          >
+            {addNote}
+          </Txt>
+        )}
         {result && (
           <View
             style={{
@@ -326,8 +354,10 @@ export function SelectText({
                 style={{ minHeight: TOUCH.taskRow }}
                 onPress={() => {
                   if (canUse?.() === false) return;
-                  onAddToChat(selectedText(result.text, selection));
-                  onClose();
+                  const refused = onAddToChat(selectedText(result.text, selection));
+                  if (refused === null) return onClose();
+                  setAddNote(refused);
+                  AccessibilityInfo.announceForAccessibilityWithOptions(refused, { queue: true });
                 }}
               />
             )}

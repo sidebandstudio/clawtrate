@@ -252,6 +252,8 @@ export type RoutineRun = {
   waiting?: true;
   /** On the engine, while that turn hasn't begun: the other computer it was sent for. */
   waitsFor?: string;
+  /** On the engine, that turn's id, which its run in the task goes by. */
+  turnId?: string;
 };
 
 const CRON_REQUEST_RUN_ID =

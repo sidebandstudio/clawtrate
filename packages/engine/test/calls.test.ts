@@ -1,6 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { ENGINE_PROTOCOL, startEngineServer, type EngineRecord } from "../src/index.ts";
 import { CALLS, CALLS_OFF } from "../src/calls/on.ts";
 import {
@@ -46,6 +47,22 @@ const said = (record: EngineRecord, taskId: string, callId: string, text = "Hell
   run(record, "message.send", { taskId, text, call: { id: callId } });
 
 describe("a call in the record", () => {
+  it("#2112: a call and a message give the same missing folder reason during a queued write", () => {
+    const record = testRecord(recordPath(), { botsRoot: tempDir("bots-") });
+    const taskId = taskIdOf(createTask(record));
+    const botId = "bot-1";
+    run(record, "bot.update", { botId, model: "newer" });
+    run(record, "bot.folder", { botId, missing: true });
+    expect(record.view((state) => state.bot(botId))).toMatchObject({
+      status: "ready",
+      failure: "missing",
+    });
+    const reason = refusal(run(record, "message.send", { taskId, text: "Hello" }));
+    expect(reason).toContain("folder is missing");
+    expect(refusal(run(record, "call.start", { taskId, speech: "local" }))).toBe(reason);
+    expect(record.view((state) => state.liveCall(taskId))).toBeUndefined();
+  });
+
   it("#3340: keeps a task's call with its bot, where its speech ran, its voice and pace, and never a sound", () => {
     const path = recordPath();
     const record = testRecord(path);

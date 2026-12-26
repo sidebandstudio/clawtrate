@@ -309,6 +309,38 @@ for (const size of skillSizes)
     });
 
 for (const size of skillSizes)
+  test.describe(`failed skill removals at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#2112: the bot's skill rows show failed removals after Off and Delete", async ({
+      page,
+    }) => {
+      await openFixture(page, `${PANE}&skills=removal`, "dark");
+      await onEngine(page);
+      const skills = skillsOf(page);
+      for (const [name, outcome] of [
+        ["tide-table", "can still use it"],
+        ["trip-costs", "may still be able to use it"],
+      ] as const) {
+        const row = skills.locator(`button[data-bs="skill-${name}"]`);
+        await expect(row).toContainText("Shared");
+        await expect(row.locator("small")).toContainText(
+          `the bot ${outcome}. The next run tries again.`,
+        );
+        expect(
+          await row.evaluate(
+            (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+          ),
+        ).toBe(true);
+      }
+      await skills.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(skills).toHaveScreenshot(`bot-skills-removal-dark-${size.name}.png`);
+    });
+  });
+
+for (const size of skillSizes)
   test.describe(`new skill at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 

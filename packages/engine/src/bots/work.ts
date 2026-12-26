@@ -388,7 +388,7 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
   }
   const found: Bot[] = [];
   for (const { bot, seen } of bots) {
-    if (heldBack(record, botsRoot, bot.id, seen)) continue;
+    if (heldBack(record, botsRoot, bot, seen)) continue;
     try {
       found.push(repairBot(botsRoot, bot.id, seen));
     } catch {
@@ -404,8 +404,9 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
 }
 
 /**
- * On Windows, whether a folder the check would adopt stays where it is, as it is, not adopted: one
- * whose places may carry a link out of it once adopted (`carriesLinksOut`). A folder with no row,
+ * Leave a missing folder to any queued write. Once that work ends, only its own folder can return.
+ * On Windows, leave a folder untouched if its skill links could lead outside it after adoption
+ * (`carriesLinksOut`). A folder with no row,
  * or with the row of a bot being made or failed, is adopted at its own path; one with a removed
  * bot's id is moved to a new id. A link to a skill is a junction there, which holds its target's
  * whole path, so a folder that moves takes along links to where it was, and a bot put back there
@@ -415,13 +416,17 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
 function heldBack(
   record: EngineRecord,
   botsRoot: string,
-  id: string,
+  bot: Bot,
   seen: { dev: bigint; ino: bigint },
 ): boolean {
-  if (process.platform !== "win32") return false;
+  const { id } = bot;
   const row = record.view((state) => state.bot(id));
-  // A queued write checks a missing folder itself. Leave it untouched until then.
-  if (row?.status === "ready") return row.failure === "missing";
+  if (row?.status === "ready") {
+    if (row.failure !== "missing") return false;
+    if (row.createdAt !== bot.createdAt || record.view((state) => state.botWorkWaiting(id)))
+      return true;
+  }
+  if (process.platform !== "win32") return false;
   return carriesLinksOutSync(join(botsRoot, id), row?.status === "removed", seen);
 }
 

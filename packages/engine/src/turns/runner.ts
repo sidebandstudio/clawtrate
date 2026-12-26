@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
 import { isAbsolute, join, sep } from "node:path";
@@ -306,14 +307,14 @@ export const SETTINGS_CHANGED_LINE = settingsChangedLine(true);
  * effort, speed, permissions and model choice, and the task's own model. Compared before and
  * after a bot is resolved, to tell whether any of them changed meanwhile.
  */
-function settingsOf(state: StateView, taskId: string, botId: string): string {
+function settingsOf(state: StateView, taskId: string, botId: string) {
   const row = state.bot(botId);
   const task = state.task(taskId);
-  if (row === undefined || task === undefined) return "";
+  if (row === undefined || task === undefined) return undefined;
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
   const { agent, model, effort, fast, permissions, modelSubscription, rules, askFirst } = row;
-  return JSON.stringify([
+  return {
     agent,
     subscription,
     model,
@@ -321,10 +322,19 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
     fast,
     permissions,
     modelSubscription,
-    task.model,
+    taskModel: task.model,
     rules,
     askFirst,
-  ]);
+  };
+}
+
+type RunSettings = ReturnType<typeof settingsOf>;
+
+/** An ordinary run already set to ask can keep asking if that alone was switched off. */
+function settingsMatch(before: RunSettings, now: RunSettings, keepAsking = false): boolean {
+  if (keepAsking && before?.permissions === "ask" && now?.permissions === "full")
+    return isDeepStrictEqual(before, { ...now, permissions: "ask" });
+  return isDeepStrictEqual(before, now);
 }
 
 /** The settings of a bot as the record has them now, as the engine's resolver answers them. */
@@ -1045,11 +1055,10 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * or subscription) or its `model` (the bot's or the task's) changed. Any other setting that changed
  * gives no reason of its own.
  */
-function settingsMoved(before: string, after: string): string[] {
-  const read = (said: string): unknown[] => (said === "" ? [] : (JSON.parse(said) as unknown[]));
-  const [was, now] = [read(before), read(after)];
-  const moved = (...at: number[]) => at.some((index) => was[index] !== now[index]);
-  return [...(moved(2, 7) ? ["model"] : []), ...(moved(0, 1) ? ["account"] : [])];
+function settingsMoved(before: RunSettings, after: RunSettings): string[] {
+  const model = before?.model !== after?.model || before?.taskModel !== after?.taskModel;
+  const account = before?.agent !== after?.agent || before?.subscription !== after?.subscription;
+  return [...(model ? ["model"] : []), ...(account ? ["account"] : [])];
 }
 
 /** Whether a restart's attempt of `turn` may still go at `now`: still running, and within its limits. */
@@ -1214,7 +1223,7 @@ interface Begun {
   readonly machine: string | undefined;
   /** A restart put it back, on what it began on: the record's settings then (`resumedOn`). */
   readonly resuming: boolean;
-  readonly resumedOn: string;
+  readonly resumedOn: RunSettings;
   /** What a brief routine's run was frozen by, and is handed by: how its session opens too. */
   readonly briefIds: RunIds;
   /** For a turn that only answers: the text files on its message, which go with it as text. */
@@ -2994,6 +3003,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     turn: Running,
     machine: string | undefined,
     updates: number,
+    canStart: () => boolean,
     reopened = false,
   ): Promise<Held | undefined> => {
     const off = AbortSignal.any([turn.halted.signal, stopLinks.signal]);
@@ -3025,6 +3035,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (localSkills && skills !== undefined) await linkFor(turn, task.botId, off);
     if (closing) throw new EngineClosingError();
     if (calledOff(turn, task.id)) return undefined;
+    // A program no longer chosen may refuse to open. Recheck before asking it to start.
+    if (localSkills && skills !== undefined && !canStart()) return undefined;
     checkFolder(task.botId);
     // Read again after that wait, together and with nothing between them and the open: the folder
     // on disk, the folder confirmed now, and the conversation kept with the folder it was made in.
@@ -3223,7 +3235,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
-    await opened.catch((error: unknown) => {
+    const session = await opened.catch((error: unknown) => {
+      // A refusal from a program the person switched away from no longer applies.
+      if (!closing && !calledOff(turn, task.id) && !canStart()) return undefined;
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
       if (error instanceof CantAskEveryTimeError)
@@ -3254,6 +3268,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : undefined;
       throw line === undefined ? error : new SignInLineError(line);
     });
+    if (session === undefined) return undefined;
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
     if (missingOnOpen !== undefined) {
@@ -3273,6 +3288,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn,
         machine,
         updates,
+        canStart,
         true,
       );
     }
@@ -3340,7 +3356,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       const fresh = record.view((state) => ({
         task: state.task(task.id),
-        same: settingsOf(state, task.id, botId) === before,
+        same: settingsMatch(before, settingsOf(state, task.id, botId)),
       }));
       // The engine's own resolver's setup, held to the record's settings now as well: one that
       // answered settings the record doesn't hold is never run on.
@@ -3465,8 +3481,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(choice.model === undefined ? {} : { model: choice.model }),
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
     };
-    // What a restart's attempt resumes on, as the record has it now: held to it again before its
-    // input goes, whatever changed while its session opened.
+    // Hold the turn to these settings again after waiting for skills or resuming on a restart.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId));
     const looked = onlyAnswers ? undefined : changes?.outside(task.botId);
     const begun = resuming
@@ -3552,7 +3567,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.opening.signal.throwIfAborted();
       if (turn.ended) return;
       // Its bot's settings changed during that wait: it begins again, on what they are now.
-      if (!resuming && settings() !== before) {
+      if (!resuming && !settingsMatch(before, settings())) {
         return waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
       }
       const wanted = turn.asks?.of;
@@ -3571,6 +3586,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       turn.more = begun.more !== undefined;
       checkHome(turn, bot);
+      // Check after linking and again once open. A restart keeps its original limits and
+      // settings. An ordinary turn can wait again for the new settings.
+      const canStart = () => {
+        if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
+          checkLimits();
+          finish(turn, "stopped");
+          return false;
+        }
+        const withSkills =
+          machine === undefined && bot.onlyAnswers === undefined && skills !== undefined;
+        if (!resuming && !withSkills) return true;
+        const now = settings();
+        if (settingsMatch(resumedOn, now, !resuming)) return true;
+        if (resuming) endedByRestart(turn, settingsMoved(resumedOn, now));
+        else waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
+        return false;
+      };
       const opened = await sessionFor(
         task,
         messages,
@@ -3581,6 +3613,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         turn,
         machine,
         updates,
+        canStart,
       );
       if (opened === undefined) return finish(turn, "stopped");
       const held = (turn.session = opened);
@@ -3594,22 +3627,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const carried = held.machine === undefined ? undefined : await carry(turn, held, message);
       if (turn.ended) return;
       if (turn.stopRequested) return finish(turn, "stopped");
-      // A restart's attempt is held to its limits again before its input goes: past its time limit
-      // it stops as the limit stops a turn; its task archived meanwhile, it stops.
-      if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
-        setImmediate(() => void closeSession(turn.taskId, held));
-        checkLimits();
-        return finish(turn, "stopped");
-      }
-      // Its bot moved to another model, subscription or other setting while its session opened:
-      // never given its input on what it was not begun on, it ends as the restart ends a turn.
-      if (
-        resuming &&
-        record.view((state) => settingsOf(state, task.id, task.botId)) !== resumedOn
-      ) {
-        setImmediate(() => void closeSession(turn.taskId, held));
-        const now = record.view((state) => settingsOf(state, task.id, task.botId));
-        return endedByRestart(turn, settingsMoved(resumedOn, now));
+      if (!canStart()) {
+        if (resuming) setImmediate(() => void closeSession(turn.taskId, held));
+        else void closeSession(turn.taskId, held);
+        return;
       }
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the

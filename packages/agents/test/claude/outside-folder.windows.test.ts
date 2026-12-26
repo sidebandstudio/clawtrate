@@ -152,7 +152,9 @@ describe.each([KEPT, PLAIN, STRICT])("a bot %s", (bot) => {
     const notes: Call = ["Read", { file_path: join(conversation, "..", "memory", "a.md") }];
     expect(await said(bot, notes, conversation)).toBe(bot === PLAIN ? "let be" : elsewhere);
     await goesOut(places, conversation);
-    expect(looked.filter((path) => /^[\\/]{2}|server/u.test(path))).toEqual([]);
+    // The bot's own drive by its long name is this computer's.
+    const away = /^[\\/]{2}(?![?.]\\[a-z]:)|server/iu;
+    expect(looked.filter((path) => away.test(path))).toEqual([]);
   });
 
   it(`#2110: a bot ${bot} looks in its own folder with no card, with either slash`, async () => {

@@ -76,8 +76,10 @@ export interface SkillStanding {
   current: boolean;
   /** It changed its copy, which it keeps: null when that isn't known. */
   changed: boolean | null;
-  /** Why the bot's last run didn't bring it, when it hasn't come since: one sentence. */
+  /** Why the last run could not put the skill in place or remove it. */
   left?: string;
+  /** The name on the copy we couldn't remove, if the shared skill has since been renamed. */
+  copyName?: string;
 }
 
 /** A file to keep: its path in the skill, its bytes and whether it runs. */
@@ -415,11 +417,14 @@ export function createLibrary(options: {
         const [listed, switched] = [rows.list(deleted), rows.switchedOn()];
         const room = copies.lookRoom();
         const skills = [];
+        const failures = new Map(bots.map((id) => [id, rows.leftFor(id)]));
         for (const { files, ...skill } of listed) {
           const main = mainText(files);
           const on = bots.filter((botId) => switched.get(skill.id)?.includes(botId));
           const standing: SkillStanding[] = [];
-          for (const botId of deleted ? [] : bots) {
+          for (const botId of bots) {
+            const removal = failures.get(botId)?.[skill.id];
+            if (deleted && !removal) continue;
             // Asked in the step that looks in the folder: the bot's run may start between two.
             const copy = rows.copy(skill.id, botId);
             const none = copy.has === null && copy.placing === null;
@@ -434,15 +439,24 @@ export function createLibrary(options: {
             // On its way now, what kept it out before says nothing.
             const comes = copy.placing?.id === copy.now.id;
             const waits = copy.on && !current && !comes && changed !== true;
-            const left = waits ? copies.leftWhy(botId, copy) : undefined;
-            standing.push({ botId, on: copy.on, current, changed, ...(left && { left }) });
+            const left = !copy.on ? removal : waits ? copies.leftWhy(botId, copy) : undefined;
+            const copyName = !copy.on && left ? copy.has?.name : undefined;
+            standing.push({
+              botId,
+              on: copy.on,
+              current,
+              changed,
+              ...(left && { left }),
+              ...(copyName && copyName !== skill.name && { copyName }),
+            });
             yield;
           }
           skills.push({
             ...skill,
             files: files.map(({ path, size, executable }) => ({ path, size, executable })),
             on: deleted ? [] : on,
-            ...(deleted ? { wasOn: on } : { bots: standing }),
+            ...(deleted && { wasOn: on }),
+            ...((!deleted || standing.length > 0) && { bots: standing }),
             description: main === null ? "" : splitSkill(main).description,
           });
           yield;

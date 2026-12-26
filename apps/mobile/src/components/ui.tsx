@@ -5,6 +5,7 @@
 import { buttonStyle, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
+  type ColorValue,
   Pressable,
   Text,
   type ModalProps,
@@ -16,7 +17,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import type { ColorToken, Palette } from "../theme/tokens.ts";
+import { DARK, LIGHT, type ColorToken, type Palette } from "../theme/tokens.ts";
 
 /**
  * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
@@ -24,6 +25,16 @@ import type { ColorToken, Palette } from "../theme/tokens.ts";
  * other window stays upright all the same (`ClawtrateOrientation`).
  */
 export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "landscape"];
+
+/**
+ * The accent for a form's native controls, as one colour iOS draws in light or dark itself. A menu
+ * picker keeps the tint it was made with, so given `c.accent` it stayed in the look the form opened
+ * in when the appearance switched (#6033). The shape `DynamicColorIOS` makes, built by hand because
+ * the tests' stand-ins for react-native have no `DynamicColorIOS`.
+ */
+export const NATIVE_ACCENT = {
+  dynamic: { light: LIGHT.accent, dark: DARK.accent },
+} as unknown as ColorValue;
 
 type Weight = "regular" | "medium" | "strong";
 
