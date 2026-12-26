@@ -284,6 +284,7 @@ export class ChatOut {
           eventId,
           linkId,
           ...(reply && { reply: reply.token }),
+          ...(piece === pieces.at(-1) && { last: true as const }),
           what: what!,
         };
         const result = await socket.ask({ kind: "send", ...call });

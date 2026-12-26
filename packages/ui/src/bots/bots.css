@@ -845,6 +845,15 @@ button.b-choice[data-held] {
   margin-right: 14px;
 }
 
+/* An old agent's update, under its row and level with its words. */
+.b-choice-update {
+  padding: 0 14px 12px 58px;
+}
+
+.b-choice-update > .fr-acts:first-child {
+  margin-top: 0;
+}
+
 /* "Let the gateway choose": set apart from the accounts, its whole line readable. */
 .b-choices.b-gw {
   margin-top: 12px;

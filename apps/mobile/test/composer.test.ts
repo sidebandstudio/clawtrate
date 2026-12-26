@@ -11,6 +11,7 @@ import {
   type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
@@ -22,7 +23,8 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
-import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
+import { linkedOn } from "../src/engine.ts";
+import { BACK, SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -34,7 +36,12 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
-import { fieldMaxHeight } from "../src/presentation/composer.ts";
+import {
+  draftExcerpt,
+  draftPlace,
+  fieldMaxHeight,
+  tuckable,
+} from "../src/presentation/composer.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -63,6 +70,7 @@ vi.mock("react-native", async () => {
   const motion = (await import("./animated-native.ts")).animatedNative();
   return {
     ...motion,
+    LayoutAnimation: { configureNext: () => {}, Types: { easeInEaseOut: "easeInEaseOut" } },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -161,7 +169,7 @@ beforeEach(() => {
 
 /** The scroll view's and the field's native parts: what the chat asks of them. */
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
-const input = { focus: vi.fn() };
+const input = { focus: vi.fn(), blur: vi.fn(), setSelection: vi.fn() };
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView" ? scroll : element.type === "TextInput" ? input : null;
 
@@ -321,6 +329,14 @@ const buttons = (drawn: Drawn, name: string) =>
       ((node.props.accessibilityLabel as string | undefined) ?? textOf(node)) === name,
   );
 const field = (drawn: Drawn) => one(drawn, "composer-field");
+/** What the bar is drawn on where iOS has no glass: a solid surface filling it. */
+const surface = (drawn: Drawn) =>
+  Object.assign(
+    {},
+    ...one(drawn, "composer").find(
+      (node) => (node.type as unknown) === "View" && Array.isArray(node.props.style),
+    ).props.style,
+  ) as Record<string, unknown>;
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
@@ -455,9 +471,9 @@ describe("the composer at the foot of a task's chat on the engine (F-068)", () =
     expect(one(drawn, "composer").props.style).toMatchObject({
       minHeight: 48,
       borderRadius: 24,
-      backgroundColor: LIGHT["bg-raised"],
       borderColor: LIGHT["border-strong"],
     });
+    expect(surface(drawn)).toMatchObject({ borderRadius: 24, backgroundColor: LIGHT["bg-raised"] });
     expect(field(drawn).props).toMatchObject({
       placeholder: "Ask Otto",
       multiline: true,
@@ -509,10 +525,112 @@ describe("the composer at the foot of a task's chat on the engine (F-068)", () =
   it("in dark, the bar and Send take the dark palette", async () => {
     const drawn = await drawOn(await engineChat([]), { dark: true });
     await type(drawn, "Hello");
-    expect(one(drawn, "composer").props.style.backgroundColor).toBe(DARK["bg-raised"]);
+    expect(surface(drawn).backgroundColor).toBe(DARK["bg-raised"]);
     expect(one(drawn, "send").props.style({ pressed: false }).backgroundColor).toBe(
       DARK["bg-inverse"],
     );
+  });
+});
+
+describe("#5848: a long draft tucks away to read the chat", () => {
+  const DRAFT = "Tell the printer the paper is fine. Ask for ___ copies by Thursday, and a proof.";
+  const blank = { start: DRAFT.indexOf("___"), end: DRAFT.indexOf("___") + 3 };
+  const lines = (drawn: Drawn, count: number) =>
+    act(async () =>
+      field(drawn).props.onContentSizeChange({
+        nativeEvent: { contentSize: { width: 280, height: count * 20.4 + 20 } },
+      }),
+    );
+  const row = (drawn: Drawn) => one(drawn, "composer-row").props.style.display as string;
+  beforeEach(() => {
+    for (const each of Object.values(input)) each.mockClear();
+  });
+
+  it("from three lines, tucks into one line of the draft with the keyboard away, and opens again on its blank", async () => {
+    const drawn = await drawOn(await engineChat([]));
+    await type(drawn, DRAFT);
+    await lines(drawn, 2);
+    expect(all(drawn, "draft-tuck")).toEqual([]);
+    await lines(drawn, 3);
+    // The field lets go of the keyboard before it is hidden, so the bar rides down with it.
+    await act(async () => field(drawn).props.onFocus());
+    await press(one(drawn, "draft-tuck"));
+    expect(input.blur).toHaveBeenCalledOnce();
+    expect(row(drawn)).toBe("flex");
+    await act(async () => field(drawn).props.onBlur());
+    expect(row(drawn)).toBe("none");
+    const line = one(drawn, "draft-tucked");
+    expect(line.props.accessibilityLabel).toMatch(/^Draft\. ….*Ask for ___ copies/);
+    input.focus.mockClear();
+    await press(line);
+    expect(row(drawn)).toBe("flex");
+    expect(field(drawn).props.value).toBe(DRAFT);
+    expect(input.focus).toHaveBeenCalled();
+    expect(input.setSelection).toHaveBeenLastCalledWith(blank.start, blank.end);
+  });
+
+  it("a long draft kept from before can be tucked as the chat opens, before iOS says its text's size", async () => {
+    const drawn = await drawOn(await engineChat([]));
+    await type(drawn, DRAFT);
+    const laidOut = (height: number) =>
+      act(async () => field(drawn).props.onLayout({ nativeEvent: { layout: { height } } }));
+    await laidOut(2 * 20.4 + 20);
+    expect(all(drawn, "draft-tuck")).toEqual([]);
+    await laidOut(5 * 20.4 + 20);
+    expect(all(drawn, "draft-tuck")).toHaveLength(1);
+  });
+
+  it("a drag down on the grabber tucks it too, and Stop stays in reach", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat);
+    await sendText(drawn, "Take your time");
+    await settle(() => chat.task().status === "running");
+    await type(drawn, DRAFT);
+    await lines(drawn, 4);
+    const grip = drawn.renderer.root.find(
+      (node) =>
+        (node.type as unknown) === "GestureDetector" &&
+        node.findAll((each) => each.props.testID === "draft-grip").length > 0,
+    );
+    await act(async () => grip.props.gesture.onActivate());
+    expect(all(drawn, "draft-tucked")).toHaveLength(1);
+    expect(
+      all(drawn, "stop").filter((stop) => {
+        for (let at = stop.parent; at; at = at.parent)
+          if (at.props.testID === "composer-row") return false;
+        return true;
+      }),
+    ).toHaveLength(1);
+  });
+
+  it("opens where the caret or the selection was, unless a blank waits to be filled in", () => {
+    const at = (start: number, end = start) => ({ start, end });
+    expect(draftPlace("One two three", at(4))).toEqual(at(4));
+    expect(draftPlace("One two three", null)).toEqual(at(13));
+    expect(draftPlace(DRAFT, at(5, 12))).toEqual(at(5, 12));
+    expect(draftPlace(DRAFT, at(DRAFT.length))).toEqual(blank);
+    expect(draftPlace("___ and then ___", at(16))).toEqual(at(13, 16));
+    expect(draftPlace("___ and then ___", at(0))).toEqual(at(0, 3));
+    // Emphasis and names in code aren't blanks.
+    expect(draftPlace("__init__ is fine", at(9))).toEqual(at(9));
+    // Words taken out since leave the caret at the end.
+    expect(draftPlace("Short", at(40))).toEqual(at(5));
+  });
+
+  it("shows the words around that place on one line", () => {
+    expect(draftExcerpt(DRAFT, blank.start)).toBe(
+      "…is fine. Ask for ___ copies by Thursday, and a proof.",
+    );
+    expect(draftExcerpt("Two\n\nlines", 0)).toBe("Two lines");
+    // At the end, enough of what came before to fill the row.
+    expect(draftExcerpt(DRAFT, DRAFT.length).length).toBeGreaterThan(30);
+    const emoji = draftExcerpt("🌷".repeat(60), 60);
+    expect(emoji.isWellFormed()).toBe(true);
+  });
+
+  it("counts lines at the text size in use", () => {
+    expect(tuckable(3 * 20.4, 1)).toBe(true);
+    expect(tuckable(3 * 20.4, 2)).toBe(false);
   });
 });
 
@@ -1088,5 +1206,258 @@ describe("a new task on the engine (F-282)", () => {
     expect(chat.sent("task.create")).toHaveLength(made);
     expect(sentOn(chat)).toEqual([]);
     expect(drawn.created).toEqual([]);
+  });
+
+  /**
+   * The connection in use dies but still looks open: what the phone writes that `drops` picks
+   * reaches nothing, though it is recorded as sent.
+   */
+  function goDead(chat: EngineChat, drops: (frame: Record<string, unknown>) => boolean) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (drops(frame)) sent.push(frame);
+      else send(data);
+    }) as typeof socket.send;
+    return socket;
+  }
+
+  /** iOS ends the app; the next launch opens New task over what the store kept. */
+  async function relaunch(
+    chat: EngineChat,
+    storage: ReturnType<typeof memoryStorage>,
+    drawn: Drawn,
+  ) {
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: linking(next.client),
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { newTask: true }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    return { back, next };
+  }
+  const RETURNED = "This may already have been sent. Look before you send it again.";
+  /** What New task sent to make its task, with no title, on every connection. */
+  const creates = (chat: EngineChat) =>
+    chat.me.sockets.flatMap(({ sent }) =>
+      sent.filter(
+        (frame) =>
+          frame.kind === "task.create" && (frame.payload as { title?: string }).title === "",
+      ),
+    );
+  /** The phone's client makes a chip's links from its own list (`engine.ts`). */
+  const linking = (client: EngineChat["me"]["client"]) =>
+    Object.assign(client, { linkTasks: (keys: readonly string[]) => linkedOn(client, keys) });
+
+  it("#5864: a new task's first message sent on a connection that died but looked open comes back to New task's box when iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    const tasks = chat.me.client.state.tasksByBot[chat.botId]!.length;
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    expect(field(drawn).props.value).toBe("");
+    const { back, next } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+    expect(texts(back, "composer-returned")).toEqual([RETURNED]);
+    await settle(() => next.client.state.tasksByBot[chat.botId] !== undefined);
+    expect(next.client.state.tasksByBot[chat.botId]).toHaveLength(tasks);
+  });
+
+  it("#5864: a new task made whose first message is lost on a dead connection comes back to New task's box when iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    goDead(chat, (frame) => frame.kind === "message.send");
+    await sendText(drawn, "Start a report");
+    await settle(() => sentOn(chat).length === 1);
+    expect(field(drawn).props.value).toBe("");
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+    expect(texts(back, "composer-returned")).toEqual([RETURNED]);
+  });
+
+  it("#5864: a new task cut off on two connections comes back to New task's box, once, also after iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    chat.held.hold(() => true);
+    const first = goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    chat.held.drop();
+    first.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
+    const second = goDead(chat, (frame) => frame.kind === "task.create");
+    await settle(() => creates(chat).length === 2);
+    second.terminate();
+    await settle(() => field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("Start a report");
+    // Gone once more under its own id, never as a second task.
+    expect(new Set(creates(chat).map((frame) => frame.id)).size).toBe(1);
+    expect(sentOn(chat)).toEqual([]);
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+  });
+
+  it("#5864: a new task's first message with a linked task comes back to New task's box after 10 minutes on a dead connection, and is there once after iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    linking(chat.me.client);
+    const drawn = await drawOn(chat, { newTask: true }, drafts);
+    const where = draftKey(chat.me.client.state.connection, "new:otto");
+    await act(async () => drafts.set(where, "", null, [chat.key]));
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    expect((creates(chat)[0]!.payload as { text?: string }).text).toContain("Start a report");
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("Start a report");
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+  });
+});
+
+describe("a message waiting for the connection on the engine (#5864)", () => {
+  /**
+   * The connection in use dies but still looks open: what the phone writes reaches nothing, though
+   * it is recorded as sent, and nothing comes back.
+   */
+  function goDead(chat: EngineChat) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    return socket;
+  }
+  /** A notice's title and the reason under it, in order. */
+  const notice = (drawn: Drawn) =>
+    one(drawn, "composer-notice")
+      .findAll((node) => node.type === ("Text" as never))
+      .map(textOf);
+
+  it("#5864: Take back puts its words back in the box once, nothing goes once the phone reconnects, and a relaunch brings no second copy", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    const dead = goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.reconnect]);
+    expect(texts(drawn, "outgoing-cancelQueued")).toEqual(["Take back"]);
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => outboxOf(chat).length === 0);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    expect(notice(drawn)).toEqual(["Message taken back.", BACK.taken]);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await act(() => sleep(50));
+    expect(sentOn(chat)).toEqual(["Check the disk"]);
+    expect(yours(drawn)).toEqual([]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    // iOS ends the app: the next launch has the words once, as a draft.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  it("#5864: Message taken back is a plain note with no error buzz, as the person chose it", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    const dead = goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    vi.mocked(notificationAsync).mockClear();
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Message taken back.", BACK.taken]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["bg-inset"]);
+    expect(all(drawn, "notice-dismiss")).toHaveLength(1);
+    expect(notificationAsync).not.toHaveBeenCalled();
+  });
+
+  it("#5864: a send that comes back unsure says Couldn't confirm this message, above why", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    vi.mocked(notificationAsync).mockClear();
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["danger-soft"]);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
+    expect(field(drawn).props.value).toBe("Check the disk");
+  });
+
+  it("#5894: an empty chat on the engine waits for its machine by name, with the line under it", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat);
+    chat.held.hold(() => true);
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status !== "connected");
+    expect(
+      one(drawn, "chat-empty")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual([
+      "Waiting for your computer",
+      "This conversation loads when the connection returns.",
+    ]);
   });
 });

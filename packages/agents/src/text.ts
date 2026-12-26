@@ -4,9 +4,18 @@
 
 const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** The characters of `text` as a person sees them: an accented letter or a joined emoji is one. */
-export const graphemes = (text: string): string[] =>
-  Array.from(GRAPHEMES.segment(text), (part) => part.segment);
+/**
+ * The characters of `text` as a person sees them: an accented letter or a joined emoji is one. With
+ * `most`, only that many from its beginning, and no more of it is read.
+ */
+export function graphemes(text: string, most = Infinity): string[] {
+  const seen: string[] = [];
+  for (const { segment } of GRAPHEMES.segment(text)) {
+    if (seen.length >= most) break;
+    seen.push(segment);
+  }
+  return seen;
+}
 
 /**
  * What breaks a line or hides itself: control and format characters (the joiner inside an emoji

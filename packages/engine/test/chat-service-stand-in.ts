@@ -268,7 +268,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         linkId,
         eventId,
         // Slack's times have parts of a millisecond.
-        sentAt: Date.now() + (place.service === "slack" ? 0.25 : 0),
+        sentAt: Date.now() + s.ahead + (place.service === "slack" ? 0.25 : 0),
         threadId: `100.${events}`,
         // A plain message of a person's own conversation is written in it.
         ...(place.service === "slack" &&
@@ -389,7 +389,11 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
       case "start": {
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
         asked.set(request, { service: call.service });
-        return void say({ request, url: `${origin}/link/${request}`, until: Date.now() + 600_000 });
+        return void say({
+          request,
+          url: `${origin}/link/${request}`,
+          until: Date.now() + s.ahead + 600_000,
+        });
       }
       case "channel": {
         // Whose it is comes from the link: only their direct messages here prove a person.
@@ -397,7 +401,7 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
         if (by?.audience !== "private") return refuse("refused");
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
         asked.set(request, { service: by.service, finished: true, through: call.linkId });
-        return void say({ request, until: Date.now() + 600_000 });
+        return void say({ request, until: Date.now() + s.ahead + 600_000 });
       }
       case "finish": {
         const request = asked.get(call.request);
@@ -458,7 +462,11 @@ export async function chatService(atEnd: (stop: () => void) => unknown = onTestF
           return refuse("refused");
         const request = `${s.signedIn.at(-1)}.r${++requests}`;
         asked.set(request, { service: "slack", reads: call.linkId });
-        return void say({ request, url: `${origin}/link/${request}`, until: Date.now() + 600_000 });
+        return void say({
+          request,
+          url: `${origin}/link/${request}`,
+          until: Date.now() + s.ahead + 600_000,
+        });
       }
       case "read-off":
         s.reading.delete(call.linkId);
@@ -657,6 +665,7 @@ export async function chatEngine(
   }: {
     home?: string;
     clock?: ReturnType<typeof steppedClock>;
+    /** The service alone, with work from direct messages, when left out. */
     config?: ChatServiceConfig | null;
     pushUrl?: string;
     /** A stand-in for Google, for an engine whose bots may use an account. */
@@ -710,7 +719,7 @@ export async function chatEngine(
     clock,
     ...(pushUrl !== undefined && { pushUrl }),
     ...(google !== undefined && { google }),
-    ...(config !== null && { chat: config ?? { origin: service.origin } }),
+    ...(config !== null && { chat: config ?? { origin: service.origin, work: true } }),
   });
   let closed = false;
   const close = async () => {

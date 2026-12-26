@@ -140,7 +140,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       const surface = await openPanel(page);
       await expect(surface).toContainText("Clawtrate 0.1.0 is available for Devbox");
       await expect(surface.locator("small")).toHaveText([
-        "Updating restarts Clawtrate on Devbox for about a minute.",
+        "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
       ]);
       await expect(surface.getByRole("button")).toHaveText(["Update Clawtrate on Devbox"]);
       await expect(filled(surface)).toHaveText(["Update Clawtrate on Devbox"]);
@@ -244,7 +244,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(surface.locator(".engine-scene")).toHaveAttribute("data-phase", "failed");
       await expect(surface.locator('[id$="-lights"]')).toHaveAttribute("opacity", "0");
       await expect(surface.locator('[id$="-oops"]')).toHaveAttribute("opacity", "1");
-      await expect(surface.getByRole("status")).toContainText("hasn't come back after 5 minutes");
+      await expect(surface.getByRole("status")).toContainText("hasn't come back after 25 minutes");
       await picture(surface, shot("timed-out"));
       await page.keyboard.press("Escape");
       await openPanel(page);
@@ -336,7 +336,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       for (const [scene, line, press] of [
         [
           "older-ssh",
-          "Updating restarts Clawtrate on Devbox for about a minute.",
+          "Updating restarts Clawtrate on Devbox. This usually takes about a minute. With a long chat history it can take longer.",
           "Update Clawtrate on Devbox",
         ],
         ["older-ssh-working", "Otto is working, so updating now stops it.", "Update now"],

@@ -634,18 +634,18 @@ class Builder {
     this.look = look;
   }
 
-  /** From now on, pictures and links are looked up in `part`'s own relationships. */
+  /** Each note, header or footer starts with its own relationships and no open field. */
   readPart(part: string, rels: Map<string, Rel>) {
     this.part = part;
     this.rels = rels;
     this.previous = null;
+    this.fields = [];
+    this.inCode = 0;
   }
 
   /** A header's or footer's blocks, from its part, with no field left open from another part. */
   frame(root: XmlNode, part: string, rels: Map<string, Rel>): Block[] {
     this.readPart(part, rels);
-    this.fields = [];
-    this.inCode = 0;
     this.inFrame = true;
     try {
       return this.blocksOf(root, 1);
@@ -1428,7 +1428,9 @@ export async function readDocx(bytes: Uint8Array): Promise<DocxDocument> {
 async function read(bytes: Uint8Array): Promise<DocxDocument> {
   const zip = openZip(bytes);
   const top = await relsOf(zip, "");
-  const main = [...top.values()].find((rel) => relKind(rel.type) === "officeDocument");
+  const main = [...top.values()].find(
+    (rel) => relKind(rel.type) === "officeDocument" && !rel.external,
+  );
   const part = main ? resolveTarget("", main.target) : "word/document.xml";
   const document = await partOf(zip, part);
   const body = document && child(document, "w:body");
@@ -1545,10 +1547,12 @@ async function read(bytes: Uint8Array): Promise<DocxDocument> {
     const byId = new Map<string, XmlNode>();
     for (const note of elements(root, `w:${kind}`))
       if (!byId.has(note.attrs["w:id"] ?? "")) byId.set(note.attrs["w:id"] ?? "", note);
-    builder.readPart(name, await relsOf(zip, name));
+    const noteRels = await relsOf(zip, name);
     for (const { id, number } of wanted) {
       const note = byId.get(id);
-      if (note) notes.push({ number, blocks: builder.blocksOf(note, 1) });
+      if (!note) continue;
+      builder.readPart(name, noteRels);
+      notes.push({ number, blocks: builder.blocksOf(note, 1) });
     }
   }
   notes.sort((a, b) => a.number - b.number);

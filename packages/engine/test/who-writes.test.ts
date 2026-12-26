@@ -433,7 +433,13 @@ const WRITES_NOT = [
   ...["import.start", "import.stop", "import.settle", "import.undo.task"],
   // Agent programs, subscriptions and the question a bot's page asks one.
   ...["agent.ask", "agent.ask.stop", "agent.ask.subscriptions", "agents.look", "agent.install"],
-  ...["agent.sign-in", "agent.sign-in.stop", "agent.sign-in.away", "agent.sign-in.code"],
+  ...[
+    "agent.update",
+    "agent.sign-in",
+    "agent.sign-in.stop",
+    "agent.sign-in.away",
+    "agent.sign-in.code",
+  ],
   ...["agent.sign-in.away.stop", "limits.read", "subscription.add", "subscription.rename"],
   ...["subscription.remove", "subscription.add.undo", "subscription.default.set"],
   "subscription.home.confirm",

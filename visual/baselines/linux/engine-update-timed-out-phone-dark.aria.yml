@@ -1,4 +1,4 @@
 - dialog "Clawtrate update":
   - group "Clawtrate update":
-    - status: Couldn't update Clawtrate on Devbox. Clawtrate on Devbox hasn't come back after 5 minutes.
+    - status: Couldn't update Clawtrate on Devbox. Clawtrate on Devbox hasn't come back after 25 minutes.
     - button "Try again"

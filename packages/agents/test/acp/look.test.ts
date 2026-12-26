@@ -255,7 +255,8 @@ describe("a look at OpenCode", () => {
     expect(runs.splice(0)).toEqual(["auth"]);
     appendFileSync(join(input.env.PATH!, "opencode"), "# another\n");
     answers.version = "1.4.11\n";
-    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true, needs: "asks" });
+    const old = { needs: "asks", tooOld: "1.4.11\n" };
+    expect(await adapter.look(input)).toEqual({ found: true, signedIn: true, ...old });
     expect(runs.splice(0)).toEqual(["--version", "auth"]);
     // Another program found, as a change of the PATH brings one.
     await adapter.look(lookOf({ readModels: () => false }));
@@ -299,12 +300,13 @@ describe("a look at OpenCode", () => {
       await vi.waitFor(() => expect(look).toBeDefined());
       return look;
     };
-    expect(await cutOff()).toEqual({ found: true, signedIn: true });
+    expect(await cutOff()).toEqual({ found: true, signedIn: true, needs: "version" });
     answers.version = "1.4.11\n";
     expect(await adapter.look(input)).toMatchObject({ needs: "asks" });
     // What was known of the same file stands.
     answers.version = null;
-    expect(await cutOff()).toEqual({ found: true, signedIn: true, needs: "asks" });
+    const old = { needs: "asks", tooOld: "1.4.11\n" };
+    expect(await cutOff()).toEqual({ found: true, signedIn: true, ...old });
     expect(seen).toEqual([{ signedIn: true }, { signedIn: true }, { signedIn: true }]);
   });
 

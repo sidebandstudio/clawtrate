@@ -691,7 +691,7 @@ export class AcpSession implements AgentSession {
         const ending = this.#ending(answer);
         // An older OpenCode ends the turn of a conversation it doesn't have like any other.
         if (turn.heard === 0 && "outcome" in ending && ending.outcome === "finished") {
-          const message = `${this.#agent.name} doesn't have this conversation any more`;
+          const message = `${this.#agent.name} doesn't have this conversation any more. Send your message again to go on with what's in this chat.`;
           const failure = { kind: "other", message } as const;
           if (this.#asksGone(turn, failure) && (await this.#endedAsGone(turn, failure))) return;
         }
