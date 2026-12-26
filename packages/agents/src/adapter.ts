@@ -359,9 +359,10 @@ export interface DeviceSignIn {
   readonly exited: Promise<void>;
 }
 
+/** `find-late`: the look for the program took too long, so nothing was started. */
 export type DeviceSignInStart =
   | { readonly started: DeviceSignIn }
-  | { readonly failed: "not-found" | "device-off" | "could-not-start" };
+  | { readonly failed: "not-found" | "device-off" | "could-not-start" | "find-late" };
 
 export interface LookInput {
   readonly env: Readonly<Record<string, string>>;
@@ -520,13 +521,33 @@ export interface TurnInput {
   readonly choice?: TurnChoice;
 }
 
+/** What a program said of input after its time to answer was over; `why` is its refusal's words. */
+export type LateAnswer = { readonly took: true } | { readonly took: false; readonly why: string };
+
+/**
+ * Input went to the agent's program, which never said whether it took it: it ended first, its
+ * session was closed, or, with `later`, it runs and didn't answer in time. `later` is its answer,
+ * if one still comes, and undefined once none can.
+ */
+export class UnansweredError extends Error {
+  readonly later: Promise<LateAnswer | undefined> | undefined;
+  constructor(message: string, later?: Promise<LateAnswer | undefined>) {
+    super(message);
+    this.name = "UnansweredError";
+    this.later = later;
+  }
+}
+
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
 export interface AgentSession {
   /** A new listener first receives the session's current state. Returns the unsubscribe. */
   subscribe(listener: (event: AgentEvent) => void): () => void;
   startTurn(input: TurnInput): Promise<void>;
-  /** Rejects when the adapter's capabilities say it cannot steer. */
+  /**
+   * Rejects when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the
+   * agent may have the input all the same; any other rejection, that it hasn't taken it.
+   */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
   respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;

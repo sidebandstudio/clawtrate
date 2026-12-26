@@ -23,6 +23,7 @@ import {
 import { MACHINE_WORDS as M, overTailscale } from "../presentation/gateway-state.ts";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
+  AccessibilityInfo,
   AppState,
   Image,
   Linking,
@@ -659,7 +660,7 @@ type CodePage =
       problem?: SetupCodeProblem;
       engineHost?: string;
     }
-  | { name: "review"; url: string; expiresAtMs: number; engine: EngineLink }
+  | { name: "review"; from: SetupCodeSource; url: string; expiresAtMs: number; engine: EngineLink }
   /** With `join` once the engine holds the code until a yes from a device already connected. */
   | { name: "connecting"; join?: JoinWait };
 
@@ -679,6 +680,10 @@ export function SetupCodeEntry({
   );
   const [value, setValue] = useState("");
   const [scanNotice, setScanNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (page.name === "scan" && scanNotice)
+      AccessibilityInfo.announceForAccessibilityWithOptions(scanNotice, { queue: true });
+  }, [page.name, scanNotice]);
   const scanning = useRef(source === "scan");
   const [selection] = useState(setupCodeSelection);
   const mounted = useRef(false);
@@ -710,7 +715,7 @@ export function SetupCodeEntry({
       } else showPage({ name: "paste", problem: found.problem });
     } else if (selection.choose(found.review)) {
       const { url, expiresAtMs, engine } = found.review;
-      showPage({ name: "review", url, expiresAtMs, engine });
+      showPage({ name: "review", from, url, expiresAtMs, engine });
     }
   };
   const scan = ({ count, value }: { count: number; value?: string }) => {
@@ -726,7 +731,7 @@ export function SetupCodeEntry({
     selection.clear();
     setValue("");
     setScanNotice(null);
-    showPage(source === "scan" ? { name: "scan" } : { name: "paste" });
+    showPage({ name: page.name === "review" ? page.from : source });
   };
   const leave = (next: () => void) => {
     scanning.current = false;

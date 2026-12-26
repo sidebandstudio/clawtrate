@@ -101,6 +101,16 @@ export type View = "preview" | "source" | "changes";
 const nameOf = (path: string) => path.split("/").pop() ?? path;
 const isMarkdown = (name: string) => /\.(md|markdown|mdx)$/i.test(name);
 
+/** A new byte array reopens the PDF and focuses its Find field. Keep the bytes when only the
+ * file's facts changed. Whole files sent for Save have no content hash. */
+function refreshedFile(previous: FileRead | null, next: Unshown): Unshown {
+  const old: Unshown | null = previous?.status === "cannot-show" ? previous : null;
+  const data = old?.data;
+  if (!data || !next.data || data.length !== next.data.length) return next;
+  for (let i = 0; i < data.length; i++) if (data[i] !== next.data[i]) return next;
+  return { ...next, data };
+}
+
 /** How long "Updated just now" and a write that didn't finish stay. */
 const NOTE_MS = 4000;
 
@@ -121,6 +131,7 @@ export function checkoutCompared(
 export function Reader({
   bridge,
   source,
+  visible = true,
   bot,
   transcript,
   list,
@@ -139,6 +150,7 @@ export function Reader({
 }: {
   bridge: ClawtrateBridge;
   source: ReaderSource;
+  visible?: boolean;
   bot: string;
   transcript: Transcript | undefined;
   list: TaskFileList | null;
@@ -242,8 +254,10 @@ export function Reader({
             then?.(changed);
           } else {
             // Content loaded before stays under a failure or a missing file.
-            setOutcome(result);
-            if (result.status === "cannot-show") setShown(null);
+            if (result.status === "cannot-show") {
+              setOutcome((previous) => refreshedFile(previous, result));
+              setShown(null);
+            } else setOutcome(result);
             then?.(null);
           }
         });
@@ -251,17 +265,19 @@ export function Reader({
     [bridge],
   );
 
-  // The reader is keyed by its file, so it starts empty; it reads once mounted.
+  // The task list refreshes when Library returns. A file opened through the bot's folder
+  // has no list entry to tell us it changed, so read it again when the tab comes back.
+  const shouldRead = !outside && (!engine || source.kind !== "workspace" || visible);
   useEffect(() => {
     let live = true;
     queueMicrotask(() => {
-      if (live && !outside) load();
+      if (live && shouldRead) load();
     });
     return () => {
       live = false;
       generation.current += 1;
     };
-  }, [load, outside]);
+  }, [load, shouldRead]);
 
   // While a file tool writes this path: say so; when its result lands, read it again.
   const path = source.path;
@@ -383,9 +399,15 @@ export function Reader({
     keepZoom(where, pdfVersion, { kind: "pdf", zoom });
   }, [where, pdfVersion, zoomOf, zoom]);
   const current: View | null = view && views.includes(view) ? view : (views[0] ?? null);
+  // End the old search before drawing new content. Otherwise Find scrolls back to its match
+  // after the reader has returned to the start.
+  const version = engine && source.kind === "workspace" ? (shown?.hash ?? pdfVersion) : null;
+  const [searchVersion, setSearchVersion] = useState(version);
+  const resetFind = searchVersion !== version;
+  if (resetFind) setSearchVersion(version);
   const tools = useReaderTools({
-    scope: kindScope(drawn, shown, current, name),
-    pdf: pdfShown !== null,
+    scope: resetFind ? null : kindScope(drawn, shown, current, name),
+    pdf: !resetFind && pdfShown !== null,
     view: current ?? "",
     drawn: pdfShown ?? shown,
     bodyRef,

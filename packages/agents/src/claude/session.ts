@@ -712,6 +712,8 @@ export class ClaudeSession implements AgentSession {
   async steerTurn(input: SteerInput): Promise<void> {
     const turn = this.#turn;
     if (!turn) throw new Error("no turn is running");
+    // Its program has ended, and the turn only waits to hear why: nothing would take this.
+    if (this.#early !== undefined) throw new Error("Claude Code has ended");
     this.#input.beforeActing?.();
     this.#push(turn, { ...this.#message(input), priority: "next" });
   }

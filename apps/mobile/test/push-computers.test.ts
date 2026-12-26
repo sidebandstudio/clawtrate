@@ -31,6 +31,7 @@ function phone(briefs: Briefs | null = null) {
       registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
     },
     briefs,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
   };
   const settings = new Map<string, string>();
   const kept = {

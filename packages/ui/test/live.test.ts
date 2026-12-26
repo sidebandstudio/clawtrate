@@ -32,6 +32,7 @@ import {
   elapsed,
   endingOf,
   folderExplains,
+  folderNotice,
   folderWords,
   outgoingBubbles,
   sendName,
@@ -1193,6 +1194,21 @@ describe("#592: once the connection is up, nothing says offline, whatever the lo
 });
 
 describe("F-762 a missing folder's refusal", () => {
+  it("#2112: Check again replaces the missing folder directions when its links couldn't be checked", () => {
+    const words = folderWords({ name: "Otto", missingFolder: "bots/otto" })!;
+    const title = "The folder is back.";
+    const reason = "Clawtrate couldn't check its skill links yet.";
+    const message = `${title} ${reason}`;
+    for (const line of [
+      message,
+      `Error invoking remote method 'clawtrate:command': Error: ${message}`,
+    ]) {
+      expect(folderNotice(words, line)).toEqual({ title, reason, error: null });
+    }
+    expect(folderNotice(words, null)).toEqual({ ...words, error: null });
+    expect(folderNotice(words, "Not connected.")).toEqual({ ...words, error: "Not connected." });
+  });
+
   it("is the card's own sentence, as the engine says it and across the desktop's IPC", () => {
     const words = folderWords({ name: "Otto", missingFolder: "/Volumes/Work/otto" });
     const sentence = "Otto's folder is missing. Put it back at /Volumes/Work/otto, or remove Otto.";

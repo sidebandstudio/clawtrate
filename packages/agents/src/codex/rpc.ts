@@ -1,6 +1,7 @@
 // Codex's JSON-RPC over a transport: our requests and their answers, its notifications, and its
 // requests to us. Codex leaves out the "jsonrpc" field, and so do we.
 
+import { UnansweredError } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { ProgramNeedsError, programNeedsLine } from "../find.ts";
 import { refuseUntried, TRIED } from "../tried.ts";
@@ -41,10 +42,13 @@ export const ANSWER_DEADLINES_MS: Readonly<Record<string, number>> = {
 export class NoAnswerError extends Error {
   readonly kind = "no_answer";
   readonly step: string;
-  constructor(step: string) {
+  /** Its answer, if one still comes. */
+  readonly later: Promise<unknown>;
+  constructor(step: string, later: Promise<unknown>) {
     super(`Codex did not answer ${step} in time`);
     this.name = "NoAnswerError";
     this.step = step;
+    this.later = later;
   }
 }
 
@@ -105,8 +109,12 @@ export class Rpc {
     if (deadline !== undefined) {
       void this.#clock.sleep(deadline).then(() => {
         const waiting = this.#pending.get(id);
-        this.#pending.delete(id);
-        waiting?.reject(new NoAnswerError(method));
+        if (waiting === undefined) return;
+        const later = Promise.withResolvers<unknown>();
+        // Nobody has to listen for it.
+        later.promise.catch(() => {});
+        this.#pending.set(id, later);
+        waiting.reject(new NoAnswerError(method, later.promise));
       });
     }
     return answer;
@@ -132,7 +140,7 @@ export class Rpc {
     }
   }
 
-  /** Stops listening; requests still waiting fail. */
+  /** Stops listening; requests still waiting fail, each as one Codex may have (`UnansweredError`). */
   detach(): void {
     for (const unsubscribe of this.#unsubscribe) unsubscribe();
     this.#end(new Error("the session is closed"));
@@ -140,7 +148,7 @@ export class Rpc {
 
   #end(error: Error) {
     this.#ended ??= error;
-    for (const { reject } of this.#pending.values()) reject(this.#ended);
+    for (const { reject } of this.#pending.values()) reject(new UnansweredError(error.message));
     this.#pending.clear();
   }
 

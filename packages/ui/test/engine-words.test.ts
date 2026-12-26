@@ -297,6 +297,38 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     }
   });
 
+  it("#5957: words the bot may already have say so on the card, with Try again to send them once more", () => {
+    const line =
+      "Clawtrate restarted before it could tell whether Otto got this. " +
+      "Check what Otto did before you send it again.";
+    const { ending, said, html } = card(
+      { message: line, kind: "other", detail: line },
+      { reportedStartAt: NOW, anchorItemId: "m1" },
+    );
+    expect(ending).toBe("failed");
+    // Not the way it leads: sending twice is what the line warns of.
+    expect(said).toMatchObject({ reason: line, details: null, retryLeads: false });
+    expect(html).toContain(shown(line));
+    expect(html).toContain(">Try again</button>");
+  });
+
+  it("#6093: once the message went again, its card says why and no longer offers Try again", () => {
+    const line = "Codex hasn't said whether Otto got this. Check what Otto does.";
+    for (const [ending, change] of [
+      ["failed", { reportedStartAt: NOW }],
+      ["not-run", {}],
+    ] as const) {
+      const at = { ...change, anchorItemId: "m1" };
+      const error = { message: line, kind: "other", detail: line };
+      const { ending: drawn, said, html } = card(error, { ...at, sentAgain: true });
+      expect(drawn).toBe(ending);
+      expect(said.resend).toBeNull();
+      expect(html).toContain(shown(line));
+      expect(html).not.toContain(">Try again</button>");
+      expect(card(error, at).html).toContain(">Try again</button>");
+    }
+  });
+
   it("shows the line whole where a server is named for a model, and offers no other model", () => {
     const line =
       "This bot's rules are not enforced on Codex: using model. Change its rules or what it runs on.";

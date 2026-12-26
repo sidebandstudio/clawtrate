@@ -15,6 +15,7 @@ import {
   MAX_SUBSCRIPTION_WINDOWS,
   refusalNow,
   STOP_TASKS_WAIT_MS,
+  UnansweredError,
   UNHEARD_NOTICES,
 } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
@@ -416,7 +417,21 @@ export class CodexSession implements AgentSession {
         expectedTurnId,
       });
     } catch (error) {
-      throw this.#error(error);
+      // Sent, and not answered: Codex may have it. Its own refusal, or one never sent, is an error
+      // like any other.
+      if (error instanceof NoAnswerError)
+        throw new UnansweredError(
+          error.message,
+          error.later.then(
+            () => ({ took: true }),
+            (late: unknown) =>
+              late instanceof RpcError
+                ? { took: false, why: this.#error(late).message }
+                : undefined,
+          ),
+        );
+      const told = this.#error(error);
+      throw error instanceof UnansweredError ? new UnansweredError(told.message) : told;
     }
   }
 

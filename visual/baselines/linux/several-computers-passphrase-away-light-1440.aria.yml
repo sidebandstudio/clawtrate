@@ -1,0 +1,41 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "mini":
+  - button "Back to Computers": Computers
+  - heading "mini" [level=3]
+  - text: Over SSH Your SSH key for mini needs its passphrase.
+  - button "About Your SSH key for mini needs its passphrase."
+  - text: Run the command below in PowerShell as an administrator. Then run
+  - code: ssh-add
+  - text: in a normal PowerShell window, type the passphrase and press Try again. Passphrase needed
+  - code: Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent
+  - button "Copy command"
+  - status
+  - button "Try again"
+  - button "Remove Clawtrate from mini…"
+  - status
+- status

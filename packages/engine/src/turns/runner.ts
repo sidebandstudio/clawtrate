@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { mayGoAgain } from "./recovery.ts";
+import { mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -29,6 +29,7 @@ import {
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
+  UnansweredError,
   UntriedVersionError,
   type AgentAdapter,
   type AgentCapabilities,
@@ -513,7 +514,11 @@ export const NO_SUBSCRIPTION_THERE =
 
 /** What the runner asks of the bots' folders about their skills. */
 export interface BotSkills {
-  link(botId: string, signal?: AbortSignal): readonly LeftSkill[] | Promise<readonly LeftSkill[]>;
+  link(
+    botId: string,
+    signal: AbortSignal,
+    incomplete: (path: string, linked: readonly string[]) => void,
+  ): readonly LeftSkill[] | Promise<readonly LeftSkill[]>;
   /**
    * Resolves true once no program of the bot's steps is left running (on Windows one told to end
    * can outlive its step), or false when `signal` stops the wait first.
@@ -1451,10 +1456,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const ending = new Map<AgentSession, { botId: string; done: Promise<boolean> | null }>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
+  const unlinked = new Map<string, Map<string, Set<string>>>();
   const stopLinks = new AbortController();
 
   /** By bot: how often its sessions were outdated (`TurnRunner.reopen`). */
   const outdatings = new Map<string, number>();
+  const reopen = (botId: string) => {
+    outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
+  };
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -1672,9 +1681,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (signal?.aborted === true) return;
       try {
         if (missingFolder(botId) !== undefined) return;
-        const left = await skills.link(botId, stopLinks.signal);
+        const now = new Map<string, Set<string>>();
+        const left = await skills.link(botId, stopLinks.signal, (path, linked) => {
+          now.set(path, new Set(linked));
+        });
         // Stopped as the runner closed: the places it says are the stop's, not the bot's.
-        if (!stopLinks.signal.aborted) sayLeft(turn, botId, left);
+        if (stopLinks.signal.aborted) return;
+        // A program that only looks at startup missed these skills even if their files never changed.
+        const before = unlinked.get(botId);
+        for (const { path, linked } of left) now.set(path, new Set(linked));
+        // A place can gain one link while another still fails there.
+        if (before) {
+          for (const [path, linked] of before) {
+            const current = now.get(path);
+            if (!current || [...current].some((name) => !linked.has(name))) {
+              reopen(botId);
+              break;
+            }
+          }
+        }
+        if (now.size) unlinked.set(botId, now);
+        else unlinked.delete(botId);
+        sayLeft(turn, botId, left);
       } catch {
         // The bot's folder could not be read now: the next step tries again.
       }
@@ -1960,13 +1988,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * A turn on a machine whose link went before its input did: nothing ran there, so it waits for
    * the machine again (`turn.requeue`), as a message sent while it was away does. Its next start is
    * a new run, counted from nothing against `KEPT_A_TURN`: this one wrote nothing the machine sent.
-   * So does one here whose settings changed as it waited for an update. `line` is why it failed,
-   * where it can't be queued again.
+   * So does one here whose settings changed as it waited for an update, and, no sooner than
+   * `after`, one whose program couldn't be started. `line` is why it failed, where it can't be
+   * queued again.
    */
-  const waitsAgain = (turn: Running, line = MACHINE_GONE): void => {
+  const waitsAgain = (turn: Running, line = MACHINE_GONE, after?: number): void => {
     if (turn.ended) return;
     const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
       turnId: turn.id,
+      ...(after !== undefined && { after }),
     })?.events.some((event) => event.kind === "turn.requeued");
     if (requeued !== true) {
       if (turn.stopRequested) return finish(turn, "stopped");
@@ -3208,6 +3238,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ...choice,
             answersOnly: true,
             ...(secrets.length === 0 ? {} : { secrets }),
+            signal: turn.opening.signal,
           },
     );
     const gone = () => closing || deleted(task.id);
@@ -3900,6 +3931,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Its session was still opening when a Stop or the engine closing ended that.
       const cut = turn.session === undefined && turn.opening.signal.aborted;
       if (cut && turn.stopRequested) return finish(turn, "stopped");
+      // Not for a refusal of the engine's own, which a later start gets too.
+      const failure = failureOf(error);
+      const notStarted =
+        turn.session === undefined && failure.kind === "other" && !(error instanceof LineError);
+      const now = clock.now();
+      if (!cut && notStarted && record.view((state) => startsLater(state, turn, now)))
+        return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
@@ -3958,6 +3996,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn !== undefined && !turn.ended) noteWait(turn);
   };
 
+  /**
+   * What came of each steer that isn't to be given again, by its effect, until that is written: a
+   * write that fails runs the effect again, and the program may have the words.
+   */
+  const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
+
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
 
@@ -3976,8 +4020,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const { messageId, text } = effect.payload as { messageId: string; text: string };
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
+      // What the program said of words it was given, when it said anything (`message.requeue`).
+      let { said, later } = steersOver.get(effect.effectId) ?? { said: {}, later: undefined };
       const turn = runningFor(effect.payload);
-      if (turn !== undefined) {
+      if (turn !== undefined && !steersOver.has(effect.effectId)) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
@@ -4023,17 +4069,31 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             await unconfirmedUntil(held, held.session.steerTurn(input));
             return undefined;
           }
-        } catch {
+        } catch (error) {
           if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
           // The agent would not take it: the message gets a turn of its own, and the run is as it
-          // was, still waiting if it did.
+          // was, still waiting if it did. One it may have taken gets one that has failed.
           turn.stirred = stirred;
+          if (!(error instanceof UnansweredError)) said = { refused: true };
+          else {
+            later = error.later;
+            said = later ? { silent: true } : { stopped: !closing };
+          }
+          steersOver.set(effect.effectId, { said, later });
         }
       }
       waitsStill(String(effect.payload.taskId));
       mustCommit(String(effect.payload.taskId), `${effect.effectId}:requeue`, "message.requeue", {
         messageId,
+        ...said,
         ...(givenBefore && { given: true }),
+      });
+      steersOver.delete(effect.effectId);
+      const { taskId, turnId } = effect.payload;
+      void later?.then((answer) => {
+        const payload = { messageId, turnId, ...answer };
+        if (answer)
+          commitAs(String(taskId), `${effect.effectId}:late`, "message.answered-late", payload);
       });
       return undefined;
     },
@@ -4138,9 +4198,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return turn?.waitingSince !== undefined && turn.asking.size === 0;
     },
     closeBot,
-    reopen(botId) {
-      outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
-    },
+    reopen,
     skillMoved(botId, name) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;

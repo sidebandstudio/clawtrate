@@ -178,15 +178,24 @@ let idle: NodeJS.Timeout | undefined;
 let held = 0;
 let retryAt = 0;
 let engines = 0;
+/** The last engine began to close: a read still under way starts no helper. */
+let closed = false;
 let reporting = 0;
 const closing = new Set<Promise<void>>();
+/** How long one answer may take, once the helper is ready. */
 const WAIT_MS = 5_000;
+/**
+ * How long PowerShell itself may take to start, as in `junctions.ts` and `scan.ts`: on a busy or slow
+ * computer, or just after it starts, that can be far longer than an answer.
+ */
+const START_MS = 30_000;
+let starting: Promise<void> | undefined;
 
 // The pipe answers in order. Wait for its last outstanding reply without blocking the engine.
 // A held directory alone doesn't occupy the pipe, and a file read needn't wait for its release.
 let pending: Promise<unknown> | undefined;
 export async function afterFolderRequests<T>(read: () => T): Promise<T> {
-  if (process.platform === "win32" && !pipe) await warm();
+  if (process.platform === "win32") await warm();
   while (pending) await pending;
   return read();
 }
@@ -213,7 +222,7 @@ function unavailable(worker: Worker): void {
 }
 
 function start(): Worker | undefined {
-  if (Date.now() < retryAt) return undefined;
+  if (closed || Date.now() < retryAt) return undefined;
   let worker: Worker;
   try {
     worker = new Worker(PIPE, {
@@ -237,8 +246,9 @@ function start(): Worker | undefined {
   return worker;
 }
 
+/** Lets an idle helper stop. One that still starts has its whole `START_MS`, and rests once ready. */
 function rest(worker: Worker): void {
-  if (worker !== pipe || held !== 0) return;
+  if (worker !== pipe || held !== 0 || starting) return;
   worker.unref();
   clearTimeout(idle);
   if (reporting === 0) idle = setTimeout(() => stop(worker), 10_000).unref();
@@ -246,23 +256,32 @@ function rest(worker: Worker): void {
 
 /** Wait for startup off the engine thread, also on the first read after an idle stop. */
 async function warm(): Promise<void> {
-  if (pipe) {
-    await pending;
-    return;
+  if (!pipe) {
+    const worker = (pipe = start());
+    if (!worker) return;
+    worker.ref();
+    const timer = setTimeout(() => unavailable(worker), START_MS);
+    const ready = new Promise<void>((resolve) => {
+      worker.once("message", () => resolve());
+      worker.once("exit", () => resolve());
+    }).then(() => {
+      clearTimeout(timer);
+      if (starting === ready) starting = undefined;
+      rest(worker);
+    });
+    starting = ready;
   }
-  const worker = (pipe = start());
-  if (!worker) return;
-  worker.ref();
-  const timer = setTimeout(() => unavailable(worker), WAIT_MS);
-  const ready = new Promise<void>((resolve) => {
-    worker.once("message", () => resolve());
-    worker.once("exit", () => resolve());
-  });
-  pending = ready;
-  await ready;
-  if (pending === ready) pending = undefined;
+  await starting;
+}
+
+/** As `warm`, but goes on after `WAIT_MS` while a slow helper still starts. */
+async function warmSoon(): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([
+    warm().then(() => pending),
+    new Promise<void>((resolve) => (timer = setTimeout(resolve, WAIT_MS))),
+  ]);
   clearTimeout(timer);
-  rest(worker);
 }
 
 /** A turn can report files at any time, including after a long wait for an answer. */
@@ -270,22 +289,30 @@ export async function prepareReports(): Promise<() => void> {
   clearTimeout(idle);
   // A new turn gets a fresh attempt even if a previous batch failed. Never restart per row.
   if (reporting++ === 0 && !pipe) retryAt = 0;
-  await warm();
+  await warmSoon();
   return () => {
     reporting--;
     if (pipe) rest(pipe);
   };
 }
 
-/** Warm the shared helper on startup. The last engine waits for its child on shutdown. */
-export async function prepareFolderReads(): Promise<() => Promise<void>> {
+/**
+ * Warm the shared helper on startup. The last engine waits for its child on shutdown: one that still
+ * starts is stopped at once, so nothing waits for it, and any other once `rest` has ended.
+ */
+export async function prepareFolderReads(): Promise<(rest?: Promise<unknown>) => Promise<void>> {
   engines++;
-  await warm();
-  return async () => {
+  closed = false;
+  await warmSoon();
+  return async (rest) => {
     if (--engines !== 0) return;
+    closed = true;
+    if (pipe && starting) stop(pipe);
+    await rest;
     // A cancelled search may still be waiting for a late answer. Closing the last
     // engine releases those handles too, even if the helper never answers.
-    if (pipe) stop(pipe);
+    // An engine that opened meanwhile keeps the helper.
+    if (pipe && engines === 0) stop(pipe);
     await Promise.all(closing);
   };
 }
@@ -297,11 +324,15 @@ function send(worker: Worker, id: number, line: string): Int32Array {
   return slot;
 }
 
-function answered(worker: Worker, slot: Int32Array): boolean {
-  if (worker !== pipe) return false;
+/** What the helper says; undefined when it gave no answer. */
+function answered(worker: Worker, slot: Int32Array): boolean | undefined {
+  if (worker !== pipe) return undefined;
   const result = Atomics.load(slot, 0);
-  if (result <= 0) unavailable(worker);
-  else rest(worker);
+  if (result <= 0) {
+    unavailable(worker);
+    return undefined;
+  }
+  rest(worker);
   if (result === 3) throw Object.assign(new Error("access denied"), { code: "EACCES" });
   if (result === 4) throw Object.assign(new Error("file in use"), { code: "EBUSY" });
   return result === 2;
@@ -313,8 +344,8 @@ interface Request {
   line: string;
 }
 
-function ask({ worker, id, line }: Request): boolean {
-  if (worker !== pipe) return false;
+function ask({ worker, id, line }: Request): boolean | undefined {
+  if (worker !== pipe) return undefined;
   const slot = send(worker, id, line);
   Atomics.wait(slot, 0, 0, WAIT_MS);
   return answered(worker, slot);
@@ -322,27 +353,28 @@ function ask({ worker, id, line }: Request): boolean {
 
 type Seen = NonNullable<Folder["whole"]>;
 
+/** False for a path that is never one in the folder; undefined while no helper can be asked. */
 function request(
   operation: "folder" | "file" | "check",
   path: string,
   top: Seen,
   names: readonly string[],
   entries: readonly (Seen | undefined)[],
-): Request | undefined {
-  if (names.length !== entries.length || !path.isWellFormed()) return undefined;
+): Request | false | undefined {
+  if (names.length !== entries.length || !path.isWellFormed()) return false;
   const word = (s: string) => Buffer.from(s, "utf16le").toString("base64");
   const id = ++serial;
   const fields = [operation, id, top.dev, top.ino, word(path)];
   for (const [at, part] of names.entries()) {
     if (!part.isWellFormed() || !part || part === "." || part === ".." || /[\\/\0:]/.test(part)) {
-      return undefined;
+      return false;
     }
     const entry = entries[at];
-    if (entry && entry.dev !== top.dev) return undefined;
+    if (entry && entry.dev !== top.dev) return false;
     fields.push(entry?.ino ?? "-", word(part));
   }
-  // A synchronous report must never wait for PowerShell startup after a lost helper.
-  if (!pipe && reporting && operation === "check") return undefined;
+  // A synchronous report must never wait for PowerShell startup, also after a lost helper.
+  if (starting || (!pipe && reporting && operation === "check")) return undefined;
   const worker = (pipe ??= start());
   return worker && { worker, id, line: fields.join(" ") };
 }
@@ -351,16 +383,27 @@ function request(
  * One report or page may name thousands of files below one missing folder. Check that
  * first missing name once per batch, only for consecutive walks that still find it
  * absent directly under the same root. Never reuse facts about an existing entry.
+ * These checks block the engine, so a batch asks nothing more once it has waited as long as one
+ * answer may take. The check says undefined when it got no answer: the path stays unchecked.
  */
 export function verifyPaths(path: string, top: Seen) {
   if (process.platform !== "win32") return undefined;
   let missing: string | undefined;
-  return (names: readonly string[], entries: readonly (Seen | undefined)[]): boolean => {
+  let waited = 0;
+  return (
+    names: readonly string[],
+    entries: readonly (Seen | undefined)[],
+  ): boolean | undefined => {
     const absent = names.length === 1 && entries[0] === undefined ? names[0] : undefined;
     if (absent !== undefined && absent === missing) return true;
     missing = undefined;
     const check = request("check", path, top, names, entries);
-    if (!check || !ask(check)) return false;
+    if (!check) return check;
+    if (waited >= WAIT_MS) return undefined;
+    const from = performance.now();
+    const fits = ask(check);
+    waited += performance.now() - from;
+    if (!fits) return fits;
     missing = absent;
     return true;
   };
@@ -370,7 +413,7 @@ function pathRequest(
   folders: readonly Folder[],
   file?: { name: string; entry: Seen },
   operation: "file" | "check" = "file",
-): Request | undefined {
+): Request | false | undefined {
   const top = folders[0] as Folder;
   if (!top.whole) return undefined;
   const entries: Seen[] = [];
@@ -399,7 +442,7 @@ export function holdPath(
   return () => {
     if (worker !== pipe) return false;
     held--;
-    return ask({ worker, id, line: "end " + id });
+    return ask({ worker, id, line: "end " + id }) === true;
   };
 }
 
@@ -410,7 +453,7 @@ async function waitForReply({ worker, id, line }: Request): Promise<boolean> {
   pending = reply;
   try {
     await reply;
-    return answered(worker, slot);
+    return answered(worker, slot) === true;
   } finally {
     if (pending === reply) pending = undefined;
   }
@@ -431,6 +474,7 @@ export async function checkFolderFile(
 export async function holdFolder(
   folders: readonly Folder[],
 ): Promise<(() => Promise<boolean>) | undefined> {
+  await warm();
   const open = pathRequest(folders);
   if (!open) return undefined;
   const { worker, id } = open;

@@ -22,7 +22,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { KEY } from "../../../packages/core/test/client-harness.ts";
 import { until } from "../../../packages/core/test/helpers.ts";
-import { stamp } from "../../../packages/engine-client/test/engine.ts";
+import { peer, stamp } from "../../../packages/engine-client/test/engine.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
 import { runNoteWords } from "../../../packages/ui/src/routines/refusals.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
@@ -745,6 +745,35 @@ describe("how a run ended on the engine, in the chat's rows (#55)", () => {
     expect(kinds(plain.t())).not.toContain("run-line");
   });
 
+  it("#1422: a page starting inside a finished run keeps its Worked line before the next message and only the latest line at the foot", async () => {
+    const { chat, t, send } = await onEngine([
+      [work("c1"), { type: "say", pieces: ["Both disks have room."] }],
+      [work("c2"), work("c3"), { type: "say", pieces: ["The first has 40 GB free."] }],
+    ]);
+    await send();
+    await until(() => t().runs[0]?.state === "completed");
+    await send("How much on the first?");
+    await until(() => t().runs[1]?.state === "completed");
+
+    // Reopen at the first reply, with the message that started its run on the previous page.
+    const reader = await peer(chat.address, {
+      rewrite(frame) {
+        if (frame.t === "follow" && frame.stream === "task") frame.limit = 3;
+      },
+    });
+    await reader.apply({ type: "openSession", key: chat.key });
+    await until(() => reader.client.state.transcripts[chat.key]?.status === "ready");
+    const page = reader.client.state.transcripts[chat.key]!;
+    expect(page.hasMore).toBe(true);
+    expect(shown(page).filter((row) => row.kind !== "stamp")).toMatchObject([
+      { kind: "bot", text: "Both disks have room." },
+      { kind: "run-line", runId: t().runs[0]!.id, text: "Worked · 1 action" },
+      { kind: "user", text: "How much on the first?" },
+      { kind: "bot", text: "The first has 40 GB free." },
+      { kind: "run-line", runId: t().runs[1]!.id, text: "Worked · 2 actions" },
+    ]);
+  });
+
   it("F-090: a stopped action run ends with the stop note and one line counting its calls", async () => {
     const pace = paced();
     const made = await onEngine([[work("c1"), work("c2"), PAUSE]], pace);
@@ -1140,9 +1169,9 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     error: { message: REASON, kind: "other" },
   });
   /** The failed run's card, its message the routine's or, `own`, the person's. */
-  const cardOf = (own = false) =>
+  const cardOf = (own = false, run: Run = failed) =>
     endingRows(
-      failed,
+      run,
       blank({
         items: [
           {
@@ -1151,7 +1180,7 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
             ...(!own && { sender: "check-in" as const, routineId: ROUTINE.id }),
           },
         ],
-        runs: [failed],
+        runs: [run],
       }),
       "Otto",
       true,
@@ -1240,6 +1269,10 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     }
     const skipped = await drawCard([{ ...ROUTINE, lastRunAt: 20, lastStatus: "skipped" }]);
     expect(label(skipped.drawn)).toBe("Run now");
+  });
+
+  it("#6093: a message that went again no longer offers Try again", () => {
+    expect(cardOf(true, { ...failed, sentAgain: true })).toMatchObject({ tryAgain: null });
   });
 
   it("#5276: the person's own failed message keeps Try again, and offers no Run now", async () => {

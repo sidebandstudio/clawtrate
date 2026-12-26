@@ -367,7 +367,7 @@ export type WaitGaveUp =
   | { why: "host-unknown" }
   | { why: "key-not-kept" }
   | { why: "other-key"; result: MachineResult }
-  | { why: "sign-in-failed" };
+  | { why: "sign-in-failed"; passphrase?: true };
 
 /**
  * How long the host keeps trying an engine whose tries fail before it gives up and says it can't
@@ -1128,6 +1128,8 @@ export type TranscriptItem = {
   pictures?: ChatPicture[];
   /** The other files the bot's messages of this item hand over, in their order. Absent when none. */
   files?: ChatFile[];
+  /** The engine's message ordinal for a file or picture, also listed as `HandedFileEntry.seq`. */
+  handedOrdinal?: number;
   /** The files a person's message carried, in the order sent. Absent when none. */
   attachments?: SentAttachment[];
   /**
@@ -2386,6 +2388,8 @@ export type BotHome = {
   replaced?: true;
   /** Not `connected`: its engine didn't show its key (`WaitGaveUp`). Its bots stay listed. */
   keyFound?: KeyFound;
+  /** On Windows, SSH couldn't open this computer's key without its passphrase. */
+  passphrase?: true;
   /**
    * Not `connected` yet, and nothing for the person to do: a setup code just made its session, and
    * the host still tries that session's first connection; or its engine is connected, and its bots,

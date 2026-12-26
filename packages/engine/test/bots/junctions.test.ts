@@ -5,7 +5,15 @@
 import type * as childProcess from "node:child_process";
 import type { EventEmitter } from "node:events";
 import type * as fs from "node:fs";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { PassThrough } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -18,7 +26,8 @@ import {
   type Lacking,
   makeJunctions,
 } from "../../src/bots/junctions.ts";
-import { scanPlaces } from "../../src/bots/scan.ts";
+import { leavingFor, moveOut, ownBots } from "../../src/move.ts";
+import { SCAN_TIMEOUT_MS, scanPlaces } from "../../src/bots/scan.ts";
 import {
   addSkillFile,
   botCallers,
@@ -27,9 +36,11 @@ import {
   checkBots,
   createBot,
   createBotResolver,
+  createCheckInScheduler,
   createTurnRunner,
   EngineClosingError,
   linkBotSkills,
+  recheckFolder,
   Live,
 } from "../../src/index.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
@@ -77,10 +88,9 @@ vi.mock("node:child_process", async (importOriginal) => {
     }
     return program;
   };
-  const spawnSync = () =>
-    started.failure === "refused"
-      ? { error: new Error("Access denied"), status: null }
-      : { signal: "SIGTERM", status: null };
+  const spawnSync = () => {
+    throw new Error("A folder scan held up the engine.");
+  };
   return { ...original, spawn, spawnSync, default: { ...original, spawn, spawnSync } };
 });
 
@@ -175,7 +185,7 @@ describe("the program that makes a bot's skill junctions", () => {
     },
   );
 
-  it("takes its answer when every link has its outcome", async () => {
+  it("#2112: takes its answer when every link has its outcome", async () => {
     const run = makeJunctions(botFolder(), ID, [PLACE]);
     await answer(last(), ["made 0 alpha", "taken 0 beta", "done"]);
     expect(await run).toEqual([{ made: ["alpha"], taken: ["beta"], stopped: false }]);
@@ -238,10 +248,12 @@ describe("the program that makes a bot's skill junctions", () => {
         });
       const before = tree();
       failPowerShell(failure);
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       expect(row()).toMatchObject({ failure: "missing" });
       const count = programs().length;
-      expect(await check()).toEqual(missing);
+      expect(await check()).toEqual({
+        refused: "The folder is back. Clawtrate couldn't check its skill links yet.",
+      });
       expect(programs()).toHaveLength(count + 1);
       const edit = botCallers({ record, botsRoot })["bot.file.write"]!;
       expect(edit({ botId, name: "USER.md", text: "New", hash: null })).toHaveProperty("refused");
@@ -258,6 +270,396 @@ describe("the program that makes a bot's skill junctions", () => {
     });
   }
 
+  it("#2112: an incomplete scan never reports a different bot's folder as back", async () => {
+    const botsRoot = tempDir("junction-return-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const read = botReaders({ record, botsRoot })["bot.file"]!;
+    const check = () => read({ botId, name: "SOUL.md" }, new AbortController().signal);
+    const missing = await check();
+    expect(missing).toMatchObject({ refused: expect.stringContaining("folder is missing") });
+    createBot(botsRoot, { id: botId, name: "Other", agent: "codex", at: 1 });
+    failPowerShell("stopped");
+    expect(await check()).toEqual(missing);
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+  });
+
+  it("#2112: startup reserves a found folder while a different bot claims the same id", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const bot = { id: "found", name: "Discovered", agent: "codex", at: 1 } as const;
+    createBot(botsRoot, bot);
+    const file = join(botsRoot, bot.id, "CLAUDE.md");
+    rmSync(file);
+    const count = programs().length;
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count + 1);
+    expect(record.view((state) => state.bot("bot-1")?.failure)).toBe("missing");
+    expect(record.view((state) => state.bot(bot.id))).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    const payload = { name: "Found", job: "", agent: "codex" };
+    const duplicate = record.commit({
+      id: "duplicate",
+      kind: "bot.create",
+      payload: { ...payload, name: bot.name },
+      at: 2,
+    });
+    expect(duplicate.receipt.status).toBe("refused");
+    const created = record.commit({ id: "claim", kind: "bot.create", payload, at: 2 });
+    expect(created.receipt.error).toBeNull();
+    expect(record.view((state) => state.bot("found-2")?.createdAt)).toBe(2);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(existsSync(file)).toBe(true);
+    expect(record.view((state) => state.bot(bot.id))).toMatchObject({
+      status: "ready",
+      createdAt: 1,
+    });
+    expect(record.view((state) => state.bot("found-2")?.status)).toBe("creating");
+  });
+
+  it("#2112: a newly found bot cannot start a run or add a skill until its check finishes", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "found";
+    createBot(botsRoot, { id: botId, name: "Found", agent: "codex", at: 1 });
+    const start = (id: string) =>
+      record.commit({ id, kind: "task.create", payload: { botId, text: "Plan the day." }, at: 2 });
+    const add = botCallers({ record, botsRoot })["bot.skill.add"]!;
+    const skill = { botId, name: "notes", description: "Take notes", text: "Write a list." };
+    const file = join(botsRoot, botId, "skills", skill.name, "SKILL.md");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count + 1);
+    const refused = start("before");
+    expect(refused.receipt.error).toBe("That bot is not ready.");
+    expect(refused.events).toEqual([]);
+    expect(add(skill)).toEqual({ refused: "No such bot." });
+    expect(existsSync(file)).toBe(false);
+    expect(programs()).toHaveLength(count + 1);
+
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(add(skill)).toEqual({ value: {} });
+    expect(existsSync(file)).toBe(true);
+    expect(programs()).toHaveLength(count + 2);
+    await answer(last(), ["made 0 notes", "made 1 notes", "done"]);
+    const accepted = start("after");
+    expect(accepted.receipt.status).toBe("accepted");
+    expect(record.snapshot(taskIdOf(accepted)).turns).toMatchObject([{ status: "queued" }]);
+  });
+
+  it("#2112: a routine due during startup shares its bot's scan and waits for repair", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const clock = manualClock();
+    const schedule = { kind: "once", at: 3_600_000 };
+    const payload = { botId, name: "Once", text: "Plan the day.", schedule };
+    expect(
+      record.commit({ id: "once", kind: "checkin.create", payload, at: 0 }).receipt.error,
+    ).toBeNull();
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    const file = join(botsRoot, botId, "CLAUDE.md");
+    rmSync(file);
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const scheduler = createCheckInScheduler({
+      record,
+      clock,
+      recheckBot: (id, signal) => recheckFolder(record, botsRoot, id, signal),
+    });
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    clock.advance(schedule.at);
+    expect(scheduler.tick()).toBe(0);
+    expect(programs()).toHaveLength(count + 1);
+    expect(existsSync(file)).toBe(false);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(existsSync(file)).toBe(true);
+    expect(record.view((state) => state.bot(botId)?.status)).toBe("ready");
+    expect(record.readers()["checkins.due"]!({ now: clock.now() })).toEqual({ value: [] });
+    expect(scheduler.lastError).toBeUndefined();
+  });
+
+  it.each(["safe", "unfinished"])(
+    "#2112: Check again shares the startup scan when its result is %s",
+    async (result) => {
+      const botsRoot = tempDir("junction-start-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      record.commit({
+        id: "missing",
+        kind: "bot.folder",
+        payload: { botId, missing: true },
+        at: 1,
+      });
+      createBot(botsRoot, { id: botId, name: "Bot", job: "Notes", agent: "codex", at: 0 });
+      const file = join(botsRoot, botId, "CLAUDE.md");
+      rmSync(file);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const count = programs().length;
+      const checked = checkBots({ record, botsRoot });
+      const read = botReaders({ record, botsRoot })["bot.file"]!;
+      const answerFile = read({ botId, name: "SOUL.md" }, new AbortController().signal);
+      expect(programs()).toHaveLength(count + 1);
+      expect(existsSync(file)).toBe(false);
+      expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+      if (result === "safe") await answer(last(), ["place 0 none", "place 1 none", "done"]);
+      else end(last());
+      await checked;
+      expect(programs()).toHaveLength(count + 1);
+      if (result === "safe") {
+        expect(await answerFile).toMatchObject({ value: { text: "Notes\n" } });
+        expect(existsSync(file)).toBe(true);
+        expect(record.view((state) => state.bot(botId)?.failure)).toBeNull();
+      } else {
+        expect(await answerFile).toEqual({
+          refused: "The folder is back. Clawtrate couldn't check its skill links yet.",
+        });
+        expect(existsSync(file)).toBe(false);
+        expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+      }
+    },
+  );
+
+  it("#2112: startup leaves another bot's folder under a missing bot's id untouched", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Other", agent: "codex", at: 2 });
+    const file = join(botsRoot, botId, "CLAUDE.md");
+    rmSync(file);
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count);
+    await checked;
+    expect(existsSync(file)).toBe(false);
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+  });
+
+  it.each(["finish", "stop"])(
+    "#2112: after two startup writes fail, later checks %s and release all five folders",
+    async (action) => {
+      const botsRoot = tempDir("junction-start-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const ids = ["a", "b", "c", "d", "e"];
+      for (const id of ids) createBot(botsRoot, { id, name: id, agent: "codex", at: 1 });
+      const full = new Error("Disk full");
+      const commit = record.commit.bind(record);
+      const writes: string[] = [];
+      const spy = vi.spyOn(record, "commit").mockImplementation((command) => {
+        if (command.kind === "bot.check" && typeof command.payload.checked === "string") {
+          writes.push(command.payload.checked);
+          if (writes.length <= 2) throw full;
+        }
+        return commit(command);
+      });
+      onTestFinished(() => void spy.mockRestore());
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const count = programs().length;
+      const stop = new AbortController();
+      const checked = Promise.resolve(checkBots({ record, botsRoot, signal: stop.signal })).catch(
+        (error: unknown) => error,
+      );
+      const waiting = Promise.all(ids.map((id) => recheckFolder(record, botsRoot, id)));
+      expect(programs()).toHaveLength(count + 2);
+      const finish = async (index: number) => {
+        await answer(programs()[count + index]!, ["place 0 none", "place 1 none", "done"]);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      };
+      await finish(0);
+      await finish(1);
+      expect(writes).toEqual(["a", "b"]);
+      expect(programs()).toHaveLength(count + 4);
+      expect(await settled(checked)).toBe(false);
+      expect(await settled(waiting)).toBe(false);
+      if (action === "stop") {
+        stop.abort();
+        expect(
+          programs()
+            .slice(count + 2)
+            .map((child) => child.told),
+        ).toEqual([1, 1]);
+      }
+      await finish(2);
+      await finish(3);
+      if (action === "finish") await finish(4);
+      expect(await checked).toBe(full);
+      expect(await settled(waiting)).toBe(true);
+      expect(record.view((state) => state.folderChecks.size)).toBe(0);
+      expect(programs()).toHaveLength(count + (action === "stop" ? 4 : 5));
+      expect(writes).toEqual(action === "stop" ? ["a", "b"] : ids);
+      const adopted = record.view((state) => ids.filter((id) => state.bot(id)?.status === "ready"));
+      expect(adopted).toEqual(action === "stop" ? [] : ["c", "d", "e"]);
+    },
+  );
+
+  it("#2112: a returned bot recovers when startup first adopts a bot on its messages-from list", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "back";
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, botsRoot) });
+    const bot = { name: "Back", agent: "codex", job: "" };
+    expect(
+      record.commit({ id: "create", kind: "bot.create", payload: bot, at: 1 }).receipt.error,
+    ).toBeNull();
+    await worker.drain();
+    const payload = { botId, closedTo: ["found"] };
+    expect(
+      record.commit({ id: "list", kind: "bot.update", payload, at: 2 }).receipt.error,
+    ).toBeNull();
+    await worker.drain();
+    await worker.stop();
+    const folder = join(botsRoot, botId);
+    const away = join(botsRoot, ".away");
+    renameSync(folder, away);
+    await recheckFolder(record, botsRoot, botId);
+    const row = () => record.view((state) => state.bot(botId));
+    expect(row()).toMatchObject({ failure: "missing", closedTo: ["found"] });
+    const sequence = row()?.botSequence;
+    expect(sequence).toBeGreaterThan(0);
+    renameSync(away, folder);
+    createBot(botsRoot, { id: "found", name: "Found", agent: "codex", at: 3 });
+    const file = join(botsRoot, botId, "CLAUDE.md");
+    rmSync(file);
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count + 2);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(record.view((state) => state.bot("found")?.status)).toBe("ready");
+    expect(row()).toMatchObject({ failure: "missing", closedTo: null, botSequence: sequence });
+    expect(existsSync(file)).toBe(false);
+    await answer(programs()[count]!, ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(row()).toMatchObject({
+      status: "ready",
+      failure: null,
+      closedTo: null,
+      botSequence: sequence,
+    });
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it("#2112: startup adopts a checked folder while another waits and stops that scan on shutdown", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    for (const id of ["first", "second"]) {
+      createBot(botsRoot, { id, name: id, agent: "codex", at: 1 });
+      rmSync(join(botsRoot, id, "CLAUDE.md"));
+    }
+    const count = programs().length;
+    const stop = new AbortController();
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checked = checkBots({ record, botsRoot, signal: stop.signal });
+    expect(programs()).toHaveLength(count + 2);
+    const waiting = programs()[count]!;
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    // Let the completed scan settle its row while the other process is still running.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const adopted = () =>
+      ["first", "second"].filter((id) => record.view((state) => state.bot(id)?.status === "ready"));
+    const repaired = () =>
+      ["first", "second"].filter((id) => existsSync(join(botsRoot, id, "CLAUDE.md")));
+    expect(adopted()).toHaveLength(1);
+    expect(repaired()).toEqual(adopted());
+    stop.abort();
+    expect(waiting.told).toBe(1);
+    await answer(waiting, ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(adopted()).toHaveLength(1);
+    expect(repaired()).toEqual(adopted());
+  });
+
+  it("#2112: a machine move checks a returned folder before reading the bot", async () => {
+    const botsRoot = tempDir("junction-move-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    const own = ownBots({ record, botsRoot, closeBot: async () => {} });
+    const read = vi.spyOn(own, "read");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const moving = leavingFor(own, tempDir("move-"), "home/join", botId);
+    expect(programs()).toHaveLength(count + 1);
+    expect(read).not.toHaveBeenCalled();
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    expect(await moving).toMatchObject({ folder: join(botsRoot, botId) });
+    expect(read).toHaveBeenCalledOnce();
+    expect(record.view((state) => state.bot(botId)?.failure)).toBeNull();
+  });
+
+  it.each(["check", "move"])(
+    "#2112: shutdown stops a machine %s before a late scan can restore or read the bot",
+    async (step) => {
+      const botsRoot = tempDir("junction-move-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      record.commit({
+        id: "missing",
+        kind: "bot.folder",
+        payload: { botId, missing: true },
+        at: 1,
+      });
+      createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+      const own = ownBots({ record, botsRoot, closeBot: async () => {} });
+      const read = vi.spyOn(own, "read");
+      const ask = vi.fn(async () => ({}));
+      const stop = new AbortController();
+      const parent = tempDir("move-");
+      const takes = [false, false, [], undefined, stop.signal] as const;
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const count = programs().length;
+      const moving =
+        step === "check"
+          ? leavingFor(own, parent, "home/join", botId, ...takes)
+          : moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
+      expect(programs()).toHaveLength(count + 1);
+      const child = last();
+      stop.abort();
+      await answer(child, ["place 0 none", "place 1 none", "done"]);
+      await expect(moving).rejects.toBe(stop.signal.reason);
+      expect(child.told).toBe(1);
+      expect(read).not.toHaveBeenCalled();
+      expect(ask).not.toHaveBeenCalled();
+      expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+    },
+  );
+
+  it("#2112: a move leaves the folder in place and reports an unfinished link check", async () => {
+    const botsRoot = tempDir("junction-move-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    const own = ownBots({ record, botsRoot, closeBot: async () => {} });
+    failPowerShell("stopped");
+    await expect(leavingFor(own, tempDir("move-"), "home/join", botId)).rejects.toThrow(
+      "The folder is back. Clawtrate couldn't check its skill links yet.",
+    );
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+    expect(existsSync(join(botsRoot, botId, "bot.json"))).toBe(true);
+  });
+
   it("#2112: passes a name with spaces and Unicode as one word and checks the reply", async () => {
     const name = "Caf\u00e9 orders (new)";
     const encoded = "~" + Buffer.from(name, "utf16le").toString("base64");
@@ -269,7 +671,7 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(await run).toEqual([{ made: [name], taken: [], stopped: false }]);
   });
 
-  it("hands the program each link's target as seen, each folder from the bot's down, and takes changed for one", async () => {
+  it("#2112: hands the program each link's target as seen, each folder from the bot's down, and takes changed for one", async () => {
     const other: Lacking = {
       parts: [".agents", "skills"],
       seen: [null, null],
@@ -299,14 +701,130 @@ describe("the program that makes a bot's skill junctions", () => {
   });
 
   for (const lines of [["done"], ["made 0 alpha", "done"]]) {
-    it(`answers the place as stopped when the program says only ${lines.join(", ")}`, async () => {
+    it(`#2112: answers the place as stopped when the program says only ${lines.join(", ")}`, async () => {
       const run = makeJunctions(botFolder(), ID, [PLACE]);
       await answer(last(), lines);
       expect(await run).toEqual([STOPPED]);
     });
   }
 
-  it("lets a run past its time go after a bounded wait, and starts none in its folder until it ends", async () => {
+  it.each(["ten minutes", "a skill change"])(
+    "#2112: after a timeout only this bot avoids another wait until %s",
+    async (until) => {
+      const root = tempDir("junction-delay-");
+      for (const id of ["one", "two"]) {
+        createBot(root, { id, name: id, agent: "codex" });
+        addSkillFile(root, id, ["skills", "alpha", "SKILL.md"], Buffer.from("# Alpha"));
+      }
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      });
+      const first = linkBotSkills(root, "one");
+      const slow = last();
+      vi.advanceTimersByTime(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
+      const left = await first;
+      expect(left).toHaveLength(2);
+      const turn = linkBotSkills(root, "one", {}, new AbortController().signal);
+      expect(await settled(turn)).toBe(true);
+      expect(await turn).toEqual(left);
+      end(slow);
+      const count = programs().length;
+      const other = linkBotSkills(root, "two");
+      expect(programs()).toHaveLength(count + 1);
+      await answer(last(), ["made 0 alpha", "made 1 alpha", "done"]);
+      expect(await other).toEqual([]);
+      vi.advanceTimersByTime(9 * 60_000);
+      const edit = linkBotSkills(root, "one");
+      expect(programs()).toHaveLength(count + 1);
+      expect(await edit).toEqual(left);
+      if (until === "ten minutes") vi.advanceTimersByTime(60_000);
+      else addSkillFile(root, "one", ["skills", "alpha", "guide.md"], Buffer.from("New"));
+      const next = linkBotSkills(root, "one");
+      expect(programs()).toHaveLength(count + 2);
+      await answer(last(), ["made 0 alpha", "made 1 alpha", "done"]);
+      expect(await next).toEqual([]);
+    },
+  );
+
+  it("#2112: a retry after a timeout leaves the current destination for a returning skill free", async () => {
+    const root = tempDir("junction-waiting-");
+    createBot(root, { id: "one", name: "One", agent: "codex" });
+    addSkillFile(root, "one", ["skills", "alpha", "SKILL.md"], Buffer.from("# Alpha"));
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    let waiting = [".agents/skills/alpha"];
+    const link = () => linkBotSkills(root, "one", {}, undefined, () => waiting);
+    const first = link();
+    const slow = last();
+    vi.advanceTimersByTime(JUNCTIONS_TIMEOUT_MS);
+    end(slow);
+    expect(await first).toMatchObject([{ path: ".claude/skills" }]);
+
+    waiting = [".claude/skills/alpha"];
+    expect(await link()).toMatchObject([{ path: ".agents/skills" }]);
+    expect(last()).toBe(slow);
+    vi.advanceTimersByTime(10 * 60_000);
+    const retry = link();
+    expect(last()).not.toBe(slow);
+    const request = String(last().stdin.read());
+    expect(request).toContain("place .agents ");
+    expect(request).not.toContain("place .claude ");
+    await answer(last(), ["made 0 alpha", "done"]);
+    expect(await retry).toEqual([]);
+  });
+
+  it("#2112: a one-time routine stays due without repeating a timed-out scan each tick", async () => {
+    const botsRoot = tempDir("junction-once-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const clock = manualClock();
+    const schedule = { kind: "once", at: 3_600_000 };
+    const payload = { botId, name: "Once", text: "Plan the day.", schedule };
+    const created = record.commit({ id: "once", kind: "checkin.create", payload, at: 0 });
+    expect(created.receipt.error).toBeNull();
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    const scheduler = createCheckInScheduler({
+      record,
+      clock,
+      recheckBot: (id, signal) => recheckFolder(record, botsRoot, id, signal),
+    });
+    const due = () => record.readers()["checkins.due"]!({ now: clock.now() });
+    const count = programs().length;
+    clock.advance(schedule.at);
+    scheduler.tick();
+    expect(programs()).toHaveLength(count + 1);
+    vi.advanceTimersByTime(SCAN_TIMEOUT_MS);
+    expect(last().told).toBe(1);
+    end(last());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    clock.advance(5000);
+    scheduler.tick();
+    expect(due()).toMatchObject({ value: [{ botId }] });
+    expect(programs()).toHaveLength(count + 1);
+    clock.advance(10 * 60_000);
+    scheduler.tick();
+    expect(programs()).toHaveLength(count + 2);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(due()).toMatchObject({ value: [] });
+    expect(scheduler.lastError).toBeUndefined();
+  });
+
+  it("#2112: lets a run past its time go after a bounded wait, and starts none in its folder until it ends", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const bot = botFolder();
@@ -340,7 +858,7 @@ describe("the program that makes a bot's skill junctions", () => {
     expect((await again)[0]?.stopped).toBe(false);
   });
 
-  it("lets a run its step stopped go after a bounded wait, and what waits for its end stops with its signal", async () => {
+  it("#2112: lets a run its step stopped go after a bounded wait, and what waits for its end stops with its signal", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const bot = botFolder();
@@ -361,7 +879,7 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(await junctionsEnded(bot)).toBe(true);
   });
 
-  it("closes a bot only once its run has ended, and lets the wait go when the engine closes", async () => {
+  it("#2112: closes a bot only once its run has ended, and lets the wait go when the engine closes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const parent = tempDir("junction-bots-");

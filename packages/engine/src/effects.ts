@@ -146,7 +146,7 @@ export function putBack(db: DatabaseSync, effectId: string, now: number): void {
 
 /**
  * At start: what was running when the last process ended is cancelled if it died with it, failed
- * if it has used its attempts, else run again.
+ * if it has used its attempts, else run again. A turn's start that waited is due.
  */
 export function recoverRunning(db: DatabaseSync, now: number): void {
   db.prepare(
@@ -164,4 +164,9 @@ export function recoverRunning(db: DatabaseSync, now: number): void {
     `UPDATE effects SET status = 'pending', available_at = ?, updated_at = ?
      WHERE status = 'running'`,
   ).run(now, now);
+  // What waited after an agent program's end (`PROGRAM_ENDED_WAIT_MS`) waited for this start.
+  db.prepare(
+    `UPDATE effects SET available_at = ?, updated_at = ?
+     WHERE kind = 'turn.start' AND status = 'pending' AND available_at > ?`,
+  ).run(now, now, now);
 }

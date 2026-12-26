@@ -74,11 +74,12 @@ export function engineCard(
 /**
  * The person's own message to the task for the turn that waits, or one that turn can't be given
  * and that waits for its end: the bot stops waiting for the other bot to read it. A message kept
- * for when the bot is done, by a person who could have sent it now, ends nothing.
+ * for when the bot is done, by a person who could have sent it now, ends nothing. Nor does what a
+ * program said late of one it was given before (`message.answered-late`).
  */
 function personWrote(context: ToolContext, event: StoredEvent): boolean {
   if (event.taskId !== context.taskId) return false;
-  if (event.kind === "message.steered") return true;
+  if (event.kind === "message.steered") return event.payload.late !== true;
   if (event.kind !== "message.sent" || event.payload.byClient !== true) return false;
   if (event.payload.status === "steered") return true;
   return context.record.view((state) => state.runningTurn(context.taskId)?.canSteer) === false;

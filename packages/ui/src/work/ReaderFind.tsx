@@ -139,6 +139,7 @@ export function useReaderTools({
     // The reader's own: the conversation's Find, which takes the key elsewhere, never sees it.
     event.preventDefault();
     event.stopPropagation();
+    outline.dismiss();
     start();
     return true;
   };
