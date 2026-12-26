@@ -481,10 +481,9 @@ export function recheckFolder(
   if (back) {
     try {
       seen = folderSeen(folder);
-    } catch (error) {
-      // A file or link at its path still leaves the bot missing. Let the scheduler decide the slot.
-      if (error instanceof BotError && error.code === "invalid") return;
-      throw error;
+    } catch {
+      // Without a confirmed folder the bot stays missing. Let the scheduler decide the slot.
+      return;
     }
     if (seen === undefined) return;
     if (signal !== undefined) {

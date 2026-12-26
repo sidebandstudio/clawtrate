@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import * as skills from "../../src/bots/skills.ts";
 import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning } from "../../src/effects.ts";
 import {
   botEffectHandlers,
@@ -150,7 +151,7 @@ describe("a bot missing its folder", () => {
     expect(record.view((state) => state.bot(BOT_ID))).toMatchObject(row);
   });
 
-  it.each(["file", "junction"])(
+  it.each(["file", "junction", "denied lookup"])(
     "#2112: a %s at a missing bot's path fails one recurring run and leaves a one-time run due",
     (kind) => {
       const at = T0 + HOUR;
@@ -166,7 +167,13 @@ describe("a bot missing its folder", () => {
       });
       const path = join(botsRoot, BOT_ID);
       if (kind === "file") writeFileSync(path, "not a folder");
-      else symlinkSync(tempDir("other-bot-"), path, "junction");
+      else if (kind === "junction") symlinkSync(tempDir("other-bot-"), path, "junction");
+      else {
+        const lookup = vi.spyOn(skills, "folderSeen").mockImplementation(() => {
+          throw Object.assign(new Error("Access denied"), { code: "EACCES" });
+        });
+        onTestFinished(() => void lookup.mockRestore());
+      }
       vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
       onTestFinished(() => void vi.unstubAllGlobals());
       const scheduler = createCheckInScheduler({
