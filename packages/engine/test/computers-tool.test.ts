@@ -206,7 +206,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
     await e.say(LIST);
     expect(replies(await e.ended(1))).toEqual([
-      "Open Clawtrate on the computer you use it on to see your computers.",
+      "Open the Clawtrate app on your computer to see your computers.",
     ]);
   });
 
@@ -329,7 +329,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     );
     await e.say(LIST);
     expect(replies(await e.ended(1))).toEqual([
-      "Open Clawtrate on the computer you use it on to see your computers.",
+      "Open the Clawtrate app on your computer to see your computers.",
     ]);
     expect(askedEver(device)).toBe(false);
   });

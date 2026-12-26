@@ -22,27 +22,47 @@ import {
 import { SETTINGS_RULES, TOOLS_RULES_ELSEWHERE } from "../packages/engine/src/tools/index.ts";
 import { removeComputer } from "../packages/engine/src/tools/remove-computer.ts";
 
-const APP = "Clawtrate on the computer you use it on";
+const APP = "the Clawtrate app on your computer";
+const START = "The Clawtrate app on your computer";
 
 it("#5661: the words of listing computers name the computer the person uses Clawtrate on, or the one meant by its name", () => {
   expect(LISTED.noApp(undefined)).toBe(`Open ${APP} to see your computers.`);
   expect(LISTED.olderApp(undefined)).toBe(`Update ${APP} to see your computers.`);
   expect(LISTED.busy(undefined)).toBe(
-    `${APP} is already changing a computer. Try again once that's done.`,
+    `${START} is already changing a computer. Try again once that's done.`,
   );
   expect(LISTED.notFoundThere(undefined)).toBe(
-    "That isn't one of the computers found on the computer you use Clawtrate on. " +
+    "That isn't one of the computers found on the computer with the Clawtrate app. " +
       "Call list_computers for the ones that can be added.",
   );
   const removal = { name: "pi", kind: "ssh", failed: "there" } as const;
   expect(LISTED.onlyHereCard(removal, undefined).split("\n")[0]).toBe(
-    "Only remove pi from the computer you use Clawtrate on",
+    "Only remove pi from the computer with the Clawtrate app",
   );
   // Not "that computer": it comes right after the computers listed.
   expect(LISTED.found("Studio")).toBe("Found on Studio and not added yet:");
   expect(LISTED.found(undefined)).toBe(
-    "Found on the computer you use Clawtrate on and not added yet:",
+    "Found on the computer with the Clawtrate app and not added yet:",
   );
+  // Told to the bot about the person: "your computer" would be the bot's.
+  expect(LISTED.needsPerson("pi", undefined)).toBe(
+    "pi needs the person to connect it again, in Computers in the Clawtrate app on their computer: " +
+      "it asks for something only they can give, such as a password or a check of its key.",
+  );
+  expect(LISTED.addNeedsPerson("pi", false, undefined)).toContain(
+    "They can add it in the Clawtrate app on their computer, under Settings › Computers.",
+  );
+  expect(LISTED.nothingToAdd("pi", undefined)).toBe(
+    "The Clawtrate app on their computer finds no computer called pi that it can add. " +
+      "It may be on their list already.",
+  );
+  expect(LISTED.notAdded("pi wasn't added.", undefined)).toBe(
+    "pi wasn't added. The Clawtrate app on their computer shows more when the person adds it there, " +
+      "under Settings › Computers.",
+  );
+  // A computer with a name is called by it, as before.
+  expect(LISTED.noApp("Studio")).toBe("Open Clawtrate on Studio to see your computers.");
+  expect(LISTED.nothingToAdd("pi", "Studio")).toContain("Clawtrate on Studio finds no computer");
   expect(LISTED.onlyHereThere("pi")).toBe(
     "The person does this in Clawtrate on the computer they use it on: Settings › Computers, pi, " +
       "Remove. If that fails, it offers to only remove it from the computer they use Clawtrate on.",
@@ -61,7 +81,7 @@ it("#5661: the words of listing computers name the computer the person uses Claw
 
 it("#5661: a key that an iPhone can't take is on the computer the person uses Clawtrate on, and an update that waits for an idle Mac says Mac", () => {
   expect(NO_SPEECH_KEY_WORDS.phone).toBe(
-    "That key is kept on the computer you use Clawtrate on. Ask again in Clawtrate there.",
+    "That key is kept on the computer with the Clawtrate app. Ask again in Clawtrate there.",
   );
   // Only a Mac's app installs an update by itself.
   expect(APP_SETTINGS_TOOL_WORDS.ready("1.4.0", "Studio", true)).toContain("once that Mac is idle");
@@ -110,17 +130,19 @@ it("#5661: remove_computer never removes the computer the person uses Clawtrate 
 });
 
 it("#5661: the line of an added computer names the computer whose app said why", () => {
-  expect(ADD.notDoneThere("pi", undefined)).toBe(`pi wasn't added. ${APP} said why.`);
+  expect(ADD.notDoneThere("pi", undefined)).toBe(`pi wasn't added. ${START} said why.`);
   expect(ADD.notKnown("pi", undefined)).toBe(
-    `${APP} didn't say whether pi was added. Look in Settings › Computers.`,
+    `${START} didn't say whether pi was added. Look in Settings › Computers.`,
   );
   expect(ADD.notDoneThere("pi", "Studio")).toBe("pi wasn't added. Clawtrate on Studio said why.");
 });
 
 it("#5661: the line of a removed computer names the computer whose app said why", () => {
-  expect(REMOVE.notDoneThere("pi", undefined)).toBe(`Removing pi didn't finish. ${APP} said why.`);
+  expect(REMOVE.notDoneThere("pi", undefined)).toBe(
+    `Removing pi didn't finish. ${START} said why.`,
+  );
   expect(REMOVE.notKnown("pi", undefined)).toBe(
-    `${APP} didn't say whether pi was removed. Look in Settings › Computers.`,
+    `${START} didn't say whether pi was removed. Look in Settings › Computers.`,
   );
 });
 
@@ -128,12 +150,12 @@ it("#5661: a refused Undo of a computer's name says on which computer to open Cl
   expect(RENAME.noApp(undefined)).toBe(`Open ${APP} to change this.`);
   expect(RENAME.olderApp(undefined)).toBe(`Update ${APP} to change this.`);
   expect(RENAME.busy(undefined)).toBe(
-    `${APP} is already changing a computer. Try again once that's done.`,
+    `${START} is already changing a computer. Try again once that's done.`,
   );
   expect(RENAME.notListed(undefined)).toBe(
     `That computer is no longer in ${APP}, so there's nothing to undo.`,
   );
-  expect(RENAME.notKnown(undefined)).toBe(`${APP} closed before it answered. Try again.`);
+  expect(RENAME.notKnown(undefined)).toBe(`${START} closed before it answered. Try again.`);
 });
 
 /** Every piece of text in a source file, without its comments. */

@@ -4,7 +4,7 @@
 // and the one that says how it ended takes its place. An engine that starts with such a line left
 // has nothing to wait for, so it says that this isn't known.
 import {
-  clawtrateOn,
+  startClawtrateOn,
   type ComputerAdded,
   type ComputerOutcome,
   type NotAddedStep,
@@ -33,14 +33,15 @@ export const COMPUTER_ADD_WORDS = {
   /** Asked and made by an app on another computer, which says no more of it than this. */
   saidThere: (bot: string, name: string) => `${bot} added ${name}.`,
   notDoneThere: (name: string, mac: string | undefined) =>
-    `${notAdded(name)} ${clawtrateOn(mac)} said why.`,
+    `${notAdded(name)} ${startClawtrateOn(mac)} said why.`,
   /** The call ended first. */
   goesOn: (name: string) => `${name}${STILL}`,
   /** Read by the person, on the line. */
   needsYou: addNeedsYou,
   /** The app's connection went first. */
   notKnown: (name: string, mac: string | undefined) =>
-    `${clawtrateOn(mac)} didn't say whether ${name} was added. ` + "Look in Settings › Computers.",
+    `${startClawtrateOn(mac)} didn't say whether ${name} was added. ` +
+    "Look in Settings › Computers.",
 } as const;
 
 /** The line of an add that ended after its call had: what became of it, in every case. */

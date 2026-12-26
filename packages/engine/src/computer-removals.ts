@@ -3,7 +3,7 @@
 // code only leaves the app's list. Its line is written as an add's is (`computer-adds.ts`).
 import { removalNotBegun, removalStopped } from "./computer-stop-words.ts";
 import {
-  clawtrateOn,
+  startClawtrateOn,
   type ComputerKind,
   type ComputerOutcome,
   type NotRemovedStop,
@@ -30,11 +30,11 @@ export const COMPUTER_REMOVE_WORDS = {
   /** Asked and made by an app on another computer, which doesn't say which of the two it did. */
   saidThere: (bot: string, name: string) => `${bot} removed ${name} from your computers.`,
   notDoneThere: (name: string, mac: string | undefined) =>
-    `Removing ${name} didn't finish. ${clawtrateOn(mac)} said why.`,
+    `Removing ${name} didn't finish. ${startClawtrateOn(mac)} said why.`,
   goesOn: (name: string) => `${name}${STILL_REMOVED}`,
   /** The app's connection went first. */
   notKnown: (name: string, mac: string | undefined) =>
-    `${clawtrateOn(mac)} didn't say whether ${name} was removed. ` +
+    `${startClawtrateOn(mac)} didn't say whether ${name} was removed. ` +
     "Look in Settings › Computers.",
 } as const;
 

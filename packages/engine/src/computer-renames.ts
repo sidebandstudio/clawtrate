@@ -4,6 +4,7 @@
 // the server first has the app that renamed it put the old name back, and only then marks the line.
 import {
   clawtrateOn,
+  startClawtrateOn,
   type ComputerCalled,
   type ComputerOutcome,
   type ComputerRequests,
@@ -25,7 +26,7 @@ export const COMPUTER_NAME_WORDS = {
   noApp: (mac: string | undefined) => `Open ${clawtrateOn(mac)} to change this.`,
   olderApp: (mac: string | undefined) => `Update ${clawtrateOn(mac)} to change this.`,
   busy: (mac: string | undefined) =>
-    `${clawtrateOn(mac)} is already changing a computer. Try again once that's done.`,
+    `${startClawtrateOn(mac)} is already changing a computer. Try again once that's done.`,
   notSaved: "The name couldn't be saved. Try again.",
   /** Its id is no longer listed: removed, and perhaps added again under another. */
   notListed: (mac: string | undefined) =>
@@ -34,7 +35,7 @@ export const COMPUTER_NAME_WORDS = {
   notPaired:
     "The app that renamed it isn't paired here any more. Rename it in Settings › Computers.",
   notKnown: (mac: string | undefined) =>
-    `${clawtrateOn(mac)} closed before it answered. Try again.`,
+    `${startClawtrateOn(mac)} closed before it answered. Try again.`,
 } as const;
 
 /** Whether a line's setting is a computer's name, which only its app can put back. */

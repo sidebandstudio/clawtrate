@@ -7,6 +7,7 @@ import { notAdded } from "../computer-stop-words.ts";
 import {
   APPS_COMPUTER,
   clawtrateOn as on,
+  startClawtrateOn as On,
   type ComputerAction,
   type ComputerAnswer,
   type ComputerOutcome,
@@ -23,9 +24,9 @@ export const COMPUTERS_WORDS = {
   noApp: (mac: string | undefined) => `Open ${on(mac)} to see your computers.`,
   olderApp: (mac: string | undefined) => `Update ${on(mac)} to see your computers.`,
   /** A list changes nothing, so it can be asked for again as it is. */
-  listGone: (mac: string | undefined) => `${on(mac)} closed before it answered. Try again.`,
+  listGone: (mac: string | undefined) => `${On(mac)} closed before it answered. Try again.`,
   gone: (mac: string | undefined) =>
-    `${on(mac)} closed before it answered, so it isn't known whether that happened. ` +
+    `${On(mac)} closed before it answered, so it isn't known whether that happened. ` +
     "Call list_computers before you try again.",
   /**
    * As for an email's card: `computer` is the engine's computer. With the owner's app open there,
@@ -41,26 +42,26 @@ export const COMPUTERS_WORDS = {
     "Tell the person what you'd do and ask them.",
   stopped: "This run was stopped. Nothing was asked.",
   ended: "This run ended before the app answered, so it isn't known whether that happened.",
-  notAllowed: (mac: string | undefined) => `${on(mac)} doesn't let a bot do that.`,
+  notAllowed: (mac: string | undefined) => `${On(mac)} doesn't let a bot do that.`,
   notFound: "That computer isn't listed. Call list_computers for the ids.",
-  none: (mac: string | undefined) => `${on(mac)} has no other computers yet.`,
+  none: (mac: string | undefined) => `${On(mac)} has no other computers yet.`,
   listed: (mac: string | undefined) => `The computers in ${on(mac)}:`,
   /** Named again, not "that computer", which could be the last one listed. */
   found: (mac: string | undefined) => `Found on ${mac ?? APPS_COMPUTER} and not added yet:`,
   connected: (name: string) => `${name} is connected.`,
   notConnected: (name: string, mac: string | undefined) =>
-    `${name} couldn't be connected again. ${on(mac)} shows why.`,
+    `${name} couldn't be connected again. ${On(mac)} shows why.`,
   /** Still not connected, where the app shows no reason: said only as far as it is known. */
   away: (name: string, answered: boolean, trying: boolean, mac: string | undefined) =>
     `${name} ${answered ? "couldn't be connected again" : "didn't answer"}.` +
-    (trying ? ` ${on(mac)} keeps trying.` : ""),
+    (trying ? ` ${On(mac)} keeps trying.` : ""),
   needsPerson: (name: string, mac: string | undefined) =>
-    `${name} needs the person to connect it again, in Computers in ${on(mac)}: it asks for ` +
-    "something only they can give, such as a password or a check of its key.",
+    `${name} needs the person to connect it again, in Computers in ${on(mac, "their")}: it asks ` +
+    "for something only they can give, such as a password or a check of its key.",
   busy: (mac: string | undefined) =>
-    `${on(mac)} is already changing a computer. Try again once that's done.`,
+    `${On(mac)} is already changing a computer. Try again once that's done.`,
   tooSoon: (mac: string | undefined) =>
-    `${on(mac)} tried a computer a moment ago. Try again in a minute.`,
+    `${On(mac)} tried a computer a moment ago. Try again in a minute.`,
   /** The app was told the computer by an id it gave, which only that app may be asked about. */
   listAgain: "That computer's id is no longer known. Call list_computers for the ids.",
   /** The approval card of a bot that asks before changes: the computer as its app last called it. */
@@ -69,7 +70,7 @@ export const COMPUTERS_WORDS = {
   badName: `A computer's name is one line of at most ${DEVICE_NAME_MAX_CHARS} characters. Nothing was changed.`,
   sameName: (name: string) => `It is called ${name} already. Nothing was changed.`,
   notSaved: (name: string, mac: string | undefined) =>
-    `${on(mac)} couldn't save the new name. It is still called ${name}.`,
+    `${On(mac)} couldn't save the new name. It is still called ${name}.`,
   /** What a yes does stands under what is asked. The address goes beside it (`AgentRequest.address`). */
   addCard: (name: string) =>
     `Add ${name} to your computers\nClawtrate connects to it over SSH, and installs itself there ` +
@@ -80,12 +81,13 @@ export const COMPUTERS_WORDS = {
     "that can be added.",
   /** From an app on another computer, which asks the person itself (`askThere`). */
   nothingToAdd: (name: string, mac: string | undefined) =>
-    `${on(mac)} finds no computer called ${name} that it can add. It may be on their list already.`,
+    `${On(mac, "their")} finds no computer called ${name} that it can add. ` +
+    "It may be on their list already.",
   nothingToRemove: (name: string, mac: string | undefined) =>
-    `${on(mac)} has no computer called ${name} to remove, or more than one.`,
-  asking: (mac: string | undefined) => `${on(mac)} is already asking about a computer.`,
+    `${On(mac)} has no computer called ${name} to remove, or more than one.`,
+  asking: (mac: string | undefined) => `${On(mac)} is already asking about a computer.`,
   oneAMinute: (mac: string | undefined) =>
-    `${on(mac)} takes one request a minute. Try again in a minute.`,
+    `${On(mac)} takes one request a minute. Try again in a minute.`,
   /** The person said no there, or nothing in time. They read it in the chat too. */
   notAllowedThere: "This wasn't allowed. Nothing was done.",
   /**
@@ -98,8 +100,8 @@ export const COMPUTERS_WORDS = {
       ...(ownName === undefined ? [] : [`Its own name is ${ownName}.`]),
       kind === "ssh"
         ? `Clawtrate and its bots stop there, including any bot that's working. The bots and their files stay on ${name}.`
-        : `Its bots keep working there. ${on(mac)} no longer shows them.`,
-      ...(shown ? [`${on(mac)} is showing ${name} now, and leaves it.`] : []),
+        : `Its bots keep working there. ${On(mac)} no longer shows them.`,
+      ...(shown ? [`${On(mac)} is showing ${name} now, and leaves it.`] : []),
       kind === "ssh"
         ? `This can't be undone, but adding ${name} again brings its bots back.`
         : `This can't be undone, but you can add ${name} again with a new code.`,
@@ -112,7 +114,7 @@ export const COMPUTERS_WORDS = {
       // Without an answer to that removal, nobody knows whether it is still there.
       `Clawtrate ${failed === "unknown" ? "may still be" : "stays"} on ${name}. ` +
         `To remove it from there later, add ${name} again over SSH.`,
-      ...(shown ? [`${on(mac)} is showing ${name} now, and leaves it.`] : []),
+      ...(shown ? [`${On(mac)} is showing ${name} now, and leaves it.`] : []),
       "This can't be undone.",
     ].join("\n"),
   /** Its page offers that only then. */
@@ -132,9 +134,10 @@ export const COMPUTERS_WORDS = {
   removed: (said: string) => `${said} The task shows a line saying so. It can't be undone.`,
   addNeedsPerson: (name: string, installed: boolean | undefined, mac: string | undefined) =>
     `${notAdded(name, installed)} It asks for something only the person can give, such as a password ` +
-    `or a check of its key. They can add it in ${on(mac)}, under Settings › Computers.`,
+    `or a check of its key. They can add it in ${on(mac, "their")}, under Settings › Computers.`,
   notAdded: (said: string, mac: string | undefined) =>
-    `${said} ${on(mac)} shows more when the person adds it there, under Settings › Computers.`,
+    `${said} ${On(mac, "their")} shows more when the person adds it there, ` +
+    "under Settings › Computers.",
   added: (said: string) => `${said} The task shows a line saying so.`,
   renamed: (said: string) => `${said} The task shows a line saying so, and the person can undo it.`,
 } as const;
