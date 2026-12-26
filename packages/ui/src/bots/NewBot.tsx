@@ -19,7 +19,6 @@ import {
   MADE_THEN_REMOVED,
   MAX_BOT_JOB_CHARS,
   nameTaken,
-  NEEDS_A_JOB,
   STARTER_BOTS,
   waitsForMark,
   withModelsOf,
@@ -1444,7 +1443,7 @@ export function NewBot({
         {jobField(false)}
         {jobMissing && !jobGiven(draft.job) && (
           <p className="b-field-error" id="b-job-error" role="alert">
-            {NEEDS_A_JOB}
+            A job is required.
           </p>
         )}
         <AvatarPicker

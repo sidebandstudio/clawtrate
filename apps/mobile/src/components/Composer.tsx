@@ -55,6 +55,7 @@ import {
   takenBackSend,
   THREAD_LINK_WORDS,
   unansweredSend,
+  unsureSend,
   withThreadLinks,
   type Bot,
   type ConnectionState,
@@ -1174,7 +1175,11 @@ export function Composer({
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
             // Set aside, not in the box, while the box holds words typed for a secret.
-            reason: drafts.secret(where) ? W.afterAnswer : refusalWords(error, redact) || null,
+            reason: drafts.secret(where)
+              ? unsureSend(error)
+                ? `${W.mayHaveArrived} ${W.afterAnswer}`
+                : W.afterAnswer
+              : refusalWords(error, redact) || null,
             ...(quiet && { quiet }),
           });
         }

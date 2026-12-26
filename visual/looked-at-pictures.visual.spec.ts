@@ -203,7 +203,7 @@ test.describe("looked-at thumbnails at phone width", () => {
     await expect(page.getByRole("dialog")).toBeVisible();
   });
 
-  test("F-682: a thumbnail that couldn't be read shows its whole sentence and Try again", async ({
+  test("F-682: a failed thumbnail opens its explanation and keeps Try again in view", async ({
     page,
   }) => {
     await open(page, "dark", "pictures-looked-odd");
@@ -211,9 +211,12 @@ test.describe("looked-at thumbnails at phone width", () => {
     await first.locator("summary").click();
     const failed = first.getByTestId("picture").nth(2);
     await expect(failed).toHaveAttribute("data-state", "failed");
-    await expect(failed).toContainText(
+    const reason = failed.getByText(
       "The gateway timed out before the picture could be downloaded.",
     );
+    await expect(reason).toBeHidden();
+    await failed.getByRole("button", { name: "About this picture" }).click();
+    await expect(reason).toBeVisible();
     const again = failed.getByRole("button", { name: "Try again" });
     const [box, button] = [(await failed.boundingBox())!, (await again.boundingBox())!];
     expect(button.y).toBeGreaterThanOrEqual(box.y);

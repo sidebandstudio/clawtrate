@@ -46,7 +46,6 @@ describe("F-627: New bot asks what the bot is for", () => {
     expect(jobGiven(JOB)).toBe(true);
     // Without a job there is nothing to send either.
     expect(setupAskFor("pip", " ", STAMP)).toBeUndefined();
-    expect(NEEDS_A_JOB).toBe("Say what it's for.");
   });
 
   it("F-627: the field's example and the button say what Create does", () => {
@@ -135,6 +134,7 @@ describe("F-627: the job in Settings, for every bot", () => {
       ),
     );
     expect(JOB_ROW).toBe("What it's for");
+    expect(NEEDS_A_JOB).toBe("Say what it's for.");
     expect(html).toContain("<dt>What it&#x27;s for</dt>");
     expect(html.match(/<dt>/g)).toHaveLength(1);
     expect(NOT_SET_YET).toBe("Not set yet");

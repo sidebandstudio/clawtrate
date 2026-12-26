@@ -86,7 +86,7 @@ import { useChatCovered } from "./open-over-window.ts";
 import type { NeedsYouRow } from "./needs-you/words.ts";
 import { leavingLoses } from "./typed-words.ts";
 import { choseElsewhere } from "./chat-link-ready.ts";
-import { canFocus, focusChat } from "./chat-focus.ts";
+import { canFocus, focusChat, focusUnmoved } from "./chat-focus.ts";
 import {
   CATCHING_UP,
   liveFlags,
@@ -1834,7 +1834,9 @@ export function Shell({
     if (onePane) setView("list");
     const opener = routinesOpener.current;
     routinesOpener.current = null;
+    const unmoved = focusUnmoved();
     requestAnimationFrame(() => {
+      if (!unmoved()) return;
       if (canFocus(opener)) return opener.focus();
       // What opened it is gone (Settings' link to a bot's routines closed with Settings): a
       // live control of the shell, the rail's Routines button first.
@@ -2297,9 +2299,12 @@ export function Shell({
     [drawerBack, setPanel, stillOnMachine, sayInChat],
   );
   const showComputer = useCallback(() => {
+    const unmoved = focusUnmoved();
     setPanel(true);
     setWorkTab("computer");
-    requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
+    requestAnimationFrame(() => {
+      if (unmoved()) document.getElementById("work-tab-computer")?.focus();
+    });
   }, [setPanel, setWorkTab]);
   useEffect(() => {
     if (!watchLinkRef) return;
