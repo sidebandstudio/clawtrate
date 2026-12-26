@@ -130,6 +130,7 @@ import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
 import type { LoadingTasks } from "./turns/loading.ts";
+import { mayBeSettled, MESSAGE_NOT_SETTLEABLE } from "./turns/settle.ts";
 import type { KeptWork } from "./keep-work.ts";
 import {
   allowedBy,
@@ -157,6 +158,8 @@ import {
   isCallSettleId,
   isCallStartId,
   isKnown,
+  isMessageSendId,
+  isMessageSettleId,
   isOffered,
   isSettleId,
   isStartId,
@@ -1445,7 +1448,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /** The bot a message is for: in a chat it has, or the one a new chat is with or it is handed to. */
   const messagedBot = (state: StateView, kind: string, payload: Payload): unknown =>
-    kind === "message.send" || kind === "message.at-reset"
+    kind === "message.send" || kind === "message.settle" || kind === "message.at-reset"
       ? state.task(String(payload.taskId))?.botId
       : payload.botId;
   /** Whether a command says something to a bot: a message, or a new chat that begins with one. */
@@ -2218,12 +2221,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const { id, kind, payload } = frame;
     if (id.startsWith(REPORT_ID_PREFIX))
       return { t: "result", id, ok: false, reason: "reserved id" };
-    // Each start and settle id is reserved for its own kind.
+    // Each start, send and settle id is reserved for its own kind.
     if (
       (isStartId(id) && kind !== "import.start") ||
       (isSettleId(id) && kind !== "import.settle") ||
       (isCallStartId(id) && kind !== "call.start") ||
-      (isCallSettleId(id) && kind !== "call.settle")
+      (isCallSettleId(id) && kind !== "call.settle") ||
+      (isMessageSendId(id) && kind !== "message.send") ||
+      (isMessageSettleId(id) && kind !== "message.settle")
     )
       return { t: "result", id, ok: false, reason: "reserved id" };
     const needs = commandScope(kind);
@@ -2273,10 +2278,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     );
     if (reason !== undefined) return { t: "result", id, ok: false, reason };
     // Refused before it is kept, so the words stay where they were written.
-    if (role === "member" && saysWords(kind, payload)) {
+    if (role === "member" && (kind === "message.settle" || saysWords(kind, payload))) {
       const never = record.view((state) => cantAsk(state, messagedBot(state, kind, payload)));
       if (never) return { t: "result", id, ok: false, reason: CANT_ASK_REFUSED };
     }
+    // Asked of every settle before its receipt is looked for, so a repeat is held to it too.
+    if (kind === "message.settle" && !record.view((state) => mayBeSettled(state, id, payload)))
+      return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
     // A task a message links is one its bot may read from then on: only a caller that may read
     // it links it. The refusal is about every link at once, so it names none.
     const links =
@@ -2483,6 +2491,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ) {
         return { t: "result", id, ok: false, reason: CALL_NOT_SETTLEABLE };
       }
+      if (
+        (kind === "message.settle" && receipt.kind !== "message.settle") ||
+        (kind === "message.send" &&
+          isMessageSendId(id) &&
+          receipt.kind !== "message.send" &&
+          receipt.kind !== "message.settled")
+      ) {
+        return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       if (receipt.status === "refused") {
         const { refusedFor, refusedKind, refusedDetail } = receipt;
         const error = receipt.error ?? "refused";
@@ -2499,6 +2516,12 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         };
       }
       const { resultSequence: sequence, made, acceptedAt: at } = receipt;
+      if (kind === "message.send" && isMessageSendId(id) && !committed) {
+        // Sent before under this id: said of the chat it stands in alone, as a settle says it.
+        const there = record.view((state) => state.message(made[0]!)?.taskId);
+        if (there !== undefined && there !== payload.taskId)
+          return { t: "result", id, ok: false, reason: MESSAGE_NOT_SETTLEABLE };
+      }
       return { t: "result", id, ok: true, committed, sequence, made, at };
     } catch (error) {
       lastError = error;

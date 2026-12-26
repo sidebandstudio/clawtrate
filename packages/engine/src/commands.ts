@@ -40,6 +40,7 @@ import { TOOL_DECIDERS } from "./tools/record.ts";
 import { HAND_TO_DECIDERS } from "./turns/hand-to.ts";
 import { RETRY_DECIDERS } from "./turns/retry.ts";
 import { RUN_LIMIT_DECIDERS } from "./turns/run-limit.ts";
+import { MESSAGE_SETTLE_DECIDERS } from "./turns/settle.ts";
 import { personPastWeek, weekLines } from "./turns/week-limit.ts";
 import {
   FIRST_MESSAGE_FILES,
@@ -186,6 +187,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...IMPORT_DECIDERS,
   ...IMPORT_WORK_DECIDERS,
   ...IMPORT_SETTLE_DECIDERS,
+  ...MESSAGE_SETTLE_DECIDERS,
   ...MOVE_DECIDERS,
   ...TOOL_DECIDERS,
   ...BRIEF_DECIDERS,
