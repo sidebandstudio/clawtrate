@@ -71,7 +71,8 @@ it("#5661: the words of listing computers name the computer the person uses Claw
     "Lists the person's other computers as Clawtrate on the computer they use it on shows them in Computers",
   );
   expect(listComputers.description).toContain(
-    "On the computer you run on, it also names computers found there that aren't added yet.",
+    "When the computer they use Clawtrate on is the one you run on, it also names computers found " +
+      "there that aren't added yet.",
   );
   expect(renameComputer.description).toContain(
     "a name in Clawtrate on the computer they use it on, as Rename in Settings › Computers does; " +
@@ -79,9 +80,9 @@ it("#5661: the words of listing computers name the computer the person uses Claw
   );
 });
 
-it("#5661: a key that an iPhone can't take is on the computer the person uses Clawtrate on, and an update that waits for an idle Mac says Mac", () => {
+it("#5661: a speech key, which only a Mac's app keeps, and an update that waits for an idle Mac say Mac", () => {
   expect(NO_SPEECH_KEY_WORDS.phone).toBe(
-    "That key is kept on the computer with the Clawtrate app. Ask again in Clawtrate there.",
+    "Clawtrate keeps that key only on a Mac. Ask again in Clawtrate there.",
   );
   // Only a Mac's app installs an update by itself.
   expect(APP_SETTINGS_TOOL_WORDS.ready("1.4.0", "Studio", true)).toContain("once that Mac is idle");
@@ -99,7 +100,7 @@ it("#5661: the bots' rules tell the computer the person uses Clawtrate on from t
   for (const rules of [SETTINGS_RULES, TOOLS_RULES_ELSEWHERE])
     expect(rules).toContain(
       "Leave to them only what needs them: signing in to a subscription, typing a password or key " +
-        "(never in the chat), approving a prompt on one of their computers, and agreeing first to " +
+        "(never in the chat), approving a prompt on any of their computers, and agreeing first to " +
         "anything that costs money, sends something in their name, can't be undone or gives a bot " +
         "more access.",
     );
@@ -158,40 +159,72 @@ it("#5661: a refused Undo of a computer's name says on which computer to open Cl
   expect(RENAME.notKnown(undefined)).toBe(`${START} closed before it answered. Try again.`);
 });
 
-/** Every piece of text in a source file, without its comments. */
-function textsIn(path: string): string[] {
+/** Every text in `source`, without its comments: whole where `+` joins it, on one line. */
+function textsIn(source: string): string[] {
   const texts: string[] = [];
-  const visit = (node: ts.Node): void => {
-    if (
-      ts.isStringLiteralLike(node) ||
-      ts.isTemplateHead(node) ||
-      ts.isTemplateMiddleOrTemplateTail(node)
-    )
-      texts.push(node.text);
-    ts.forEachChild(node, visit);
+  const isJoin = (node: ts.Node): node is ts.BinaryExpression =>
+    ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken;
+  /** `node` as text, with "…" for a value in it, whose own texts stand apart. */
+  const textOf = (node: ts.Node): string => {
+    if (ts.isStringLiteralLike(node)) return node.text;
+    if (ts.isTemplateExpression(node))
+      return (
+        node.head.text +
+        node.templateSpans.map((span) => textOf(span.expression) + span.literal.text).join("")
+      );
+    if (isJoin(node)) return textOf(node.left) + textOf(node.right);
+    visit(node);
+    return "…";
   };
-  const source = readFileSync(join(import.meta.dirname, "..", path), "utf8");
-  visit(ts.createSourceFile(path, source, ts.ScriptTarget.Latest));
+  const visit = (node: ts.Node): void =>
+    ts.forEachChild(node, (child) => {
+      if (ts.isStringLiteralLike(child) || ts.isTemplateExpression(child) || isJoin(child))
+        texts.push(textOf(child).replace(/\s+/g, " "));
+      else visit(child);
+    });
+  visit(ts.createSourceFile("source.ts", source, ts.ScriptTarget.Latest));
   return texts;
 }
 
+/** What only a Mac's app does or keeps. */
+const ONLY_A_MAC = [
+  // An update that installs by itself once the Mac is idle.
+  "once that Mac is idle",
+  "while the Mac is idle",
+  // A speech service's key.
+  "keeps that key only on a Mac",
+];
+/** The texts in `source` that say Mac of anything else. */
+const namingAMac = (source: string): string[] =>
+  textsIn(source).filter((text) =>
+    /\bMac(s|Book)?\b/.test(ONLY_A_MAC.reduce((rest, words) => rest.replaceAll(words, ""), text)),
+  );
+
 it("#5661: these engine texts name no Mac, but for what only a Mac's app does", () => {
-  // An update that installs by itself once the Mac is idle: no other system's app does that.
-  const ONLY_A_MAC: Record<string, string[]> = {
-    "tools/app-settings.ts": ["once that Mac is idle", "while the Mac is idle"],
-  };
   for (const file of [
     ...["computer-requests.ts", "computer-adds.ts", "computer-removals.ts", "computer-renames.ts"],
     ...["tools/computers.ts", "tools/app-settings.ts", "tools/index.ts"],
     ...["tools/add-computer.ts", "tools/remove-computer.ts"],
   ]) {
-    const texts = textsIn(`packages/engine/src/${file}`);
-    expect(texts.length, file).toBeGreaterThan(10);
-    const named = texts.filter((text) => /\bMac(s|Book)?\b/.test(text));
-    const allowed = ONLY_A_MAC[file] ?? [];
+    const source = readFileSync(join(import.meta.dirname, "../packages/engine/src", file), "utf8");
+    expect(textsIn(source).length, file).toBeGreaterThan(10);
     expect(
-      named.map((text) => allowed.find((words) => text.includes(words)) ?? text),
-      file,
-    ).toEqual(allowed);
+      namingAMac(source),
+      `${file}: say "computer" here, or add the words to ONLY_A_MAC in this test if only a Mac has it`,
+    ).toEqual([]);
   }
+});
+
+it("#5661: that check goes by the words, however a text is wrapped", () => {
+  expect(namingAMac('const a = "installs while the " + `Mac ` + "is idle";')).toEqual([]);
+  expect(namingAMac("const a = `${on} installs ${b ? `while the Mac is idle` : c}`;")).toEqual([]);
+  expect(namingAMac("// Open it on your Mac.\nconst a = 1;")).toEqual([]);
+  expect(namingAMac('const a = `Open ${b} on ` + "your " + "Mac.";')).toEqual([
+    "Open … on your Mac.",
+  ]);
+  expect(namingAMac("const a = `${b ? `on your Mac` : c} now`;")).toEqual(["on your Mac"]);
+  // An allowed text lets no other one through beside it.
+  expect(namingAMac('const a = "It waits while the Mac is idle" + " on your Mac.";')).toHaveLength(
+    1,
+  );
 });

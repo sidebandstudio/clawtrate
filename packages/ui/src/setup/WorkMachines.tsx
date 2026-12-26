@@ -12,7 +12,7 @@ import { requestBotSettings } from "../bots/settings-request.ts";
 import { agentWord } from "../bots/works-on-words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { clockTime } from "../format.ts";
+import { clockTime, hereOf } from "../format.ts";
 import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
 import { ChevronIcon } from "../icons.tsx";
 import { Code } from "./FirstRun.tsx";
@@ -95,7 +95,6 @@ export function WorkPage({
   /** Leaves Settings, for a bot's own. */
   onClose: () => void;
 }) {
-  const { platform } = useBridge().info.setup ?? {};
   const bots = useBotsOn(machine);
   const { botsElsewhere, connection, engineAgents, accounts } = useClawtrateState();
   const decides = (botId: string) => {
@@ -111,7 +110,7 @@ export function WorkPage({
               <span className="settings-card-title other-wrap">
                 {W.twoConnected(machine.name)}.
               </span>
-              <small>{W.twoConnectedLine(machine.name, platform)}</small>
+              <small>{W.twoConnectedLine(machine.name, hereOf(connection))}</small>
             </span>
           ) : machine.connected ? (
             <State tone="ok" word={W.connectedWord} />

@@ -61,7 +61,7 @@ const settingsRules = (tools: string) =>
   `Clawtrate's own settings are yours to change with the clawtrate tools too: ${tools} When the ` +
   "person wants one of these changed, make the change yourself rather than telling them where to " +
   "click. Leave to them only what needs them: signing in to a subscription, typing a password or " +
-  "key (never in the chat), approving a prompt on one of their computers, and agreeing first to " +
+  "key (never in the chat), approving a prompt on any of their computers, and agreeing first to " +
   "anything that costs money, sends something in their name, can't be undone or gives a bot more " +
   "access. Each of these tools checks its change afterwards: tell the person what it found.";
 
