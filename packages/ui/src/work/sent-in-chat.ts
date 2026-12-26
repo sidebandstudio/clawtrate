@@ -39,7 +39,15 @@ export function sentList(
 ): SentList {
   if (!transcript) return { rows: [], total: 0 };
   const held: SentRow[] = [];
+  const newest = listed?.files[0]?.seq;
+  let added: number | undefined;
   for (const item of [...transcript.items].reverse()) {
+    // Send now can put a newer delivery below an older one in the conversation. Each
+    // file message has one ordinal, the same one the engine lists as seq.
+    if (newest !== undefined && item.handedOrdinal !== undefined) {
+      added ??= 0;
+      if (item.handedOrdinal > newest) added += 1;
+    }
     for (const file of item.files ?? []) held.push(row(file, item.timestamp));
     for (const picture of item.pictures ?? []) {
       if (picture.lookedAt) continue;
@@ -64,13 +72,15 @@ export function sentList(
             null,
           ),
         );
-    // The engine already counted older messages beyond the returned page. Only files
-    // before the first overlap in this newest-first list arrived since that read.
-    const listedIds = new Set(listed.files.map((entry) => entry.artifactId));
-    const first = held.findIndex(
-      ({ file }) => file.artifactId !== null && listedIds.has(file.artifactId),
-    );
-    total = listed.total + (first < 0 ? held.length : first);
+    // Keep the overlap count for transcripts without engine ordinals.
+    if (added === undefined) {
+      const listedIds = new Set(listed.files.map((entry) => entry.artifactId));
+      const first = held.findIndex(
+        ({ file }) => file.artifactId !== null && listedIds.has(file.artifactId),
+      );
+      added = first < 0 ? held.length : first;
+    }
+    total = listed.total + added;
   }
   const all = [...held, ...older];
   return { rows: all.slice(0, MAX_HANDED_FILES), total: Math.max(total, all.length) };
