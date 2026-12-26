@@ -109,12 +109,12 @@ describe.runIf(process.platform === "win32")("moving a bot with an open file on 
       const open = agent.openSession.bind(agent);
       agent.openSession = async (input) => {
         expect(input?.cwd).toBe(folder);
+        input?.programStarted?.(holder.ended.then(() => true as const));
         const session = await open(input);
         const close = session.close.bind(session);
         session.close = async () => {
           holder.release();
           await close();
-          await holder.ended;
         };
         return session;
       };

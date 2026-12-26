@@ -20,7 +20,9 @@ vi.mock("node:fs", async (load) => {
   return { ...fs, renameSync };
 });
 
-async function running(hang?: "interrupt" | "close" | "reject" | "reject-on-stop" | "open") {
+async function running(
+  hang?: "interrupt" | "close" | "reject" | "reject-on-stop" | "open" | "exit",
+) {
   const work = Promise.withResolvers<void>();
   const end = Promise.withResolvers<void>();
   let first = true;
@@ -51,6 +53,7 @@ async function running(hang?: "interrupt" | "close" | "reject" | "reject-on-stop
   agent.openSession = async (input) => {
     const session = await open(input);
     if (input?.cwd !== folder) return session;
+    if (hang === "exit") input.programStarted?.(end.promise.then(() => true as const));
     if (hang === "open") {
       disk.log.push("opening");
       input.signal?.addEventListener("abort", () => disk.log.push("aborted"));
@@ -130,6 +133,24 @@ const notStopped = {
   listed: true,
   message: "Notes couldn't be stopped.",
 };
+
+it("#6117: Delete still waits for a local program after its session closed and the first Delete timed out", async () => {
+  const { confirm, folder, clock, end } = await running("exit");
+  const first = confirm();
+  await vi.waitFor(() => expect(disk.log).toContain("closed"));
+  clock.advance(STOP_CONFIRM_MS);
+  expect(await first).toMatchObject(notStopped);
+  expect(existsSync(folder)).toBe(true);
+  const after = vi.spyOn(clock, "after");
+  const second = confirm();
+  await vi.waitFor(() => expect(after).toHaveBeenCalledWith(STOP_CONFIRM_MS, expect.any(Function)));
+  clock.advance(STOP_CONFIRM_MS);
+  expect(await second).toMatchObject(notStopped);
+  expect(disk.log).not.toContain("move");
+  end();
+  expect(await confirm()).toMatchObject({ kind: "answered" });
+  expect(disk.log).toEqual(["stop", "closing", "closed", "move"]);
+});
 
 for (const refusal of ["reject", "reject-on-stop"] as const) {
   it(`#6117: Delete never moves the folder after repeated close refusals (${refusal})`, async () => {

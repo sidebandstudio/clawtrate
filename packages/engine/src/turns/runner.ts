@@ -1454,6 +1454,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const opening = new Set<Promise<void>>();
   /** Separate from reusable sessions until close succeeds. A refusal waits for the next Delete. */
   const ending = new Map<AgentSession, { botId: string; done: Promise<boolean> | null }>();
+  // A session can close before its program exits, even while it is still opening.
+  const programs = new Map<Promise<true>, string>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
   const unlinked = new Map<string, Map<string, Set<string>>>();
@@ -1772,6 +1774,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         .map(({ done }) => done ?? false);
       const confirmed = await Promise.race([Promise.all(closed), timeout.promise]);
       if (confirmed.includes(false)) throw unconfirmed;
+      if (stopping) {
+        const exits = [...programs].filter(([, id]) => id === botId).map(([exit]) => exit);
+        await Promise.race([Promise.all(exits), timeout.promise]);
+      }
     } finally {
       stopLinks.signal.removeEventListener("abort", shutdown);
       cancel();
@@ -3200,6 +3206,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const account = limitReads?.account(subscription);
     const input: OpenSessionInput = {
       cwd: bot.folder,
+      ...(machine === undefined && {
+        programStarted(exited: Promise<true>) {
+          programs.set(exited, task.botId);
+          void exited.then(() => programs.delete(exited));
+        },
+      }),
       instructions: start?.text ?? ownAndRules.join("\n"),
       env,
       ...(bot.home === undefined ? {} : { home: bot.home }),
