@@ -7,7 +7,7 @@
 // loads its JavaScript from Metro instead.
 
 import { spawnSync } from "node:child_process";
-import { mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { arch } from "node:os";
 import { delimiter, join } from "node:path";
 import { findDeveloperDir } from "./xcode.ts";
@@ -20,6 +20,27 @@ export const appPath = (configuration: Configuration) =>
 export const APP_PATH = appPath("Release");
 export const BUNDLE_ID = "dev.clawtrate.mobile";
 
+// Expo can recover from a scan timeout when every module is declared. Retry only when
+// the missing classes stopped the build and Xcode reported no other error.
+function expoScanTimedOut(lines: string[]): boolean {
+  let timedOut = false;
+  let missing = false;
+  for (const line of lines) {
+    if (line.includes("`ExpoModulesMacros scan-modules` timed out after 5000 ms.")) timedOut = true;
+    // Xcode also reports the failed Expo script itself, without an "error:" prefix.
+    const command = /^\s*Command (\S+) failed with a nonzero exit code/.exec(line);
+    if (command && command[1] !== "PhaseScriptExecution") return false;
+    if (!/\berror:/i.test(line)) continue;
+    if (
+      !timedOut ||
+      !line.trimStart().startsWith("error: Scanning for @ExpoModule classes didn't complete (")
+    )
+      return false;
+    missing = true;
+  }
+  return missing;
+}
+
 function run(
   step: string,
   command: string,
@@ -27,12 +48,25 @@ function run(
   cwd: string,
   env: NodeJS.ProcessEnv,
   log: string,
-) {
+  retryLog?: string,
+): void {
   console.log(`${step}…`);
   const out = openSync(log, "w");
-  const result = spawnSync(command, args, { cwd, env, stdio: ["ignore", out, out] });
+  let result;
+  try {
+    result = spawnSync(command, args, { cwd, env, stdio: ["ignore", out, out] });
+  } finally {
+    closeSync(out);
+  }
   if (result.status !== 0) {
-    const tail = readFileSync(log, "utf8").split("\n").slice(-40).join("\n");
+    const lines = readFileSync(log, "utf8").split("\n");
+    if (retryLog && result.status !== null && !result.error && expoScanTimedOut(lines)) {
+      console.log(
+        `Expo's module scan timed out after 5000 ms. Retrying xcodebuild once. The first log is ${log}.`,
+      );
+      return run(step, command, args, cwd, env, retryLog);
+    }
+    const tail = lines.slice(-40).join("\n");
     throw new Error(
       `${step} failed (${result.error?.message ?? `exit ${result.status}`}); the log is ${log}:\n${tail}`,
     );
@@ -100,6 +134,7 @@ export function build(configuration: Configuration = "Release"): string {
     join(APP_DIR, "ios"),
     env,
     join(BUILD_DIR, "xcodebuild.log"),
+    join(BUILD_DIR, "xcodebuild-retry.log"),
   );
   const built = appPath(configuration);
   console.log(`Built ${built}`);
