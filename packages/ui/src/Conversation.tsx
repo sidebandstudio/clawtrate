@@ -3356,12 +3356,10 @@ export function Conversation({
             <WaitingSends
               waiting={waitingSends}
               taskKey={task.key}
-              bot={bot}
               keys={draftKeys}
               box={!closed && !othersChat}
               connected={interactive && online && held === null}
               onAnnounce={onAnnounce}
-              onNotice={addNotice}
             />
           )}
           {folder && (

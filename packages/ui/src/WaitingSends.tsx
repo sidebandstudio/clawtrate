@@ -1,38 +1,21 @@
 // The messages that came back and wait for the box to be free (#5864), at the end of their chat: with
 // their words, the bot they go to and why they are back. Each goes into the box by itself once that
-// is free. Until then, and in a chat with no box, it can be copied or deleted here, and sent again
-// where all of it is left and the chat takes messages.
-import {
-  HostReplyLost,
-  newSendId,
-  randomId,
-  refusedFiles,
-  unansweredSend,
-  withThreadLinks,
-  type LinkedThread,
-} from "@clawtrate/core";
+// is free, and is sent from there. Until then, and in a chat with no box, it can be copied or
+// deleted here.
+import { withThreadLinks, type LinkedThread } from "@clawtrate/core";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
-import {
-  composedText,
-  MISSING_CHIP,
-  missingFilesReason,
-  refusedTitle,
-  unconfirmedNewTask,
-  whyCameBack,
-  type Notice,
-} from "./Composer.tsx";
+import { composedText, MISSING_CHIP, missingFilesReason, whyCameBack } from "./Composer.tsx";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { size } from "./file-limits.ts";
 import { HAND_TO_WORDS } from "./hand-to.ts";
 import { FileIcon } from "./icons.tsx";
 import {
-  keepSend,
+  endWaiting,
   keptSendsVersion,
   onKeptSends,
   recoverSends,
   waitingSends,
-  withWaiting,
   type KeptSend,
   type KeptSendFile,
   type WaitingSend,
@@ -65,14 +48,12 @@ const BACK_TO_BOX = "The message goes back to the message box once that is empty
 
 type Chat = {
   taskKey: string;
-  bot: { id: string; name: string };
   /** The chat's draft, and beside it that of its stand-in while it has one. */
   keys: readonly string[];
-  /** It has a box, so what waits can go from here too. */
+  /** It has a box, which takes what waits here. */
   box: boolean;
   connected: boolean;
   onAnnounce: (text: string) => void;
-  onNotice: (notice: Omit<Notice, "id">) => void;
 };
 
 export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly WaitingSend[] }) {
@@ -84,7 +65,7 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
   useEffect(() => {
     if (box) return;
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
-    void recoverSends(
+    return recoverSends(
       names.split("\n"),
       ask,
       (send, became) => (became.found === "sent" ? null : (send.said ?? whyCameBack(became))),
@@ -96,8 +77,7 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
 
 function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: WaitingSend }) {
   const bridge = useBridge();
-  const { connected, onAnnounce, onNotice } = chat;
-  const [busy, setBusy] = useState(false);
+  const { box, connected, onAnnounce } = chat;
   const { copied, copy } = useCopied();
   const [links, setLinks] = useState<readonly LinkedThread[]>([]);
   const tasks = send.tasks.join("\n");
@@ -112,6 +92,10 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
   }, [bridge, tasks, connected]);
   const words = wordsOf(send, links);
   const replies = repliesOf(send);
+  // What the person wrote: their comment on each quote, as the row draws it, and then the words.
+  const own = [...replies.map(({ comment }) => comment), words]
+    .filter((each) => each.trim() !== "")
+    .join("\n\n");
   const missing = missingFilesReason(send.files.map(missingOf));
   // What the box says of its files is said there: nothing can be added to them here.
   const reason = send.said.reason === missing ? null : send.said.reason;
@@ -120,17 +104,10 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
       <div className="bubble">{shown}</div>
     </div>
   );
-  const act = async (work: Parameters<typeof withWaiting>[2]) => {
-    setBusy(true);
-    try {
-      await withWaiting(name, send, work);
-    } catch (error) {
-      // Nothing went: it waits as it did.
-      const reason = error instanceof Error ? error.message : String(error);
-      onNotice({ title: refusedTitle(null, false), reason });
-    } finally {
-      setBusy(false);
-    }
+  const drop = async () => {
+    if (!(await endWaiting(name, send))) return;
+    const attachmentIds = send.files.flatMap(({ info }) => (info ? [info.id] : []));
+    if (attachmentIds.length > 0) void bridge.send({ type: "releaseAttachments", attachmentIds });
   };
   return (
     <div className="turn" data-role="user" data-testid="waiting-send">
@@ -160,13 +137,14 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
       <div className="msg-caption" data-tone="danger">
         <span>{send.said.title}</span>
         {reason !== null && <span>{reason}</span>}
-        {missing !== null && <span>{`${FILE_MISSING}${chat.box ? ` ${BACK_TO_BOX}` : ""}`}</span>}
-        {words.trim() !== "" && (
+        {missing !== null && <span>{FILE_MISSING}</span>}
+        {box && <span>{BACK_TO_BOX}</span>}
+        {own !== "" && (
           <button
             type="button"
             className="link-button"
             onClick={() =>
-              void copy(words).then((result) =>
+              void copy(own).then((result) =>
                 onAnnounce(result === "copied" ? "Copied message" : "Couldn't copy."),
               )
             }
@@ -174,111 +152,10 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
             <CopyFace copied={copied}>Copy</CopyFace>
           </button>
         )}
-        {chat.box && missing === null && (
-          <button
-            type="button"
-            className="link-button"
-            disabled={busy || !connected}
-            onClick={() => void act((now, forget) => sendAgain(now, forget, bridge, chat))}
-          >
-            Resend
-          </button>
-        )}
-        <button
-          type="button"
-          className="link-button"
-          disabled={busy}
-          onClick={() =>
-            void act((now, forget) => {
-              forget();
-              const attachmentIds = now.files.flatMap(({ info }) => (info ? [info.id] : []));
-              if (attachmentIds.length > 0)
-                void bridge.send({ type: "releaseAttachments", attachmentIds });
-            })
-          }
-        >
+        <button type="button" className="link-button" onClick={() => void drop()}>
           Delete
         </button>
       </div>
     </div>
   );
-}
-
-/**
- * Sends `old` to the bot it was meant for, under a new id, once its own can't bring it any more.
- * Throws with nothing sent. Refused later, it waits here again with why.
- */
-async function sendAgain(
-  old: KeptSend,
-  forget: () => boolean,
-  bridge: ReturnType<typeof useBridge>,
-  { taskKey, bot, keys, onAnnounce, onNotice }: Chat,
-): Promise<void> {
-  const newTask = old.newTask === true;
-  if (!newTask) {
-    const became = await bridge.invoke({ type: "findSent", key: taskKey, sendId: old.id });
-    if (became.found === "sent") return void forget();
-  }
-  const links =
-    old.tasks.length > 0
-      ? await bridge.invoke({ type: "linkTasks", keys: old.tasks, refuseUnlisted: true })
-      : [];
-  if (links.length < old.tasks.length)
-    throw new Error("Its tasks couldn't be read. Send it again.");
-  if (!forget()) return;
-  const { said: _said, ...held } = old;
-  const { handTo, files } = held;
-  const send = { ...held, id: handTo ? randomId() : newSendId(), at: Date.now() };
-  const kept = keepSend(keys[0]!, { ...send, emptied: true });
-  const text = wordsOf(send, links);
-  const infos = files.flatMap(({ info }) => (info ? [info] : []));
-  const quotes = repliesOf(send);
-  const withIt = {
-    ...(links.length > 0 && { linkKeys: links.map(({ link }) => link.key) }),
-    ...(kept.kept() && { kept: true as const }),
-  };
-  const message = {
-    ...{ type: "sendMessage" as const, key: taskKey, text, mode: "auto" as const },
-    ...{ attachmentIds: infos.map(({ id }) => id), sendId: send.id },
-    ...(handTo
-      ? { handTo: handTo.botId }
-      : {
-          ...(infos.length > 0 && { engineFiles: infos }),
-          ...(quotes.length > 0 && { quotes }),
-        }),
-    ...withIt,
-  };
-  const goes = async () => {
-    if (!newTask) {
-      await bridge.invoke(message);
-      if (handTo) onAnnounce(HAND_TO_WORDS.sent(handTo.name));
-      return;
-    }
-    const create = { type: "createTask" as const, botId: bot.id, text, label: null, ...withIt };
-    const { key } = await bridge.invoke(create);
-    // The new task runs on its own; this viewer stays on this one.
-    void bridge.send({ type: "closeSession", key });
-    onAnnounce("Started as a new task");
-  };
-  // Not waited for: the row is the message's own from here on.
-  void goes().then(kept.settled, (error: unknown) => {
-    if (unansweredSend(error)) {
-      if (newTask) onNotice(unconfirmedNewTask(error, bot.name));
-      return kept.settled();
-    }
-    // The browser lost its host, which may have it: it is asked for once that is back.
-    if (error instanceof HostReplyLost && kept.leaves()) return;
-    const became = refusedFiles(error);
-    const back = files.map((file): KeptSendFile => {
-      const now = became?.kept.find(({ id }) => id === file.info?.id);
-      if (now) return { ...file, info: now.file };
-      const lost = became?.missing.find(({ id }) => id === file.info?.id);
-      return lost ? { ...file, info: null, missing: lost.why } : file;
-    });
-    const reason =
-      missingFilesReason(back.map(missingOf)) ??
-      (error instanceof Error ? error.message : String(error));
-    // With no room to say why, it is asked for once more, as one this page left.
-    if (!kept.waits({ title: refusedTitle(error, newTask), reason }, back)) kept.leaves();
-  });
 }

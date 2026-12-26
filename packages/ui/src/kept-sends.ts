@@ -68,6 +68,9 @@ function changed() {
   version += 1;
   for (const read of [...readers]) read();
 }
+/** How often one of this window's came back to wait: its box may be free by then. */
+let backs = 0;
+export const sendsBack = () => backs;
 // Another window's change: all of the storage, or one of these.
 globalThis.addEventListener?.("storage", ({ key }) => {
   if (key === null || isKeptSend(key)) changed();
@@ -107,6 +110,7 @@ export function keepSend(key: string, send: KeptSend) {
     dropped: () => mine.dropped === true,
     /** Its words are out of the draft: a storage with no room for them twice has it for them once. */
     emptied() {
+      if (mine.dropped) return;
       const now = { ...send, emptied: true as const };
       if (put(name, now)) kept = true;
       else {
@@ -122,8 +126,11 @@ export function keepSend(key: string, send: KeptSend) {
     },
     /** It is back and stays kept, as the box isn't free. False when the storage has none of it. */
     waits(said: Why, files: KeptSendFile[]) {
-      if (ended || !kept || !put(name, { ...send, emptied: true, files, said })) return false;
+      if (ended || mine.dropped || !kept) return false;
+      if (!put(name, { ...send, emptied: true, files, said })) return false;
       end();
+      backs += 1;
+      changed();
       return true;
     },
     /** Its answer can't come any more: it stays kept, to be asked for. False with none kept. */
@@ -213,28 +220,16 @@ export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
   keptFor(keys).flatMap(({ name, send }) =>
     send.said ? [{ name, send: { ...send, said: send.said } }] : [],
   );
-/**
- * Does `work` with one that waits, unless its box, another window or a press before has it. `forget`
- * ends its keeping, and is false when it was gone already, as with its chat.
- */
-export async function withWaiting(
-  name: string,
-  { id }: KeptSend,
-  work: (send: KeptSend, forget: () => boolean) => void | Promise<void>,
-): Promise<void> {
-  if (here.has(id)) return;
-  await alone(id, async () => {
-    const send = read(name);
-    const forget = () => {
-      const there = read(name) !== null;
-      remove(name);
-      return there;
-    };
-    if (send?.said) await work(send, forget);
-    // Gone in another window: it isn't drawn here any more.
-    else changed();
+/** Ends one that waits, unless its box or another window has it now. False when it was gone by then. */
+export async function endWaiting(name: string, { id }: KeptSend): Promise<boolean> {
+  if (here.has(id)) return false;
+  let ended = false;
+  await alone(id, () => {
+    ended = read(name) !== null;
+    remove(name);
   });
   again.delete(id);
+  return ended;
 }
 /** Does `work` with the one of the id `id` in no window but this, and only once here. */
 async function alone(id: string, work: () => void | Promise<void>): Promise<void> {
@@ -252,20 +247,45 @@ async function alone(id: string, work: () => void | Promise<void>): Promise<void
   }
 }
 
+/** The pauses before what couldn't be said yet is asked for again: the first, and the longest. */
+const ASK_AGAIN_MS = 5_000;
+const ASK_AGAIN_MAX_MS = 60_000;
+type Ask = (send: KeptSend) => Promise<Became>;
+type Settle = (send: KeptSend, became: Became) => Why | null;
 /**
  * What a page that ended left on its way for the drafts `keys`, and what waits there for a free box.
  * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
- * say of yet is left for the next time. Each goes to `settle` with that: null once it is over, else
- * why it is back while it waits on. Then `stored` is told that it is kept no more.
+ * say of yet is asked for again, under the same id, until this is stopped. Each goes to `settle`
+ * with that: null once it is over, else why it is back while it waits on. Then `stored` is told that
+ * it is kept no more. Gives back what stops the asking again.
  */
-export async function recoverSends(
+export function recoverSends(
   keys: readonly string[],
-  ask: (send: KeptSend) => Promise<Became>,
-  settle: (send: KeptSend, became: Became) => Why | null,
+  ask: Ask,
+  settle: Settle,
   stored: () => void,
-): Promise<void> {
-  // Not before the shell has opened the chat, as it does once the box is first drawn.
-  await null;
+): () => void {
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const look = async (pause: number) => {
+    // Not before the shell has opened the chat, as it does once the box is first drawn.
+    await null;
+    if ((await recoverOnce(keys, ask, settle, stored)) || stopped) return;
+    timer = setTimeout(() => void look(Math.min(pause * 2, ASK_AGAIN_MAX_MS)), pause);
+  };
+  void look(ASK_AGAIN_MS);
+  return () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+}
+/** Asks for each once. False when one of them couldn't be said yet. */
+async function recoverOnce(
+  keys: readonly string[],
+  ask: Ask,
+  settle: Settle,
+  stored: () => void,
+): Promise<boolean> {
   const over = async (name: string, send: KeptSend) => {
     const became: Became = send.said || send.newTask ? { found: "unsure" } : await ask(send);
     // Gone meanwhile: with its chat, or given back in another window.
@@ -277,15 +297,23 @@ export async function recoverSends(
       stored();
     } else if (!send.said) put(name, { ...send, emptied: true, said });
   };
-  const recover = async (name: string, send: KeptSend): Promise<void> => {
-    if (here.has(send.id)) return void again.add(send.id);
+  const recover = async (name: string, send: KeptSend): Promise<boolean> => {
+    if (here.has(send.id)) {
+      again.add(send.id);
+      return false;
+    }
     // Where windows can't see each other's locks, another may be sending one pressed since.
-    if (!locks() && !send.said && send.at >= started && !left.has(send.id)) return;
-    // Not connected: asked again on the next connection.
-    await alone(send.id, () => over(name, send)).catch(() => {});
+    if (!locks() && !send.said && send.at >= started && !left.has(send.id)) return true;
+    let known = false;
+    // Not connected, or no answer in time: asked again on the next connection, or after a pause.
+    await alone(send.id, async () => {
+      await over(name, send);
+      known = true;
+    }).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
-    if (now !== null) await recover(name, now);
+    return now === null ? known : recover(name, now);
   };
-  await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));
+  const all = await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));
+  return all.every(Boolean);
 }

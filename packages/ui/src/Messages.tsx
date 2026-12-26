@@ -1339,7 +1339,7 @@ export function ThreadView({
       return null;
     };
     const stored = () => writeDraft(draftKey, readDraft(draftKey));
-    void recoverSends([draftKey], ask, settle, stored);
+    return recoverSends([draftKey], ask, settle, stored);
   }, [engine, online, taskKey, draftKey, bridge, putBack]);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const error = errors[draftKey];
