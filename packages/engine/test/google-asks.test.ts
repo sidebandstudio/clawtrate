@@ -1790,32 +1790,52 @@ it("#5392: a calendar read the person says no to never reaches Google and isn't 
 });
 
 /** Sets the clock alone, on a computer in New York: timers and the network go on. */
-const inNewYork = (time: string) => {
+const inNewYork = (time = "2026-12-28T15:30:20.700Z") => {
   vi.stubEnv("TZ", "America/New_York");
   vi.useFakeTimers({ toFake: ["Date"], now: new Date(time) });
   onTestFinished(() => void (vi.useRealTimers(), vi.unstubAllEnvs()));
 };
+/** The day the clocks change there, 25 hours long. */
 const SUNDAY = { from: "2026-11-01T00:00:00-04:00", to: "2026-11-02T00:00:00-05:00" };
-const sunday = { startTime: "2026-11-01T04:00:00+00:00", endTime: "2026-11-02T05:00:00+00:00" };
+const MONDAY = { from: "2026-12-28T00:00:00-05:00", to: "2026-12-29T00:00:00-05:00" };
+const monday = { startTime: "2026-12-28T05:00:00+00:00", endTime: "2026-12-29T05:00:00+00:00" };
 
 it.each([
   {
     of: "a day",
+    input: MONDAY,
+    says: "Events from Dec 28 at 12:00 AM to Dec 29 at 12:00 AM.",
+    sent: monday,
+  },
+  {
+    of: "a day the clocks change",
     input: SUNDAY,
-    says: "Events from Nov 1 at 12:00 AM to Nov 2 at 12:00 AM.",
-    sent: sunday,
+    says: "Events from Nov 1 at 12:00 AM EDT to Nov 2 at 12:00 AM EST.",
+    sent: { startTime: "2026-11-01T04:00:00+00:00", endTime: "2026-11-02T05:00:00+00:00" },
+  },
+  {
+    of: "the hour that comes twice",
+    input: { from: "2026-11-01T01:30:00-04:00", to: "2026-11-01T01:30:00-05:00" },
+    says: "Events from Nov 1 at 1:30 AM EDT to Nov 1 at 1:30 AM EST.",
+    sent: { startTime: "2026-11-01T05:30:00+00:00", endTime: "2026-11-01T06:30:00+00:00" },
+  },
+  {
+    of: "a time within a minute",
+    input: { from: "2026-12-28T09:59:59-05:00", to: "2026-12-28T23:59:59.500-05:00" },
+    says: "Events from Dec 28 at 9:59 AM to Dec 29 at 12:00 AM.",
+    sent: { startTime: "2026-12-28T14:59:00+00:00", endTime: "2026-12-29T05:00:00+00:00" },
   },
   {
     of: "the events a search finds",
-    input: { ...SUNDAY, query: "dentist" },
-    says: "Events from Nov 1 at 12:00 AM to Nov 2 at 12:00 AM. Only those that match a search.",
-    sent: { ...sunday, fullText: "dentist" },
+    input: { ...MONDAY, query: "dentist" },
+    says: "Events from Dec 28 at 12:00 AM to Dec 29 at 12:00 AM. Only those that match a search.",
+    sent: { ...monday, fullText: "dentist" },
   },
   {
     of: "the next 7 days",
     input: {},
     says: "Events from Dec 28 at 10:30 AM to Jan 4, 2027 at 10:30 AM.",
-    sent: { startTime: "2026-12-28T15:30:20+00:00", endTime: "2027-01-04T15:30:20+00:00" },
+    sent: { startTime: "2026-12-28T15:30:00+00:00", endTime: "2027-01-04T15:30:00+00:00" },
   },
   {
     of: "one event",
@@ -1826,7 +1846,7 @@ it.each([
 ])(
   "#5924: the card for a calendar read of $of says what the yes covers, and that is what is read",
   async ({ input, says, sent }) => {
-    inNewYork("2026-12-28T15:30:20.700Z");
+    inNewYork();
     const s = await setup();
     // Several people use the engine, so each read asks.
     addPerson(s.db);
@@ -1839,7 +1859,8 @@ it.each([
     // The words it looks for and the event's id are the bot's own.
     expect(JSON.stringify(cards())).not.toMatch(/dentist|ev1|whenever/);
     expect(s.fake.api).toEqual([]);
-    vi.setSystemTime(new Date("2026-12-28T19:00:00Z"));
+    // Into the next year, which the card would name its days by.
+    vi.setSystemTime(new Date("2027-01-02T19:00:00Z"));
     answer(requestId, "allow_once");
     expect(await reply).toMatchObject({ refused: false });
     expect(s.fake.calendarInputs).toEqual([expect.objectContaining(sent)]);
@@ -1876,7 +1897,7 @@ it.each([
   ["no offset at the end", { ...SUNDAY, to: "2026-11-02T00:00:00" }],
   ["a day that doesn't exist", { from: "2026-02-30T00:00:00Z" }],
   ["the end first", { from: SUNDAY.to, to: SUNDAY.from }],
-  ["one second", { from: "2026-11-01T04:00:00.100Z", to: "2026-11-01T04:00:00.900Z" }],
+  ["the same time twice", { from: SUNDAY.from, to: "2026-11-01T04:00:00Z" }],
 ])("#5924: a calendar read with %s is refused with no card", async (_, input) => {
   const s = await setup();
   addPerson(s.db);
@@ -1891,42 +1912,49 @@ it.each([
   expect(s.history()).toEqual([["calendar-read", "blocked"]]);
 });
 
+/** Whose the address on a card is once it is answered, and the access that account has. */
+const MOVES = [
+  { now: "its own", other: "allow" },
+  { now: "nobody's", other: "allow" },
+  { now: "another account's", other: "allow" },
+  { now: "another account's", other: "off" },
+];
+
 it.each(
-  READS.flatMap((read) => [
-    { ...read, then: "is declined", option: "decline", renamed: false },
-    {
-      ...read,
-      then: "is declined once its account has another address",
-      option: "decline",
-      renamed: true,
-    },
-    {
-      ...read,
-      then: "is allowed once its address is another account's",
-      option: "allow_once",
-      renamed: true,
-    },
-  ]),
+  ALL.filter(({ tool }) => tool !== "send_gmail").flatMap(({ tool, capability, input }) =>
+    MOVES.flatMap((move) =>
+      (move.now === "its own" ? ["decline"] : ["decline", "allow_once"]).map((option) => ({
+        ...move,
+        tool,
+        capability,
+        input,
+        option,
+      })),
+    ),
+  ),
 )(
-  "#5924: $tool that $then is in the history of the account its card named",
-  async ({ tool, capability, option, renamed }) => {
+  "#5924: $tool answered $option while the address on its card is $now ($other there) is in the history of the account named",
+  async ({ tool, capability, input, option, now, other }) => {
     const s = await setup();
     addPerson(s.db);
-    for (const address of [DESK, CLUB]) s.grant(capability, "allow", address);
+    s.grant(capability);
+    if (other !== "off") s.grant(capability, other, CLUB);
     const { call, card, answer } = await s.chat();
     const opened = card();
-    const reply = call(tool);
+    const reply = call(tool, input);
     const requestId = await opened;
     const [desk, club] = [s.idOf(DESK), s.idOf(CLUB)];
     const rename = s.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
-    if (renamed) {
-      rename.run(NOBODY, desk);
-      rename.run(DESK, club);
-    }
+    if (now !== "its own") rename.run(NOBODY, desk);
+    if (now === "another account's") rename.run(DESK, club);
     answer(requestId, option);
-    expect((await reply).refused).toBe(true);
+    expect(await reply).toMatchObject({
+      refused: true,
+      text: expect.stringMatching(option === "decline" ? /^The person declined/ : /changed while/),
+    });
     expect(s.fake.api).toEqual([]);
-    expect(s.history(renamed ? NOBODY : DESK)).toEqual([[capability, "blocked"]]);
-    expect([s.history(renamed ? DESK : CLUB), s.guesses()]).toEqual([[], []]);
+    expect(s.history(now === "its own" ? DESK : NOBODY)).toEqual([[capability, "blocked"]]);
+    if (now !== "nobody's") expect(s.history(now === "its own" ? CLUB : DESK)).toEqual([]);
+    expect(s.guesses()).toEqual([]);
   },
 );

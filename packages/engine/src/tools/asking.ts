@@ -187,11 +187,12 @@ export async function askPerson(
         context.offered?.from,
       ),
       meant: standsFor(state, botId, tool.name, input),
-      account: accountOf(state, tool.name, input),
     }));
   };
+  const accountNow = () => record.view((state) => accountOf(state, tool.name, input));
 
-  const { prompt, meant, account } = checked();
+  const { prompt, meant } = checked();
+  const account = accountNow();
   /** A no to a use of an account is in the history of the one the card named, as every refusal is. */
   const refusedThere = (why: string) => {
     if (account !== undefined) refusedAccess(record, botId, tool.name, input, account);
@@ -233,9 +234,12 @@ export async function askPerson(
     return notAllowed(goesOn(context) ? NOT_ANSWERED : STOPPED);
   }
   if (!("optionId" in answer) || answer.optionId !== ALLOW) return refusedThere(DECLINED);
+  // First of all, as each check below goes by the address, which can be another account's by now.
+  if (accountNow() !== account) return refusedThere(CHANGED);
   const now = checked();
-  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
-  const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
-  if (reworded || now.meant !== meant || now.account !== account) return refusedThere(CHANGED);
+  // A task a message goes to is the one its id names, whatever its agent calls it meanwhile. The
+  // days of a calendar read are settled, and are only said with their year once another has begun.
+  const settled = tool.name === WRITE_TOOL || usedFor(tool.name) === "calendar-read";
+  if ((now.prompt !== prompt && !settled) || now.meant !== meant) return refusedThere(CHANGED);
   return approved;
 }
