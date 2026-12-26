@@ -1820,7 +1820,19 @@ it.each([
     sent: { startTime: "2026-11-01T05:30:00+00:00", endTime: "2026-11-01T06:30:00+00:00" },
   },
   {
-    of: "a time within a minute",
+    of: "twenty minutes that come twice, the first time",
+    input: { from: "2026-11-01T01:10:00-04:00", to: "2026-11-01T01:30:00-04:00" },
+    says: "Events from Nov 1 at 1:10 AM EDT to Nov 1 at 1:30 AM EDT.",
+    sent: { startTime: "2026-11-01T05:10:00+00:00", endTime: "2026-11-01T05:30:00+00:00" },
+  },
+  {
+    of: "twenty minutes that come twice, the second time",
+    input: { from: "2026-11-01T01:10:00-05:00", to: "2026-11-01T01:30:00-05:00" },
+    says: "Events from Nov 1 at 1:10 AM EST to Nov 1 at 1:30 AM EST.",
+    sent: { startTime: "2026-11-01T06:10:00+00:00", endTime: "2026-11-01T06:30:00+00:00" },
+  },
+  {
+    of: "times that aren't whole minutes",
     input: { from: "2026-12-28T09:59:59-05:00", to: "2026-12-28T23:59:59.500-05:00" },
     says: "Events from Dec 28 at 9:59 AM to Dec 29 at 12:00 AM.",
     sent: { startTime: "2026-12-28T14:59:00+00:00", endTime: "2026-12-29T05:00:00+00:00" },

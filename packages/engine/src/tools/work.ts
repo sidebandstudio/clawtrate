@@ -56,17 +56,21 @@ const NOT_ALLOWED =
   "The person didn't allow this account for this request. Nothing was done. Answer without it, and " +
   "don't ask for it again in this request.";
 
-/** Refuses a use of the person's accounts once their chat is closed to them, and tells the person. */
+/**
+ * Refuses a use of the person's accounts once their chat is closed to them, and tells the person.
+ * `shown`: the account its card names (`refusedAccess`).
+ */
 function heldToOpenChat(
   tool: Tool,
   input: Record<string, unknown>,
   { botId, commit, record }: ToolContext,
   turnId: string,
+  shown?: string,
 ): void {
   const how = record.view((state) => accountsClosedBy(state, turnId));
   if (how === undefined) return;
   commit("chat.closed", { turnId }, `chat:closed:${turnId}`);
-  refusedAccess(record, botId, tool.name, input);
+  refusedAccess(record, botId, tool.name, input, shown);
   throw new ToolRefusal(`${CLOSED[how]} ${TOLD}`);
 }
 
@@ -120,16 +124,16 @@ export async function allowedAccounts(
     refusedAccess(record, botId, tool.name, input, id);
     throw error;
   };
-  const stillOpen = () => heldToOpenChat(tool, input, context, turnId);
+  const stillOpen = () => heldToOpenChat(tool, input, context, turnId, id);
   const requestId = `${ACCOUNT_CARD}${id}`;
   const card = () => record.view((state) => state.request(turnId, requestId));
   if (!mayAsk) return;
   stillOpen();
+  // Times that name no days: the tool says so, and nobody's yes would change it.
+  const days = () => record.view((state) => calendarAsked(state, tool.name, input));
+  if (capability === "calendar-read" && days() === undefined) return;
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
-    // Times that name no days: the tool says so, and a yes wouldn't change it.
-    const days = () => record.view((state) => calendarAsked(state, tool.name, input));
-    if (capability === "calendar-read" && days() === undefined) return;
     // The account as the record names it, never as the bot wrote it.
     const { name, named, service } = record.view((state) => ({
       name: state.bot(botId)?.name ?? "Your bot",

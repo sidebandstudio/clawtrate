@@ -85,6 +85,7 @@ const DRAFT_UNCONFIRMED =
   "Don't save it again unless the person asks.";
 
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
 
 type Why =
@@ -462,10 +463,10 @@ export function withTimes(tool: string, input: Record<string, unknown>): Record<
 const inOwnZone = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("en-US", { timeZone: ownZone(), ...options });
 
-/** "EDT": the engine's time zone as its clock is set at that time. */
-const clockIn = (time: string): string | undefined =>
+/** "EDT": the engine's time zone as its clock is set that long after the time. */
+const clockIn = (time: string, after: number): string | undefined =>
   inOwnZone({ timeZoneName: "short" })
-    .formatToParts(Date.parse(time))
+    .formatToParts(Date.parse(time) + after)
     .find(({ type }) => type === "timeZoneName")?.value;
 
 /**
@@ -508,8 +509,8 @@ export function calendarAsked(
   if (input.event_id !== undefined) return read("One event, with its description and guests.");
   const range = calendarRange(input);
   if (range === undefined) return undefined;
-  // Where the clocks change in between, an hour can come twice.
-  const change = clockIn(range.from) !== clockIn(range.to);
+  // Around a change of the clocks the same time can come twice.
+  const change = clockIn(range.from, -HOUR_MS) !== clockIn(range.to, HOUR_MS);
   const events = `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}.`;
   return read(input.query ? `${events} Only those that match a search.` : events);
 }
