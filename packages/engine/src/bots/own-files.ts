@@ -15,7 +15,14 @@ import {
   writtenByProgram,
 } from "@clawtrate/agents";
 import type { ChangedPart } from "../wire/frames.ts";
-import { entryAt, hashText, isUnfinishedName, readSteadyBytes, type Folder } from "./files.ts";
+import {
+  entryAt,
+  hashText,
+  idAt,
+  isUnfinishedName,
+  readSteadyBytes,
+  type Folder,
+} from "./files.ts";
 import { BOT_COPY_MAX_BYTES, CLAUDE_MD } from "./index.ts";
 import { LEFTOVERS, SKILL_LISTED_MAX, sumOf } from "./skill-files.ts";
 import { isEngineSkillEntry, listUpTo, SKILL_PLACES } from "./skills.ts";
@@ -130,7 +137,7 @@ export function ownFiles(root: string, botId: string): OwnFiles {
     const part = partAt(path);
     let state = UNREAD;
     try {
-      const entry = entryAt(file);
+      const entry = idAt(file);
       if (entry === undefined) return;
       if (!takes(1, 0)) return void unseen.push(path);
       if (entry.isDirectory()) {
@@ -147,10 +154,10 @@ export function ownFiles(root: string, botId: string): OwnFiles {
       state = `${entry.size}:${entry.mtimeMs}`;
       if (entry.isSymbolicLink()) state = `link:${readlinkSync(file)}`;
       else if (part && entry.isFile() && entry.size <= READ_MAX_BYTES) {
-        if (!takes(0, entry.size)) return void unseen.push(path);
+        if (!takes(0, Number(entry.size))) return void unseen.push(path);
         const bytes = readSteadyBytes(at, name, READ_MAX_BYTES)!;
         if (path === "CLAUDE.md" && Buffer.from(bytes).toString() === CLAUDE_MD) return;
-        state = sumOf(bytes, entry.mode);
+        state = sumOf(bytes, Number(entry.mode));
         if (part.what === "allowed" && (runText += bytes.length) <= RUN_TEXT_MAX)
           for (const word of wordsRun(Buffer.from(bytes).toString()))
             if (run.add(word).size > RUN_WORDS_MAX) break;
@@ -280,7 +287,7 @@ function foldersTo(top: readonly Folder[], names: readonly string[]): Folder[] |
   const folders = [...top];
   for (const name of names) {
     const path = join(folders.at(-1)?.path ?? "", name);
-    const entry = entryAt(path);
+    const entry = idAt(path);
     if (!entry?.isDirectory()) return undefined;
     folders.push({ path, dev: entry.dev, ino: entry.ino });
   }

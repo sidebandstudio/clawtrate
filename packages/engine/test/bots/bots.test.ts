@@ -1,17 +1,23 @@
 import {
   chmodSync,
+  closeSync,
+  constants,
   existsSync,
+  lstatSync,
   lutimesSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
+import type * as FsPromises from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   BOT_FILE_MAX_BYTES,
@@ -21,6 +27,7 @@ import {
   createBot,
   diskNames,
   listBotFiles,
+  listBotFolder,
   listBots,
   PICTURE_MAX_BYTES,
   readBot,
@@ -37,6 +44,30 @@ import {
   writeBotFile,
 } from "../../src/index.ts";
 import { isOwnName } from "../../src/bots/files.ts";
+
+// A folder read as a test says: another folder's names read in its place, or a change made once,
+// when its names are next read.
+const reading = vi.hoisted(() => ({
+  instead: undefined as string | undefined,
+  then: undefined as ((path: string) => void) | undefined,
+}));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof FsPromises>();
+  const opendir: typeof original.opendir = async (path, options) => {
+    if (reading.instead === undefined && reading.then === undefined) {
+      return original.opendir(path, options);
+    }
+    const { then } = reading;
+    reading.then = undefined;
+    const names = [];
+    for await (const entry of await original.opendir(reading.instead ?? path, options)) {
+      names.push(entry);
+    }
+    then?.(String(path));
+    return names as unknown as Awaited<ReturnType<typeof original.opendir>>;
+  };
+  return { ...original, opendir, default: { ...original, opendir } };
+});
 
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]);
@@ -279,12 +310,27 @@ describe("bot folders", () => {
     const ada = createBot(root, { name: "Ada", job: "", agent: "codex" });
     createBot(root, { name: "Bea", job: "", agent: "codex" });
     createBot(root, { name: "Cid", job: "", agent: "codex" });
-    chmodSync(join(root, "bea"), 0o000);
-    chmodSync(join(root, "cid", "bot.json"), 0o000);
-    onTestFinished(() => {
-      chmodSync(join(root, "bea"), 0o755);
-      chmodSync(join(root, "cid", "bot.json"), 0o644);
-    });
+    const folder = join(root, "bea");
+    const file = join(root, "cid", "bot.json");
+    if (process.platform === "win32") {
+      // chmod cannot deny a read on Windows. Hold the test entries without sharing.
+      // Locking the folder alone still allows opening a file in it by name.
+      for (const path of [folder, join(folder, "bot.json"), file]) {
+        const fd = openSync(path, constants.O_RDONLY | 0x10000000);
+        onTestFinished(() => closeSync(fd));
+      }
+      const busy = expect.objectContaining({ code: "EBUSY" });
+      expect(() => readdirSync(folder)).toThrow(busy);
+      expect(() => readFileSync(join(folder, "bot.json"))).toThrow(busy);
+      expect(() => readFileSync(file)).toThrow(busy);
+    } else {
+      chmodSync(folder, 0o000);
+      chmodSync(file, 0o000);
+      onTestFinished(() => {
+        chmodSync(folder, 0o755);
+        chmodSync(file, 0o644);
+      });
+    }
 
     expect(listBots(root)).toEqual({
       bots: [ada],
@@ -447,5 +493,85 @@ describe("bot folders", () => {
     large.set(PNG);
     expect(refusal(() => setPicture(root, id, { bytes: large }, kept))).toBe("invalid");
     expect(readBot(root, id).picture).toEqual({ creature: "owl", colour: "teal" });
+  });
+});
+
+describe("a folder of a bot's folder read while it changes", () => {
+  it("#2111: gives only names found in the folder itself as read, and pages after the last of them", async () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const out = join(root, id, "out");
+    mkdirSync(out);
+    for (const name of ["a.txt", "b.txt", "c.txt"]) writeFileSync(join(out, name), "");
+    const away = tempDir("bots-away-");
+    for (const name of ["secret-1.txt", "secret-2.txt"]) writeFileSync(join(away, name), "");
+    onTestFinished(() => void Object.assign(reading, { instead: undefined, then: undefined }));
+    // Another folder's names read in its place: none is given, not even as the page's mark.
+    reading.instead = away;
+    await expect(listBotFolder(root, id, "out", null, 1)).rejects.toMatchObject({
+      code: "invalid",
+      message: "a folder changed while it was in use",
+    });
+    // A name gone once read: the next page starts after the last name still there.
+    reading.instead = undefined;
+    reading.then = (path) => rmSync(join(path, "b.txt"));
+    expect(await listBotFolder(root, id, "out", null, 2)).toMatchObject({
+      entries: [{ path: "out/a.txt" }],
+      next: "a.txt",
+    });
+    expect(await listBotFolder(root, id, "out", "a.txt", 2)).toMatchObject({
+      entries: [{ path: "out/c.txt" }],
+      next: null,
+    });
+    // A name only in another case once read, which Windows and macOS still find: it is not the
+    // name read, so neither it nor the next page's mark is given.
+    writeFileSync(join(out, "d.txt"), "");
+    reading.then = (path) => renameSync(join(path, "c.txt"), join(path, "C.txt"));
+    expect(await listBotFolder(root, id, "out", null, 2)).toMatchObject({
+      entries: [{ path: "out/a.txt" }],
+      next: "a.txt",
+    });
+    expect(await listBotFolder(root, id, "out", "a.txt", 2)).toMatchObject({
+      entries: [{ path: "out/d.txt" }],
+      next: null,
+    });
+  });
+
+  it("#2111: reads a page again when every name on it is gone once read, never giving a gone name as its mark", async () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const out = join(root, id, "out");
+    mkdirSync(out);
+    for (const name of ["a.txt", "b.txt"]) writeFileSync(join(out, name), "");
+    onTestFinished(() => void Object.assign(reading, { instead: undefined, then: undefined }));
+    // The page's one name goes just after it is read, and the name after it stays.
+    reading.then = (path) => rmSync(join(path, "a.txt"));
+    const seen: unknown[] = [];
+    let after: string | null = null;
+    do {
+      const page = await listBotFolder(root, id, "out", after, 1);
+      seen.push(page);
+      after = page.next;
+    } while (after !== null && seen.length < 4);
+    expect(seen).toMatchObject([{ entries: [{ path: "out/b.txt" }], next: null }]);
+  });
+
+  it("#2111: gives what is at a name as the second read of its folder ends, not as the first did", async () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const out = join(root, id, "out");
+    mkdirSync(out);
+    writeFileSync(join(out, "report.txt"), "four");
+    onTestFinished(() => void Object.assign(reading, { instead: undefined, then: undefined }));
+    // The file becomes a folder of the same name once both reads of the folder's names are done.
+    reading.then = () => {
+      reading.then = (path) => {
+        rmSync(join(path, "report.txt"));
+        mkdirSync(join(path, "report.txt"));
+      };
+    };
+    const { entries } = await listBotFolder(root, id, "out", null, 10);
+    expect(entries).toMatchObject([{ path: "out/report.txt", kind: "folder" }]);
+    expect(entries[0]?.changedAt).toBe(Math.floor(lstatSync(join(out, "report.txt")).mtimeMs));
   });
 });

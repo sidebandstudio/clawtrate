@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import {
   ScriptedAgent,
   type AgentAdapter,
@@ -940,7 +940,7 @@ describe("the agent's files", () => {
     await command(peer, "message.send", { taskId, text: "Read", files: ids });
     await ended(peer, taskId, 1);
     const files = given[0]?.files ?? [];
-    expect(files.map((file) => [file.name, file.path.split("/").at(-1), file.bytes])).toEqual([
+    expect(files.map((file) => [file.name, basename(file.path), file.bytes])).toEqual([
       [names[0], "final v2.pdf", TEXT.toString("base64")],
       [names[1], "file", TEXT.toString("base64")],
       [names[2], "file.txt", TEXT.toString("base64")],
@@ -1157,7 +1157,7 @@ describe("a file the task holds, sent again by its id", () => {
     expect(given[1]?.files).toEqual(
       given[0]?.files.map((file, n) => ({
         ...file,
-        path: join(folder, files[n]!.id, file.path.split("/").at(-1)!),
+        path: join(folder, files[n]!.id, basename(file.path)),
       })),
     );
   });

@@ -7,13 +7,16 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { BotError, createBot } from "../../src/bots/index.ts";
 
-/** The file a read changes, by its device and inode, and its path to append to. */
-const change = vi.hoisted(() => ({ dev: -1, ino: -1, path: "", done: false }));
+/**
+ * The file a read changes, by its device and inode, exactly, as a number may give two files'
+ * alike, and its path to append to.
+ */
+const change = vi.hoisted(() => ({ dev: -1n, ino: -1n, path: "", done: false }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof fs>();
   const readSync = ((fd: number, ...rest: unknown[]) => {
     const read = (original.readSync as (...args: unknown[]) => number)(fd, ...rest);
-    const seen = original.fstatSync(fd);
+    const seen = original.fstatSync(fd, { bigint: true });
     if (!change.done && seen.dev === change.dev && seen.ino === change.ino) {
       change.done = true;
       original.appendFileSync(change.path, " More.");
@@ -31,7 +34,7 @@ describe("a copy of a bot", () => {
     mkdirSync(skill, { recursive: true });
     writeFileSync(join(skill, "SKILL.md"), "Plans.");
     const path = join(skill, "SKILL.md");
-    const stat = fs.statSync(path);
+    const stat = fs.statSync(path, { bigint: true });
     Object.assign(change, { dev: stat.dev, ino: stat.ino, path, done: false });
     const before = readdirSync(root).sort();
     let failed: unknown;

@@ -98,8 +98,9 @@ describe("the files a bot changed in a task, on the engine", () => {
     expect(again.files).toHaveLength(3);
   });
 
-  it("shows a name with a control character cleaned, and reads it by its path", async () => {
-    const odd = "bell\u0007notes.txt";
+  it("F-152: cleans an unseen character in the name and reads the exact path", async () => {
+    // Windows refuses a bell in a file name. A format character gets the same replacement.
+    const odd = process.platform === "win32" ? "bell\u200enotes.txt" : "bell\u0007notes.txt";
     const { me, botId, write } = await botWith([
       [changed("w1", [{ path: odd, kind: "made" }]), SAY],
     ]);

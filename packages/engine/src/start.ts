@@ -20,6 +20,7 @@ import {
   type AgentWork,
 } from "./agents/setup.ts";
 import { diskNames, linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { prepareFolderReads } from "./bots/hold-windows.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -594,6 +595,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
   let homeLock: HomeLock | undefined;
   /** A port only suggested, given way to a free one when a closed start found it taken. */
   let suggested = options.port;
+  const folderReads = new Map<AbortSignal, Promise<unknown>>();
+  let closeFolderReads: (() => Promise<void>) | undefined;
 
   const shutDown = async (): Promise<void> => {
     running = false;
@@ -635,6 +638,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
       await accountsClosed;
       await serverClosed;
+      // On Windows a pending folder read holds the folder in place even after disconnect.
+      if (process.platform === "win32") await Promise.allSettled(folderReads.values());
       await lanClosed;
       await workClosed;
       await controlClosed;
@@ -644,6 +649,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       await Promise.race([stopped, giveUp]);
       cancel();
     } finally {
+      if (closeFolderReads) await closeFolderReads();
       record?.close();
       homeLock?.release();
     }
@@ -651,6 +657,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
 
   try {
     const { botsRoot } = prepareHome(folder);
+    if (process.platform === "win32") closeFolderReads = await prepareFolderReads();
     const says = (agent: string) => agents.get(agent)?.capabilities?.();
     const reachesT3 = options.t3Code !== undefined || options.setUp !== undefined;
     /** Whether a bot that works there can send a file from there, as that computer last said. */
@@ -1041,6 +1048,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         ...botReaders({
           record,
           botsRoot,
+          folderReads,
           profile,
           preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
           unusedSkills: (folder) => unusedSkills(folder, env),
