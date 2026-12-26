@@ -38,6 +38,7 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
+  isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
   type ActionCall,
@@ -51,6 +52,13 @@ import {
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
+import {
+  liveRead,
+  recordedRunEffort,
+  recordRunEffort,
+  runEffortKey,
+  useRunEffortsVersion,
+} from "../../../../packages/ui/src/task-model.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -336,7 +344,6 @@ function redactRow(
       problems: redact(row.problems),
       text: redact(row.text),
       model: row.model && redact(row.model),
-      ...(row.effort ? { effort: redact(row.effort) } : {}),
     };
   return { ...row, text: redact(row.text) };
 }
@@ -600,8 +607,8 @@ function RowView({
   onEventDisclosureChange?: DisclosureChange;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
-  /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
-  ending?: { env: EndingEnv; effort: string | null };
+  /** What a run's ending acts in, and the effort each run asked for (`RunEnd.tsx`). */
+  ending?: { env: EndingEnv; effort: (runId: string) => string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: {
     view: MessagedView | null;
@@ -733,7 +740,7 @@ function RowView({
     case "turn-error":
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
-      return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
+      return <RunRecord row={row} effort={ending?.effort(row.runId) ?? null} />;
     case "memory-receipt":
       return <MemoryReceipt row={row} taskKey={taskKey} />;
     case "bot": {
@@ -1251,6 +1258,17 @@ export function Chat({
     () =>
       elsewhere(opened, gatewayStamp(state.connection)) ? [] : changesHere(receipts, task, opened),
   );
+  // Each turn's effort, recorded once when this app first sees it under way, from a row read on the
+  // live connection, as on the Mac: a turn it never saw running, as after a restart, has none.
+  const effortsRead = liveRead(state.discovery.tasksRead, state.connection);
+  const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+  useEffect(() => {
+    if (!effortsRead) return;
+    for (const run of transcript?.runs ?? [])
+      if (isActive(run.state))
+        recordRunEffort(runEffortKey(where, effortsRead, run.id), task.effort ?? null);
+  });
+  const effortsRecorded = useRunEffortsVersion();
   // "task" or "bot": opened at that Model page.
   const [info, setInfo] = useState<boolean | "task" | "bot">(false);
   const menuGateway = gatewayStamp(state.connection);
@@ -1264,6 +1282,19 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
+  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
+  // way first, so the engine never sees it unfollowed.
+  const { work } = runtime;
+  useEffect(() => {
+    if (!work || !taskOpen || !obscured) return;
+    work.follow(task.key, true);
+    work.unfollow(task.key);
+    return () => {
+      work.follow(task.key);
+      work.unfollow(task.key, true);
+    };
+  }, [work, taskOpen, obscured, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -2173,9 +2204,15 @@ export function Chat({
   });
   const [onModel] = useState(() => () => changeModel.current());
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
-  const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
+  const [endingEnv] = useState(() =>
+    createLast<{ env: EndingEnv; effort: (runId: string) => string | null }>(),
+  );
+  const shownOn = gatewayStamp(state.connection);
   const ending = endingEnv(
-    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    [
+      ...[task.key, task.sessionId, bot.id, bot.name, opened, !onOpenTask],
+      ...[effortsRecorded, shownOn.gatewayId, shownOn.target],
+    ],
     () => ({
       env: {
         taskKey: task.key,
@@ -2185,7 +2222,10 @@ export function Chat({
         onModel,
         onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
       },
-      effort: task.effort ? redactExcerpt(task.effort) : null,
+      effort: (runId) => {
+        const effort = recordedRunEffort(runEffortKey(where, shownOn, runId));
+        return effort ? redactExcerpt(effort) : null;
+      },
     }),
   );
 
@@ -2197,7 +2237,7 @@ export function Chat({
     const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
-        <Empty title={W.waitingTitle} body={W.waitingBody} />
+        <Empty title={machine ? `Waiting for ${machine}` : W.waitingTitle} body={W.waitingBody} />
         {last && (
           <RowView
             row={redactRow({ kind: "running", id: "running", ...last }, redact)}
@@ -2419,7 +2459,7 @@ export function Chat({
             [
               bot,
               expanded(row.id),
-              runUnfolds(row, ending?.effort ?? null),
+              runUnfolds(row, row.finished && ending.effort(row.finished.runId)),
               !obscured && (row.running ? lineOnScreen : onScreen.has(key)),
               // Only a finished run's line is held, so a running one isn't drawn again for it.
               row.finished && actions.env?.drawn,
@@ -2431,7 +2471,7 @@ export function Chat({
                 line={row.running}
                 finished={row.finished}
                 text={row.text}
-                hasDetails={runUnfolds(row, ending?.effort ?? null)}
+                hasDetails={runUnfolds(row, row.finished && ending.effort(row.finished.runId))}
                 bot={bot}
                 open={expanded(row.id)}
                 onScreen={!obscured && (row.running ? lineOnScreen : onScreen.has(key))}

@@ -7,6 +7,7 @@ import {
   firstChoice,
   pictureWithChoice,
   randomId,
+  withModelsOf,
   type AccountsState,
   type AvatarChoice,
   type BotCreationState,
@@ -272,13 +273,15 @@ export function accountPlan(
   // A shared account needs the models read too, as the desktop's New bot does.
   if (!provider || (!gateway && (accounts.status !== "ready" || accounts.modelsStatus !== "ready")))
     return null;
-  const model = gateway ? ref?.model : firstModel(accounts, provider);
+  // A subscription's own models where it has them, as the desktop's New bot reads them.
+  const offered = gateway ? accounts : withModelsOf(accounts, choice);
+  const model = gateway ? ref?.model : firstModel(offered, provider);
   return model
     ? {
         account: gateway ? null : choice,
         provider,
         model,
-        effort: firstEffort(accounts, provider, model),
+        effort: firstEffort(offered, provider, model),
       }
     : null;
 }

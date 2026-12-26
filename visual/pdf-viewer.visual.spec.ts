@@ -820,7 +820,8 @@ test.describe("pdf viewer behaviour", () => {
         ...new Set([...layer.querySelectorAll("*")].map((each) => each.tagName)),
       ]);
     expect(kinds.every((tag) => tag === "SPAN" || tag === "BR" || tag === "DIV")).toBe(true);
-    expect(await first.locator(".pdf-text a, .pdf-text input, .pdf-text [id]").count()).toBe(0);
+    // The heading is marked content with a link in the file. Neither reaches the page.
+    await expect(first.locator("a, input, [tabindex], [id], .markedContent")).toHaveCount(0);
     // Selected with the pointer, it is the page's own words.
     const heading = first.locator(".pdf-text span", { hasText: "Before you set out" });
     const line = (await heading.boundingBox())!;

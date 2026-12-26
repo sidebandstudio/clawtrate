@@ -262,7 +262,7 @@ it("F-081: a reply streaming without steps leaves its status below the bubble", 
 });
 
 it("F-090: a run line with no kept actions and nothing reported doesn't unfold; a model or an effort does", () => {
-  const line = (model: string | null, effort?: string): ActivityRow => ({
+  const line = (model: string | null): ActivityRow => ({
     kind: "activity",
     id: run.id,
     details: [],
@@ -277,14 +277,12 @@ it("F-090: a run line with no kept actions and nothing reported doesn't unfold; 
       problems: "",
       text: "Worked · 1 action",
       model,
-      ...(effort ? { effort } : {}),
     },
   });
   expect(runUnfolds(line(null), null)).toBe(false);
   expect(runUnfolds(line("scripted/dev-1"), null)).toBe(true);
-  // The task's effort, when the run recorded none of its own.
+  // The effort this device recorded for the run.
   expect(runUnfolds(line(null), "high")).toBe(true);
-  expect(runUnfolds(line(null, "low"), null)).toBe(true);
 });
 
 /** A thought `id` the run had at `at`. */

@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
+import * as sockets from "../../src/host/machine-socket.ts";
 import { machineTransport } from "../../src/main/machines/transport.ts";
 import { engineWithKey } from "../key-engine.ts";
 import { type boxTransport, chat, until } from "./engine-box.ts";
@@ -150,8 +151,14 @@ it("#2195: once a stream opened, an engine that says nothing has the join's own 
 });
 
 it("#2195: a removal of a computer with no key kept checks the key said over SSH before it signs in there", async () => {
+  // As in showingNoKey, the engine has no /key page when the app looks after connecting.
+  const { throughStream } = sockets;
+  const hidden = vi.spyOn(sockets, "throughStream");
+  hidden.mockImplementation((dial, url, limit, opened) =>
+    throughStream(dial, url.endsWith("/key") ? `${url}-none` : url, limit, opened),
+  );
+  onTestFinished(() => hidden.mockRestore());
   const { box, fake, runtime, shows, kept } = await added({ key: undefined });
-  expect(await kept()).not.toHaveProperty("key");
   const asked: (string | undefined)[] = [];
   const other = new WebSocketServer({ host: "127.0.0.1", port: 0 });
   other.on("connection", (socket, request) => {
@@ -164,8 +171,12 @@ it("#2195: a removal of a computer with no key kept checks the key said over SSH
   fake.say.down = true;
   await fake.drop();
   await shows((state) => state.connection.status !== "connected");
+  expect(await kept()).not.toHaveProperty("key");
+  hidden.mockRestore();
   Object.assign(fake.say, { down: false, key: box.owner.engineKey!, leadsTo });
   await runtime.remove();
+  // Removal had to ask over SSH for the key again.
+  expect(fake.codes).toHaveLength(2);
   // The page an engine shows its key at, and never the one a sign-in goes to.
   expect(asked).toEqual(["/key"]);
 });

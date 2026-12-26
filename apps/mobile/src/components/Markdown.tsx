@@ -527,7 +527,7 @@ function SelectableMarkdown({
   const threadLinks = useContext(ThreadLinksContext);
   const fileOpenerVersion = useSyncExternalStore(
     fileLinks?.subscribe ?? noSubscribe,
-    () => fileLinks?.opener ?? null,
+    () => fileLinks?.version() ?? 0,
   );
   const hasThreadLinks = Boolean(threadLinks);
   const doc = useMemo(

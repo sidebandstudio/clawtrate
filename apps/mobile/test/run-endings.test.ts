@@ -907,7 +907,18 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
   });
 
   it("F-090: a tap on the run line opens the run's record, only what was reported and no run id", async () => {
-    const drawn = await drawEngine(await failedOnEngine(), { task: { effort: "high" } });
+    // The chat is open while the turn runs, so it records the effort the turn asked for.
+    const pace = paced();
+    const made = await onEngine([[PAUSE, ...failing(REASON)]], pace);
+    const drawn = await drawEngine(made, { task: { effort: "high" } });
+    await act(async () => {
+      await made.send();
+      await until(() => made.t().runs[0]?.state === "running");
+    });
+    await act(async () => {
+      await pace.next();
+      await until(() => made.t().runs[0]?.state === "failed");
+    });
     expect(all(drawn, "run-record")).toHaveLength(0);
     await press(one(drawn, "run-line"));
     expect(textOf(one(drawn, "run-record"))).toContain("requested effort high");
@@ -915,6 +926,12 @@ describe("the failed turn's card on the engine, pressed (#55)", () => {
     expect(all(drawn, "copy-run-id")).toHaveLength(0);
     await press(one(drawn, "run-line"));
     expect(all(drawn, "run-record")).toHaveLength(0);
+  });
+
+  it("#5922: a run that ended before the chat saw it, as after the app restarts, shows no effort, not the chat's effort today", async () => {
+    const drawn = await drawEngine(await failedOnEngine(), { task: { effort: "high" } });
+    await press(one(drawn, "run-line"));
+    expect(textOf(drawn.renderer.root)).not.toContain("requested effort");
   });
 
   it("F-090: with no model and no effort reported, the opened run line has no record", async () => {

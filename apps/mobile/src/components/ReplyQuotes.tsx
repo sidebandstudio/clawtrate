@@ -230,13 +230,21 @@ export function InlineQuoteBar({
   sends: boolean;
   canUse?: (() => boolean) | undefined;
   onAdd: (comment: string) => boolean;
-  onSend: (comment: string) => Promise<string | null>;
+  /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
+  onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
   onCancel: () => void;
 }) {
   const { c, scheme } = useTheme();
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // A comment typed here goes to the chat's box with its passage if the bar goes while it holds it,
   // as when the chat is left (#5864). Cancel, Add to draft and Send end it.
   const unsent = useRef<(() => void) | null>(null);
@@ -282,6 +290,8 @@ export function InlineQuoteBar({
           autoFocus
           multiline
           value={comment}
+          // The bar closes once it is sent: words typed meanwhile would go with it.
+          editable={!sending}
           maxLength={MAX_QUOTE_CHARS}
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
@@ -349,10 +359,11 @@ export function InlineQuoteBar({
                 setNote(null);
                 const kept = unsent.current;
                 unsent.current = null;
-                void onSend(comment).then((refused) => {
+                void onSend(comment, () => mounted.current).then((refused) => {
+                  if (!mounted.current) return;
                   setSending(false);
                   if (refused === null) return onCancel();
-                  unsent.current ??= kept;
+                  unsent.current = kept;
                   setNote(refused);
                 });
               }}

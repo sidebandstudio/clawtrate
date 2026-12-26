@@ -153,6 +153,21 @@ describe("the account a new bot runs on", () => {
       model: "model",
     });
   });
+
+  it("#5922: a subscription with its own models gives the new bot its model and effort from that list, not its agent's", () => {
+    const listed = { provider: "openai", name: null, available: true };
+    const accounts = {
+      ...initialAccountsState,
+      status: "ready" as const,
+      modelsStatus: "ready" as const,
+      labels: true,
+      accounts: [
+        { ...account, models: [{ ...listed, id: "model", levels: ["low"], defaultLevel: "low" }] },
+      ],
+      models: [{ ...listed, id: "model", levels: ["low", "medium", "high"], defaultLevel: "high" }],
+    };
+    expect(accountPlan(accounts, "openai:work")).toMatchObject({ model: "model", effort: "low" });
+  });
 });
 
 function setupState(): ClawtrateState {

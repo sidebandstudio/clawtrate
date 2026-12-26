@@ -67,8 +67,8 @@ export function SelectText({
     offersSend: () => boolean;
     /** False when the draft can't take another. */
     onAdd: (passage: Passage, comment: string) => boolean;
-    /** Why it didn't go, or null once sent. */
-    onSend: (passage: Passage, comment: string) => Promise<string | null>;
+    /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
+    onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
   onClose: () => void;
 }) {
@@ -79,6 +79,13 @@ export function SelectText({
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // A comment typed for a quote goes to the chat's box with its passage once the sheet goes while
   // it holds it, by Done or with the chat (#5864). Add to draft and Send end it.
   const unsent = useRef<(() => void) | null>(null);
@@ -154,6 +161,8 @@ export function SelectText({
                 autoFocus
                 multiline
                 value={comment}
+                // The sheet closes once it is sent: words typed meanwhile would go with it.
+                editable={!quoteSending}
                 maxLength={MAX_QUOTE_CHARS}
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
@@ -203,12 +212,15 @@ export function SelectText({
                       setQuoteNote(null);
                       const kept = unsent.current;
                       unsent.current = null;
-                      void quote.onSend(quoting.passage, comment).then((refused) => {
-                        setQuoteSending(false);
-                        if (refused === null) return onClose();
-                        unsent.current ??= kept;
-                        setQuoteNote(refused);
-                      });
+                      void quote
+                        .onSend(quoting.passage, comment, () => mounted.current)
+                        .then((refused) => {
+                          if (!mounted.current) return;
+                          setQuoteSending(false);
+                          if (refused === null) return onClose();
+                          unsent.current = kept;
+                          setQuoteNote(refused);
+                        });
                     }}
                   />
                 )}
