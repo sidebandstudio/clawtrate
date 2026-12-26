@@ -2215,6 +2215,23 @@ describe("a bot's own skill of a shared one's name", () => {
     }
   });
 
+  it("#2112: a switch on for a bot whose folder has gone asks nothing and makes no folder, and a skill of its own is still there once the folder is back", async () => {
+    for (const archiveOwn of [false, true]) {
+      const at = await withOwn();
+      const bots = join(at.home, "bots");
+      const entry = removeBot(bots, "bot-2", 5);
+      expect(at.call("library.switch", { ...at.ask, archiveOwn })).toHaveProperty("value");
+      expect(at.on(at.tide.id)).toEqual(["bot-1", "bot-2"]);
+      expect(existsSync(at.folder())).toBe(false);
+      restoreBot(bots, entry);
+      await at.run();
+      // Nobody was asked about it, so the name stays the bot's own.
+      expect(at.mine()).toBe(MINE);
+      expect(at.why(at.tide.id)).toBe(LIBRARY_COPY_TAKEN);
+      expect(at.archived()).toEqual({});
+    }
+  });
+
   it("#2112: a run puts no shared copy beside a skill of the bot's own in a folder that can't be looked in, and says which folder that is", async () => {
     onTestFinished(() => void (disk.shut = undefined));
     const shut = [

@@ -1,8 +1,9 @@
 // The junctions in the agents' folders as a bot's own skill comes back from behind a shared one: the
 // one that leads to the shared copy makes room for it, and any other stays. On the real disk, with
-// the junctions the engine makes itself.
+// the junctions the engine makes itself. And a switch on while the bot's `skills` can't be looked in.
 import {
   closeSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -20,9 +21,9 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, linkBotSkills } from "../src/bots/index.ts";
-import { libraryOwnUnchecked, libraryOwnWaits } from "../src/library/copies.ts";
+import { libraryOnUnchecked, libraryOwnUnchecked, libraryOwnWaits } from "../src/library/copies.ts";
 import { libraryLeftKey } from "../src/library/forget.ts";
-import { createLibrary } from "../src/library/library.ts";
+import { createLibrary, libraryOwnSkill } from "../src/library/library.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { testRecord } from "./helpers.ts";
 
@@ -274,3 +275,121 @@ describe.runIf(process.platform === "win32")("a junction where the original skil
     },
   );
 });
+
+/** What keeps the engine out of a bot's `skills`. Each answers how it goes away again. */
+const IN_THE_WAY = {
+  "held open by another program": (skills: string) => {
+    mkdirSync(skills, { recursive: true });
+    // Sharing nothing, so that no other program lists it.
+    const fd = openSync(skills, constants.O_RDONLY | 0x10000000);
+    return () => closeSync(fd);
+  },
+  "a file": (skills: string) => {
+    rmSync(skills, { recursive: true, force: true });
+    writeFileSync(skills, "Mine.");
+    return () => {
+      expect(readFileSync(skills, "utf8")).toBe("Mine.");
+      rmSync(skills);
+    };
+  },
+  "a junction": (skills: string) => {
+    const elsewhere = tempDir("library-elsewhere-");
+    writeFileSync(join(elsewhere, "mine.txt"), "Mine.");
+    rmSync(skills, { recursive: true, force: true });
+    symlinkSync(elsewhere, skills, "junction");
+    return () => {
+      // Nothing was put behind it.
+      expect(readdirSync(elsewhere)).toEqual(["mine.txt"]);
+      rmdirSync(skills);
+    };
+  },
+};
+
+/** A shared skill that is off for the bot, and what is in the way at the bot's `skills`. */
+function shutOut(what: keyof typeof IN_THE_WAY, own?: string) {
+  const home = tempDir("library-switch-");
+  const botsRoot = join(home, "bots");
+  mkdirSync(botsRoot);
+  createBot(botsRoot, { id: botId, name: "Bot", agent: "codex" });
+  const folder = join(botsRoot, botId);
+  if (own !== undefined) {
+    mkdirSync(join(folder, own), { recursive: true });
+    writeFileSync(join(folder, own, "SKILL.md"), "Original.");
+  }
+  const library = createLibrary({
+    record: testRecord(join(home, "record.sqlite")),
+    botsRoot,
+    store: createFileStore(home, { under: "library" }),
+    now: () => 1000,
+  });
+  onTestFinished(() => library.close());
+  const given = { name: "tide", description: "Reads tides.", text: "Shared.", botIds: [] };
+  const share = library.callers["library.share"]!(given);
+  if ("refused" in share) throw new Error(share.refused);
+  const { skillId } = share.value as { skillId: string };
+  const goes = IN_THE_WAY[what](join(folder, "skills"));
+  let isThere = true;
+  const free = () => {
+    if (isThere) goes();
+    isThere = false;
+  };
+  onTestFinished(free);
+  return {
+    ...{ folder, free },
+    switchOn: (archiveOwn: boolean) =>
+      library.callers["library.switch"]!({ skillId, botId, on: true, archiveOwn }),
+    on: () =>
+      (library.readers["library.skill"]!({ skillId }) as { value: { on: string[] } }).value.on,
+    run: () => library.copies.place(botId, "run", false),
+    shared: () => readFileSync(join(folder, "skills", "tide", "SKILL.md"), "utf8"),
+  };
+}
+
+describe.runIf(process.platform === "win32")(
+  "a switch on while `skills` can't be looked in",
+  () => {
+    const ways = Object.keys(IN_THE_WAY) as (keyof typeof IN_THE_WAY)[];
+
+    it.each(ways)(
+      "#2112: with `skills` %s, a switch on is refused with that folder, a yes included, and works once it is a folder again",
+      async (what) => {
+        const { free, switchOn, on, run, shared } = shutOut(what);
+        for (const archiveOwn of [false, true]) {
+          expect(switchOn(archiveOwn)).toEqual({ refused: libraryOnUnchecked("Bot", "skills") });
+          expect(on()).toEqual([]);
+        }
+        await run();
+        free();
+        expect(switchOn(false)).toHaveProperty("value");
+        await run();
+        expect(shared()).toContain("Shared.");
+      },
+    );
+
+    it.each(
+      ways.flatMap((what) =>
+        ([".claude", ".agents"] as const).map((place) => [what, place] as const),
+      ),
+    )(
+      "#2112: with `skills` %s, a switch on asks about the bot's own skill in %s, which stays there until the shared one can come",
+      async (what, place) => {
+        const own = join(place, "skills", "tide");
+        const { folder, free, switchOn, on, run, shared } = shutOut(what, own);
+        const original = join(folder, own, "SKILL.md");
+        expect(switchOn(false)).toEqual({
+          ...{ refused: libraryOwnSkill(["Bot"], "tide"), kind: "own-skill", botIds: [botId] },
+        });
+        expect(on()).toEqual([]);
+        expect(switchOn(true)).toHaveProperty("value");
+        await run();
+        expect(readFileSync(original, "utf8")).toBe("Original.");
+        free();
+        await run();
+        expect(shared()).toContain("Shared.");
+        const archive = join(folder, "archive", "skills");
+        const kept = readdirSync(archive).map((name) => join(archive, name, "SKILL.md"));
+        expect(kept.map((path) => readFileSync(path, "utf8"))).toEqual(["Original."]);
+      },
+    );
+  },
+);
