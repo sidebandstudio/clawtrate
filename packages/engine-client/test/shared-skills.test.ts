@@ -186,7 +186,10 @@ describe("the skills bots share, through the bridge", () => {
     const [listed] = (await list()).shared;
     expect(listed).toMatchObject({
       description: original.description,
-      bots: [{ botId: ada, changed: true }, { botId: otto, changed: false }],
+      bots: [
+        { botId: ada, changed: true },
+        { botId: otto, changed: false },
+      ],
     });
     expect(await me.apply({ type: "readSharedSkill", skillId })).toMatchObject(original);
     const shared = await me.apply({ type: "readSkillFiles", of: { skillId, versionId } });
