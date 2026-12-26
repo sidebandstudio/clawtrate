@@ -247,6 +247,7 @@ export const WINDOWS_PATHS = [
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/claude/harness.ts",
   "packages/agents/test/codex-folder.ts",
+  "packages/agents/test/ordinary-file.ts",
   "packages/agents/test/recordings.ts",
   "packages/agents/test/windows-attachments.test.ts",
   "packages/agents/test/windows-installs.ts",
