@@ -37,6 +37,7 @@ import {
   whenWords,
   withKind,
   zoneOf,
+  DAY_NAMES,
   type Draft,
   type Problems,
   type WhenKind,
@@ -52,8 +53,6 @@ import { TimeScale } from "./TimeScale.tsx";
 export type EditorTarget =
   | { mode: "new"; botId: string | null; from?: Draft }
   | { mode: "edit"; routine: Routine };
-
-const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** How long Save waits before saying the answer hasn't come; a later answer still counts. */
 const ANSWER_MS = 30_000;

@@ -292,7 +292,7 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   expect(onRoutine).toHaveBeenCalledWith(created.id, pip.id);
 });
 
-it("#5956: a weekly routine chooses its day with the system's picker, and saves that day", async () => {
+it("#5956: a weekly routine chooses its day, named in full, with the system's picker, and saves that day", async () => {
   send.mockImplementation(async (command) =>
     command.type === "createRoutine" ? { status: "saved", routine: makeRoutine() } : EMPTY_RUNS,
   );
@@ -304,6 +304,8 @@ it("#5956: a weekly routine chooses its day with the system's picker, and saves 
   await pick("routine-when", "weekly");
   expect(byId("routine-day").props.label).toBe("Day");
   expect(byId("routine-day").props.selection).toBe(1);
+  expect(byId("routine-day-1").props.children).toBe("Monday");
+  expect(byId("routine-day-0").props.children).toBe("Sunday");
   await pick("routine-day", 3);
   expect(byId("routine-day").props.selection).toBe(3);
   await press("routine-editor-save");

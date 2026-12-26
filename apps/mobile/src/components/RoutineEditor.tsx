@@ -72,6 +72,7 @@ import {
 import { AccessibilityInfo, Keyboard, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
+  DAY_NAMES,
   draftOf,
   ENGINE_TARGETS,
   fieldsOfDraft,
@@ -713,9 +714,9 @@ export function RoutineEditor({
               onSelectionChange={(day) => set({ days: [day] })}
               modifiers={off}
             >
-              {WEEK_DAYS.map(([day, label]) => (
+              {WEEK_DAYS.map(([day]) => (
                 <Text key={day} testID={`routine-day-${day}`} modifiers={[tag(day)]}>
-                  {label}
+                  {DAY_NAMES[day]}
                 </Text>
               ))}
             </Picker>
