@@ -661,7 +661,7 @@ export function googleApi(testOrigin?: string) {
       return {
         events: items.map((item) => event(item, false)),
         received: received.length,
-        more: received.length >= range.max || Boolean(data.nextPageToken),
+        more: received.length >= range.max,
       };
     },
     async event(
