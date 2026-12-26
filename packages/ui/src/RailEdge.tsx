@@ -385,6 +385,8 @@ export function RailEdge({
 }) {
   const widest = railWidthShown(RAIL_WIDEST, windowWidth);
   const edgeAt = (asked: number) => Math.min(widest, railWidthDragged(asked));
+  // Match railLetGo: round the edge before deciding which side of the fold it lands on.
+  const widthAt = (asked: number) => railWidthAt(edgeAt(asked));
   // The width laid out, written at once (not on the next frame) and rendered at once, so a fold
   // begun or turned round is drawn from where it was in the frame the width changes.
   const lay = (next: number) => {
@@ -400,7 +402,7 @@ export function RailEdge({
     grab: () => (stillMotion() ? null : fold.grab()),
     follow: (asked, laid) => {
       if (stillMotion()) {
-        const next = railWidthShown(railWidthAt(asked), windowWidth);
+        const next = widthAt(asked);
         // Motion turned off mid-hold: the move ends, and the width is the pointer's at once.
         if (fold.underWay()) {
           fold.drop();
@@ -446,7 +448,7 @@ export function RailEdge({
       min={RAIL_PICTURES}
       max={railWidthShown(RAIL_WIDEST, windowWidth)}
       words={railWidthWords}
-      widthAt={(asked) => railWidthShown(railWidthAt(asked), windowWidth)}
+      widthAt={widthAt}
       afterKey={railWidthAfterKey}
       shellRef={shellRef}
       controls={controls}

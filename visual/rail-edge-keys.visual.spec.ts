@@ -313,6 +313,28 @@ test.describe("the sidebar's edge and the keyboard, desktop", () => {
     expect(await kept(page)).toBe("312");
   });
 
+  test("#1410: a fractional release at the fold threshold keeps Work docked with reduced motion", async ({
+    page,
+  }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await page.addInitScript(() => {
+      localStorage.setItem("clawtrate.railWidth", "72");
+      localStorage.setItem("clawtrate.railWidthUnfolded", "312");
+    });
+    await openFixture(page, `scene=main&${OTTO_DISK}&panel=open`);
+    await railOnEngine(page);
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    // 139.75 rounds to 140, where letting go unfolds to 208 and Work would cover the rail.
+    await press(page, 139.75);
+    await page.mouse.up();
+    expect(await kept(page)).toBe("72");
+    await expect(page.getByTestId("panel-edge")).toBeVisible();
+    await page.setViewportSize({ width: WIDE.width, height: WIDE.height });
+    await page.keyboard.press("ControlOrMeta+b");
+    await expect.poll(() => railWidth(page)).toBe(312);
+  });
+
   test("#1410: on the Work pane's edge too, Escape after the window narrowed mid-drag says the width the pane has now", async ({
     page,
   }) => {
