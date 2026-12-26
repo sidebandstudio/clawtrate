@@ -58,8 +58,12 @@ interface Hooks {
   open?: () => Promise<void>;
   steer?: () => Promise<void>;
   respond?: () => Promise<void>;
+  /** At each live piece, give the test a way to send one more from the same session. */
+  piece?: (say: (text: string) => void) => void;
   /** Called as the engine closes the session. */
   close?: () => void;
+  /** A program that doesn't answer close. */
+  closing?: Promise<void>;
 }
 
 /** The scripted agent as the bots' `codex`, counting the turns it started and the sessions it closed. */
@@ -80,12 +84,17 @@ function scripted(
         if (event.type === "session" && event.status === "closed") counts.closed += 1;
       });
       return {
-        subscribe: (listener) => session.subscribe(listener),
+        subscribe: (listener) =>
+          session.subscribe((event) => {
+            if (event.type === "message" && event.streaming)
+              hooks.piece?.((text) => listener({ ...event, text, streaming: false }));
+            listener(event);
+          }),
         startTurn: (turn) => ((counts.started += 1), session.startTurn(turn)),
         steerTurn: async (steer) => (await hooks.steer?.(), session.steerTurn(steer)),
         interruptTurn: () => session.interruptTurn(),
         respond: async (answer) => (await hooks.respond?.(), session.respond(answer)),
-        close: () => (hooks.close?.(), session.close()),
+        close: () => (hooks.close?.(), hooks.closing ?? session.close()),
       };
     },
   };
@@ -340,6 +349,57 @@ describe("starting the engine", () => {
 
     await engine.close();
     await expect(call()).rejects.toThrow();
+  });
+
+  it("#5889: quitting keeps the last live words and refuses new work", async () => {
+    const home = newHome();
+    let late!: (text: string) => void;
+    const first = scripted(
+      [[{ type: "say", pieces: ["One.", " Two."], unfinished: true }, ...ASK]],
+      {
+        piece(say) {
+          clock.advance(500);
+          late = say;
+        },
+        close: () => late("After close"),
+      },
+    );
+    const { engine, clock } = await start(home, first.agents);
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Count");
+    const live = await until(peer, (row) => row.t === "task.live" && row.text === "One. Two.");
+    expect((await snapshot(peer, taskId)).messages.at(-1)?.text).toBe("One.");
+
+    const closing = engine.close();
+    const payload = { taskId, text: "More" };
+    peer.send({ t: "command", id: "late", kind: "message.send", payload });
+    await closing;
+    expect(first.counts).toEqual({ started: 1, closed: 1 });
+
+    const second = scripted([]);
+    const again = await start(home, second.agents);
+    const shown = await snapshot(await owner(again.engine.port), taskId);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Count", live.text]);
+    expect(shown.turns).toMatchObject([{ status: "stopped", failureKind: "engine-restarted" }]);
+    expect(second.counts.started).toBe(0);
+  });
+
+  it("#5889: the engine stops on time even when an open session never closes", async () => {
+    const home = newHome();
+    const closing = deferred();
+    const first = scripted([ASK], { closing: closing.promise });
+    const { engine, clock } = await start(home, first.agents);
+    const peer = await owner(engine.port);
+    const { taskId } = await botAndTask(peer);
+    await sent(peer, taskId, "Choose");
+    await eventOf(peer, "request.changed");
+    const stopped = engine.close();
+    clock.advance(SESSION_OPEN_WAIT_MS);
+    await stopped;
+    const again = await start(home, scripted([]).agents);
+    const shown = await snapshot(await owner(again.engine.port), taskId);
+    expect(shown.turns).toMatchObject([{ status: "stopped", failureKind: "engine-restarted" }]);
   });
 
   it("closes with a turn in flight by ending its session; the next start stops it, writes no line of its own and runs nothing by itself", async () => {
