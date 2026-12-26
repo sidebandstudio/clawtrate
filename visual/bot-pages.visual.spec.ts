@@ -12,9 +12,11 @@ import {
   holdFromStart,
   openFixture,
   OTTO_DISK,
+  pictureOnly,
   release,
   settle,
   SIZES,
+  THEMES,
 } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -92,6 +94,40 @@ for (const size of [WIDE, PHONE]) {
       await still(page);
       await expect(page).toHaveScreenshot(`bot-pages-states-dark-${size.name}.png`);
     });
+
+    for (const theme of THEMES)
+      test(`#1903: page and code previews show a centred loading message until the file arrives in ${theme}`, async ({
+        page,
+      }) => {
+        await holdFromStart(page);
+        await openFixture(page, `scene=bot-pages&${OTTO_DISK}&panel=closed`, theme);
+        const previews = [
+          { kind: "page", block: ridgeLoop(page), ready: "drawn" },
+          { kind: "code", block: page.getByTestId("handed-code"), ready: "shown" },
+        ];
+        for (const { kind, block } of previews) {
+          await block.evaluate((element) => element.scrollIntoView({ block: "center" }));
+          await expect(block).toHaveAttribute("data-state", "loading");
+          await expect(block).toHaveAttribute("aria-busy", "true");
+          await still(page);
+          await pictureOnly(page).toHaveScreenshot(
+            `bot-pages-wait-${kind}-${theme}-${size.name}.png`,
+          );
+          const label = block.getByText("Loading preview…", { exact: true });
+          await expect(label).toBeInViewport({ ratio: 1 });
+          const pane = (await block.boundingBox())!;
+          const text = (await label.boundingBox())!;
+          expect(text.x + text.width / 2).toBeCloseTo(pane.x + pane.width / 2, 0);
+          expect(text.y + text.height / 2).toBeCloseTo(pane.y + pane.height / 2, 0);
+        }
+        await release(page);
+        for (const { block, ready } of previews) {
+          await block.scrollIntoViewIfNeeded();
+          await expect(block).toHaveAttribute("data-state", ready);
+          await expect(block).not.toHaveAttribute("aria-busy", "true");
+          await expect(block.getByText("Loading preview…")).toHaveCount(0);
+        }
+      });
 
     test("loading matches its baseline", async ({ page }) => {
       // Held from the start: the task opens at its end, where the code's read goes out as it
