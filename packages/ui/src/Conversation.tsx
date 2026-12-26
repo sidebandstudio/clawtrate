@@ -167,6 +167,7 @@ import {
   lifecycleWords,
   outgoingBubbles,
   phraseCallOf,
+  refusalWords,
   resentCopies,
   sendingLineFor,
   shelfMessages,
@@ -3184,7 +3185,8 @@ export function Conversation({
   } else if (
     held !== null &&
     (!transcript || (transcript.status === "loading" && itemCount === 0)) &&
-    !hasLive
+    !hasLive &&
+    !(online && !transcript && openError)
   ) {
     // The view kept of a machine, with no words kept for this chat: its bot, and one line, until
     // the chat's own answer; at work while the engine is away.
@@ -3222,7 +3224,12 @@ export function Conversation({
     );
   } else if (!transcript && openError) {
     body = (
-      <EmptyState under bot={bot} title="Could not load this conversation" body={openError}>
+      <EmptyState
+        under
+        bot={bot}
+        title="Could not load this conversation"
+        body={refusalWords(openError)}
+      >
         <button type="button" className="button" onClick={onReload}>
           Try again
         </button>
@@ -3319,6 +3326,8 @@ export function Conversation({
     );
   } else {
     transcriptState = "normal";
+    // The words kept of a chat the host won't open now: why, as nothing newer comes by itself.
+    const notOpened = online && connection.saved?.tasks.includes(task.key) ? openError : null;
     body = (
       <TranscriptView
         exchanges={exchanges}
@@ -3332,9 +3341,9 @@ export function Conversation({
         liveOptions={liveOptions}
         onAnnounce={onAnnounce}
         note={
-          refreshNote && (
+          (notOpened || refreshNote) && (
             <p className="load-note" role="alert">
-              {refreshNoteWords(transcript)}
+              {notOpened ? refusalWords(notOpened) : refreshNoteWords(transcript)}
               <button type="button" className="button" data-size="sm" onClick={onReload}>
                 Try again
               </button>

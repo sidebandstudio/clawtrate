@@ -76,8 +76,14 @@ export function currentRun(transcript: Transcript | undefined): Run | undefined 
 export { folderWords, questionPending };
 export type { FolderWords };
 
-const folderMessage = (message: string | null | undefined) =>
-  message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+/**
+ * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
+ * ("Error invoking remote method '…': Error: …").
+ */
+export const refusalWords = (message: string) =>
+  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+
+const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
 
 /** A folder can be back while the engine still has to leave it alone. */
 export function folderNotice(words: FolderWords, error: string | null) {
@@ -88,10 +94,7 @@ export function folderNotice(words: FolderWords, error: string | null) {
     : { ...words, error };
 }
 
-/**
- * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
- * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
- */
+/** A refusal the bot's one missing-folder card already explains. */
 export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
   return words !== undefined && folderMessage(message) === `${words.title} ${words.reason}`;
 }
