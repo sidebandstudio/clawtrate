@@ -1264,6 +1264,19 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
+  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
+  // way first, so the engine never sees it unfollowed.
+  const { work } = runtime;
+  useEffect(() => {
+    if (!work || !taskOpen || !obscured) return;
+    work.follow(task.key, true);
+    work.unfollow(task.key);
+    return () => {
+      work.follow(task.key);
+      work.unfollow(task.key, true);
+    };
+  }, [work, taskOpen, obscured, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -2222,7 +2235,7 @@ export function Chat({
     const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
-        <Empty title={W.waitingTitle} body={W.waitingBody} />
+        <Empty title={machine ? `Waiting for ${machine}` : W.waitingTitle} body={W.waitingBody} />
         {last && (
           <RowView
             row={redactRow({ kind: "running", id: "running", ...last }, redact)}
