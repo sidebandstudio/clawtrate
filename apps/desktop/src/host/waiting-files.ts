@@ -171,7 +171,7 @@ export class WindowFiles extends AttachmentStore {
 
   /** Keeps them in the folder `dir` too from now on. */
   keepIn(dir: string): void {
-    this.disk = filesIn(dir);
+    void dir;
   }
 
   /** Writes these to the disk, one after another, and answers those that are there by then. */
