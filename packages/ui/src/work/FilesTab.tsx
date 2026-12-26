@@ -1102,11 +1102,23 @@ function TaskLevel({
   );
 
   const form = taskListForm(files);
+  // Until the task list arrives, only sent files and their pins are on screen.
+  const searchable = form === "list" ? total : entries.length;
+  const matches = form === "list" ? shown : sentRows.length + pinned.length;
+  const search = searchable > 0 && (
+    <LibrarySearch
+      key="search"
+      filter={filter}
+      onFilter={onFilter}
+      status={narrowed ? `${matches} of ${searchable} files` : null}
+    />
+  );
   if (form === "loading") {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
-        {shown > 0 && (
+        {search}
+        {matches > 0 && (
           <div onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
@@ -1119,7 +1131,8 @@ function TaskLevel({
   if (form === "failed") {
     return (
       <>
-        {shown > 0 && (
+        {search}
+        {matches > 0 && (
           <div onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
@@ -1157,13 +1170,7 @@ function TaskLevel({
           </button>
         </div>
       )}
-      {total > 0 && (
-        <LibrarySearch
-          filter={filter}
-          onFilter={onFilter}
-          status={narrowed ? `${shown} of ${total} files` : null}
-        />
-      )}
+      {search}
       {total > 0 && shown === 0 && pinnedOnly && !filter.query.trim() ? (
         <div className="work-empty" data-testid="library-no-pins" ref={listRef}>
           <span className="empty-mark">

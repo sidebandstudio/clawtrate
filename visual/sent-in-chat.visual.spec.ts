@@ -86,6 +86,45 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`sent-in-chat-dark-${size.name}.png`);
     });
 
+    test("#1540: sent files stay searchable when the other task files fail to load", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=artifact-kinds&${OTTO_DISK}&panel=open&tab=files&files=error`,
+        "dark",
+      );
+      const failed = page.getByTestId("files-failed");
+      await expect(failed).toBeVisible();
+      const search = page.getByRole("searchbox", { name: "Search file names and folders" });
+      await expect(search).toBeVisible();
+      await search.fill("loop-map");
+      await expect(group(page).locator(".file-name")).toHaveText(["loop-map.svg"]);
+      await rest(page);
+      const library = page.getByRole("tabpanel", { name: "Library" });
+      await expect(library).toHaveScreenshot(`sent-in-chat-search-dark-${size.name}.png`);
+      await search.fill("no such file");
+      await expect(group(page)).toHaveCount(0);
+      await page.evaluate(() => {
+        (globalThis as { fileListsHeld?: boolean }).fileListsHeld = true;
+      });
+      await failed.getByRole("button", { name: "Try again" }).click();
+      const loading = library.getByLabel("Loading files");
+      await expect(loading).toBeVisible();
+      await expect(search).toHaveValue("no such file");
+      await search.fill("loop-map");
+      await expect(row(page, "loop-map.svg")).toBeVisible();
+      await page.evaluate(() => {
+        (globalThis as { fileListsHeld?: boolean }).fileListsHeld = false;
+      });
+      await expect(loading).toHaveCount(0);
+      await expect(failed).toHaveCount(0);
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue("loop-map");
+      await search.clear();
+      await expect(row(page, "plan.json")).toBeVisible();
+    });
+
     test("F-635: the group's rows with a picture, a document and files that can't be opened match their baseline", async ({
       page,
     }) => {
