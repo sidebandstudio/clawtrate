@@ -69,6 +69,41 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`pdf turned ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    test("#1511: a slow second page leaves the first readable and keeps a jump to the third", async ({
+      page,
+    }) => {
+      // Hold one size request at the pdf.js worker, leaving the other pages free to draw.
+      await page.addInitScript(() => {
+        Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+          apply(post, worker, args) {
+            const [message] = args;
+            if (message?.action === "GetPage" && message.data.pageIndex === 1) {
+              window.addEventListener("releasePage", () => Reflect.apply(post, worker, args), {
+                once: true,
+              });
+              return;
+            }
+            Reflect.apply(post, worker, args);
+          },
+        });
+      });
+      await openNotes(page);
+      const pages = viewer(page).locator(".pdf-page");
+      await expect(pages.first()).toHaveAttribute("data-drawn", "true");
+      await expect(pages.first()).toContainText("bearing");
+      await expect(pages.last()).toContainText("cairns");
+      await expect(pages.nth(1).locator(".pdf-text")).toBeEmpty();
+      await expect(viewer(page)).toHaveScreenshot(`pdf-opening-dark-${size.name}.png`);
+
+      const field = reader(page).getByTestId("pdf-page-input");
+      await field.fill("3");
+      await field.press("Enter");
+      await page.evaluate(() => window.dispatchEvent(new Event("releasePage")));
+      await expect(pages.nth(1)).toContainText("ford");
+      await expect(field).toHaveValue("3");
+      await expect(pages.last()).toBeInViewport({ ratio: 0.95 });
+    });
+
     test("F-307: a page turned a quarter, a word on it selected, matches its baseline", async ({
       page,
     }) => {

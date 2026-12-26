@@ -150,6 +150,7 @@ export function PdfPages({
   useEffect(() => {
     let live = true;
     let opened: PdfFile | null = null;
+    let frame = 0;
     // Closing or changing the file ends its reader at once, while it is still parsing too.
     const ending = new AbortController();
     open(data, ending.signal).then(
@@ -157,21 +158,29 @@ export function PdfPages({
         if (!live) return pdf.close();
         opened = pdf;
         setFile(pdf);
-        // Every shown page's own size, so the scroll is laid out before any page is drawn.
+        // Lay out the first page without waiting for distant pages. Batch the sizes that
+        // arrive together so a long document doesn't need a layout for every page.
         const shown = Math.min(Math.max(0, Math.floor(pdf.pages)), MAX_PDF_PAGES);
-        void Promise.all(
-          Array.from({ length: shown }, (_, index) =>
-            pdf.page(index + 1).then(
-              (page) => {
-                const { width, height } = page.getViewport({ scale: 1 });
-                return width > 0 && height > 0 ? { width, height } : PLACEHOLDER;
-              },
-              () => PLACEHOLDER,
-            ),
-          ),
-        ).then((all) => {
-          if (live) setSizes(all);
-        });
+        const measured: PageSize[] = [];
+        const record = (index: number, size: PageSize) => {
+          if (!live) return;
+          measured[index] = size;
+          if (frame || !measured[0]) return;
+          frame = requestAnimationFrame(() => {
+            frame = 0;
+            setSizes(measured.slice());
+          });
+        };
+        if (!shown) setSizes([]);
+        for (let index = 0; index < shown; index++) {
+          void pdf.page(index + 1).then(
+            (page) => {
+              const { width, height } = page.getViewport({ scale: 1 });
+              record(index, width > 0 && height > 0 ? { width, height } : PLACEHOLDER);
+            },
+            () => record(index, PLACEHOLDER),
+          );
+        }
       },
       () => {
         if (live) failRef.current();
@@ -179,6 +188,7 @@ export function PdfPages({
     );
     return () => {
       live = false;
+      cancelAnimationFrame(frame);
       ending.abort();
       opened?.close();
     };
@@ -244,14 +254,14 @@ export function PdfPageList({
 }: {
   file: PdfFile;
   name: string;
-  /** Each shown page's size in points; a page whose size isn't known yet is laid out as Letter. */
+  /** A page awaiting its own size takes the first page's space. */
   sizes?: readonly PageSize[];
   zoom?: PdfZoom;
 }) {
   const total = Math.max(0, Math.floor(file.pages));
   const shown = Math.min(total, MAX_PDF_PAGES);
   const pages = useMemo(
-    () => Array.from({ length: shown }, (_, index) => sizes?.[index] ?? PLACEHOLDER),
+    () => Array.from({ length: shown }, (_, index) => sizes?.[index] ?? sizes?.[0] ?? PLACEHOLDER),
     [shown, sizes],
   );
   const viewerRef = useRef<HTMLDivElement>(null);
@@ -306,6 +316,7 @@ export function PdfPageList({
     left: 0,
     top: 0,
   });
+  const previousSizes = useRef(sizes);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -314,17 +325,22 @@ export function PdfPageList({
       const at = zoomAnchor(pointer.current, scroller.clientWidth);
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
       scroller.scrollLeft = next.left;
-      scroller.scrollTop = next.top;
+      // A page requested at the end may have been too short to reach before its size arrived.
+      scroller.scrollTop =
+        previousSizes.current !== sizes && askedNow.current !== null
+          ? pageTop(layout, askedNow.current)
+          : next.top;
       // A zoom isn't the person scrolling on: a page asked for by number still holds.
       if (askedNow.current !== null) jumped.current = scroller.scrollTop;
     }
+    previousSizes.current = sizes;
     pointer.current = null;
     keptScroll.current = {
       layout,
       left: scroller?.scrollLeft ?? 0,
       top: scroller?.scrollTop ?? 0,
     };
-  }, [layout]);
+  }, [layout, sizes]);
 
   // Reopened, a PDF is at the page it was read at, once its pages are laid out at their width.
   // A page asked for by number stays the one shown until the person scrolls on: two short pages
@@ -696,7 +712,7 @@ export function PdfPageList({
                   width={layout.widths[index]!}
                   height={layout.heights[index]!}
                   drawWidth={drawn.layout.widths[index] ?? 0}
-                  pixels={plan.get(index) ?? 0}
+                  pixels={sizes?.[index] ? (plan.get(index) ?? 0) : 0}
                   holdText={!textGoes(index, held)}
                   queueText={queueText}
                   onTextCut={onTextCut}
