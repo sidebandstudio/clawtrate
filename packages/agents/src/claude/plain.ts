@@ -145,14 +145,16 @@ async function textIsPlain(
 async function missingOwnSkill(path: string, look: Look): Promise<boolean> {
   const name = basename(path);
   const skills = join(look.root, "skills");
-  const target = join(skills, name);
+  if (!(await lstat(path)).isSymbolicLink()) return false;
+  const target = await readlink(path);
+  // The engine may have reached the bot through a short name or another path to its parent.
   return (
-    path === join(look.root, ".claude", "skills", name) &&
-    (await lstat(path)).isSymbolicLink() &&
-    (await readlink(path)) === target &&
+    isAbsolute(target) &&
+    basename(target) === name &&
+    (await realpath(dirname(path))) === join(look.root, ".claude", "skills") &&
     (await lstat(skills)).isDirectory() &&
-    (await realpath(skills)) === skills &&
-    (await entryAt(target)) === undefined
+    (await realpath(dirname(target))) === skills &&
+    (await entryAt(join(skills, name))) === undefined
   );
 }
 
