@@ -71,6 +71,8 @@ export function SelectText({
     offersSend: () => boolean;
     /** False when the draft can't take another. */
     onAdd: (passage: Passage, comment: string) => boolean;
+    /** Where an unsent comment and its passage wait once the sheet goes. */
+    keep: (passage: Passage, comment: string) => void;
     /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
     onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
@@ -91,6 +93,10 @@ export function SelectText({
       mounted.current = false;
     };
   }, []);
+  // A comment typed for a quote is kept with its passage (`keep`) once the sheet goes while it
+  // holds it, by Done or with the chat (#5864). Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
   // Only a whole reply's words can be checked against the engine's.
   const passage =
     quote && result && result.failure === undefined && selection
@@ -164,7 +170,10 @@ export function SelectText({
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
-                onChangeText={setComment}
+                onChangeText={(text) => {
+                  setComment(text);
+                  unsent.current = text.trim() ? () => quote.keep(quoting.passage, text) : null;
+                }}
                 style={{
                   maxHeight: 120,
                   fontFamily: FONTS.regular,
@@ -187,8 +196,10 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (quote.onAdd(quoting.passage, comment)) onClose();
-                    else setQuoteNote(QUOTE_WORDS.full);
+                    if (!quote.onAdd(quoting.passage, comment))
+                      return setQuoteNote(QUOTE_WORDS.full);
+                    unsent.current = null;
+                    onClose();
                   }}
                 />
                 {quoting.sends && (
@@ -201,13 +212,16 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
+                      const kept = unsent.current;
+                      unsent.current = null;
                       void quote
                         .onSend(quoting.passage, comment, () => mounted.current)
                         .then((refused) => {
                           if (!mounted.current) return;
                           setQuoteSending(false);
-                          if (refused === null) onClose();
-                          else setQuoteNote(refused);
+                          if (refused === null) return onClose();
+                          unsent.current = kept;
+                          setQuoteNote(refused);
                         });
                     }}
                   />

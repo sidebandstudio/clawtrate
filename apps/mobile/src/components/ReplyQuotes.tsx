@@ -226,6 +226,7 @@ export function InlineQuoteBar({
   sends,
   canUse,
   onAdd,
+  onKeep,
   onSend,
   onCancel,
 }: {
@@ -234,6 +235,8 @@ export function InlineQuoteBar({
   sends: boolean;
   canUse?: (() => boolean) | undefined;
   onAdd: (comment: string) => boolean;
+  /** Where an unsent comment and its passage wait once the bar goes. */
+  onKeep: (comment: string) => void;
   /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
   onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
   onCancel: () => void;
@@ -255,6 +258,10 @@ export function InlineQuoteBar({
       mounted.current = false;
     };
   }, []);
+  // A comment typed here is kept with its passage (`onKeep`) if the bar goes while it holds it, as
+  // when the chat is left (#5864). Cancel, Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
 
   const send = sends && (
     <Button
@@ -267,11 +274,14 @@ export function InlineQuoteBar({
         if (canUse?.() === false) return;
         setSending(true);
         setNote(null);
+        const kept = unsent.current;
+        unsent.current = null;
         void onSend(comment, () => mounted.current).then((refused) => {
           if (!mounted.current) return;
           setSending(false);
-          if (refused === null) onCancel();
-          else setNote(refused);
+          if (refused === null) return onCancel();
+          unsent.current = kept;
+          setNote(refused);
         });
       }}
     />
@@ -322,7 +332,10 @@ export function InlineQuoteBar({
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel={tight ? QUOTE_WORDS.comment : "Comment"}
           {...(tight && { accessibilityHint: `${bot}: ${passage.text}` })}
-          onChangeText={setComment}
+          onChangeText={(text) => {
+            setComment(text);
+            unsent.current = text.trim() ? () => onKeep(text) : null;
+          }}
           style={{
             maxHeight: 84,
             fontFamily: FONTS.regular,
@@ -352,7 +365,10 @@ export function InlineQuoteBar({
             disabled={sending}
             small={tight}
             style={{ minHeight: TOUCH.taskRow }}
-            onPress={onCancel}
+            onPress={() => {
+              unsent.current = null;
+              onCancel();
+            }}
           />
           {tight && send}
           <Button
@@ -364,8 +380,9 @@ export function InlineQuoteBar({
             style={{ minHeight: TOUCH.taskRow }}
             onPress={() => {
               if (canUse?.() === false) return;
-              if (onAdd(comment)) onCancel();
-              else setNote(QUOTE_WORDS.full);
+              if (!onAdd(comment)) return setNote(QUOTE_WORDS.full);
+              unsent.current = null;
+              onCancel();
             }}
           />
           {!tight && send}
