@@ -2,13 +2,14 @@
 // is said of it once Connect again got a new one. A real host and a real engine in this process, over
 // a made-up transport. No `ssh` runs.
 import { unansweredSend } from "@clawtrate/core";
-import { BACK, engineLink } from "@clawtrate/engine-client";
+import { BACK, createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
 import { rmSync } from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { expect, it, onTestFinished } from "vitest";
+import { WebSocket } from "ws";
 
-import { chat, until } from "./engine-box.ts";
+import { chat, type engineBox, until } from "./engine-box.ts";
 import { added } from "./stream-pc.ts";
 
 /** The wire to an engine: what of it is `lost`, and `cut` ends all on it. */
@@ -47,8 +48,12 @@ async function wire(port: () => number) {
 }
 
 /** "Water the roses", sent to a bot there as the wire loses it or its answer, and then the wire. */
-async function sent(streams: boolean, lost: "words" | "answer") {
-  const made = await added({ streams });
+async function sent(
+  streams: boolean,
+  lost: "words" | "answer",
+  boxed?: Parameters<typeof engineBox>[0],
+) {
+  const made = await added({ streams }, { boxed });
   const { box, fake, runtime, shows, connected } = made;
   const to = await wire(() => box.engine.port);
   fake.say.leadsTo = to.port;
@@ -141,19 +146,56 @@ it("#5762: a computer's link takes the ended sign-in's place, and a message that
   expect(await copies(made)).toBe(0);
 });
 
-it("#5762: once a new engine answers there, a message to the one before is given back as one that may have come", async () => {
-  const { box, fake, runtime, run, shows, to, outcome } = await sent(true, "answer");
-  fake.say.down = true;
-  to.cut();
-  await shows((state) => state.connection.status === "reconnecting");
-  await box.restart(() => rmSync(box.home, { recursive: true, force: true }));
-  await until(
-    box.owner.store,
-    ({ connection }) =>
-      connection.status === "connected" && connection.gatewayId === box.engine.engineId,
-  );
-  Object.assign(fake.say, { down: false, key: box.owner.engineKey! });
+it("#5762: where the new sign-in may not see the chat, a message that came is given back as one that may have", async () => {
+  const { box, runtime, run, shows, to, outcome } = await sent(true, "answer", { people: true });
+  const [device] = await box.devices();
+  await box.owner.call("device.revoke", { deviceId: device!.id });
+  // Once Sam is there, a device whose code names nobody is shown nothing until the owner says whose
+  // it is.
+  const invite = { name: "Sam", role: "member" };
+  const { code } = (await box.owner.call("person.invite", invite)) as { code: string };
+  const sam = createEngineClient({
+    pair: { code, name: "Sam's phone" },
+    onPaired() {},
+    open: (url) => new WebSocket(url) as unknown as EngineSocket,
+  });
+  onTestFinished(() => sam.stop());
+  void sam.connect({ url: `ws://127.0.0.1:${box.engine.port}/ws` });
+  await until(sam.store, (state) => state.connection.status === "connected");
   to.lost = null;
+  to.cut();
+  await shows((state) => state.connection.machine?.kept?.revoked === true);
   expect((await run(() => runtime.connectAgain())).status).toBe("done");
   expect(await outcome).toBe(BACK.unsure);
+  expect(runtime.client.state.bots).toEqual([]);
 });
+
+it.each([
+  ["", false],
+  ["ends the sign-in and then ", true],
+])(
+  "#5762: once the engine there %sis replaced by a new one, a message to it is given back as one that may have come",
+  async (_, endedFirst) => {
+    const { box, fake, runtime, run, shows, to, outcome } = await sent(true, "answer");
+    if (endedFirst) {
+      const [device] = await box.devices();
+      await box.owner.call("device.revoke", { deviceId: device!.id });
+      to.lost = null;
+      to.cut();
+      await shows((state) => state.connection.machine?.kept?.revoked === true);
+    }
+    fake.say.down = true;
+    to.cut();
+    if (!endedFirst) await shows((state) => state.connection.status === "reconnecting");
+    await box.restart(() => rmSync(box.home, { recursive: true, force: true }));
+    await until(
+      box.owner.store,
+      ({ connection }) =>
+        connection.status === "connected" && connection.gatewayId === box.engine.engineId,
+    );
+    Object.assign(fake.say, { down: false, key: box.owner.engineKey! });
+    to.lost = null;
+    expect((await run(() => runtime.connectAgain())).status).toBe("done");
+    expect(await outcome).toBe(BACK.unsure);
+  },
+);
