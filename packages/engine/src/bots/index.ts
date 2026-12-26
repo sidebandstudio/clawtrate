@@ -52,6 +52,7 @@ import {
   hashText,
   inTurns,
   isDeviceName,
+  isSampleEnv,
   isOwnName,
   confirmFolders,
   PLAIN_NAME,
@@ -1041,7 +1042,7 @@ export function isBotFileWrite(root: string, id: string, name: string, write: st
 
 /**
  * Adds a file under the bot's `skills/` folder, making the folders on the way. Every part is a
- * plain name. A file already there is left as it is: returns false then.
+ * plain name, the last one an `.env` file's sample too. A file already there is left as it is: returns false then.
  */
 export function addSkillFile(
   root: string,
@@ -1051,7 +1052,11 @@ export function addSkillFile(
 ): boolean {
   return guard(label(id), () => {
     const { folder } = openBot(root, id);
-    const plain = parts.every((part) => SEGMENT.test(part) && !isDeviceName(part));
+    const plain = parts.every(
+      (part, index) =>
+        (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
+        !isDeviceName(part),
+    );
     if (parts.length < 3 || parts[0] !== "skills" || !plain) {
       throw new BotError("invalid", "not a file of a skill");
     }

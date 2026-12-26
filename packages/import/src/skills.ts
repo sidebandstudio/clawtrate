@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { WHY, entries, findInside, isDir, readText, skipUnlessMissing } from "./files.ts";
+import { WHY, entries, findInside, folderId, isDir, readText, skipUnlessMissing } from "./files.ts";
 import type { OpenClawSkill, OpenClawSkillSource, Skipped } from "./types.ts";
 
 /** A place skills are kept: the folder `rel` inside `root`. Earlier places win a name. */
@@ -26,7 +26,12 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
         });
         continue;
       }
+      const id = folderId(dir);
       const body = readText(dir, "SKILL.md", MAX_SKILL_BYTES);
+      if (id === undefined || folderId(dir) !== id) {
+        skipped.push({ what: "skill", where: dir, why: WHY.changed });
+        continue;
+      }
       if (body === undefined) {
         skipped.push({ what: "skill", where: dir, why: "no SKILL.md" });
         continue;
@@ -40,6 +45,7 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
       skills.push({
         name,
         dir,
+        id,
         from: place.from,
         ...(front.description === undefined ? {} : { description: front.description }),
       });

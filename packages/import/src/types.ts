@@ -89,6 +89,8 @@ export type OpenClawPicture =
 export type OpenClawFile = {
   name: string;
   path: string;
+  /** Which file was read (`entryId`): one put in its place since is another. */
+  id: string;
   size: number;
   sha256: string;
   /** Hash of the copy the engine would keep, when a gateway guide was left out. */
@@ -101,6 +103,8 @@ export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "
 export type OpenClawSkill = {
   name: string;
   dir: string;
+  /** Which folder was read (`entryId`): one put in its place since is another. */
+  id: string;
   from: OpenClawSkillSource;
   description?: string;
   /** Turned off in the source's settings (Hermes's `skills.disabled`). */

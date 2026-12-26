@@ -2,9 +2,7 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { basename, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
   chosenHomeKind,
@@ -25,7 +23,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
+import { BotError, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -36,6 +34,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { keyKindOf } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -63,6 +62,7 @@ import {
   type LeftItem,
   type Product,
 } from "./record.ts";
+import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
 export interface ImportFrom {
@@ -90,9 +90,6 @@ const WHERE_MAX_CHARS = 300;
 export const PROGRESS_EVERY_MS = 1000;
 /** A name an import writes into a bot's folder: a plain one short enough to be made. */
 const SEGMENT = { test: isNewPlainName };
-/** A file named like a store of secrets: never copied out of a skill. */
-const SECRET_FILE =
-  /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
 
 interface FoundHome {
   id: string;
@@ -495,64 +492,9 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
   }
 }
 
-type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
-
-/**
- * Every file the import copies is read here: opened without following a link, refused unless the
- * open descriptor is a plain file with one name and at most `max` bytes, and streamed from it.
- */
-async function readSource(path: string, max: number): Promise<Read> {
-  let handle: FileHandle;
-  try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    const code = codeOf(error);
-    return code === "ENOENT" ? "missing" : code === "ELOOP" ? "not-plain" : "unreadable";
-  }
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1) return "not-plain";
-    if (stat.size > max) return "too-large";
-    const parts: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false })) {
-      size += (chunk as Buffer).length;
-      if (size > max) return "too-large";
-      parts.push(chunk as Buffer);
-    }
-    return Buffer.concat(parts);
-  } catch {
-    return "unreadable";
-  } finally {
-    await handle.close();
-  }
-}
-
 /** The reason code for a file of `what` that `read` refused. */
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
   read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
-
-/** A skill folder's plain files, by their parts under the folder; what is not copied is left. */
-function skillFiles(
-  dir: string,
-  leave: (code: string, where: string) => void,
-): { parts: string[]; path: string; size: number }[] {
-  const files: { parts: string[]; path: string; size: number }[] = [];
-  const visit = (parts: string[]) => {
-    for (const entry of readdirSync(join(dir, ...parts), { withFileTypes: true })) {
-      const path = join(dir, ...parts, entry.name);
-      if (SECRET_FILE.test(entry.name)) leave("skillSecretFiles", path);
-      else if (entry.isSymbolicLink()) leave("skillLinks", path);
-      else if (!SEGMENT.test(entry.name)) leave("skillOtherFiles", path);
-      else if (entry.isDirectory()) visit([...parts, entry.name]);
-      else if (entry.isFile()) {
-        files.push({ parts: [...parts, entry.name], path, size: lstatSync(path).size });
-      } else leave("skillOtherFiles", path);
-    }
-  };
-  visit([]);
-  return files;
-}
 
 /** A reader's message as what it brings to a task; pictures and files in it are left. */
 function entriesOf(
@@ -740,7 +682,7 @@ export function importEffectHandlers(options: {
             left("filesKept");
             continue;
           }
-          const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
+          const read = await readSource(file.path, BOT_FILE_MAX_BYTES, file.id);
           if (typeof read === "string") {
             left(notRead("files", read));
             continue;
@@ -778,7 +720,11 @@ export function importEffectHandlers(options: {
         }
       };
 
-      /** Each skill not brought over before, copied whole: plain files only. */
+      /**
+       * Each skill not brought over before, copied whole: plain files only. A key file (`keyKindOf`)
+       * stays behind, named, and the skill comes without it; when that is its `SKILL.md`, none of the
+       * skill comes.
+       */
       const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
@@ -793,7 +739,7 @@ export function importEffectHandlers(options: {
           if (copied[`skills/${name}`] !== undefined) continue;
           let files: ReturnType<typeof skillFiles>;
           try {
-            files = skillFiles(skill.dir, left);
+            files = skillFiles({ path: skill.dir, id: skill.id }, left);
           } catch {
             left("skillsUnreadable", skill.dir);
             continue;
@@ -804,11 +750,17 @@ export function importEffectHandlers(options: {
           }
           let whole = true;
           for (const file of files) {
-            const read = await readSource(file.path, SKILL_MAX_BYTES);
+            const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
               left(notRead("skillFiles", read), file.path);
               whole = false;
               continue;
+            }
+            if (keyKindOf(file.parts, read) !== undefined) {
+              left("skillSecretFiles", file.path);
+              if (!isSkillsOwn(file)) continue;
+              whole = false;
+              break;
             }
             try {
               addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);

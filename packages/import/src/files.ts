@@ -9,6 +9,7 @@ import {
   openSync,
   readdirSync,
   readFileSync,
+  type BigIntStats,
   type Dirent,
   type Stats,
 } from "node:fs";
@@ -36,6 +37,7 @@ export const WHY = {
   tooMany: "over the reader's limit of events in one chat",
   changedWhileRead: "archived or removed while the chat was read",
   writtenWhileRead: "written while the chat was read",
+  changed: "replaced while it was read",
   badName: "a name OpenClaw does not allow",
 } as const;
 
@@ -68,6 +70,42 @@ export const isDir = (found: Found): found is { path: string; stat: Stats } =>
 export const isFile = (found: Found): found is { path: string; stat: Stats } =>
   "stat" in found && found.stat.isFile();
 
+/** Which entry this is on its disk: another file or folder put at the same path has another. */
+export const entryId = (stat: BigIntStats): string => `${stat.dev}:${stat.ino}`;
+
+/** The id of the folder at `path` itself; undefined when it is a link, a file or gone. */
+export function folderId(path: string): string | undefined {
+  try {
+    const entry = lstatSync(path, { bigint: true });
+    return entry.isDirectory() ? entryId(entry) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Why the open file `opened` is not the plain file at `path`, or undefined when it is. Asked after
+ * every open, before a byte is read: a link is not followed, also where the system has no
+ * O_NOFOLLOW, and with `id` the file must be the one listed before. A file with more than one name
+ * is the last thing it says.
+ */
+export function whyNotThatFile(path: string, opened: BigIntStats, id?: string): string | undefined {
+  let entry: BigIntStats;
+  try {
+    entry = lstatSync(path, { bigint: true });
+  } catch {
+    return WHY.changed;
+  }
+  if (entry.isSymbolicLink()) return WHY.link;
+  if (!opened.isFile()) return WHY.notFile;
+  const now = entryId(opened);
+  if (entryId(entry) !== now || (id !== undefined && id !== now)) return WHY.changed;
+  return opened.nlink === 1n ? undefined : WHY.hardLink;
+}
+
+/** How every file is opened: never through a link, and without waiting on a pipe. */
+export const OPEN_PLAIN = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+
 /**
  * A file's facts: path, size and hash, never its contents. Read from one descriptor opened
  * without following a link, or why it is not read: a file with more than one name is refused.
@@ -75,20 +113,21 @@ export const isFile = (found: Found): found is { path: string; stat: Stats } =>
 export function fileFacts(name: string, path: string): OpenClawFile | { why: string } {
   let fd: number;
   try {
-    fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    fd = openSync(path, OPEN_PLAIN);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return { why: code === "ENOENT" ? WHY.missing : code === "ELOOP" ? WHY.link : WHY.unreadable };
   }
   try {
-    const stat = fstatSync(fd);
-    if (!stat.isFile()) return { why: WHY.notFile };
-    if (stat.nlink !== 1) return { why: WHY.hardLink };
+    const stat = fstatSync(fd, { bigint: true });
+    const why = whyNotThatFile(path, stat);
+    if (why !== undefined) return { why };
     const bytes = readFileSync(fd);
     const copy = withoutGatewayGuides(name, bytes);
     return {
       name,
       path,
+      id: entryId(stat),
       size: bytes.length,
       sha256: createHash("sha256").update(bytes).digest("hex"),
       ...(copy !== bytes && { copySha256: createHash("sha256").update(copy).digest("hex") }),
@@ -102,7 +141,21 @@ export function fileFacts(name: string, path: string): OpenClawFile | { why: str
 export function readText(root: string, rel: string, maxBytes: number): string | undefined {
   const found = findInside(root, rel);
   if (!isFile(found) || found.stat.size > maxBytes) return undefined;
-  return readFileSync(found.path, "utf8");
+  let fd: number;
+  try {
+    fd = openSync(found.path, OPEN_PLAIN);
+  } catch (error) {
+    // Gone, or a link by now.
+    if (["ENOENT", "ELOOP"].includes(String((error as NodeJS.ErrnoException).code)))
+      return undefined;
+    throw error;
+  }
+  try {
+    const why = whyNotThatFile(found.path, fstatSync(fd, { bigint: true }));
+    return why === undefined || why === WHY.hardLink ? readFileSync(fd, "utf8") : undefined;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Records `found` as skipped when it exists but can't be read; a missing entry is not reported. */

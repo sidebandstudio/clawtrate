@@ -1,9 +1,17 @@
 // A profile's own skills: every folder with a SKILL.md under `<profile>/skills/`, at any depth
 // (Hermes groups them in category folders), never through a link. The folders Hermes leaves out
 // follow agent/skill_utils.py (EXCLUDED_SKILL_DIRS).
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { WHY, entries, findInside, isDir, isFile, skipUnlessMissing } from "../files.ts";
+import {
+  WHY,
+  entries,
+  findInside,
+  folderId,
+  isDir,
+  isFile,
+  readText,
+  skipUnlessMissing,
+} from "../files.ts";
 import { frontMatter } from "../skills.ts";
 import type { OpenClawSkill, Skipped } from "../types.ts";
 import type { SkillSettings } from "./settings.ts";
@@ -65,13 +73,19 @@ export function readHermesSkills(
     }
   };
   const readSkill = (dir: string, folder: string) => {
+    const id = folderId(dir);
     const file = findInside(dir, "SKILL.md");
     if ("why" in file && file.why === WHY.missing) return walk(dir);
     if (!isFile(file) || file.stat.size > MAX_SKILL_BYTES) {
       skipped.push({ what: "skill", where: dir, why: "why" in file ? file.why : WHY.unreadable });
       return;
     }
-    const front = frontMatter(readFileSync(file.path, "utf8"));
+    const body = readText(dir, "SKILL.md", MAX_SKILL_BYTES);
+    if (body === undefined || id === undefined || folderId(dir) !== id) {
+      skipped.push({ what: "skill", where: dir, why: WHY.changed });
+      return;
+    }
+    const front = frontMatter(body);
     const name = front.name ?? folder;
     if (skills.some((each) => each.name === name)) {
       skipped.push({ what: "skill", where: dir, why: "a skill of the same name comes first" });
@@ -80,6 +94,7 @@ export function readHermesSkills(
     skills.push({
       name,
       dir,
+      id,
       from: "profile",
       ...(front.description === undefined ? {} : { description: front.description }),
       ...(settings.disabled.has(name) ? { disabled: true } : {}),

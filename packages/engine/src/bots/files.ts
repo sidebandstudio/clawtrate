@@ -86,6 +86,10 @@ export const PLAIN_NAME_MAX_BYTES = 200;
 export const isNewPlainName = (name: string): boolean =>
   PLAIN_NAME.test(name) && Buffer.byteLength(name) <= PLAIN_NAME_MAX_BYTES;
 
+/** An `.env` file's sample, with its values left out: the one hidden name a skill's file may have. */
+export const isSampleEnv = (name: string): boolean =>
+  /^\.env\.(?:example|sample|template|dist)$/.test(name);
+
 /**
  * Whether a file or a folder below a bot's own folders may have this name: one part of a path, in
  * any language, that isn't hidden and has no separator and no control character, and that Windows
