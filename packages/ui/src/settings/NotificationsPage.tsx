@@ -21,6 +21,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   botNotifyOff,
   botOffUntil,
+  botRefusal,
   clockText,
   deviceNotifyOff,
   DEVICE_NOTIFY_LINE,
@@ -163,10 +164,7 @@ export function NotificationsPage({
     );
   };
   const botFailed = (bot: Bot) => (failure: unknown) =>
-    setBotError({
-      botId: bot.id,
-      text: `Couldn't keep this for ${bot.name}: ${failure instanceof Error ? failure.message : String(failure)}`,
-    });
+    setBotError({ botId: bot.id, text: botRefusal(failure, bot.name) });
   /** Says one off for a while: once it is kept, or, with its time field open, on leaving that. */
   const speak = (bot: Bot | null) => (until: number) =>
     announce(

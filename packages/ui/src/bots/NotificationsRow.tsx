@@ -23,6 +23,7 @@ import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   botNotifyOff,
   botOffUntil,
+  botRefusal,
   deviceNotifyOff,
   listenTaskSaves,
   notificationsNote,
@@ -170,10 +171,7 @@ export function NotificationsRow({
   if (!host || !snapshot) return null;
   const refused = (failure: unknown) => {
     field.refused();
-    setError({
-      botId,
-      text: `Couldn't keep this: ${failure instanceof Error ? failure.message : String(failure)}`,
-    });
+    setError({ botId, text: botRefusal(failure) });
   };
   const speak = (until: number) =>
     announce(offUntilAnnouncement(`for ${name}`, until, snapshot.clock));

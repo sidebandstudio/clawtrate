@@ -145,8 +145,17 @@ export const QUIET_HOURS_NOTE =
 /** What the "i" beside a task's own Notifications says. */
 export const TASK_NOTIFY_NOTE = "For this task only. Quiet hours still apply. Kept on this device.";
 
-/** A change of quiet hours or of a task's own setting the host didn't keep. */
+/** A notification setting the host didn't keep. */
 export const NOT_KEPT = "Couldn't keep this on this device.";
+
+/** Show only the bot limit from a host error, which may also contain file or IPC details. */
+export function botRefusal(failure: unknown, name?: string): string {
+  const limit = "Too many bots have notifications off on this device.";
+  const text = failure instanceof Error ? failure.message : String(failure);
+  const full = text.endsWith(limit);
+  if (name === undefined) return full ? limit : NOT_KEPT;
+  return `Couldn't keep this for ${name}.${full ? ` ${limit}` : ""}`;
+}
 
 /** A task's own setting refused at the bound. */
 export const TASK_CHOICES_FULL = `Only ${MAX_TASK_NOTIFY_CHOICES} tasks can have their own notification setting on this device.`;
