@@ -236,6 +236,6 @@ export async function askPerson(
   const now = checked();
   // A task a message goes to is the one its id names, whatever its agent calls it meanwhile.
   const reworded = now.prompt !== prompt && tool.name !== WRITE_TOOL;
-  if (reworded || now.meant !== meant || now.account !== account) return refusedThere(CHANGED);
+  if (reworded || now.meant !== meant) return refusedThere(CHANGED);
   return approved;
 }
