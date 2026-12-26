@@ -1,0 +1,32 @@
+- status
+- region "Notifications":
+  - button "Back to settings": Settings
+  - heading "Notifications" [level=3]
+  - group "This PC":
+    - heading "This PC" [level=4]
+    - text: Notifications on this PC
+    - button "About Notifications on this PC" [expanded]
+    - text: Get an alert when a bot needs you or finishes.
+    - switch "Notifications on this PC" [checked]
+    - note: Windows couldn't show this notification. Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.
+    - text: Quiet hours
+    - button "About Quiet hours"
+    - text: Pause notifications during these hours. Quiet hours here don't apply to your iPhone.
+    - switch "Quiet hours"
+  - group "Bots":
+    - heading "Bots" [level=4]
+    - text: Juniper research
+    - switch "Juniper" [checked]
+    - text: Marlow editing
+    - switch "Marlow" [checked]
+    - text: Otto home server operations
+    - switch "Otto" [checked]
+    - text: Pip planning
+    - switch "Pip" [checked]
+    - text: Quartermaster of the Family Calendar and Errands household logistics
+    - switch "Quartermaster of the Family Calendar and Errands" [checked]
+  - group "Your iPhone":
+    - heading "Your iPhone" [level=4]
+    - text: Phone notifications Set on the iPhone, in Clawtrate's Settings.
+  - status
+- status
