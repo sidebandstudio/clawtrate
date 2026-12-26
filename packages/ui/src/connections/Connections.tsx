@@ -202,7 +202,7 @@ export function useConnectionsSection({
   // The bot chosen stays while the page is open, whatever changes. Once it's gone no other takes its
   // place under a switch: the person chooses. With no bot yet, the first to come is the one.
   const [botId, setBotId] = useState<string | null>(null);
-  const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
+  const bot = bots.find((each) => each.id === botId) ?? bots[0];
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
