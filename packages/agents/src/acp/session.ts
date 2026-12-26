@@ -6,8 +6,8 @@
 // written or prompted. Nothing is resent, and no new conversation is started in its place.
 //
 // A turn's events come only from updates that arrive while its prompt is in flight: a replay of
-// the conversation while it loads, and anything said after its answer, belong to no turn and
-// are dropped. Stop sends `session/cancel` and the turn ends when the agent answers its prompt,
+// the conversation while it loads, and anything said after a turn ended, belong to no turn and
+// are dropped. Behind its answer, only a finished turn's words are still its own. Stop sends `session/cancel` and the turn ends when the agent answers its prompt,
 // so its last updates land in the stopped turn and a next prompt is not sent before.
 
 import type {
@@ -154,8 +154,8 @@ interface Turn {
   readonly lookingUp: Set<string>;
   /** Its prompt was sent: updates from now on are its own. */
   dispatched: boolean;
-  /** Its prompt was answered: what the program sends from now on is no part of it. */
-  answered: boolean;
+  /** How its prompt was answered: of what the program sends then, only words may still be its own. */
+  answered: "finished" | "over" | undefined;
   /** `session/cancel` was sent. */
   stopping: boolean;
   /** Stop was asked before its prompt was sent: nothing more is written or sent for it. */
@@ -176,7 +176,7 @@ const newTurn = (id: string, question?: QuestionChunk): Turn => {
     updates: new TurnUpdates(id, question),
     lookingUp: new Set(),
     dispatched: false,
-    answered: false,
+    answered: undefined,
     stopping: false,
     stopWanted: false,
     heard: 0,
@@ -690,7 +690,11 @@ export class AcpSession implements AgentSession {
       prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
     const params = { sessionId: this.#sessionId, prompt };
-    const answered = () => void (turn.answered = true);
+    const answered = (answer?: unknown) => {
+      const ending = this.#ending(answer);
+      const finished = "outcome" in ending && ending.outcome === "finished";
+      turn.answered = finished ? "finished" : "over";
+    };
     this.#rpc.request<unknown>("session/prompt", params, answered).then(
       async (answer) => {
         const ending = this.#ending(answer);
@@ -1241,13 +1245,20 @@ export class AcpSession implements AgentSession {
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
     // Nor does what stands behind the answer in the same read, but for what the conversation has
-    // cost so far. A cost that comes later is in the next turn's.
+    // cost so far, and a finished turn's words: OpenCode before 1.19 can answer before its own last
+    // ones are out, and the end of a reply lost is worse than a few words too many. A cost that
+    // comes later is in the next turn's.
     //
     // Once the next prompt is out, late words and steps join its turn: an update doesn't say which
     // prompt it is of. A message's id would tell some apart, but it is optional, and a program that
     // used one twice would lose a whole reply. The protocol has all of it sent before the answer.
     if (turn.answered) {
-      if (update.sessionUpdate === "usage_update")
+      const words =
+        update.sessionUpdate === "agent_message_chunk" &&
+        turn.answered === "finished" &&
+        !turn.stopping;
+      if (words) turn.heard += 1;
+      if (words || update.sessionUpdate === "usage_update")
         for (const event of turn.updates.apply(update)) this.#emit(event);
       return;
     }

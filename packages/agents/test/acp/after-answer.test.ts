@@ -1,5 +1,5 @@
-// A run on an ACP agent ends at the program's answer to its prompt (#6070). What stands behind it,
-// in the same read or a later one, is no part of the reply. Scripted only.
+// A run on an ACP agent ends at the program's answer to its prompt (#6070). Of what stands behind it
+// in the same read, only a finished run's words join the reply. Scripted only.
 
 import type { spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
@@ -58,18 +58,19 @@ describe("#6070: what comes behind a prompt's answer", () => {
     ["OpenCode", OPENCODE],
     ["Kiro", KIRO],
     ["GitHub Copilot", COPILOT],
-  ])("#6070: words and steps are no part of a finished run on %s", async (_, agent) => {
+  ])("#6070: of a finished run on %s, only the words of the same read join the reply, also behind a thought and a step", async (_, agent) => {
     const { acp, heard, answer } = await run(agent);
     acp.say("Ans");
     acp.say("wer.");
     answer("end_turn");
-    acp.say(" LATE");
+    acp.say(" The");
     acp.update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Hm" } });
     acp.update({ sessionUpdate: "tool_call", ...CALL, status: "in_progress" });
+    acp.say(" end.");
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     acp.say(" LATER");
     await flush();
-    expect(replies(heard)).toEqual(["Answer."]);
+    expect(replies(heard)).toEqual(["Answer. The end."]);
     expect(heard.of("work_item")).toEqual([]);
   });
 
@@ -87,6 +88,26 @@ describe("#6070: what comes behind a prompt's answer", () => {
     expect(await heard.ended("t1")).toMatchObject({ outcome: "stopped" });
     expect(replies(heard)).toEqual(["Half an answer"]);
     expect(heard.of("work_item").at(-1)).toMatchObject({ status: "interrupted" });
+  });
+
+  it("#6070: words are no part of a stopped run whose program says that it finished", async () => {
+    const { acp, session, heard, answer } = await run();
+    acp.say("Half");
+    const stopping = session.interruptTurn();
+    answer("end_turn");
+    acp.say(" LATE");
+    await stopping;
+    await heard.ended("t1");
+    expect(replies(heard)).toEqual(["Half"]);
+  });
+
+  it("#6070: words are no part of a run its program ended early", async () => {
+    const { acp, heard, answer } = await run();
+    acp.say("Some");
+    answer("max_tokens");
+    acp.say(" LATE");
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "failed" });
+    expect(replies(heard)).toEqual(["Some"]);
   });
 
   it("#6070: words are no part of a run that was answered with an error", async () => {
@@ -110,21 +131,20 @@ describe("#6070: what comes behind a prompt's answer", () => {
     ]);
   });
 
-  it("#6070: a run that said nothing stays empty while its program is asked for the chat", async () => {
+  it("#6070: a reply that comes whole behind the answer is one, and its program isn't asked for the chat", async () => {
     const acp = new ScriptedAcp();
-    let say = (_gone: boolean) => {};
-    const gone = () => new Promise<boolean>((resolve) => (say = resolve));
+    let asked = 0;
+    const gone = async () => ++asked > 0;
     const session = new AcpSession(OPENCODE, { process: acp.process, gone }, BASE);
     await session.open("1");
     const heard = new Heard(session);
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
-    (await acp.next("session/prompt")).answer({ stopReason: "end_turn" });
-    await flush();
-    expect(heard.of("turn_ended")).toEqual([]);
-    acp.say("LATE");
-    say(false);
+    const { id } = await acp.next("session/prompt");
+    acp.send({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    acp.say("Yes.");
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
-    expect(replies(heard)).toEqual([]);
+    expect(replies(heard)).toEqual(["Yes."]);
+    expect(asked).toBe(0);
   });
 
   it("#6070: what the chat has cost so far still counts", async () => {
@@ -199,7 +219,7 @@ function program(reads: (lines: (...frames: object[]) => Buffer, id: unknown) =>
   );
 }
 
-describe("#6070: all words before the answer show", () => {
+describe("#6070: words before the answer always show, and words behind it that come in its read", () => {
   const says = (text: string) => ({
     method: "session/update",
     params: {
@@ -209,17 +229,18 @@ describe("#6070: all words before the answer show", () => {
   });
 
   it.each([
-    ["all in one read", undefined],
-    ["the read cut inside a letter before it", "ü"],
-    ["the read cut inside the answer", "end_turn"],
-    ["the read cut inside the words behind it", "LATE"],
-  ])("#6070: %s", async (_, at) => {
+    ["all in one read", undefined, "Grüße. Schön."],
+    ["the read cut inside a letter before it", "ü", "Grüße. Schön."],
+    ["the read cut inside the answer", "end_turn", "Grüße. Schön."],
+    // Those words are whole only in the read after, once the run has ended.
+    ["the read cut inside a letter behind it", "ö", "Grüße."],
+  ])("#6070: %s", async (_, at, reply) => {
     const process = program((lines, id) => {
       const all = lines(
         says("Grü"),
         says("ße."),
         { id, result: { stopReason: "end_turn" } },
-        says(" LATE"),
+        says(" Schön."),
       );
       if (at === undefined) return [all];
       const cut = all.indexOf(at) + 1;
@@ -229,7 +250,7 @@ describe("#6070: all words before the answer show", () => {
     await session.startTurn({ turnId: "t1", text: "hi", files: [] });
     expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(replies(heard)).toEqual(["Grüße."]);
+    expect(replies(heard)).toEqual([reply]);
     await session.close();
   });
 });
