@@ -1,6 +1,6 @@
 // Everybody's day together: how it is counted, and what a person sees once it is used up.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ASK_MS, DAY_REQUESTS, DayMeter, DayRoom, FULL_AT } from "../src/day.ts";
+import { ASK_MS, Awake, DAY_REQUESTS, DayMeter, DayRoom, FULL_AT } from "../src/day.ts";
 import { DAY, MINUTE, type Kept } from "../src/room.ts";
 import { LINES } from "../src/words.ts";
 import { createWorld, type World } from "./world.ts";
@@ -68,10 +68,39 @@ describe("the count of a day", () => {
   });
 
   it("#4187: any of what the host counts can use the day up, and a larger plan is one number", async () => {
-    for (const used of [{ worker: NEARLY }, { rooms: NEARLY }, { read: 50 * NEARLY }]) {
+    const all = [{ worker: NEARLY }, { rooms: NEARLY }, { awake: NEARLY }, { read: 50 * NEARLY }];
+    for (const used of all) {
       expect(await dayRoom(() => 0).room.report(used)).toBe(true);
       expect(await dayRoom(() => 0, 10 * DAY_REQUESTS).room.report(used)).toBe(false);
     }
+  });
+
+  it("#5847: the time a room is awake counts once, however much goes on there", async () => {
+    let now = 0;
+    let seconds = 0;
+    const awake = new Awake(
+      () => now,
+      (more) => void (seconds += more),
+    );
+    const ends: (() => void)[] = [];
+    const work = () => awake.during(() => new Promise<void>((resolve) => void ends.push(resolve)));
+    const [first, second] = [work(), work()];
+    now += 3_000;
+    ends[0]!();
+    await first;
+    // Told as it goes on, so a room that never rests is counted too.
+    expect(seconds).toBe(3);
+    now += 4_000;
+    ends[1]!();
+    await second;
+    now += 60_000;
+    await expect(awake.during(() => Promise.reject(new Error("no")))).rejects.toThrow("no");
+    const stop = awake.after(60_000, () => {});
+    now += 5_000;
+    stop();
+    await Promise.resolve();
+    now += 60_000;
+    expect(seconds).toBe(12);
   });
 
   it("#4187: a count that can't be reached stops nothing", async () => {
@@ -138,6 +167,20 @@ describe("once everybody's day is used up", () => {
     await world.post(world.event(world.direct("good morning")));
     await world.host.settled();
     expect(engine.deliveries.at(-1)).toMatchObject({ text: "good morning" });
+  });
+
+  it("#5847: moving the clock on while a room is at work uses nothing up", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const release = world.slack.hold("agents.sessions.setStatus");
+    await world.post(world.event(world.direct("before")));
+    await engine.seen("event");
+    world.pass(3 * DAY);
+    release();
+    await world.host.settled();
+    await world.post(world.event(world.direct("and now?")));
+    await world.host.settled();
+    expect(engine.deliveries.at(-1)).toMatchObject({ text: "and now?" });
   });
 
   it("#4187: Post on a card still counts, and 'Start a new chat' is told so", async () => {
