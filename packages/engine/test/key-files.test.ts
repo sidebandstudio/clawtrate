@@ -165,6 +165,8 @@ describe("a key file, by what is in it", () => {
       "deploy.yaml": `env:\n  - name: API_TOKEN\n    value: ${secret}\n`,
       "app.yaml": `tokens:\n  work: ${secret}\n`,
       "list.yaml": `tokens:\n  - ${secret}\n`,
+      "config.yaml.bak.1": "server:\n  password: S3cure-pass\n  host: example.com\n  port: 80\n",
+      "credentials/client.ts": `export const token = "${secret}";\n`,
       "settings.ini": "[mail]\nuser = sam\npassword = Tr0ub4dor&3\n",
       "settings.toml": `[api]\nsecret = "${secret}"\n`,
       "vars.txt": "HOST=example.com\nDB_PASSWORD=decoy-7f3a\n",
@@ -257,6 +259,12 @@ describe("an ordinary file of a skill", () => {
       "lock.yaml": `cookie@0.7.1:\n  integrity: sha512-${madeUp(86)}==\n`,
       "sums.txt": `${"0123456789abcdef".repeat(4)}  data.csv\n`,
       "page.html": '<input type="password" name="password" placeholder="Password">\n',
+      "deps.json": json({ dependencies: { "js-tokens": "^3.0.0 || ^4.0.0" } }),
+      "ja.json": json({ token_message: "ここで '{0}' トークンに一致する 1 を予期していました。" }),
+      "scripts/urls.ts": 'const urls = {\n  token: "https://oauth2.example.com/v2/token",\n};\n',
+      "scripts/key.js":
+        "function read(asn1) {\n  this.privateKey = asn1.result.privateKey;\n  return this;\n}\n",
+      "credentials/refresh.ts": "export const refresh = (token: string) => ask(token);\n",
       "workflow.yml": "env:\n  TOKEN: ${{ secrets.TOKEN }}\n",
       "empty.txt": "",
     };

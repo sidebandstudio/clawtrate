@@ -2,7 +2,7 @@
 // rule for every place that asks. It is given a file's name and its bytes, opens nothing itself, and
 // says only what kind of file it is: none of the contents go into its answer, a log or an error.
 import { unpack } from "./archives.ts";
-import { endOf, nameSays, namesSecret, type KeyKind } from "./names.ts";
+import { endOf, nameSays, namesSecret, ownName, type KeyKind } from "./names.ts";
 
 export type { KeyKind } from "./names.ts";
 
@@ -169,11 +169,14 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 /** A value with the look of a real secret, in a file that keeps values: not a word, a size or a link. */
 function isReal(value: string): boolean {
   if (value.length < 6 || distinct(value) < 4 || isPlaceholder(value)) return false;
-  // A version, a colour or a size.
-  if (/^[~^=v<>]*\d+\.\d+[\w.-]*$/.test(value) || /^#[0-9a-f]{3,8}$/i.test(value)) return false;
+  // A version or a range of them, a colour or a size.
+  if (/^[~^=v<>]*\d+\.\d+[\w.-]*$/.test(value) || /^[\d\s.*x~^=<>|-]+$/.test(value)) return false;
+  if (/^#[0-9a-f]{3,8}$/i.test(value)) return false;
   if (/^-?[\d.,]+\s?[a-z%]{0,4}$/i.test(value)) return false;
   if (/^[a-z][a-z\d+.-]*:\/\//i.test(value) || value.split(/\s+/).length > 3) return false;
   if (/^(?:\.{0,2}|~)[/\\]/.test(value) && !value.split(/[/\\]/).some(isRandom)) return false;
+  // A sentence in a language that writes without spaces.
+  if (/\p{Lo}{3}/u.test(value)) return false;
   // An environment's variable: its name, not its value.
   if (/^[A-Z][A-Z0-9]*(?:_[A-Z0-9]{1,12})+$/.test(value)) return false;
   const bare = value.replace(/[*.!?:)\u2026]+$/, "");
@@ -184,6 +187,11 @@ function isReal(value: string): boolean {
 function isRandom(value: string): boolean {
   if (value.length < 20 || !/^[\w+/=.~:-]+$/.test(value) || isPlaceholder(value)) return false;
   if (!/\d/.test(value) || distinct(value) < 10) return false;
+  // An address counts by what stands behind its host, and a program's `asn1.result.key` not at all.
+  const address = /^[a-z][a-z\d+.-]*:\/\/[^/]*(.*)$/i.exec(value);
+  if (address) return (address[1] as string).split(/[/=]+/).some(isRandom);
+  if (/^(?:[a-z_]+\d{0,3}[a-z_]*(?:\.|$)){2,}$/i.test(value) && !/[^.]{20}/.test(value))
+    return false;
   const wordy = (piece: string) => piece.length < 4 || isWord(piece) || /^\d{1,8}$/.test(piece);
   if (value.split(/[-_./:]+/).every(wordy)) return false;
   let bits = 0;
@@ -229,7 +237,7 @@ function kindOfText(name: string, text: string, hint: boolean, test: boolean): F
   const key = kindOfKeyText(text);
   if (key !== undefined) return key;
   if (isKnownStore(text)) return "sign-ins";
-  const end = endOf(name.replace(/\.(?:txt|bak|old|orig|example|sample|template|dist)$/i, ""));
+  const end = endOf(ownName(name.replace(/\.(?:example|sample|template|dist)$/i, "")));
   return holdsSecret(end, text, hint, test) ? "secret" : undefined;
 }
 

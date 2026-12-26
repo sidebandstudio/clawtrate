@@ -36,7 +36,7 @@ const KEY_FILES = new Set(
     "kubeconfig kube.config git-credentials vault-token rclone.conf master.key credentials.toml " +
     "application_default_credentials.json adc.json legacy_credentials.db access_tokens.db " +
     "accesstokens.json azureprofile.json msal_token_cache.json msal_token_cache.bin terraformrc " +
-    "auth.json auth.yaml auth.yml auth.toml hosts.yml.token " +
+    "auth.json auth.yaml auth.yml auth.toml hosts.yml.token wp-config.php wallet.dat " +
     // Browsers.
     "logins.json logins-backup.json key3.db key4.db cert9.db signons.sqlite cookies.sqlite " +
     "login_data storage_state.json storagestate.json storage-state.json " +
@@ -96,6 +96,14 @@ const READ_ENDS = new Set(
   ).split(" "),
 );
 
+/** Programs among them: in a folder named for sign-ins, one may be the code that handles them. */
+const CODE_ENDS = new Set(
+  (
+    "py pyi js mjs cjs jsx ts mts cts tsx rb go rs java kt kts swift c cc cpp h hpp m cs pl lua r jl " +
+    "scala css scss vue svelte dart ex exs clj hs map"
+  ).split(" "),
+);
+
 /** The words of a name, `clientSecret` and `CLIENT_SECRET` alike. */
 export const wordsOf = (name: string): string[] =>
   name
@@ -115,7 +123,7 @@ export function namesSecret(name: string): boolean {
 export const endOf = (name: string): string => /\.([^.]+)$/.exec(name)?.[1]?.toLowerCase() ?? "";
 
 /** The name with what a copy added taken off, also where it stands before the ending. */
-function ownName(name: string): string {
+export function ownName(name: string): string {
   let own = name.toLowerCase();
   for (let before = ""; before !== own;) {
     before = own;
@@ -152,7 +160,11 @@ export function fileNameSays(name: string): NameSays {
 /** What a folder's name says of every file in it. */
 export function folderNameSays(name: string): NameSays {
   const own = ownName(name).replace(/^\./, "");
-  if (/^(?:credentials?|creds|secrets?|passwords?|ssh|aws|gnupg|kube|docker|azure)$/.test(own))
+  if (
+    /^(?:credentials?|creds|secrets?|passwords?|mcp-tokens|google_chat_user_tokens|ssh|aws|gnupg|kube|docker|azure)$/.test(
+      own,
+    )
+  )
     return "sign-ins";
   return /^(?:tokens?|cookies|keys|auth|oauth|sessions?|private|backups?)$/.test(own)
     ? "hint"
@@ -161,7 +173,14 @@ export function folderNameSays(name: string): NameSays {
 
 /** What the names on the way to a file say of it, the strongest of them; `parts` ends with its own. */
 export function nameSays(parts: readonly string[]): NameSays {
-  const says = [...parts.slice(-1).map(fileNameSays), ...parts.slice(0, -1).map(folderNameSays)];
+  const isCode = CODE_ENDS.has(endOf(parts.at(-1) ?? ""));
+  const says = [
+    ...parts.slice(-1).map(fileNameSays),
+    ...parts
+      .slice(0, -1)
+      .map(folderNameSays)
+      .map((each) => (isCode && each === "sign-ins" ? "hint" : each)),
+  ];
   const kind = says.find((each) => each !== "hint" && each !== "plain");
   return kind ?? (says.includes("hint") ? "hint" : "plain");
 }
