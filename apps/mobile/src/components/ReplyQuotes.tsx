@@ -221,6 +221,7 @@ export function InlineQuoteBar({
   sends,
   canUse,
   onAdd,
+  onKeep,
   onSend,
   onCancel,
 }: {
@@ -229,6 +230,8 @@ export function InlineQuoteBar({
   sends: boolean;
   canUse?: (() => boolean) | undefined;
   onAdd: (comment: string) => boolean;
+  /** Where an unsent comment and its passage wait once the bar goes. */
+  onKeep: (comment: string) => void;
   /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
   onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
   onCancel: () => void;
@@ -244,8 +247,8 @@ export function InlineQuoteBar({
       mounted.current = false;
     };
   }, []);
-  // A comment typed here goes to the chat's box with its passage if the bar goes while it holds it,
-  // as when the chat is left (#5864). Cancel, Add to draft and Send end it.
+  // A comment typed here is kept with its passage (`onKeep`) if the bar goes while it holds it, as
+  // when the chat is left (#5864). Cancel, Add to draft and Send end it.
   const unsent = useRef<(() => void) | null>(null);
   useEffect(() => () => unsent.current?.(), []);
 
@@ -297,7 +300,7 @@ export function InlineQuoteBar({
           accessibilityLabel="Comment"
           onChangeText={(text) => {
             setComment(text);
-            unsent.current = text.trim() ? () => onAdd(text) : null;
+            unsent.current = text.trim() ? () => onKeep(text) : null;
           }}
           style={{
             maxHeight: 84,

@@ -70,6 +70,8 @@ export function SelectText({
     offersSend: () => boolean;
     /** False when the draft can't take another. */
     onAdd: (passage: Passage, comment: string) => boolean;
+    /** Where an unsent comment and its passage wait once the sheet goes. */
+    keep: (passage: Passage, comment: string) => void;
     /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
     onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
@@ -90,8 +92,8 @@ export function SelectText({
       mounted.current = false;
     };
   }, []);
-  // A comment typed for a quote goes to the chat's box with its passage once the sheet goes while
-  // it holds it, by Done or with the chat (#5864). Add to draft and Send end it.
+  // A comment typed for a quote is kept with its passage (`keep`) once the sheet goes while it
+  // holds it, by Done or with the chat (#5864). Add to draft and Send end it.
   const unsent = useRef<(() => void) | null>(null);
   useEffect(() => () => unsent.current?.(), []);
   // Only a whole reply's words can be checked against the engine's.
@@ -173,7 +175,7 @@ export function SelectText({
                 accessibilityLabel="Comment"
                 onChangeText={(text) => {
                   setComment(text);
-                  unsent.current = text.trim() ? () => quote.onAdd(quoting.passage, text) : null;
+                  unsent.current = text.trim() ? () => quote.keep(quoting.passage, text) : null;
                 }}
                 style={{
                   maxHeight: 120,
