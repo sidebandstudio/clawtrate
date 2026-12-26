@@ -43,14 +43,15 @@ const USES_MAC = "uses-mac";
 export const aboutItsMac = (of: { action?: { computer?: string }; setting?: string }): boolean =>
   of.action?.computer === "consent" || of.setting === USES_MAC;
 
-/**
- * The engine names the computer after the bot's name. On a paired device use the computer's
- * name, even when the bot's name itself includes "this Mac" or "this PC".
- */
-export const macAsk = (words: string, on: string | undefined): string =>
-  on === undefined
-    ? words
-    : words.replace(/this (?:Mac|PC)(?!.*this (?:Mac|PC))/su, () => itsOwn(on));
+/** Name the bot's computer on a paired device, keeping the bot's and the person's names. */
+export function macAsk(words: string, on: string | undefined): string {
+  if (on === undefined) return words;
+  // Consent can end with whose message or routine this is. That name can include "this PC" too.
+  const consent = /^(.* wants to (?:see|use) )this (?:Mac|PC)( for .*)?$/su.exec(words);
+  if (consent) return `${consent[1]}${itsOwn(on)}${consent[2] ?? ""}`;
+  // In a setting or its Undo, the computer always follows the last name.
+  return words.replace(/this (?:Mac|PC)(?!.*this (?:Mac|PC))/su, () => itsOwn(on));
+}
 
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {

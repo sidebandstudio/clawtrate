@@ -143,6 +143,26 @@ describe("#2880: an app names the engine's own computer as its welcome says", ()
     expect(macAsk("Ada wants to use this PC", undefined)).toBe("Ada wants to use this PC");
   });
 
+  it.each([
+    ["use", "this Mac", "this PC", "Sam on this PC's message"],
+    ["see", "this PC", "this Mac", "Sam on this Mac's routine"],
+    ["use", "this PC", "this PC", "a chat Sam on this PC wrote in"],
+    ["see", "this Mac", "this Mac", "a chat Sam on this Mac wrote in"],
+  ])("#2880: a request to %s %s keeps the bot name %s and the source %s", (verb, here, bot, by) => {
+    const prompt = `${bot} wants to ${verb} ${here} for ${by}`;
+    expect(macAsk(prompt, "studio")).toBe(`${bot} wants to ${verb} studio for ${by}`);
+    expect(macAsk(prompt, undefined)).toBe(prompt);
+  });
+
+  it("#2880: a paired device still names the computer in access settings and Undo", () => {
+    expect(macAsk("Let this PC use this Mac without asking?", "studio")).toBe(
+      "Let this PC use studio without asking?",
+    );
+    expect(macAsk("this Mac asks before it uses this Mac, as before.", "studio")).toBe(
+      "this Mac asks before it uses studio, as before.",
+    );
+  });
+
   it("#2880: Needs you names this PC on its owner's list for a bot that asks for control", () => {
     const row = {
       botId: "ada",
