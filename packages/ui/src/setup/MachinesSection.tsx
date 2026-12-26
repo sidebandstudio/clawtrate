@@ -467,7 +467,9 @@ function AwayCard({
   const failed = stopped && onConnectAgain ? again.failed : null;
   const own = useCheckLine(connection, check);
   // Its check that ended is what failed: said once, with Connect again's own button.
-  const checked = failed === null ? own : null;
+  // One that is connected keeps Switch: only an Add of it asked, and the prompt has its Try again.
+  const over = check?.state === "ended" && machine.state === "connected";
+  const checked = failed === null && !over ? own : null;
   /** Its engine didn't show its key: it takes the same button, and says why in its own words. */
   const keyed =
     machine.keyFound && !ended && !again.connecting && !checked && !failed
@@ -481,7 +483,7 @@ function AwayCard({
       ? `${hereOffOf(machine, connection)}.`
       : howLine(machine);
   const state =
-    checked !== null || again.connecting
+    (checked && check?.state === "waiting") || again.connecting
       ? { word: OTHER_WORDS.connectingWord }
       : stateOf(machine, null);
   const switchable =

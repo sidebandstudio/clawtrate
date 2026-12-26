@@ -2296,6 +2296,143 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(fakes.box.calls.length).toBe(ran);
   });
 
+  /** `endedAway`, with Install again on `name` stopped by a check that ran out at the call `at`. */
+  async function installHeld(name: "box" | "mini", at: string) {
+    const made = await endedAway();
+    const { fakes, runtime } = made;
+    const homeId = name === "box" ? made.boxId : made.miniId;
+    const link = `https://login.tailscale.com/a/made-up-${name}`;
+    fakes[name].say.check = { link, answered: Promise.resolve("expired"), at };
+    await press(runtime, { type: "machineAdd", name });
+    expect((await ended(runtime, name)).status).toBe("stopped");
+    return { ...made, homeId, fake: fakes[name] };
+  }
+  const windowCheck = (runtime: App) => runtime.client.state.connection.machine?.check;
+
+  it.each<["box" | "mini", string, string]>([
+    ["box", "true", "not in use, held at its first call"],
+    ["box", "service", "not in use, held once it was installed"],
+    ["box", "status", "not in use, held as it connects"],
+    ["mini", "true", "in use, held at its first call"],
+    ["mini", "status", "in use, held as it connects"],
+  ])(
+    "#5680: after a check ran out during Install again on %s, held at %s (%s), Try again's name installs there and only there",
+    async (name, at) => {
+      const { fakes, runtime, homeId, fake } = await installHeld(name, at);
+      const other = fakes[name === "box" ? "mini" : "box"].calls;
+      const check = { state: "ended", name, id: homeId, target: name };
+      expect(windowCheck(runtime)).toMatchObject(check);
+      expect(listed(runtime)[name]?.check).toMatchObject(check);
+
+      // Approved only now: nothing is installed by itself.
+      delete fake.say.check;
+      const [ran, elsewhere] = [fake.calls.length, other.length];
+      await later(200);
+      expect(fake.calls.slice(ran)).not.toContain("install");
+      expect(windowCheck(runtime)).toMatchObject(check);
+
+      const from = fake.calls.length;
+      await press(runtime, { type: "machineAdd", name: windowCheck(runtime)!.target! });
+      expect((await ended(runtime, name)).status).toBe("done");
+      expect(fake.calls.slice(from)).toContain("install");
+      expect(other.slice(elsewhere)).toEqual([]);
+      expect(listed(runtime)[name]).toMatchObject({ id: homeId, revoked: false });
+      expect(listed(runtime)[name]).not.toHaveProperty("check");
+      expect(windowCheck(runtime)).toBeUndefined();
+      expect(entries(runtime)).toHaveLength(2);
+    },
+  );
+
+  it("#5680: a check approved while Install again waits lets that install go on, with no other press", async () => {
+    const { fakes, runtime, boxId } = await endedAway();
+    const { promise: answered, resolve } = Promise.withResolvers<"approved" | "expired">();
+    onTestFinished(() => resolve("expired"));
+    fakes.box.say.check = { link: "https://login.tailscale.com/a/made-up", answered, at: "true" };
+    await press(runtime, { type: "machineAdd", name: "box" });
+    await until(runtime.client.store, () => windowCheck(runtime)?.state === "waiting");
+    expect(windowCheck(runtime)).toMatchObject({ id: boxId, target: "box" });
+    resolve("approved");
+    expect((await ended(runtime, "box")).status).toBe("done");
+    expect(fakes.box.calls.filter((each) => each === "install")).toHaveLength(2);
+    expect(windowCheck(runtime)).toBeUndefined();
+  });
+
+  it("#5680: an install made again that fails for another reason leaves no check, and installs nothing later", async () => {
+    const { runtime, fake } = await installHeld("box", "true");
+    delete fake.say.check;
+    fake.say.down = true;
+    await press(runtime, { type: "machineAdd", name: "box" });
+    await until(runtime.client.store, () => windowCheck(runtime) === undefined);
+    expect((await ended(runtime, "box")).results.reach?.state).toBe("ssh-failed");
+    expect(listed(runtime).box).not.toHaveProperty("check");
+    fake.say.down = false;
+    const from = fake.calls.length;
+    await later(200);
+    expect(fake.calls.slice(from)).toEqual([]);
+  });
+
+  it("#5680: a check that only a connect asked for never names an install, also after an Install again's", async () => {
+    const { runtime, boxId, fake, fakes, miniId } = await installHeld("box", "true");
+    // Connect again on that computer: its check is a connect's from its press on.
+    const { promise: answered, resolve } = Promise.withResolvers<"expired">();
+    onTestFinished(() => resolve("expired"));
+    fake.say.check = { link: "https://login.tailscale.com/a/made-up-again", answered };
+    await press(runtime, { type: "machineConnectAgain", homeId: boxId });
+    await until(runtime.client.store, () => listed(runtime).box?.check?.state === "waiting");
+    expect(listed(runtime).box?.check).toMatchObject({ id: boxId });
+    expect(listed(runtime).box?.check).not.toHaveProperty("target");
+    resolve("expired");
+    expect((await ended(runtime, "box")).status).toBe("stopped");
+    await until(runtime.client.store, () => listed(runtime).box?.check === undefined);
+    expect(listed(runtime).box).toMatchObject({ failed: { state: "check-ended" } });
+
+    // Nor does a try by itself of the one in use.
+    fakes.mini.say.check = {
+      link: "https://login.tailscale.com/a/made-up-mini",
+      answered: Promise.resolve("expired"),
+    };
+    await fakes.mini.drop();
+    await until(runtime.client.store, () => listed(runtime).mini?.check?.state === "ended");
+    expect(windowCheck(runtime)).toMatchObject({ state: "ended", id: miniId });
+    expect(windowCheck(runtime)).not.toHaveProperty("target");
+    expect(fake.calls.filter((each) => each === "install")).toHaveLength(1);
+  });
+
+  it("#5680: Remove takes back an Install again whose check ran out, also when it can't reach the computer", async () => {
+    const { runtime, boxId, fake } = await installHeld("box", "true");
+    delete fake.say.check;
+    fake.say.down = true;
+    await press(runtime, { type: "machineRemove", homeId: boxId });
+    expect(listed(runtime).box?.removal).not.toBeNull();
+    expect(listed(runtime).box).not.toHaveProperty("check");
+    expect(windowCheck(runtime)).toBeUndefined();
+  });
+
+  it("#5680: a saved name for ssh at its longest is read whole, and a saved list with a longer one isn't read", async () => {
+    const { fakes } = await twoBoxes();
+    const longest = `${"u".repeat(32)}@${"h".repeat(253)}`;
+    const files = keptFiles();
+    const transport = routed({ [longest]: fakes.box });
+    const first = await app(await thisMac(), transport, files);
+    await addMachine(first, longest);
+    const target = (runtime: App) => runtime.client.state.connection.machine?.list?.[0]?.target;
+    expect(target(first)).toBe(longest);
+    await first.close();
+
+    const store = sealedMachineStore(files.machines, fakeBox());
+    const kept = (await store.load())!;
+    expect(kept.name).toBe(longest);
+    const again = await app(await thisMac(), transport, files);
+    expect(target(again)).toBe(longest);
+    await again.close();
+    // Longer than ssh's own names can be: no part of it is taken for a computer.
+    await store.save({ ...kept, name: `${longest}h` });
+    const calls = fakes.box.calls.length;
+    const last = await app(await thisMac(), transport, files);
+    expect(target(last)).toBeUndefined();
+    expect(fakes.box.calls.length).toBe(calls);
+  });
+
   it("#4082: Retry on a computer not in use says it connects, with its own check, until that try ends", async () => {
     const local = await thisMac();
     const { fakes, transport } = await twoBoxes();

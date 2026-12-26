@@ -654,7 +654,8 @@ export function useWait(connection: ConnectionState) {
 
 /**
  * Opens Tailscale's check prompt, and asks for a fresh check once one ended: for `check`, a
- * machine's own (its `id`, or its `target` while it is first added), else the window's.
+ * machine's own (its `id`, or its `target` while it is first added), else the window's. It repeats
+ * what the person started: an Add, or Install again, where the check has a `target`; else a connect.
  */
 const CheckPrompt = createContext<{
   show: (check?: MachineCheck) => void;
@@ -699,14 +700,15 @@ export function TailscaleCheckProvider({
   useEffect(() => {
     list.current = machine?.list;
   }, [machine?.list]);
-  const prompt = useMemo(
-    () => ({
-      show: (check?: MachineCheck) => {
-        setChosen(check?.id ?? null);
-        setOpen(true);
-      },
+  const prompt = useMemo(() => {
+    const show = (check?: MachineCheck) => {
+      setChosen(check?.id ?? null);
+      setOpen(true);
+    };
+    return {
+      show,
       // A try Try again starts may open the prompt again for its own check. A machine's own is
-      // tried again on that machine only: added again while it isn't kept, which needs no code or
+      // tried again on that machine only: added again where an Add asked, which needs no code or
       // key typed before, or paired again if its session there ended.
       again: (check?: MachineCheck) => {
         setOpened(null);
@@ -718,7 +720,10 @@ export function TailscaleCheckProvider({
         ) =>
           void bridge.invoke({ ...command, by: THIS_WINDOW }).then(
             (answer) => {
-              if (answer?.state === "busy") turnAway();
+              if (answer?.state !== "busy") return;
+              // Pressed on a page, the prompt is closed: it says why there.
+              show(check);
+              turnAway();
             },
             () => {},
           );
@@ -729,9 +734,8 @@ export function TailscaleCheckProvider({
           return press({ type: "machineConnectAgain", homeId });
         void bridge.send({ type: "retryBotHome", homeId });
       },
-    }),
-    [bridge, turnAway, clear],
-  );
+    };
+  }, [bridge, turnAway, clear]);
   return (
     <CheckPrompt.Provider value={prompt}>
       {children}

@@ -159,7 +159,10 @@ export type MachineCheck = {
   key: number;
   /** The id of the machine kept here that it is for; absent while that machine is first added. */
   id?: string;
-  /** In place of `id` then: the name `ssh` reaches it by, which an Add again takes. */
+  /**
+   * The name `ssh` reaches it by, while it is first added or an Add sets it up again: Try again is
+   * that Add again. Absent for a try that only connects.
+   */
   target?: string;
 };
 
