@@ -136,7 +136,7 @@ const otherPlace = (place: readonly string[]): readonly string[] =>
   SKILL_PLACES.find((each) => each[0] !== place[0]) as readonly string[];
 
 /** A file index of all ones: what Windows gives an entry whose volume keeps no 64-bit id for it. */
-const NO_FILE_INDEX = 0xffff_ffff_ffff_ffffn;
+export const NO_FILE_INDEX = 0xffff_ffff_ffff_ffffn;
 
 /** On Windows, whether the ids are ones a volume gives when it keeps none: 0, or all ones. */
 const unkept = (entry: SeenId): boolean =>
