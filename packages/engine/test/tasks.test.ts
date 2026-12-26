@@ -351,7 +351,7 @@ describe("archiving and deleting", () => {
     const refused = "That task is archived. Restore it first.";
     expect(run(record, "message.send", { taskId, text: "More" }).receipt.error).toBe(refused);
 
-    // What a stopping turn still asks, and still says, after the archive.
+    // A stopping turn's new question isn't opened after the archive; what it still says is kept.
     const other = newTask(record);
     const late = String(say(record, other, "Go").events[0]?.payload.startsTurn);
     run(record, "turn.begin", { turnId: late, canSteer: false });
@@ -364,10 +364,12 @@ describe("archiving and deleting", () => {
       options: [],
       status: "open",
     });
+    expect(record.snapshot(other).requests).toEqual([]);
     const answer = { text: "Yes" };
-    expect(
-      run(record, "request.answer", { turnId: late, requestId: "q2", answer }).receipt.error,
-    ).toBe(refused);
+    const toLate = { turnId: late, requestId: "q2", answer };
+    expect(run(record, "request.answer", toLate).receipt.error).toBe(
+      "That question does not exist.",
+    );
     // A bot's late message, nobody following, leaves an archived task read.
     await serve(record);
     run(record, "turn.message", { turnId: late, messageId: "r1", text: "Late", whole: true });
