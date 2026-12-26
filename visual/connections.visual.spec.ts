@@ -560,7 +560,8 @@ test("#5910: the page keeps waiting for a choice, whatever bots come and go, and
   await expect(shown.getByRole("switch")).toHaveCount(0);
   // The keyboard stayed on the tab it was on, now the second, and leaves it only as that goes.
   await expect(tab(page, "Juniper")).toBeFocused();
-  await record(page, { without: "juniper" });
+  await record(page, { without: "clawtrate-main-bot" });
+  await expect(tab(page, "Juniper")).toHaveCount(0);
   await expect(tabs.first()).toBeFocused();
   // Another section and back, and the accounts gone and back as on a reconnect.
   await section(page, "General").click();
