@@ -583,7 +583,9 @@ describe("the site's Windows feed", () => {
     });
     await expect(served).rejects.toThrow(NotReachable);
     await expect(served).rejects.toThrow(
-      new RegExp(`trial record of v${VERSION} .*nothing deploys.*Run the Site workflow again.*503`),
+      new RegExp(
+        `trial record of v${VERSION}: .*nothing deploys.*Run the Site workflow again.*503`,
+      ),
     );
     expect(asked).toBe(3);
     expect(waits).toHaveLength(2);
@@ -601,16 +603,93 @@ describe("the site's Windows feed", () => {
     expect(warnings).toEqual([]);
   });
 
-  it("#5499: a record that is listed and can't be downloaded stops the site as well", async () => {
-    const at = `${releaseFolder(`v${VERSION}`)}${TRIAL_RECORD_NAME}`;
-    const { served, waits } = await decide(
-      {},
-      proven,
-      (get) => async (url, headers) =>
-        url === at ? new Response("", { status: 503 }) : get(url, headers),
+  const FILES = [
+    WINDOWS_FEED_NAME,
+    WINDOWS_SIGNATURE_NAME,
+    `Clawtrate-${VERSION}-win-x64.exe`,
+    TRIAL_RECORD_NAME,
+  ];
+  /** GitHub, where one file of the newer beta gives `answers` in turn, and then the file itself. */
+  const answering = (name: string, answers: Array<() => Response>) => (get: Get) => {
+    let asked = 0;
+    return (async (url, headers) =>
+      url === `${releaseFolder(`v${VERSION}`)}${name}`
+        ? (answers[asked++]?.() ?? get(url, headers))
+        : get(url, headers)) as Get;
+  };
+  const down = () => new Response("", { status: 503 });
+  const missing = () => new Response("", { status: 404 });
+  const cutOff = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          controller.enqueue(new Uint8Array(4));
+          controller.error(new Error("terminated"));
+        },
+      }),
     );
-    await expect(served).rejects.toThrow(/nothing deploys.*answered 503/);
-    expect(waits).toHaveLength(2);
+
+  it.each(FILES)(
+    "#5499: no answer about %s in three tries serves nothing, not even the beta before it",
+    async (name) => {
+      for (const answers of [
+        [down, down, down],
+        [cutOff, cutOff, cutOff],
+        [missing, down, missing],
+      ]) {
+        const { served, warnings, waits } = await decide({}, proven, answering(name, answers));
+        await expect(served).rejects.toThrow(NotReachable);
+        await expect(served).rejects.toThrow(`${name} on v${VERSION}: GitHub gave no clear answer`);
+        expect(waits).toHaveLength(2);
+        expect(warnings).toEqual([]);
+        expect(existsSync(join(site, "updates"))).toBe(false);
+      }
+    },
+  );
+
+  it.each(FILES)("#5499: %s that arrives on the third try serves the beta", async (name) => {
+    const { served, warnings } = await decide({}, proven, answering(name, [down, missing]));
+    expect((await served)?.tag).toBe(`v${VERSION}`);
+    expect(warnings).toEqual([]);
+  });
+
+  it.each(FILES)(
+    "#5499: a beta whose %s the release says is not there is passed over, by name and reason",
+    async (name) => {
+      const { served, warnings } = await decide(
+        {},
+        proven,
+        answering(name, [missing, missing, missing]),
+      );
+      expect((await served)?.tag).toBe("v0.2.9");
+      expect(warnings).toEqual([
+        `The Windows files of v${VERSION} are passed over: ${name} on v${VERSION} is not there, though GitHub lists it (404 three times).`,
+      ]);
+    },
+  );
+
+  it.each(FILES)(
+    "#5499: a beta whose %s arrives with other bytes is passed over, not asked for again",
+    async (name) => {
+      const { served, warnings, waits } = await decide(
+        {},
+        proven,
+        answering(name, [() => new Response("other bytes")]),
+      );
+      expect((await served)?.tag).toBe("v0.2.9");
+      expect(warnings).toEqual([expect.stringContaining(`The Windows files of v${VERSION}`)]);
+      expect(waits).toEqual([]);
+    },
+  );
+
+  it("#5499: the proof is asked for with the digest of the installer that was served", async () => {
+    const asked: string[] = [];
+    const { served } = await decide({}, async (_record, sha256) => {
+      asked.push(sha256);
+      return { proven: true, ...TRIAL };
+    });
+    await served;
+    expect(asked).toEqual([SHA256]);
   });
 
   describe("the whole site", () => {

@@ -10,8 +10,8 @@
 // then deploys nothing and stays as it is.
 //
 // For a file nobody attested, GitHub answers 404, as it does when the token can't read the proofs or
-// the repository isn't there. So "none" counts only once GitHub, asked the same way, has given the
-// proof of a file known to have one (`ATTESTED`).
+// the repository isn't there. So "none" counts only once GitHub, asked the same way, has said that it
+// holds a proof of the beta's installer, which its build attested (windows-beta.yml).
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -26,13 +26,6 @@ export const TRIAL_WORKFLOW = ".github/workflows/windows-beta-trial.yml";
 export const TRIAL_RECORD_NAME = "windows-beta-trial-result.json";
 /** The record's format. The site keeps reading every format a beta it serves has. */
 export const TRIAL_RECORD_FORMAT = 1;
-
-/**
- * The SHA-256 of a file GitHub holds a proof of: the Windows installer of v0.2.233, attested by its
- * build (https://github.com/sidebandstudio/clawtrate/attestations/86586910). Should that proof ever be
- * deleted, a record without one stops the deploy, and another attested file's digest goes here.
- */
-export const ATTESTED = "e5b59da52ba19d5fbf3b2bbfe1e032706539bf6aad867905bed0d254d63592ad";
 
 /** The one ref whose copy of the workflow counts: a run from another branch proves nothing. */
 const TRIAL_REF = "refs/heads/main";
@@ -85,8 +78,11 @@ export class NotReachable extends Error {}
 
 /** The trial run GitHub's proof names, or why the proof does not hold. */
 export type Proof = { proven: true; run: string; commit: string } | { proven: false; why: string };
-/** Asks for the proof of a record's exact bytes. Throws when that can't be told. */
-export type Prove = (record: Buffer) => Promise<Proof>;
+/**
+ * Asks for the proof of a record's exact bytes. `installer` is the SHA-256 of the installer it names.
+ * Throws when it can't be told.
+ */
+export type Prove = (record: Buffer, installer: string) => Promise<Proof>;
 
 /** Where GitHub's API gives the proofs of a file, by its SHA-256. */
 const proofsOf = (sha256: string) => `repos/${REPOSITORY}/attestations/sha256:${sha256}`;
@@ -112,14 +108,20 @@ const gh: Gh = (args, cwd) => {
 };
 
 /**
- * How `gh attestation verify` says that it read the proofs and none holds: the signature, the file or
- * the workflow is another, a fact in the certificate is another, or it is no build provenance.
+ * How `gh attestation verify` says that it read a proof, found its signature good and refuses what it
+ * says: a fact in the certificate is another, or it is no build provenance.
  */
 const REFUSED =
-  /^(?:Error: )?(verifying with issuer .+|expected \S+ to be .+, got .*|no attestations found with predicate type.*)$/m;
+  /^(?:Error: )?(expected \S+ to be .+, got .*|no attestations found with predicate type.*)$/m;
+/** How it says that the workflow is another, but also that it lacks a root to check the signature with. */
+const NOT_VERIFIED = /^(?:Error: )?verifying with issuer .+$/m;
 
 /** GitHub's proof that the trial workflow on main, on GitHub's own runner, made these exact bytes. */
-export async function proveTrialRecord(record: Buffer, run: Gh = gh): Promise<Proof> {
+export async function proveTrialRecord(
+  record: Buffer,
+  installer: string,
+  run: Gh = gh,
+): Promise<Proof> {
   const dir = mkdtempSync(join(tmpdir(), "clawtrate-trial-record-"));
   const cannotTell = (step: string, said: { stdout: string; stderr: string }): never => {
     const words = `${said.stderr}\n${said.stdout}`
@@ -147,10 +149,10 @@ export async function proveTrialRecord(record: Buffer, run: Gh = gh): Promise<Pr
               `HTTP 404: Not Found (https://api.github.com/${proofsOf(digest)}?`,
             );
       if (!none) return cannotTell("GitHub's proofs could not be read", fetched);
-      const control = run(["api", proofsOf(ATTESTED), "--jq", ".attestations | length"], dir);
+      const control = run(["api", proofsOf(installer), "--jq", ".attestations | length"], dir);
       if (control.status !== 0 || !/^[1-9]\d*$/.test(control.stdout.trim()))
         return cannotTell(
-          "GitHub gave no proof of the trial record, nor of a file known to have one",
+          "GitHub gave no proof of the trial record, nor of the installer",
           control,
         );
       return { proven: false, why: "GitHub holds no proof that the trial made its record" };
@@ -159,34 +161,37 @@ export async function proveTrialRecord(record: Buffer, run: Gh = gh): Promise<Pr
     if (roots.status !== 0 || !roots.stdout.trim())
       cannotTell("The roots of GitHub's proofs could not be read", roots);
     writeFileSync(join(dir, "trusted-root.jsonl"), roots.stdout);
+    const verify = [
+      "attestation",
+      "verify",
+      TRIAL_RECORD_NAME,
+      "--repo",
+      REPOSITORY,
+      "--bundle",
+      proofs,
+      "--custom-trusted-root",
+      "trusted-root.jsonl",
+      "--format",
+      "json",
+    ];
     const checked = run(
       [
-        "attestation",
-        "verify",
-        TRIAL_RECORD_NAME,
-        "--repo",
-        REPOSITORY,
-        "--bundle",
-        proofs,
-        "--custom-trusted-root",
-        "trusted-root.jsonl",
+        ...verify,
         "--cert-identity",
         `https://github.com/${REPOSITORY}/${TRIAL_WORKFLOW}@${TRIAL_REF}`,
         "--source-ref",
         TRIAL_REF,
         "--deny-self-hosted-runners",
-        "--format",
-        "json",
       ],
       dir,
     );
     if (checked.status === 1) {
+      const why = "GitHub's proof of its trial record is not the trial's own on main";
       const refused = REFUSED.exec(checked.stderr);
-      if (refused)
-        return {
-          proven: false,
-          why: `GitHub's proof of its trial record is not the trial's own on main (gh: ${refused[1]!.trim()})`,
-        };
+      if (refused) return { proven: false, why: `${why} (gh: ${refused[1]!.trim()})` };
+      // The same proof, whoever in this repository made it: good, so the workflow or its branch is another.
+      if (NOT_VERIFIED.test(checked.stderr) && run(verify, dir).status === 0)
+        return { proven: false, why };
     }
     if (checked.status !== 0) cannotTell("GitHub's proof could not be checked", checked);
     try {

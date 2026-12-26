@@ -9,7 +9,6 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
-  ATTESTED,
   checkTrialRecord,
   NotReachable,
   proveTrialRecord,
@@ -70,6 +69,7 @@ describe("GitHub's proof of a trial record", () => {
   const RUN = "https://github.com/sidebandstudio/clawtrate/actions/runs/202/attempts/1";
   const COMMIT = "c".repeat(40);
   const digest = createHash("sha256").update(STORED).digest("hex");
+  const INSTALLER = BETA.installer.sha256;
   type Answer = ReturnType<Gh>;
   const said = (status: number | null, stdout = "", stderr = ""): Answer => ({
     status,
@@ -90,6 +90,7 @@ describe("GitHub's proof of a trial record", () => {
       control?: Answer | undefined;
       roots?: Answer | undefined;
       verify?: Answer | undefined;
+      unnamed?: Answer | undefined;
     } = {},
   ) {
     const calls: string[][] = [];
@@ -106,6 +107,7 @@ describe("GitHub's proof of a trial record", () => {
       if (args[0] === "api") return change.control ?? said(0, "1\n");
       if (args[1] === "trusted-root") return change.roots ?? said(0, "{}\n");
       expect(readFileSync(join(cwd, "trusted-root.jsonl"), "utf8")).toBe("{}\n");
+      if (!args.includes("--cert-identity")) return change.unnamed ?? said(0, VERIFIED);
       return change.verify ?? said(0, VERIFIED);
     };
     return { run, calls, dirs };
@@ -113,7 +115,11 @@ describe("GitHub's proof of a trial record", () => {
 
   it("#5499: takes only the trial workflow on main, on GitHub's runner, for the record's exact bytes", async () => {
     const { run, calls, dirs } = stand();
-    expect(await proveTrialRecord(STORED, run)).toEqual({ proven: true, run: RUN, commit: COMMIT });
+    expect(await proveTrialRecord(STORED, INSTALLER, run)).toEqual({
+      proven: true,
+      run: RUN,
+      commit: COMMIT,
+    });
     const repo = ["--repo", "sidebandstudio/clawtrate"];
     expect(calls).toEqual([
       ["attestation", "download", TRIAL_RECORD_NAME, ...repo, "--limit", "100"],
@@ -127,13 +133,13 @@ describe("GitHub's proof of a trial record", () => {
         `sha256:${digest}.jsonl`,
         "--custom-trusted-root",
         "trusted-root.jsonl",
+        "--format",
+        "json",
         "--cert-identity",
         "https://github.com/sidebandstudio/clawtrate/.github/workflows/windows-beta-trial.yml@refs/heads/main",
         "--source-ref",
         "refs/heads/main",
         "--deny-self-hosted-runners",
-        "--format",
-        "json",
       ],
     ]);
     expect(existsSync(dirs[0]!)).toBe(false);
@@ -153,20 +159,22 @@ describe("GitHub's proof of a trial record", () => {
       `Failed to download the artifact's bundle(s): failed to fetch attestations: HTTP 404: Not Found (${PROOFS}${sha256}?per_page=100)\n`,
     );
   const NONE = missing(digest);
+  /** What gh says of another workflow's proof, and as well of a good one when it lacks a root. */
+  const NOT_VERIFIED = said(1, "", '\nError: verifying with issuer "sigstore.dev"\n');
   const EMPTY = said(0, `No attestations found for ${TRIAL_RECORD_NAME}\n`);
   const NOT_FOUND = said(1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)\n");
 
-  it("#5499: a record nobody attested is a no only after GitHub gave the proof of a file known to have one", async () => {
+  it("#5499: a record nobody attested is a no only after GitHub said it holds a proof of the installer", async () => {
     for (const download of [NONE, EMPTY]) {
       const { run, calls } = stand({ download });
-      expect(await proveTrialRecord(STORED, run)).toEqual({
+      expect(await proveTrialRecord(STORED, INSTALLER, run)).toEqual({
         proven: false,
         why: "GitHub holds no proof that the trial made its record",
       });
       expect(calls.slice(1)).toEqual([
         [
           "api",
-          `repos/sidebandstudio/clawtrate/attestations/sha256:${ATTESTED}`,
+          `repos/sidebandstudio/clawtrate/attestations/sha256:${INSTALLER}`,
           "--jq",
           ".attestations | length",
         ],
@@ -174,18 +182,18 @@ describe("GitHub's proof of a trial record", () => {
     }
     // A record with a proof needs no such question.
     const { run, calls } = stand();
-    await proveTrialRecord(STORED, run);
+    await proveTrialRecord(STORED, INSTALLER, run);
     expect(calls.map((args) => args[0])).not.toContain("api");
   });
 
   it.each([
     [
-      "another workflow made the record, or its signature or bytes are others",
-      { verify: said(1, "", '\nError: verifying with issuer "sigstore.dev"\n') },
+      "another workflow of this repository made the record, or the trial on another branch",
+      { verify: NOT_VERIFIED },
       "not the trial's own on main",
     ],
     [
-      "a run from another branch made the record",
+      "the proof names another branch",
       {
         verify: said(
           1,
@@ -207,7 +215,7 @@ describe("GitHub's proof of a trial record", () => {
       "not the trial's own on main",
     ],
   ])("#5499: there is no proof when %s", async (_name, change, why) => {
-    const proof = await proveTrialRecord(STORED, stand(change).run);
+    const proof = await proveTrialRecord(STORED, INSTALLER, stand(change).run);
     expect(proof).toEqual({ proven: false, why: expect.stringContaining(why) as string });
   });
 
@@ -220,13 +228,13 @@ describe("GitHub's proof of a trial record", () => {
       { download: NONE, control: NOT_FOUND },
     ],
     ["an empty list comes with no right to read", { download: EMPTY, control: NOT_FOUND }],
-    ["the known file has no proof either", { download: NONE, control: said(0, "0\n") }],
+    ["the installer has no proof either", { download: NONE, control: said(0, "0\n") }],
     [
       "GitHub goes away between the two questions",
       { download: NONE, control: said(1, "", "gh: Service Unavailable (HTTP 503)") },
     ],
     [
-      "the answer about the known file is cut off",
+      "the answer about the installer is cut off",
       { download: NONE, control: said(null, "1\n", "spawnSync gh ETIMEDOUT") },
     ],
     ["the 404 is another file's", { download: missing("0".repeat(64)) }],
@@ -251,11 +259,15 @@ describe("GitHub's proof of a trial record", () => {
         ),
       },
     ],
+    [
+      "the proof can't be verified for any workflow, as when a root is missing",
+      { verify: NOT_VERIFIED, unnamed: NOT_VERIFIED },
+    ],
     ["gh says nothing", { verify: said(1) }],
     ["a pass can't be read", { verify: said(0, "[]") }],
   ])("#5499: it can't be told, which is no answer, when %s", async (_name, change) => {
     const { run, dirs } = stand(change);
-    await expect(proveTrialRecord(STORED, run)).rejects.toThrow(NotReachable);
+    await expect(proveTrialRecord(STORED, INSTALLER, run)).rejects.toThrow(NotReachable);
     expect(existsSync(dirs[0]!)).toBe(false);
   });
 

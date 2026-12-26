@@ -579,7 +579,6 @@ describe("the trial workflow", () => {
     for (const job of [record!, ...Object.values(others)])
       for (const access of Object.values(job.permissions ?? {})) expect(access).toBe("read");
     expect(attest!.permissions).toEqual({
-      contents: "read",
       "id-token": "write",
       attestations: "write",
     });
