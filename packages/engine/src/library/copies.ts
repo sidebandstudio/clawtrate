@@ -349,6 +349,13 @@ export function createCopies(options: {
       if (!copy.on && entry.copy !== undefined) continue;
       if (staysAside(own, entry, copy) || !isArchived(botId, entry.as)) continue;
       const name = basename(entry.at);
+      // Only the shared copy can make room. Never archive a junction in its place, even
+      // when the original goes back to one of the agent's folders instead.
+      if (copy.has !== null) {
+        const skills = walk(folderOf(botId), ["skills"], false);
+        if (skills && entryAt(join(skills.at(-1)!.path, copy.has.name))?.isSymbolicLink())
+          throw new CopyLeft(skillBackTaken(copy.has.name));
+      }
       if (isTakenAgain(botId, own, entry, copy.has?.name)) throw new CopyLeft(skillBackTaken(name));
       // A junction looks like the engine's own link to takenBy, but Windows keeps it in place.
       const parts = entry.at.split("/").slice(0, -1);
@@ -603,34 +610,6 @@ export function createCopies(options: {
     room: Room,
     built: Built | undefined,
   ): CopyRan | ToBuild => {
-    const own = rows.owns(botId)[skillId];
-    const undone = comingBack(own);
-    if (process.platform === "win32" && own !== undefined)
-      checkReturns(botId, own, rows.copy(skillId, botId));
-    // Undone before a run moved any, or a start cut short had put them back.
-    if (own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
-      giveBack(botId, skillId);
-    let ran: CopyRan | ToBuild;
-    try {
-      ran = settleCopy(botId, skillId, late, room, built);
-    } catch (error) {
-      leftOut(botId, skillId);
-      throw error;
-    }
-    if ("build" in ran) return ran;
-    giveBack(botId, skillId);
-    const { on } = rows.copy(skillId, botId);
-    // Undone with the skill still on: its own keeps the name again.
-    if (on && ran.versionId === null && undone.length > 0) throw new CopyLeft(LIBRARY_COPY_TAKEN);
-    return ran;
-  };
-  const settleCopy = (
-    botId: string,
-    skillId: string,
-    late: boolean,
-    room: Room,
-    built: Built | undefined,
-  ): CopyRan | ToBuild => {
     let copy = rows.copy(skillId, botId);
     let own = rows.owns(botId)[skillId];
     if (copy.placing !== null) {
@@ -645,6 +624,35 @@ export function createCopies(options: {
       copy = rows.copy(skillId, botId);
       own = rows.owns(botId)[skillId];
     }
+    // Only after recognizing a copy already installed can we tell which names are occupied.
+    const undone = comingBack(own);
+    if (process.platform === "win32" && own !== undefined) checkReturns(botId, own, copy);
+    // Undone before a run moved any, or a start cut short had put them back.
+    if (own?.move === "back" && !undone.some(({ as }) => isArchived(botId, as)))
+      giveBack(botId, skillId);
+    let ran: CopyRan | ToBuild;
+    try {
+      ran = settleCopy(botId, copy, late, room, built);
+    } catch (error) {
+      leftOut(botId, skillId);
+      throw error;
+    }
+    if ("build" in ran) return ran;
+    giveBack(botId, skillId);
+    const { on } = rows.copy(skillId, botId);
+    // Undone with the skill still on: its own keeps the name again.
+    if (on && ran.versionId === null && undone.length > 0) throw new CopyLeft(LIBRARY_COPY_TAKEN);
+    return ran;
+  };
+  const settleCopy = (
+    botId: string,
+    copy: BotCopy,
+    late: boolean,
+    room: Room,
+    built: Built | undefined,
+  ): CopyRan | ToBuild => {
+    const { skillId } = copy;
+    const own = rows.owns(botId)[skillId];
     const { now: next, on } = copy;
     const current = copy.has?.id === next.id;
     let seen: Held =

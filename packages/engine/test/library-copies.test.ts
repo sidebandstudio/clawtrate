@@ -1292,6 +1292,52 @@ describe("a bot's own skill of a shared one's name", () => {
     );
   });
 
+  it("#2112: Windows Undo recognizes a shared copy installed just before a restart", async () => {
+    const at = await withOwn();
+    at.give();
+    const stops = await stopsOf(at);
+    const installed = stops.find((home) =>
+      existsSync(join(home, "bots/bot-2/skills/tide/scripts/read.sh")),
+    );
+    expect(installed).toBeDefined();
+    const next = open(installed!);
+    expect(next.row(at.tide.id)).toMatchObject({ version_id: null, placing_id: at.tide.version });
+    expect(Object.values(next.archived())).toEqual([MINE]);
+    valueOf(next.call("library.undo", { skillId: at.tide.id, botId: "bot-2" }));
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await next.library.copies.place("bot-2", "undo", false);
+    expect(next.why(at.tide.id)).toBeUndefined();
+    expect(next.skills()).toEqual({ "tide/SKILL.md": MINE });
+    expect(next.archived()).toEqual({});
+  });
+
+  it.each(["skills", ".agents/skills"])(
+    "#2112: Windows Undo leaves the shared copy's replacement junction and the original from %s alone",
+    async (place) => {
+      const at = await withOwn(`${place}/tide`);
+      at.give();
+      await at.library.copies.place("bot-2", "share", false);
+      const archived = at.archived();
+      expect(Object.values(archived)).toEqual([MINE]);
+      const link = join(at.folder(), "skills/tide");
+      const target = tempDir("other-skill-");
+      writeFileSync(join(target, "SKILL.md"), "Other.\n");
+      rmSync(link, { recursive: true });
+      symlinkSync(target, link, "junction");
+      const before = lstatSync(link).ino;
+      at.undo();
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      await at.library.copies.place("bot-2", "undo", false);
+      expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+      expect(at.archived()).toEqual(archived);
+      expect(lstatSync(link).ino).toBe(before);
+      expect(readlinkSync(link)).toBe(target);
+      expect(tree(target)).toEqual({ "SKILL.md": "Other.\n" });
+    },
+  );
+
   it("#2112: a retained Windows junction blocks Undo before either original moves", async () => {
     const at = await withOwn();
     const link = join(at.folder(), ".agents/skills/tide");
