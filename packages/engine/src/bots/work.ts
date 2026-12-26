@@ -109,6 +109,7 @@ import {
   profileShut,
   restore,
   revert,
+  saveBotMatches,
   seeMemory,
   writtenByPerson,
 } from "../memory/index.ts";
@@ -1034,6 +1035,7 @@ export function botReaders(options: {
       if (pending && row.failure === "missing")
         return checked === "unchecked" ? { refused: FOLDER_UNCHECKED } : missing();
       try {
+        if (!saveBotMatches(options, botId)) return { refused: NO_SUCH_BOT };
         // A folder put back under the same name must still belong to this bot.
         const seen =
           row.failure === "missing" ? await returningFolder(botsRoot, botId, row) : undefined;
