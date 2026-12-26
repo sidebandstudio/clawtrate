@@ -5,6 +5,67 @@ import { parseBridgeCommand } from "../src/bridge.ts";
 
 const stamp = { gatewayId: "engine-1", target: 2, connectedAt: 30 };
 
+describe("#312: choosing a folder to bring bots over", () => {
+  const home = "openclaw-0123456789abcdef";
+  const commands = [
+    { type: "importHomes" },
+    { type: "importPreview", home },
+    { type: "importStart", home, bots: ["openclaw:home:pebble"], agent: "codex" },
+  ];
+
+  describe.each(commands)("$type", (command) => {
+    it.each([
+      ["C:/", "C:\\"],
+      ["D:\\Bot Archive\\", "D:\\Bot Archive"],
+      ["D:/backup/", "D:\\backup"],
+      ["C:\\Bot Archive\\.openclaw", "C:\\Bot Archive\\.openclaw"],
+      ["c:/Bot Archive/.openclaw", "c:\\Bot Archive\\.openclaw"],
+      ["D:/Bots\\ old", "D:\\Bots\\ old"],
+      ["/", "/"],
+      ["/srv/Bot\\ Archive/.openclaw", "/srv/Bot\\ Archive/.openclaw"],
+    ])("sends %s with the engine's separators", (path, expected) => {
+      expect(parseBridgeCommand({ ...command, path })).toEqual({ ...command, path: expected });
+    });
+
+    it("leaves out the folder when none was chosen", () => {
+      expect(parseBridgeCommand(command)).toEqual(command);
+    });
+
+    it("refuses relative, network, device and malformed paths", () => {
+      for (const path of [
+        "backup",
+        "C:",
+        "C:backup",
+        "\\backup",
+        "1:\\backup",
+        "\\\\server\\share\\backup",
+        "//server/share/backup",
+        "/\\server\\share",
+        "\\\\?\\C:\\backup",
+        "\\\\.\\pipe\\backup",
+        "//?/C:/backup",
+        "C:/backup/../home",
+        "C:\\backup\\.\\home",
+        "C://backup",
+        "C:\\backup:stream",
+        "C:/NUL.txt",
+        "D:/COM1/home",
+        "D:/backup /home",
+        "D:/backup//",
+        "C://",
+        "C:\\backup.",
+        "C:\\bad*name",
+        "C:\\bad\0name",
+        "C:\\bad\nname",
+        "C:\\bad\u202ename",
+        "C:\\" + "a".repeat(4094),
+      ]) {
+        expect(() => parseBridgeCommand({ ...command, path }), path).toThrow("invalid folder");
+      }
+    });
+  });
+});
+
 describe("a bringing over's start, stop and undo from a window", () => {
   it.each([
     {
