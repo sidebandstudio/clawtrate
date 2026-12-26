@@ -231,7 +231,7 @@ describe("the program that makes a bot's skill junctions", () => {
       const folder = join(botsRoot, botId);
       rmSync(join(folder, "CLAUDE.md"));
       const tree = () =>
-        readdirSync(folder, { recursive: true }).map((name) => {
+        readdirSync(folder, { recursive: true, encoding: "utf8" }).map((name) => {
           const path = join(folder, name);
           const entry = lstatSync(path, { bigint: true });
           return [name, entry.ino, entry.isFile() ? readFileSync(path) : null];
