@@ -25,11 +25,14 @@ const during = vi.hoisted(() => ({
   read: undefined as (() => void) | undefined,
   open: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
 }));
+// Every file the import opened.
+const opened = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs/promises", async (importOriginal) => {
   const original = await importOriginal<typeof Files>();
   return {
     ...original,
     async open(...args: Parameters<typeof original.open>) {
+      opened.push(String(args[0]));
       const step = during.open?.path === args[0] ? during.open : undefined;
       if (step) during.open = undefined;
       if (step?.when === "before") step.act();
@@ -54,6 +57,7 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
 });
 afterEach(() => {
   during.read = during.open = undefined;
+  opened.length = 0;
 });
 
 /** An engine that finds the made-up home, and a run of its import to the end. */
@@ -175,6 +179,18 @@ describe("a skill's files when bots come over", () => {
     expect(copied(again)).toEqual(["SKILL.md", "notes.md"]);
   });
 
+  it("#2112: a key file known by its name is never opened", async () => {
+    const { bringOver, brew } = await withBrew({
+      "id_ed25519.txt": "a\n",
+      "sub/credentials/work.txt": "b\n",
+      "notes.md": "Grind.\n",
+    });
+    const row = await bringOver();
+    expect(left(row)).toHaveLength(2);
+    const inBrew = opened.filter((path) => path.startsWith(brew + sep));
+    expect(inBrew.sort()).toEqual([join(brew, "SKILL.md"), join(brew, "notes.md")]);
+  });
+
   it("#2112: a key file in a Hermes skill stays behind the same way", async () => {
     const made = makeHermesHome();
     write(join(made.dir, "skills/brew/cookies.txt"), `${DECOY}\n`);
@@ -278,6 +294,19 @@ describe("a skill's folder is checked again as it is copied", () => {
       await none(e, row);
     },
   );
+
+  it("#2112: a listed file that is in another folder at the same path by then stays behind", async () => {
+    const e = await withBrew({ "docs/notes.md": "Grind.\n" });
+    const docs = join(e.brew, "docs");
+    const act = () => {
+      renameSync(docs, `${docs}-before`);
+      mkdirSync(docs);
+      renameSync(join(`${docs}-before`, "notes.md"), join(docs, "notes.md"));
+    };
+    const row = await e.bringOver({ open: { path: join(docs, "notes.md"), when: "before", act } });
+    expect(left(row)).toContain("skillFilesChanged workspace/skills/brew/docs/notes.md");
+    expect(e.copied(row)).toEqual(["SKILL.md"]);
+  });
 
   it.each(["another file", "a link"])(
     "#2112: when %s takes a listed file's place, it stays behind and is named",

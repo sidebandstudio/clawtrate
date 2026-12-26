@@ -1,8 +1,9 @@
-import { renameSync, symlinkSync } from "node:fs";
+import { renameSync, statSync, symlinkSync } from "node:fs";
 import type * as Fs from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { WHY, whyNotThatFile } from "../src/files.ts";
 import { readHermesHome, readOpenClawHome, type OpenClawHome } from "../src/index.ts";
 import { makeHermesHome } from "./hermes/make-hermes-home.ts";
 import { DECOY, makeHome, write } from "./make-home.ts";
@@ -52,6 +53,16 @@ const whyOf = (home: OpenClawHome, path: string) =>
   home.skipped.filter((entry) => entry.where === path).map((entry) => entry.why);
 const found = (home: OpenClawHome, path: string) =>
   home.bots.flatMap((bot) => bot.skills).find((skill) => skill.dir === path);
+
+it("#2112: a link at a file's path is said to be one, also when the file it leads to was opened", () => {
+  const folder = tempDir("checked-files-");
+  const [file, link] = [join(folder, "a.md"), join(folder, "b.md")];
+  write(file, "A.\n");
+  symlinkSync(file, link);
+  const opened = statSync(link, { bigint: true });
+  expect(whyNotThatFile(link, opened)).toBe(WHY.link);
+  expect(whyNotThatFile(file, opened)).toBeUndefined();
+});
 
 describe.each(["OpenClaw", "Hermes"] as const)("a file in %s's home as it is read", (product) => {
   it("#2112: a skill's folder and a bot's file say which they are, and another in their place is another", () => {
