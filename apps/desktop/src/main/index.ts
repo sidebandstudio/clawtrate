@@ -891,8 +891,9 @@ function lockDownSession(): void {
   ses.setPermissionCheckHandler((_contents, permission) => allowedPermission(permission));
 }
 
-/** Closing the window on a Mac keeps its page, but ends that page's saves. */
+/** A Mac close ends a dialog or a pending rename. Only a real quit stops an accepted stream. */
 let saveWindow = new AbortController();
+const quitSaves = new AbortController();
 /** Only writes count towards a quit, never an unanswered save dialog. */
 let writing = 0;
 const writesEnded = Promise.withResolvers<void>();
@@ -921,7 +922,7 @@ async function saveHeld(
   name: string,
 ): Promise<SaveResult> {
   const gone = new AbortController();
-  const signal = AbortSignal.any([gone.signal, saveWindow.signal]);
+  const signal = AbortSignal.any([gone.signal, saveWindow.signal, quitSaves.signal]);
   const drop = () => {
     gone.abort();
     saves.release(ticket);
@@ -976,7 +977,8 @@ async function saveHanded(
   file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
 ): Promise<SaveResult> {
   const gone = new AbortController();
-  const signal = AbortSignal.any([gone.signal, saveWindow.signal]);
+  const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
+  const dialog = saveWindow.signal;
   const drop = () => gone.abort();
   const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) drop();
@@ -986,13 +988,18 @@ async function saveHanded(
   contents.on("did-start-navigation", navigated);
   try {
     const chosen = await askWhere(contents, name);
-    if (chosen.canceled || !chosen.filePath || signal.aborted) return { status: "cancelled" };
+    if (chosen.canceled || !chosen.filePath || signal.aborted || dialog.aborted)
+      return { status: "cancelled" };
     const write = writePieces(
       { readFile, writeFile, rename, rm, stat, open },
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), signal),
-      markDownloaded,
+      async (path) => {
+        await markDownloaded(path);
+        // A close while the bytes arrived left the save running. A close from here stops retries.
+        saveWindow.signal.addEventListener("abort", drop, { once: true, signal });
+      },
       signal,
     );
     return await finishSave(signal, write);
@@ -1000,6 +1007,7 @@ async function saveHanded(
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
     contents.removeListener("did-start-navigation", navigated);
+    drop();
   }
 }
 
@@ -2376,7 +2384,7 @@ app.on("before-quit", (event) => {
   callChecks.abort();
   calling?.stop(null);
   if (stopped) return;
-  saveWindow.abort();
+  quitSaves.abort();
   if (!engineProcess && !writing && !stopping) return;
   event.preventDefault();
   if (stopping) return;

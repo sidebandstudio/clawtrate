@@ -323,6 +323,8 @@ const ALLOWED: Record<string, string> = {
     "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
+  "apps/desktop/src/main/save.ts:replacing":
+    "one tail per destination comparing and renaming a save, removed when its last turn ends",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
     "the handed files being saved, one alone or several into a folder, keyed by task and file, removed when their save ends",
   "apps/desktop/src/web-host/server.ts:<anonymous>>chunks":

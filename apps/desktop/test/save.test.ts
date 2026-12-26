@@ -10,6 +10,7 @@ import { execFileSync } from "node:child_process";
 import type { EventEmitter } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -305,6 +306,96 @@ describe("saving a file the Work pane holds", () => {
     expect(move).toHaveBeenCalledTimes(6);
     expect(readFileSync(target, "utf8")).toBe("earlier");
     expect(readdirSync(dir)).toEqual(["plan.txt"]);
+  });
+
+  it.each(["edited", "replaced", "removed", "created", "folder changed"])(
+    "#6117: a retry keeps what changed while the file was held (%s)",
+    async (change) => {
+      const dir = join(folder(), "chosen");
+      mkdirSync(dir);
+      const target = join(dir, "plan.txt");
+      if (change !== "created") writeFileSync(target, "before");
+      const move = vi
+        .fn<SaveFs["rename"]>((from, to) => rename(from, to))
+        .mockImplementationOnce(async () => {
+          if (change === "folder changed") {
+            renameSync(dir, dir + "-old");
+            mkdirSync(dir);
+          } else if (change === "removed") rmSync(target);
+          else if (change === "replaced") {
+            writeFileSync(target + ".new", "before");
+            renameSync(target + ".new", target);
+          } else writeFileSync(target, "edited");
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+      const result = await writeExactly({ ...real, rename: move }, target, bytes, noMark);
+      expect(result).toMatchObject({
+        status: "failed",
+        message: "The file or its folder changed. Choose where to save it again.",
+      });
+      expect(move).toHaveBeenCalledOnce();
+      if (change === "removed" || change === "folder changed") expect(readdirSync(dir)).toEqual([]);
+      else {
+        expect(readFileSync(target, "utf8")).toBe(change === "replaced" ? "before" : "edited");
+        expect(readdirSync(dir)).toEqual(["plan.txt"]);
+      }
+    },
+  );
+
+  it("#6117: one save at a time can replace a given file, and a retry keeps a later save", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const move = vi
+      .fn<SaveFs["rename"]>((from, to) => rename(from, to))
+      .mockImplementationOnce(async () => {
+        held.resolve();
+        await release.promise;
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      });
+    const first = writeExactly({ ...real, rename: move }, target, bytes, noMark);
+    await held.promise;
+    const cancel = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    const ended = vi.fn();
+    const cancelled = writeExactly(
+      real,
+      target,
+      bytes,
+      async () => waiting.resolve(),
+      cancel.signal,
+    ).then(ended);
+    await waiting.promise;
+    const ready = Promise.withResolvers<void>();
+    const data = Buffer.from("later");
+    const second = writePieces(
+      { ...real, open, rename: move },
+      target,
+      data.length,
+      (async function* () {
+        yield data;
+      })(),
+      async () => ready.resolve(),
+    );
+    try {
+      await ready.promise;
+      cancel.abort();
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+      expect(await writeExactly(real, join(dir, "other.txt"), bytes, noMark)).toEqual({
+        status: "saved",
+        name: "other.txt",
+      });
+      expect(move).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      await Promise.all([first, cancelled, second]);
+    }
+    expect(await second).toEqual({ status: "saved", name: "plan.txt" });
+    expect(await first).toMatchObject({ status: "failed" });
+    expect(readFileSync(target, "utf8")).toBe("later");
+    expect(readdirSync(dir).sort()).toEqual(["other.txt", "plan.txt"]);
   });
 
   it("F-319: a failed write that left the earlier file says it is unchanged only after reading it back", async () => {
@@ -1392,13 +1483,21 @@ describe("the main process's save handler", () => {
     });
 
     /** A fresh app so that each case can close its own window or finish its own quit. */
-    async function start(os: "darwin" | "win32") {
+    async function start(os: "darwin" | "win32", withEngine = true) {
       const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
       Object.defineProperty(process, "platform", { ...platform, value: os });
       onTestFinished(() => {
         Object.defineProperty(process, "platform", platform);
       });
       vi.resetModules();
+      if (!withEngine) {
+        // The host is available, but this launch owns no engine process to stop.
+        const { startHostRuntime } = await import("../src/host/runtime.ts");
+        const runtime = await (startHostRuntime as unknown as () => Promise<unknown>)();
+        const engine = await import("../src/engine/process.ts");
+        const start = vi.spyOn(engine, "startSayingWhy").mockResolvedValueOnce(runtime);
+        onTestFinished(() => start.mockRestore());
+      }
       appEvents.removeAllListeners();
       electron.handlers.clear();
       electron.quit.mockClear();
@@ -1444,10 +1543,48 @@ describe("the main process's save handler", () => {
       }
     });
 
-    it.each(["finished", "stuck"])(
-      "#6117: Windows quit gives a cancelled save time to clean up after the engine stops, with a deadline when cleanup is %s",
+    it("#6117: navigating away as either save dialog answers starts no write", async () => {
+      const win = await start("darwin");
+      for (const handed of [false, true]) {
+        const sender = await opened(win.webContents);
+        const dir = folder();
+        const served = serving(4, [piece(4, 1)]);
+        const pending = handed
+          ? saveHanded(sender, named())
+          : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        marks.length = 0;
+        answer({ canceled: false, filePath: join(dir, "kept.bin") });
+        sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        expect(await pending).toEqual({ status: "cancelled" });
+        expect(marks).toHaveLength(0);
+        expect(served.reads()).toBe(0);
+        expect(readdirSync(dir)).toEqual([]);
+      }
+    });
+
+    it("#6117: a file already arriving keeps saving when the Mac window is put away", async () => {
+      const win = await start("darwin");
+      const sender = await opened(win.webContents);
+      const served = serving(8, [piece(4, 1), "wait", piece(4, 2)]);
+      const dir = folder();
+      const target = join(dir, "kept.bin");
+      const pending = saveHanded(sender, named());
+      await dialogOpened();
+      answer({ canceled: false, filePath: target });
+      await vi.waitFor(() => expect(served.reads()).toBe(2));
+      win.emit("close", { preventDefault: vi.fn() });
+      expect(win.hide).toHaveBeenCalledOnce();
+      served.go();
+      expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+      expect(readFileSync(target)).toEqual(Buffer.concat([piece(4, 1), piece(4, 2)]));
+      expect(readdirSync(dir)).toEqual(["kept.bin"]);
+    });
+
+    it.each(["finished", "stuck", "without an engine"])(
+      "#6117: Windows quit gives a cancelled save time to clean up with a deadline (%s)",
       async (cleanup) => {
-        const win = await start("win32");
+        const win = await start("win32", cleanup !== "without an engine");
         const dir = folder();
         const target = join(dir, "kept.bin");
         writeFileSync(target, "earlier");
@@ -1478,9 +1615,9 @@ describe("the main process's save handler", () => {
           await removing.promise;
           await new Promise((resolve) => setImmediate(resolve));
           expect(preventDefault).toHaveBeenCalledOnce();
-          expect(electron.stop).toHaveBeenCalledOnce();
+          expect(electron.stop).toHaveBeenCalledTimes(cleanup === "without an engine" ? 0 : 1);
           expect(electron.quit).not.toHaveBeenCalled();
-          if (cleanup === "finished") {
+          if (cleanup !== "stuck") {
             release.resolve();
             expect(await pending).toEqual({ status: "cancelled" });
           } else {
