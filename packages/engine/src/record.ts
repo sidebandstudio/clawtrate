@@ -6,7 +6,7 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
-import { finishPurges, purgeFolder, rememberRemoval } from "./bots/purge.ts";
+import { purgeFolder, rememberRemoval } from "./bots/purge.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
@@ -851,7 +851,6 @@ export class EngineRecord {
   /** Starts the one worker that runs this record's effects. */
   startWorker(options: WorkerOptions): Worker {
     if (this.#worker !== undefined) throw new Error("This record already has a worker.");
-    if (this.#botsRoot) finishPurges(this.#db, this.#botsRoot);
     this.#worker = createWorker(
       {
         db: this.#db,

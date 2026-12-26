@@ -342,6 +342,9 @@ describe("Delete bot…: the result", () => {
         { text: expect.stringMatching(/open in another program.*next time the engine starts/) },
       ],
     });
+    expect(left("unavailable").lines[0]?.text).toMatch(
+      /Check for open files.*permission.*try again/,
+    );
     expect(left("unavailable").lines[0]?.text).not.toContain("open in another program");
     expect(left("changed").lines[0]?.text).toContain("left it alone");
   });

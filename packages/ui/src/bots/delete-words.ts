@@ -389,7 +389,7 @@ export function resultView(
         const text = {
           busy: "A file is open in another program. Close it. Clawtrate will try to delete it again the next time the engine starts.",
           unavailable:
-            "Clawtrate couldn't delete all the files. It will try again the next time the engine starts.",
+            "Clawtrate couldn't delete all the files. Check for open files and make sure you have permission to delete them. Clawtrate will try again the next time the engine starts.",
           changed: "The folder changed. Clawtrate left it alone.",
         }[outcome.filesLeft];
         return {

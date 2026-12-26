@@ -143,6 +143,31 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
     test.describe(`on the engine ${theme} ${size.name}`, () => {
       test.use(contextFor(size, theme));
 
+      test("#6116: deleting a bot with an open file says when Clawtrate will try again", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PIP}&access=admin&delresult=busy`, theme);
+        await setConnection(page, {
+          engine: true,
+          computer: "this PC",
+          gatewayRequestedScopes: [],
+        });
+        await page.getByRole("button", { name: "Delete bot…" }).click();
+        const dialog = page.getByTestId("delete-bot");
+        await dialog.getByRole("checkbox", { name: "Also remove this bot's folder" }).check();
+        await dialog.getByTestId("delete-type").fill("Pip");
+        await dialog.getByRole("button", { name: "Delete Pip" }).click();
+        await expect(
+          dialog.getByRole("heading", { name: "Pip and its chats were deleted" }),
+        ).toBeVisible();
+        await expect(dialog.getByTestId("delete-result")).toContainText(
+          "A file is open in another program. Close it. Clawtrate will try to delete it again the next time the engine starts.",
+        );
+        await expect(dialog).not.toContainText("task records");
+        await settle(page);
+        await expect(page).toHaveScreenshot(`delete-bot-busy-${theme}-${size.name}.png`);
+      });
+
       test("F-050: on the engine, the delete dialog says ahead what happens to the bot's work, for either folder choice, and nothing goes until it is confirmed", async ({
         page,
       }) => {

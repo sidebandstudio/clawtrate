@@ -59,6 +59,7 @@ function attempt(
   } catch (error) {
     const code = codeOf(error);
     if (code === "not-found" || code === "invalid") return { filesLeft: "changed" };
+    // Windows can also report a sharing violation as EPERM, just like a permission refusal.
     return { filesLeft: code === "EBUSY" ? "busy" : "unavailable" };
   }
 }
@@ -98,12 +99,12 @@ export async function purgeFolder(
 }
 
 /** One try per start. Never infer what to delete from the contents of .removed. */
-export function finishPurges(db: DatabaseSync, root: string): void {
+export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace): void {
   const pending = db.prepare("SELECT key, value FROM meta WHERE key GLOB ?").all(PENDING + "*");
   for (const { key, value } of pending) {
     const entry = String(key).slice(PENDING.length);
     const [createdAt, ...identity] = String(value).split(":");
-    const { filesLeft } = attempt(root, entry, identity.join(":"), Number(createdAt));
+    const { filesLeft } = attempt(root, entry, identity.join(":"), Number(createdAt), trash);
     if (!filesLeft || filesLeft === "changed")
       db.prepare("DELETE FROM meta WHERE key = ?").run(String(key));
   }

@@ -1,4 +1,5 @@
 import { reviewOf } from "@clawtrate/core";
+import type * as Fs from "node:fs";
 import {
   existsSync,
   mkdirSync,
@@ -17,12 +18,13 @@ import { bot, engine, peer, until } from "./engine.ts";
 const disk = vi.hoisted(() => ({
   folder: "",
   attempts: 0,
+  code: "EBUSY",
   held: 0,
   partial: false,
   replace: false,
 }));
 vi.mock("node:fs", async (load) => {
-  const fs = await load<typeof import("node:fs")>();
+  const fs = await load<typeof Fs>();
   const rmSync: typeof fs.rmSync = (path, options) => {
     if (path === disk.folder && ++disk.attempts <= disk.held) {
       if (disk.replace) {
@@ -31,7 +33,7 @@ vi.mock("node:fs", async (load) => {
         fs.writeFileSync(join(disk.folder, "keep"), "New");
       }
       if (disk.partial) fs.rmSync(join(disk.folder, "bot.json"), { force: true });
-      throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      throw Object.assign(new Error(disk.code), { code: disk.code });
     }
     fs.rmSync(path, options);
   };
@@ -50,6 +52,7 @@ async function setup(held: number, partial = false) {
   Object.assign(disk, { folder, held, attempts: 0, partial, replace: false });
   onTestFinished(() => {
     disk.folder = "";
+    disk.code = "EBUSY";
   });
   const purge = (deleteFiles = true) =>
     me.apply({
@@ -180,3 +183,33 @@ it("#6116: startup keeps files when the settings now name a different bot", asyn
   await engine([], { home });
   expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
 });
+
+for (const code of ["EPERM", "EACCES"]) {
+  it(`#6116: ${code} retries without claiming a file is open`, async () => {
+    const { purge } = await setup(Infinity);
+    disk.code = code;
+    expect(await purge()).toMatchObject({ filesLeft: "unavailable", purgeFailed: false });
+    expect(disk.attempts).toBe(4);
+  });
+}
+
+for (const platform of ["darwin", "linux"] as const) {
+  it(`#6116: startup tries the configured Trash on ${platform} before deleting files`, async () => {
+    const { first, home, botId, folder, purge } = await setup(Infinity, true);
+    expect(await purge()).toMatchObject({ filesLeft: "busy" });
+    await first.close();
+    const place = tempDir("trash-");
+    const files = platform === "darwin" ? join(place, ".Trash") : join(place, "Trash", "files");
+    mkdirSync(files, { recursive: true });
+    if (platform === "linux") mkdirSync(join(place, "Trash", "info"));
+    disk.held = 0;
+    const next = await engine([], {
+      home,
+      trash: { platform, home: place, env: { XDG_DATA_HOME: place } },
+    });
+    expect(existsSync(folder)).toBe(false);
+    expect(readFileSync(join(files, botId, "sheet.csv"), "utf8")).toBe("Mine");
+    await next.close();
+    expectNoRemoval(home);
+  });
+}
