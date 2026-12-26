@@ -306,6 +306,10 @@ export function useTailscaleLook(connection: ConnectionState): TailscaleLooking 
   return tunnel?.available === false && tunnel.reason === "failed" ? "failed" : null;
 }
 
+/** Whether what had the keyboard went, and nothing took it since. */
+const focusNowhere = () =>
+  document.activeElement === null || document.activeElement === document.body;
+
 /** The host a code's link names, for the sheet's line under it. */
 export const linkHost = (link: string) =>
   new URLSearchParams(link.slice(link.indexOf("?") + 1)).get("host") ?? "";
@@ -426,7 +430,7 @@ export function ThisMacPhoneCards({
 }) {
   const makeCode = useWifiCode();
   const [making, setMaking] = useState(false);
-  const [opened, setOpened] = useState<WifiScreen | null>(null);
+  const [opened, setOpened] = useState<WifiScreen | "recorded" | null>(null);
   /** Opened from Settings › Your iPhone, where only a phone is meant. */
   const [forPhone, setForPhone] = useState(false);
   const stillOwned = useMachineChange(owner, () => {
@@ -435,10 +439,8 @@ export function ThisMacPhoneCards({
   });
   const press = () => {
     if (making) return;
-    if (connection.lan?.listening !== true || connection.tunnel !== undefined) {
-      const problem = knownProblem(connection.lan);
-      return setOpened(problem ? { kind: "problem", answer: problem } : { kind: "offer" });
-    }
+    if (connection.lan?.listening !== true || connection.tunnel !== undefined)
+      return setOpened("recorded");
     setMaking(true);
     const still = stillOwned;
     void makeCode().then((screen) => {
@@ -522,25 +524,28 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
       : null;
   const listening = connection.lan?.listening === true;
   const known = knownProblem(connection.lan);
-  // What Try again was answered, while the engine's record is the one it was pressed over.
+  // What a failed Try again was answered, until the engine's own reason is another: the answer comes
+  // a moment before it, and the old reason must not be said again meanwhile. One that stays the same
+  // is the one that was tried again.
   const [answered, setAnswered] = useState<{ over: string | undefined; why: WifiProblem } | null>(
     null,
   );
-  const problem =
-    known !== null && answered?.over === connection.lan?.reason ? answered!.why : known;
-  const gone = problem?.kind === "no-key" && !keyUnreadable(problem);
-  // Said aloud once a try was answered, and gone while the next one asks, so the same answer is said
-  // again; not as the page opens.
-  const [tried, setTried] = useState(false);
+  if (answered !== null && answered.over !== connection.lan?.reason) setAnswered(null);
+  const problem = known && (answered?.why ?? known);
+  const unreadable = keyUnreadable(problem);
+  const gone = problem?.kind === "no-key" && !unreadable;
+  // The tries that failed. Each says its answer aloud, in a new element, so the same one is said
+  // again; not as the page opens, nor while a try asks, when the sentence stays where it is.
+  const [failures, setFailures] = useState(0);
   const title = useRef<HTMLSpanElement>(null);
   const pressed = useRef(false);
-  // The button pressed goes once the Wi-Fi is on: the line that says so has the keyboard's place.
+  // The button pressed goes once the Wi-Fi is on, and Make a new key once the key can be read: the
+  // card's first line then has the keyboard's place.
   useEffect(() => {
-    if (!listening || !pressed.current) return;
-    pressed.current = false;
-    if ([null, document.body].includes(document.activeElement as HTMLElement | null))
-      title.current?.focus();
-  }, [listening]);
+    if (unreadable || !pressed.current) return;
+    if (listening) pressed.current = false;
+    if (focusNowhere()) title.current?.focus({ preventScroll: true });
+  }, [listening, unreadable]);
   // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off,
   // except while Turn off still waits: its own line stays.
   const looking = useTailscaleLook(connection);
@@ -554,22 +559,21 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
     if (turning) return;
     pressed.current = true;
     setTurning(true);
-    // Listening is in the shell. Why not is too, but as it was when the Wi-Fi last started by itself.
     void bridge
       .invoke({ type: "phoneWifiOn" })
       .then(
-        (answer) =>
-          setAnswered(
-            answer.kind === "on" || answer.kind === "no-network"
-              ? null
-              : { over: connection.lan?.reason, why: askedAgain(problem, answer) },
-          ),
-        () => setAnswered(null),
+        (answer) => {
+          // The engine says next that it is on: nothing is said before.
+          if (answer.kind === "on" || answer.kind === "no-network") return;
+          setAnswered({ over: connection.lan?.reason, why: askedAgain(problem, answer) });
+          setFailures((now) => now + 1);
+        },
+        () => {
+          setAnswered(null);
+          setFailures((now) => now + 1);
+        },
       )
-      .finally(() => {
-        setTurning(false);
-        setTried(true);
-      });
+      .finally(() => setTurning(false));
   };
   const askKey = () => {
     if (turning) return;
@@ -594,9 +598,10 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
               {listening ? (
                 <small>{WIFI_WORDS.reachableLine(here)}</small>
               ) : (
-                problem &&
-                !turning && (
-                  <small role={tried ? "alert" : undefined}>{problemLine(problem, here)}</small>
+                problem && (
+                  <small key={failures} role={failures > 0 ? "alert" : undefined}>
+                    {problemLine(problem, here)}
+                  </small>
                 )
               )}
             </span>
@@ -614,7 +619,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             >
               {turning ? WIFI_WORDS.turningOn : gone ? KEY_WORDS.make : WIFI_WORDS.tryAgain}
             </button>
-            {keyUnreadable(problem) && (
+            {unreadable && (
               <button
                 type="button"
                 className="button"
@@ -687,7 +692,11 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   );
 }
 
-/** The sheet, opened on `initial`: the code, the ways to turn on, or why the Wi-Fi couldn't. */
+/**
+ * The sheet, opened on `initial`: the code, the ways to turn on, or why the Wi-Fi couldn't.
+ * `recorded`: the last two as the engine records them, also as that changes, until the Wi-Fi's
+ * first answer here.
+ */
 export function ThisMacPhoneSheet({
   connection,
   initial,
@@ -695,14 +704,17 @@ export function ThisMacPhoneSheet({
   onClose,
 }: {
   connection: ConnectionState;
-  initial: WifiScreen;
+  initial: WifiScreen | "recorded";
   /** Opened where only a phone is meant (`PhoneCodeSheet`). */
   forPhone?: boolean;
   onClose: () => void;
 }) {
   const bridge = useBridge();
   const makeCode = useWifiCode();
-  const [screen, setScreen] = useState<WifiScreen>(initial);
+  const [shown, setScreen] = useState<WifiScreen | "recorded">(initial);
+  const known = knownProblem(connection.lan);
+  const recorded: WifiScreen = known ? { kind: "problem", answer: known } : { kind: "offer" };
+  const screen = shown === "recorded" ? recorded : shown;
   const [making, setMaking] = useState(false);
   // Until the person's first press, the step is what the engine recorded, and its look over an old
   // reason once it runs long. A quick look leaves the reason where it is.
@@ -715,9 +727,9 @@ export function ThisMacPhoneSheet({
       : knownTailscale(connection.tunnel));
   // Only the newest ask's answer is taken.
   const asked = useRef(0);
-  const ask = (shown: WifiScreen | null) => {
+  const ask = (meanwhile: WifiScreen | null) => {
     const mine = ++asked.current;
-    if (shown) setScreen(shown);
+    if (meanwhile) setScreen(meanwhile);
     else setMaking(true);
     const before = screen.kind === "problem" ? screen.answer : null;
     void makeCode().then((next) => {
@@ -772,7 +784,9 @@ export function ThisMacPhoneSheet({
     const refused = (step: Extract<TailscaleStep, { kind: "problem" | "no-key" }>) => {
       setMaking(false);
       setTailscale(step);
-      setScreen((now) => (now.kind === "made" && now.tailscale ? { kind: "offer" } : now));
+      setScreen((now) =>
+        now !== "recorded" && now.kind === "made" && now.tailscale ? { kind: "offer" } : now,
+      );
     };
     bridge.invoke({ type: "phoneTailscaleCode", engineId }).then(
       (answer) => {
@@ -966,6 +980,13 @@ export function WifiOffer({
   const tailscaleMain = useRef<HTMLButtonElement>(null);
   const unreadable = screen.kind === "problem" && keyUnreadable(screen.answer);
   const noKey = screen.kind === "problem" && screen.answer.kind === "no-key" && !unreadable;
+  // Make a new key goes with its reason, also by itself: the row's button has the keyboard then.
+  const hadChoice = useRef(false);
+  useEffect(() => {
+    if (hadChoice.current && !unreadable && focusNowhere())
+      wifiMain.current?.focus({ preventScroll: true });
+    hadChoice.current = unreadable;
+  }, [unreadable]);
   const wifiWords = turning
     ? wifiOn
       ? WIFI_WORDS.making
