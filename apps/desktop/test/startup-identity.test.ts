@@ -8,7 +8,7 @@
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { duplexPair } from "node:stream";
@@ -53,11 +53,15 @@ const recorded = vi.hoisted(() => ({
   computer: undefined as ComputerHost | undefined,
   /** The data folders a refused start under the test runner chose. */
   userData: [] as string[],
+  /** Clawtrate ran here before: its engine has a record, and so there are chats to get ready. */
+  ranBefore: false,
   /** What the app listens for, the IPC it answers, and the windows it made. */
   events: new Map<string, Listener[]>(),
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
   menu: [] as MenuItemConstructorOptions[],
+  /** Where the app's own files are: nowhere, unless a test needs one. */
+  appPath: "/app",
   tray: null as MenuItemConstructorOptions[] | null,
   trayCount: "",
   trayCreated: 0,
@@ -191,7 +195,7 @@ vi.mock("electron", () => {
     }
     destroy() {
       this.closed = true;
-      this.listeners.get("closed")!();
+      this.listeners.get("closed")?.();
       emit("window-all-closed");
     }
     hide() {
@@ -261,11 +265,16 @@ vi.mock("electron", () => {
     setAppUserModelId: (id: string) => calls.push(`setAppUserModelId ${id}`),
     setAsDefaultProtocolClient: (scheme: string) =>
       calls.push(`setAsDefaultProtocolClient ${scheme}`),
-    getAppPath: () => "/app",
+    getAppPath: () => recorded.appPath,
     getVersion: () => "1.0.0",
     getSystemLocale: () => "en-US",
     getPath: () => dataDir,
-    setPath: (_name: string, path: string) => recorded.userData.push(path),
+    setPath(_name: string, path: string) {
+      recorded.userData.push(path);
+      if (!recorded.ranBefore) return;
+      mkdirSync(join(path, "engine"));
+      writeFileSync(join(path, "engine", "record.sqlite"), "");
+    },
     whenReady: () => recorded.ready,
     on(name: string, listener: Listener) {
       recorded.events.set(name, [...(recorded.events.get(name) ?? []), listener]);
@@ -481,6 +490,7 @@ beforeEach(() => {
   recorded.handlers.clear();
   recorded.windows.length = 0;
   recorded.menu = [];
+  recorded.appPath = "/app";
   recorded.tray = null;
   recorded.trayCount = "";
   recorded.trayCreated = 0;
@@ -500,6 +510,7 @@ beforeEach(() => {
   recorded.loads.length = 0;
   recorded.engineStop = null;
   recorded.quits = 0;
+  recorded.ranBefore = false;
   recorded.ask.mockReset().mockReturnValue(0);
   recorded.tasks = {};
   recorded.store = null;
@@ -1543,8 +1554,46 @@ it("#6091: on Windows somebody is at a chat only in a window that can be seen, o
   }
 });
 
+it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
+  recorded.ranBefore = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let engineReady!: () => void;
+  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  recorded.appPath = join(import.meta.dirname, "..");
+  const { SLOW_START_MS } = await import("../src/main/starting-window.ts");
+  await import("../src/main/index.ts");
+  while (recorded.windows.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const own = recorded.windows[0]!;
+  const shown = own.listeners.get("ready-to-show")!();
+  vi.advanceTimersByTime(SLOW_START_MS);
+  expect(recorded.windows).toHaveLength(2);
+  const small = recorded.windows[1]!;
+  small.listeners.get("ready-to-show")!();
+  expect([own.visible, small.visible]).toEqual([false, true]);
+  // Command-W leaves it: the start would go on unseen.
+  small.close();
+  expect(small.closed).toBe(false);
+  engineReady();
+  await shown;
+  expect([own.visible, small.closed]).toEqual([true, true]);
+  expect(recorded.quits).toBe(0);
+});
+
+it("#5901: the very first start shows no small window, however long it takes", async () => {
+  const { window, first, engineReady } = await pageWaits(false);
+  vi.advanceTimersByTime(60_000);
+  expect(recorded.windows).toEqual([window]);
+  engineReady();
+  await first;
+  expect(recorded.windows).toEqual([window]);
+});
+
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
-async function pageWaits() {
+async function pageWaits(before = true) {
+  recorded.ranBefore = before;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   let engineReady!: () => void;
@@ -1572,7 +1621,8 @@ async function pageWaits() {
 it("#6109: after a start that takes long, the app's window is told of every change", async () => {
   const { first, engineReady, change } = await pageWaits();
   vi.advanceTimersByTime(10_000);
-  expect(recorded.windows).toHaveLength(1);
+  // The small window came up meanwhile.
+  expect(recorded.windows).toHaveLength(2);
   engineReady();
   await first;
   expect(change("a")).toEqual([
@@ -1590,6 +1640,33 @@ it("#6109: a page replaced while it waited is told nothing until it asks for its
   expect(change("b")).toEqual([
     ["clawtrate:state-patch", { tasksByBot: { set: { b: [] }, del: ["a"] } }, expect.any(String)],
   ]);
+});
+
+it("#5901: the small window going ends nothing that the app's own page waits for", async () => {
+  const machines = await import("../src/host/machines.ts");
+  const { withMachines } = machines;
+  let leave = vi.fn();
+  vi.spyOn(machines, "withMachines").mockImplementation(async (options) => {
+    const made = await withMachines(options);
+    leave = vi.spyOn(made.setup, "leave");
+    return made;
+  });
+  onTestFinished(() => {
+    vi.restoreAllMocks();
+  });
+  const { window, first, engineReady } = await pageWaits();
+  vi.advanceTimersByTime(10_000);
+  expect(recorded.windows).toHaveLength(2);
+  const small = recorded.windows[1]!;
+  engineReady();
+  await first;
+  leave.mockClear();
+  commit(small, "data:text/html,");
+  small.webContents.emit("render-process-gone", {}, { reason: "crashed" });
+  small.webContents.emit("destroyed");
+  expect(leave).not.toHaveBeenCalled();
+  commit(window, PAGE);
+  expect(leave).toHaveBeenCalledTimes(1);
 });
 
 /** A quit as Electron begins one, and whether the app held it. */

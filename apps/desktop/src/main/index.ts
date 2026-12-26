@@ -56,7 +56,7 @@ import {
   openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
-import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
   link,
   lstat,
@@ -104,6 +104,7 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
+import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -318,6 +319,8 @@ let window: BrowserWindow | null = null;
 let askingToMove = false;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
+/** While Clawtrate starts, what says so when it takes long; Clawtrate's own window comes after. */
+let slow: SlowStart | null = null;
 /** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
 let openAsked = false;
 /**
@@ -402,8 +405,12 @@ let committedPage: {
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
 } | null = null;
-/** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
-let pageCommits = 0;
+/**
+ * Documents each web contents' top frame has committed: a page that reloaded or was replaced is a
+ * new one. Another window's page, such as the small one of a long start, says nothing of it.
+ */
+const pageCommits = new WeakMap<WebContents, number>();
+const commitsOf = (contents: WebContents) => pageCommits.get(contents) ?? 0;
 // Commands in transit from the previous chat must never follow a change of focus.
 function originOf({ botHomeId, connection }: ClawtrateState) {
   return JSON.stringify([botHomeId, connection.gatewayId, connection.target, connection.hello]);
@@ -414,17 +421,19 @@ const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 
 /** Follow what a web contents' top frame commits, for `fromAppPage`. */
 function trackPage(contents: WebContents): void {
+  /** The app's page is gone: its wait for a yes ends, as Cancel ends it. No other page has one. */
+  const gone = () => {
+    if (committedPage?.contents === contents) engine?.setup.leave();
+  };
   contents.on("did-navigate", (_event, url) => {
-    pageCommits += 1;
+    pageCommits.set(contents, commitsOf(contents) + 1);
     google.check();
-    // The page that waited for a yes is gone: its wait ends, as Cancel ends it.
-    engine?.setup.leave();
+    gone();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
-  const gone = () => engine?.setup.leave();
   contents.on("render-process-gone", gone);
   contents.on("destroyed", gone);
 }
@@ -486,8 +495,8 @@ const keyAsks = speechKeyAsks({
  * leaves, and before its answer goes back.
  */
 function stillAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): () => boolean {
-  const commits = pageCommits;
-  return () => pageCommits === commits && fromAppPage(event);
+  const commits = commitsOf(event.sender);
+  return () => commitsOf(event.sender) === commits && fromAppPage(event);
 }
 
 /**
@@ -765,12 +774,12 @@ function followMenuKeys(win: BrowserWindow): void {
     const page = { sender: contents, senderFrame: contents.mainFrame };
     if (!fromAppPage(page)) return fallback();
 
-    const commits = pageCommits;
+    const commits = commitsOf(contents);
     const open = (point?: unknown) => {
       if (pending !== timer) return;
       clearTimeout(timer);
       pending = undefined;
-      if (commits !== pageCommits || win.isDestroyed() || !fromAppPage(page)) return;
+      if (commits !== commitsOf(contents) || win.isDestroyed() || !fromAppPage(page)) return;
       const at = menuAt(point, contents.getZoomFactor(), win.getContentBounds());
       if (at) menu.popup({ window: win, ...at });
       else fallback();
@@ -1204,7 +1213,11 @@ async function startOnEngine(): Promise<boolean> {
     return engineProcess.started;
   };
   // A quit while it started stopped it: nothing to say.
-  const started = await startSayingWhy(start, dialog, () => quitting);
+  const started = await startSayingWhy(
+    () => slow!.during(start),
+    dialog,
+    () => quitting,
+  );
   if (started === null) {
     if (!quitting) app.exit(1);
     return false;
@@ -1483,12 +1496,12 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:hello",
     async (event): Promise<{ info: HostInfo; state: ClawtrateState; origin: string }> => {
-      const page = pageCommits;
+      const page = commitsOf(event.sender);
       await ready.promise;
       const { client, info } = engine!;
       const state = client.state;
       // A second read mustn't swallow changes still waiting for the window's next batch.
-      if (page === pageCommits && !lastSentState.has(event.sender))
+      if (page === commitsOf(event.sender) && !lastSentState.has(event.sender))
         lastSentState.set(event.sender, state);
       return { info, state, origin: originOf(state) };
     },
@@ -1572,6 +1585,17 @@ async function startInterface(): Promise<void> {
         () => (going = null),
       ));
   });
+  slow = slowStart(
+    () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
+    join(RESOURCES, "icon.png"),
+    () => quitting || endingSession,
+    existsSync(
+      join(
+        engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
+        "record.sqlite",
+      ),
+    ),
+  );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
   // with no window until the person opens it, and at login with no Dock icon until then either.
@@ -1582,6 +1606,8 @@ async function startInterface(): Promise<void> {
   );
   if (atLogin && cameBack !== "dock") app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
+  // Opened by the person: they wait for it. At login only once they open Clawtrate meanwhile.
+  if ((firstWindow && !process.env.CLAWTRATE_SCREENSHOT) || openAsked) slow.opened();
   if (!(await starting)) {
     if (atLogin) app.quit();
     return;
@@ -2166,6 +2192,7 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
+  if (!atLogin) slow.through(firstWindow);
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
@@ -2184,6 +2211,7 @@ async function startInterface(): Promise<void> {
       return;
     }
     if (next === "window") window = createWindow();
+    slow.through(window);
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac || backgroundEngine?.engine) {
@@ -2296,17 +2324,22 @@ function promote() {
 app.on("window-all-closed", () => {
   // The move's small window has gone: why it couldn't move comes next.
   if (askingToMove) return;
+  // So has the start's: its own window comes next, or why it couldn't start.
+  if (!started && slow?.shown()) return;
   const stays = process.platform === "darwin" && (started || menuItem.active);
   if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
+/** The person opened Clawtrate before it had started. */
+function askedToOpen(): void {
+  openAsked = true;
+  slow?.opened();
+}
+
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
   if (quitting) return;
-  if (!started) {
-    openAsked = true;
-    return;
-  }
+  if (!started) return askedToOpen();
   // The person chose it: the app comes in front of the one they were in.
   app.focus({ steal: true });
   if (!window) window = createWindow();
@@ -2444,10 +2477,7 @@ function cameBack(): void {
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
   receiveLink(raw, servicePages, links);
-  if (!started) {
-    openAsked = true;
-    return;
-  }
+  if (!started) return askedToOpen();
   if (!window) window = createWindow();
   else bringForward();
 }
@@ -2473,7 +2503,7 @@ if (background && !computer) {
   // macOS reopening Clawtrate while it starts, as a Finder or Spotlight open does: a launch at login
   // opens its window once started. The first launch itself is no reopen.
   app.on("activate", () => {
-    if (!started && !quitting) openAsked = true;
+    if (!started && !quitting) askedToOpen();
   });
   app.on("second-instance", (_event, argv, _cwd, data) => {
     if (quitting) return;

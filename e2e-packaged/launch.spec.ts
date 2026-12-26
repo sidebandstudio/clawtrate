@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { createServer, type AddressInfo } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
@@ -27,10 +28,14 @@ import { checkUniversal } from "../apps/desktop/packaging/mac-slices.ts";
 import { macSigningRequested, windowsSigningRequested } from "../apps/desktop/packaging/signing.ts";
 import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { applicationMenu, type MenuShortcut } from "../apps/desktop/src/main/application-menu.ts";
+import { SLOW_START_MS, STARTING_TITLE } from "../apps/desktop/src/main/starting-window.ts";
 import { recordSuccessor } from "../e2e/run-record.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
+import { RECORD as ENGINE_RECORD } from "../packages/engine/src/record-copy.ts";
+import { CLOSED_MS } from "../packages/engine/src/record-switch.ts";
+import { migrateTo, SCHEMA_VERSION } from "../packages/engine/src/schema.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
 import { debuggingPort, ownWindow } from "./desktop-driver.ts";
@@ -1205,6 +1210,61 @@ test("#311: denying the first edit on Windows leaves the file unchanged and tell
   await withCopy(task.dir, [], () => {}, task.send);
 });
 
+test("#5901: a long start shows the small window first, then a chat with every reply in it", async () => {
+  test.setTimeout(150_000);
+  // An engine that changes its record keeps closed for a while, longer than a start may take unsaid.
+  expect(CLOSED_MS).toBeGreaterThan(SLOW_START_MS);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "long-start-")),
+  );
+  let port = 0;
+  /** The titles of the app's pages, from Chromium itself: none of them is asked anything. */
+  const titles = async () => {
+    const listed = await fetch(`http://127.0.0.1:${port}/json/list`);
+    const targets = (await listed.json()) as { type: string; title: string }[];
+    return targets.filter(({ type }) => type === "page").map(({ title }) => title);
+  };
+  await withCopy(
+    dir,
+    [],
+    (data) => {
+      // An empty record from before the last migration, so this start is the first after an update.
+      const home = join(data, "engine");
+      mkdirSync(home, { mode: 0o700 });
+      const record = new DatabaseSync(join(home, ENGINE_RECORD));
+      try {
+        migrateTo(record, SCHEMA_VERSION - 1);
+      } finally {
+        record.close();
+      }
+    },
+    async (shown) => {
+      await expect.poll(titles, { timeout: 20_000 }).toEqual(["Clawtrate"]);
+      // By the window alone. `hello` here would give the page the state it has to be sent.
+      await shown.getByTestId("plus").click();
+      const dialog = shown.getByTestId("new-bot");
+      await dialog.getByRole("textbox", { name: "Name" }).fill("Wren");
+      await dialog.getByRole("textbox", { name: "What is it for?" }).fill("Checks notes.");
+      await dialog
+        .getByRole("radiogroup", { name: "Subscription" })
+        .getByRole("radio", { name: /^Claude Code(,|$)/ })
+        .click();
+      await dialog.getByTestId("create").click();
+      await expect(dialog).toHaveCount(0, { timeout: 20_000 });
+      const composer = shown.getByTestId("composer-input");
+      await composer.fill("Say hello");
+      await composer.press("Enter");
+      await expect(
+        shown.getByTestId("transcript").getByText("Hello from the scripted bot.", { exact: true }),
+      ).toHaveCount(1, { timeout: 30_000 });
+    },
+    async (opened) => {
+      port = opened;
+      await expect.poll(titles, { timeout: 20_000, intervals: [100] }).toContain(STARTING_TITLE);
+    },
+  );
+});
+
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const dir = realpathSync.native(
@@ -1241,13 +1301,14 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
 
 /**
  * Another launch, in its own sandbox, recorded and reaped even if the check fails. `check` gets
- * the copy's window and its PID.
+ * the copy's window and its PID. `starting` gets its debugging port as soon as it has one.
  */
 async function withCopy(
   dir: string,
   copyFlags: string[],
   prepare: (data: string) => void,
   check: (page: Page, pid: number) => Promise<void>,
+  starting?: (port: number) => Promise<void>,
 ) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
@@ -1304,7 +1365,9 @@ async function withCopy(
   let view: Browser | undefined;
   let left: number[];
   try {
-    view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
+    const port = await debuggingPort(data, copy);
+    await starting?.(port);
+    view = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
     const shown = await ownWindow(view, () => exitOf(copy));
     // A press or a typed word that never lands fails by itself and names its step. Without this
     // it waits out the whole test, whose report then says only that its time was up.
