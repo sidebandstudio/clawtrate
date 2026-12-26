@@ -382,6 +382,12 @@ export const FILE_COMMANDS = {
   async keepAttachments({ attachmentIds }, { policy }) {
     return policy.attachments?.renew(attachmentIds) ?? attachmentIds;
   },
+  // The desktop app answers these two for its window before a session does. Any other host has no
+  // place on a disk for them.
+  async storeAttachments() {
+    return [];
+  },
+  async sweepAttachments() {},
   /**
    * A picture you sent, by its message and its place among the message's files; while it is still
    * on its way, from where its bytes are meanwhile.

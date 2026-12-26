@@ -40,6 +40,7 @@ import type { CallSpeechSource, VoiceSource } from "./call-speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_PENDING_ATTACHMENTS,
+  MAX_SWEPT_ATTACHMENTS,
   type AttachmentInfo,
   type AttachmentStore,
   validateAttachmentMeta,
@@ -760,6 +761,13 @@ export type BridgeCommand =
   | { type: "releaseAttachments"; attachmentIds: string[] }
   /** Files the viewer attached and still shows: the host keeps them, and answers those it lost. */
   | { type: "keepAttachments"; attachmentIds: string[] }
+  /**
+   * The host writes these files to its disk too, so they are there after a restart, and answers
+   * those that are on it by then. Only the desktop app's own window has a place for them.
+   */
+  | { type: "storeAttachments"; attachmentIds: string[] }
+  /** As a page starts: all the files a draft or a kept message names. Others go from the disk. */
+  | { type: "sweepAttachments"; attachmentIds: string[] }
   /** Ask again, with its own key, for a task creation the gateway refused, or whose outcome is unknown (it may create a second task). */
   | { type: "retryCreation"; creationId: string }
   /** Forget a task creation that failed, settled or cannot be established. */
@@ -2200,6 +2208,8 @@ export type BridgeResultByType = {
   readRunRaw: RunRawRead | null;
   releaseAttachments: void;
   keepAttachments: string[];
+  storeAttachments: string[];
+  sweepAttachments: void;
   retryCreation: { key: string };
   dismissCreation: void;
   listTaskFiles: TaskFileList;
@@ -5788,10 +5798,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
     case "releaseAttachments":
-    case "keepAttachments": {
+    case "keepAttachments":
+    case "storeAttachments":
+    case "sweepAttachments": {
       const ids = command.attachmentIds;
-      if (!Array.isArray(ids) || ids.length > MAX_PENDING_ATTACHMENTS)
-        throw new Error("invalid attachments");
+      const most =
+        command.type === "sweepAttachments" ? MAX_SWEPT_ATTACHMENTS : MAX_PENDING_ATTACHMENTS;
+      if (!Array.isArray(ids) || ids.length > most) throw new Error("invalid attachments");
       return {
         type: command.type,
         attachmentIds: ids.map((each) => id(each, "attachment id")),

@@ -212,7 +212,7 @@ import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
-import { answerWaitingFiles } from "../host/waiting-files.ts";
+import { answerWaitingFiles, WindowFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
   backgroundEngineHome,
@@ -1590,6 +1590,9 @@ async function startInterface(): Promise<void> {
   const { client, info } = engine!;
   const policy = { ...engine!.policy, openService: servicePages.open };
   const userDir = app.getPath("userData");
+  // The files added to a message and not sent yet are there after a restart, as its words are.
+  if (policy.attachments instanceof WindowFiles)
+    policy.attachments.keepIn(join(userDir, "waiting-files"));
   const asksPassword = () => asksForPassword(join(process.resourcesPath, "..", ".."));
   const misplaced = place === "finder" ? "mac-translocated-finder" : "mac-translocated";
   const updates = await startDesktopUpdates({
@@ -1710,6 +1713,9 @@ async function startInterface(): Promise<void> {
         : "attachmentId" in command
           ? [command.attachmentId]
           : [];
+    // Those from before this start are read from the disk now, and stay with this page.
+    if (store instanceof WindowFiles && command.type !== "releaseAttachments")
+      store.bring(ids, event.sender.id);
     if (ids.length && !policy.attachments?.belongTo(ids, client.state.botHomeId))
       throw new NotAvailable();
     const contents = event.sender;

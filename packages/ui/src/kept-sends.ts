@@ -17,12 +17,16 @@ import type { HeldQuote } from "./quotes.ts";
 
 /** What became of one, as the host says it. */
 export type Became = BridgeResultFor<Extract<BridgeCommand, { type: "findSent" }>>;
-/** A file of it: with `info` the engine keeps it, else nothing is left of it to send (`missing`). */
+/** A file of it: `info` or `held` say who has it, else nothing is left of it to send (`missing`). */
 export type KeptSendFile = {
   name: string;
   mimeType: string;
   bytes: number;
   info: AttachmentInfo | null;
+  /** The app holds it under this id, on this device, while the engine doesn't have it. */
+  held?: AttachmentInfo;
+  /** `held` in memory alone, as it was added while a secret was asked for. */
+  besideSecret?: true;
   /** Why, where its engine said so; else its bytes were in the app that ended. */
   missing?: "gone" | "sent";
 };
@@ -214,6 +218,7 @@ function read(name: string): KeptSend | null {
       files: kept.files.map((file) => ({
         ...file,
         info: file.info && attachmentInfoOf(file.info),
+        ...(file.held && { held: attachmentInfoOf(file.held) }),
       })),
     };
   } catch {

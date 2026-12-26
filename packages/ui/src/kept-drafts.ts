@@ -68,7 +68,15 @@ export function onUnkept(listener: () => void): () => void {
   return () => void unkeptReaders.delete(listener);
 }
 /** What the browser keeps of a message's draft, each part under its own name. */
-const PARTS = ["", "-hand-to", "-chips", "-tasks", "-files", "-engine-files"] as const;
+const PARTS = [
+  "",
+  "-hand-to",
+  "-chips",
+  "-tasks",
+  "-files",
+  "-engine-files",
+  "-held-files",
+] as const;
 const partAt = (part: (typeof PARTS)[number], key: string) => `clawtrate.draft${part}.${key}`;
 const arrivedMark = (key: string) => `clawtrate.draft-arrived.${key}`;
 /** The marks the browser's storage didn't take: they hold in this window. */
@@ -160,9 +168,11 @@ export function moveKept(from: string, to: string): boolean {
   }
 }
 
-/** Who is told which drafts were dropped: those that hold a copy of them. */
-const holders = new Set<(which: (key: string) => boolean) => void>();
-export function onDropped(listener: (which: (key: string) => boolean) => void): void {
+/** Told which drafts were dropped, and what the browser kept of them, by its name there. */
+type Dropped = (which: (key: string) => boolean, kept: ReadonlyMap<string, string>) => void;
+/** Who is told: those that hold a copy of them. */
+const holders = new Set<Dropped>();
+export function onDropped(listener: Dropped): void {
   holders.add(listener);
 }
 /** Drops the drafts whose key `which` picks, a message's files and the like with its words. */
@@ -170,17 +180,20 @@ export function dropDrafts(which: (key: string) => boolean): void {
   for (const key of [...drafts.keys()]) if (which(key)) drafts.delete(key);
   for (const key of [...unkept.keys()]) if (which(key)) unkept.delete(key);
   for (const tell of unkeptReaders) tell();
+  const dropped = new Map<string, string>();
   try {
     const kept = storage();
     const names = Array.from({ length: kept.length }, (_, at) => kept.key(at) ?? "");
     for (const name of names) {
       const [, key] = /^clawtrate\.draft(?:-[a-z-]+)?\.(.*)$/s.exec(name) ?? [];
-      if (key !== undefined && which(key)) kept.removeItem(name);
+      if (key === undefined || !which(key)) continue;
+      dropped.set(name, kept.getItem(name) ?? "");
+      kept.removeItem(name);
     }
   } catch {
     // Storage may be unavailable: then none is kept there.
   }
-  for (const tell of holders) tell(which);
+  for (const tell of holders) tell(which, dropped);
 }
 
 // Words with no page of their own to end them: a question answered on another device, or a page

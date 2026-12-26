@@ -1,8 +1,10 @@
-// What a restart would lose: files added to a composer and passages chosen with "Ask about this"
-// live only in this window's memory, as do a dictation under way or a recording that waits for its
-// words, and words typed in a field that keeps them nowhere (`followTyped`), such as a key. Words
-// kept for the next start, a message's draft's among them (kept-drafts.ts), are lost by none, so
-// they aren't counted, but for those the browser's storage didn't take.
+// What a restart would lose: passages chosen with "Ask about this" and files added to a composer
+// that the disk doesn't have live only in this window's memory, as do a dictation under way or a
+// recording that waits for its words, and words typed in a field that keeps them nowhere
+// (`followTyped`), such as a key. Words kept for the next start, a message's draft's among them
+// (kept-drafts.ts), are lost by none, so they aren't counted, but for those the browser's storage
+// didn't take. Files on the disk aren't lost either, but hold back an update that installs by
+// itself, as all added files do.
 
 import { useSyncExternalStore } from "react";
 import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
@@ -11,6 +13,8 @@ import { followTyped } from "./typed-words.ts";
 
 /** Files waiting in each shown composer, by its draft's key. */
 const files = new Map<string, number>();
+/** Those of them that a restart loses, as this device's disk doesn't have them. */
+const onlyHere = new Map<string, number>();
 /** The forms holding words on a step that isn't drawn, and since when. */
 const words = new Map<string, number>();
 /** The recording: under way or waiting on screen, or the key of the draft it waits for. */
@@ -20,11 +24,15 @@ const tellAll = () => {
   for (const listener of [...listeners]) listener();
 };
 
-/** A composer's files not yet sent; zero when it is cleared or leaves the screen. */
-export function holdFiles(key: string, count: number): void {
-  if ((files.get(key) ?? 0) === count) return;
-  if (count) files.set(key, count);
-  else files.delete(key);
+/**
+ * A composer's files not yet sent, and how many of them a restart loses; zero when it is cleared or
+ * leaves the screen. An update that installs by itself waits for all of them.
+ */
+export function holdFiles(key: string, count: number, lost = count): void {
+  if ((files.get(key) ?? 0) === count && (onlyHere.get(key) ?? 0) === lost) return;
+  for (const [counts, now] of [[files, count] as const, [onlyHere, lost] as const])
+    if (now) counts.set(key, now);
+    else counts.delete(key);
   tellAll();
 }
 
@@ -138,7 +146,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-const read = () => `${[...files.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
+const read = () => `${[...onlyHere.values()].reduce((a, b) => a + b, 0)}|${heldQuoteCount()}`;
 
 /** How many files and passages a restart would discard, drawn again as they change. */
 export function useUnsentHere(): { files: number; passages: number } {
