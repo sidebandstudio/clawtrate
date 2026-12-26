@@ -779,17 +779,18 @@ export function TaskInfo({
   const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
-  // Use the same list as the picker: the bot's computer, then its subscription, then its agent.
   const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
   const there = modelsThere(state.workMachines, bot.worksOn, binding?.provider);
+  const catalog = withModelsOf(state.accounts, binding?.account, there);
+  // As in the picker, the agent can still name an old choice missing from the bot's list.
+  const names =
+    catalog === state.accounts ? catalog.models : [...catalog.models, ...state.accounts.models];
   const summary = task
     ? taskModelSummary(
         task,
         redact(bot.name),
         redactExcerpt,
-        state.connection.engine === true
-          ? withModelsOf(state.accounts, binding?.account, there).models
-          : undefined,
+        state.connection.engine === true ? names : undefined,
       )
     : "";
   const context = contextValue(task?.context);

@@ -8,6 +8,7 @@ import {
   type BridgeCommand,
   type CatalogModel,
   type Bot,
+  type ClawtrateState,
   type GatewayAccount,
   type Task,
 } from "@clawtrate/core";
@@ -244,13 +245,23 @@ it.each([
   expect(change.text).toBe(`Model changed to ${model.name} · from the next turn`);
   expect(change.patch.model).toBe(`codex/${model.id}`);
   const task = { ...own, modelOverride: change.patch.model! };
+  expect(await taskInfoModel(runtime.client.store.get(), task)).toBe(`Model, ${model.name}`);
+});
+
+it("#1383: Task info keeps the picker's name for a chat model the subscription no longer lists", async () => {
+  const { runtime } = await picker(small, true, MODELS, undefined, bot, MODELS.slice(0, 2));
+  expect(label(byId("task-model-current")[0]!)).toBe("Garden Small");
+  expect(await taskInfoModel(runtime.client.store.get(), small)).toBe("Model, Garden Small");
+});
+
+async function taskInfoModel(state: ClawtrateState, task: Task) {
   await act(async () => {
     view!.update(
       createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },
         createElement(TaskInfo, {
-          state: runtime.client.store.get(),
+          state,
           task,
           bot,
           opened: stamp,
@@ -262,8 +273,8 @@ it.each([
       ),
     );
   });
-  expect(byId("task-model-row")[0]!.props.accessibilityLabel).toBe(`Model, ${model.name}`);
-});
+  return byId("task-model-row")[0]!.props.accessibilityLabel;
+}
 
 it("shows no Effort and no fast switch for a model that reports neither", async () => {
   await picker(small);
