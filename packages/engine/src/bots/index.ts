@@ -824,6 +824,21 @@ function openBot(
   return { folder, folders, bot };
 }
 
+/** One bot's own folder as it was checked: the folder itself, and when its bot was made. */
+export interface OwnFolder {
+  seen: { dev: bigint; ino: bigint };
+  createdAt: number;
+}
+
+/** As `openBot`; with `own`, only that very folder, still that bot's: any other is not found. */
+function openOwn(root: string, id: string, how: "read" | "write", own?: OwnFolder) {
+  const opened = openBot(root, id, how, own?.seen);
+  if (own !== undefined && opened.bot.createdAt !== own.createdAt) {
+    throw new BotError("not-found", "no such bot");
+  }
+  return opened;
+}
+
 /**
  * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
  * ids, held to them (see `walk`).
@@ -1076,16 +1091,18 @@ export function readBotFile(
 
 /**
  * As `readBotFile`, the file's bytes as they are, or null when it is not there; `hash` is still
- * what a write of it must name.
+ * what a write of it must name. With `own`, only from that folder.
  */
 export function readBotFileBytes(
   root: string,
   id: string,
   name: string,
+  own?: OwnFolder,
 ): { bytes: Uint8Array | null; hash: string | null } {
   return guard(label(id), () => {
     const parts = ownFile(name);
-    const folders = walk(openBot(root, id, "read").folder, parts.slice(0, -1), false);
+    const { folder } = openOwn(root, id, "read", own);
+    const folders = walk(folder, parts.slice(0, -1), false, own?.seen);
     const read =
       folders === undefined
         ? undefined
@@ -1100,7 +1117,9 @@ export function readBotFileBytes(
  * returned: when the file changed since, the write is refused, so two editors never silently
  * overwrite each other. `writing` runs once the new file is ready and before it takes the old one's
  * place, with what `isBotFileWrite` knows it by, and stops the write by throwing. Returns the new
- * hash: of text, the one a read gives, which leaves out a byte order mark at its start.
+ * hash: of text, the one a read gives, which leaves out a byte order mark at its start. With
+ * `own`, the file is written in that folder or not at all: it is confirmed until the new file, made
+ * under a name only that folder has, takes its place.
  */
 export function writeBotFile(
   root: string,
@@ -1109,21 +1128,22 @@ export function writeBotFile(
   text: string | Uint8Array,
   hash: string | null,
   writing?: (write: string) => void,
+  own?: OwnFolder,
 ): string {
   return guard(label(id), () => {
-    const { folder } = openBot(root, id);
+    const { folder } = openOwn(root, id, "write", own);
     const parts = ownFile(name);
     const size = typeof text === "string" ? Buffer.byteLength(text) : text.byteLength;
     if (size > BOT_FILE_MAX_BYTES) {
       throw new BotError("too-large", "the file is too large");
     }
     const unchanged = () => {
-      if (hashOf(readOwn(folder, name, BOT_FILE_MAX_BYTES)) !== hash) {
+      if (hashOf(readOwn(folder, name, BOT_FILE_MAX_BYTES, false, own?.seen)) !== hash) {
         throw new BotError("changed", "the file changed since it was read");
       }
     };
     unchanged();
-    const folders = walk(folder, parts.slice(0, -1), true) as Folder[];
+    const folders = walk(folder, parts.slice(0, -1), true, own?.seen) as Folder[];
     // Checked again just before the rename. The agent can still write the file between that
     // check and the rename; closing that needs a lock the agent would also have to honour.
     writeFile(folders, parts.at(-1) as string, text, (write) => {
@@ -1156,9 +1176,10 @@ export function addSkillFile(
   id: string,
   parts: string[],
   bytes: Uint8Array,
+  own?: OwnFolder,
 ): boolean {
   return guard(label(id), () => {
-    const { folder } = openBot(root, id);
+    const { folder } = openOwn(root, id, "write", own);
     const plain = parts.every(
       (part, index) =>
         (SEGMENT.test(part) || (index === parts.length - 1 && isSampleEnv(part))) &&
@@ -1167,7 +1188,7 @@ export function addSkillFile(
     if (parts.length < 3 || parts[0] !== "skills" || !plain) {
       throw new BotError("invalid", "not a file of a skill");
     }
-    const folders = walk(folder, parts.slice(0, -1), true) as Folder[];
+    const folders = walk(folder, parts.slice(0, -1), true, own?.seen) as Folder[];
     if (entryAt(join(folders.at(-1)?.path ?? folder, parts.at(-1) as string)) !== undefined) {
       return false;
     }
