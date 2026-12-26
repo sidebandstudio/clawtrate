@@ -33,11 +33,11 @@ const bridge = {
 } as unknown as ClawtrateBridge;
 
 /**
- * The page with OpenCode as `state` and Claude Code and Codex as `others` (ready unless named);
+ * The page with OpenCode as `state` (null if absent) and Claude Code and Codex as `others` (ready unless named);
  * the first run's, or later.
  */
 const page = (
-  state: EngineAgent["state"],
+  state: EngineAgent["state"] | null,
   first: boolean,
   others: { claude?: EngineAgent["state"]; codex?: EngineAgent["state"] } = {},
   more: Partial<EngineAgent> = {},
@@ -47,7 +47,7 @@ const page = (
       bridge,
       children: createElement(FirstRun, {
         agents: [
-          { ...row("opencode", state), ...more },
+          ...(state === null ? [] : [{ ...row("opencode", state), ...more }]),
           row("codex", others.codex ?? "ready"),
           row("claude", others.claude ?? "ready"),
         ],
@@ -288,10 +288,27 @@ describe("More agents", () => {
   });
 });
 
-it("#5255: with no program on the computer, the welcome says which plans bots run on; with one there, or a look still going, it doesn't", () => {
+it("#5255: with no program installed, the welcome offers a free model only when the engine lists OpenCode", () => {
   const none = { claude: "not-found", codex: "not-found" } as const;
-  expect(page("not-found", true, none)).toContain(W.leadNone);
+  expect(page(null, true, none)).toContain(
+    "Your bots run on your own Claude or ChatGPT plan. Set up the one you have.",
+  );
+  expect(page("not-found", true, none)).toContain(
+    "Use your Claude or ChatGPT plan, or choose a free model under More agents.",
+  );
   expect(page("not-found", true, none)).not.toContain(W.lead);
+});
+
+it("#5255: after OpenCode moves up, the welcome no longer points to More agents", () => {
+  const installed = row("opencode", "unknown");
+  for (const folded of [[], ["kiro"]] as const)
+    expect(W.leadNone([installed], folded)).toBe(
+      "Use your Claude or ChatGPT plan, or choose a free model.",
+    );
+});
+
+it("#5255: with a program already there or a look still going, the welcome keeps its usual line", () => {
+  const none = { claude: "not-found", codex: "not-found" } as const;
   for (const html of [
     page("not-found", true, { ...none, codex: "not-signed-in" }),
     page("ready", true, none),
@@ -299,6 +316,7 @@ it("#5255: with no program on the computer, the welcome says which plans bots ru
     page("not-found", true, { ...none, claude: "unchecked" }),
   ]) {
     expect(html).toContain(W.lead);
-    expect(html).not.toContain(W.leadNone);
+    expect(html).not.toContain("Use your Claude or ChatGPT plan");
+    expect(html).not.toContain("Set up the one you have.");
   }
 });

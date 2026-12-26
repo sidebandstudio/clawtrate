@@ -1836,7 +1836,7 @@ export function FirstRun({
         ) : (
           <Welcome
             title={W.welcome}
-            lead={none || (settingUp && !ready) ? W.leadNone : W.lead}
+            lead={none || (settingUp && !ready) ? W.leadNone(agents, folded) : W.lead}
             gateway={gateway}
           />
         )}
