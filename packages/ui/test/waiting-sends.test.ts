@@ -141,7 +141,6 @@ it("#5864: a message that waits for its box stands in its chat with its bot, its
       WHY.reason,
     ];
     for (const words of [...shown, "Wasn't kept. Add it again."]) expect(at.has(words)).toBe(true);
-    expect(at.offers()).toEqual(["Copy", "Resend", "Delete"]);
     // Nothing goes, and nothing is asked, by itself.
     expect(at.sent).toEqual([]);
     await at.close();
@@ -228,24 +227,38 @@ it("#5864: one sent again is kept while it is on its way, with its files and quo
   await at.close();
 });
 
-it.each([
-  [undefined, "beds.png wasn't kept."],
-  ["sent", "beds.png was already sent."],
-] as const)(
-  "#5864: Resend names a file nothing is left of (%s), and sends nothing",
-  async (missing, words) => {
-    const engine = engineId();
-    waits(engine, {
-      files: [{ ...file("a2", "beds.png"), info: null, ...(missing && { missing }) }],
-    });
-    const at = await rows(engine);
-    await at.press("Resend");
-    expect(at.sent).toEqual([]);
-    expect(at.said).toEqual([{ title: WHY.title, reason: expect.stringContaining(words) }]);
-    expect(at.count()).toBe(1);
-    await at.close();
-  },
-);
+it("#5864: one with a file nothing is left of says so, and is copied or deleted but not sent", async () => {
+  const engine = engineId();
+  const files = [file("a1", "plan.pdf"), { ...file("a2", "beds.png"), info: null }];
+  const line = "A file from this message is missing.";
+  const box = " The message goes back to the message box once that is empty.";
+  waits(engine, { files });
+  const at = await rows(engine);
+  for (const words of [WHY.reason, line + box]) expect(at.has(words)).toBe(true);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+  // With no box there, it goes back to none.
+  const closed = await rows(engine, undefined, { box: false });
+  expect([closed.has(line), closed.has(box)]).toEqual([true, false]);
+  await closed.close();
+});
+
+it("#5864: one refused because a file is gone says it in the row's own words", async () => {
+  const engine = engineId();
+  waits(engine, { files: [file("a1", "plan.pdf")] });
+  const gone = Object.assign(new Error("A file is gone."), {
+    files: { kept: [], missing: [{ id: "a1", why: "gone" }] },
+  });
+  const at = await rows(engine, ({ type }) => {
+    if (type === "sendMessage") throw gone;
+    return { found: "not-sent" };
+  });
+  await at.press("Resend");
+  expect(at.has("A file from this message is missing.")).toBe(true);
+  expect(at.has("or remove it to send without it")).toBe(false);
+  expect(at.offers()).toEqual(["Copy", "Delete"]);
+  await at.close();
+});
 
 it("#5864: one that is in its chat after all isn't sent again", async () => {
   const engine = engineId();

@@ -1,6 +1,7 @@
 // The messages that came back and wait for the box to be free (#5864), at the end of their chat: with
 // their words, the bot they go to and why they are back. Each goes into the box by itself once that
-// is free. Until then, and in a chat with no box, it can be copied, sent again or deleted here.
+// is free. Until then, and in a chat with no box, it can be copied or deleted here, and sent again
+// where all of it is left and the chat takes messages.
 import {
   HostReplyLost,
   newSendId,
@@ -59,6 +60,9 @@ const missingOf = ({ name, info, missing = "gone" }: KeptSendFile) => ({
   ...(info === null && { missing }),
 });
 
+const FILE_MISSING = "A file from this message is missing.";
+const BACK_TO_BOX = "The message goes back to the message box once that is empty.";
+
 type Chat = {
   taskKey: string;
   bot: { id: string; name: string };
@@ -108,6 +112,9 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
   }, [bridge, tasks, connected]);
   const words = wordsOf(send, links);
   const replies = repliesOf(send);
+  const missing = missingFilesReason(send.files.map(missingOf));
+  // What the box says of its files is said there: nothing can be added to them here.
+  const reason = send.said.reason === missing ? null : send.said.reason;
   const bubble = (shown: ReactNode) => (
     <div className="msg" data-role="user" data-pending="held" role="group" aria-label="You">
       <div className="bubble">{shown}</div>
@@ -152,7 +159,8 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
       )}
       <div className="msg-caption" data-tone="danger">
         <span>{send.said.title}</span>
-        {send.said.reason !== null && <span>{send.said.reason}</span>}
+        {reason !== null && <span>{reason}</span>}
+        {missing !== null && <span>{`${FILE_MISSING}${chat.box ? ` ${BACK_TO_BOX}` : ""}`}</span>}
         {words.trim() !== "" && (
           <button
             type="button"
@@ -166,7 +174,7 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
             <CopyFace copied={copied}>Copy</CopyFace>
           </button>
         )}
-        {chat.box && (
+        {chat.box && missing === null && (
           <button
             type="button"
             className="link-button"
@@ -206,8 +214,6 @@ async function sendAgain(
   bridge: ReturnType<typeof useBridge>,
   { taskKey, bot, keys, onAnnounce, onNotice }: Chat,
 ): Promise<void> {
-  const gone = missingFilesReason(old.files.map(missingOf));
-  if (gone !== null) throw new Error(gone);
   const newTask = old.newTask === true;
   if (!newTask) {
     const became = await bridge.invoke({ type: "findSent", key: taskKey, sendId: old.id });
