@@ -406,8 +406,13 @@ export async function launch(
       signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     if (!listed?.ok) return null;
-    const targets = (await listed.json()) as { type: string; webSocketDebuggerUrl: string }[];
-    return targets.find((each) => each.type === "page") ?? null;
+    const targets = (await listed.json()) as {
+      type: string;
+      url: string;
+      webSocketDebuggerUrl: string;
+    }[];
+    // Never the small window of a start that takes long, whose page is its own address.
+    return targets.find((each) => each.type === "page" && !each.url.startsWith("data:")) ?? null;
   });
   const page = await Page.open(target.webSocketDebuggerUrl);
   await until("the app's bridge", 120_000, () =>
