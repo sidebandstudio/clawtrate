@@ -26,13 +26,16 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+const engineStore = (gatewayId: string, name: string) =>
+  createStore({
+    connection: { gatewayId },
+    bots: [{ id: "bot-otto", name }],
+  } as unknown as ClawtrateState);
+
 function setUp(briefs: Briefs | null, settings = new Map<string, string>()) {
   vi.stubGlobal("fetch", async () => Response.json({ address: "address-1" }));
   const calls: { kind: string; payload: Record<string, unknown> }[] = [];
-  const store = createStore({
-    connection: { gatewayId: "engine-1" },
-    bots: [{ id: "bot-otto", name: "Otto" }],
-  } as unknown as ClawtrateState);
+  const store = engineStore("engine-1", "Otto");
   const host: PushHost = {
     sender: "https://push.example.invalid",
     system: {
@@ -50,17 +53,53 @@ function setUp(briefs: Briefs | null, settings = new Map<string, string>()) {
     calls.push({ kind, payload });
     return null;
   };
-  const pair = (engineId?: string) =>
-    createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
+  const pair = (engineId?: string, on = store) =>
+    createPush(host, { call, store: on, onShell: () => () => {} }, kept, engineId);
   const push = pair();
   const lastSet = () => calls.findLast(({ kind }) => kind === "device.push.set")?.payload;
-  return { push, kept, lastSet, pair };
+  return { push, kept, lastSet, pair, store };
 }
 
 const fakeBriefs = () => ({
   key: vi.fn(async () => ({ p256dh: VECTOR.p256dh, auth: VECTOR.auth })),
-  names: vi.fn(async (_json: string) => {}),
+  names: vi.fn(async (_engineId: string, _json: string) => {}),
+  forgetNames: vi.fn(async (_engineId: string) => {}),
   forget: vi.fn(async () => {}),
+});
+
+describe("#5925: the bots' names the extension titles a notification with", () => {
+  const written = (briefs: ReturnType<typeof fakeBriefs>) =>
+    briefs.names.mock.calls.map(([engineId, json]) => [engineId, JSON.parse(json)]);
+
+  it("are written by each paired engine's connection under its own id, side by side", () => {
+    const briefs = fakeBriefs();
+    const { push, pair, store } = setUp(briefs);
+    push.showWords!.set(true);
+    pair("engine-2", engineStore("engine-2", "Iris"));
+    store.set({ ...store.get(), bots: [{ id: "bot-otto", name: "Otto Two" }] } as ClawtrateState);
+    expect(written(briefs)).toEqual([
+      ["engine-1", { engineId: "engine-1", names: { "bot-otto": "Otto" } }],
+      ["engine-2", { engineId: "engine-2", names: { "bot-otto": "Iris" } }],
+      ["engine-1", { engineId: "engine-1", names: { "bot-otto": "Otto Two" } }],
+    ]);
+  });
+
+  it("go when their engine is removed, which writes none again, and the other engine's stay", () => {
+    const briefs = fakeBriefs();
+    const { push, pair, store } = setUp(briefs);
+    push.showWords!.set(true);
+    const other = engineStore("engine-2", "Iris");
+    pair("engine-2", other).forget("engine-2");
+    expect(briefs.forgetNames.mock.calls).toEqual([["engine-2"]]);
+    other.set({ ...other.get(), bots: [{ id: "bot-otto", name: "Iris Two" }] } as ClawtrateState);
+    store.set({ ...store.get(), bots: [{ id: "bot-otto", name: "Otto Two" }] } as ClawtrateState);
+    expect(written(briefs).map(([engineId]) => engineId)).toEqual([
+      "engine-1",
+      "engine-2",
+      "engine-1",
+    ]);
+    expect(briefs.forget).not.toHaveBeenCalled();
+  });
 });
 
 it("#3721: the phone shares preview consent while keeping matching bot notification choices separate", () => {
@@ -91,7 +130,7 @@ describe("F-724: Show what bots say", () => {
     expect(words.on.get()).toBe(true);
     await vi.waitFor(() => expect(lastSet()?.key).toBeDefined());
     expect(pushKeyFrom(lastSet()!.key)).toEqual({ p256dh: VECTOR.p256dh, auth: VECTOR.auth });
-    expect(JSON.parse(briefs.names.mock.calls[0]![0])).toEqual({
+    expect(JSON.parse(briefs.names.mock.calls[0]![1])).toEqual({
       engineId: "engine-1",
       names: { "bot-otto": "Otto" },
     });

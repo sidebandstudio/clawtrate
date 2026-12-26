@@ -47,6 +47,8 @@ export type Push = {
   ask(): void;
   /** What iOS said last; null until it has answered. */
   permission: Store<Permission | null>;
+  /** This engine was removed: its bots' names go from the extension, and none are written again. */
+  forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
   showWords: { on: Store<boolean>; set(on: boolean): void } | null;
   choices: Store<PushChoices>;
@@ -132,15 +134,18 @@ export function createPush(
   const quietly = (work: Promise<unknown>) => void work.catch(() => {});
   // The bots and engine last written, so a state change that leaves them as they were writes nothing.
   let named: [unknown, unknown] = [null, null];
+  let forgotten = false;
   const writeNames = () => {
     const { connection, bots } = engine.store.get();
     const engineId = connection.gatewayId;
-    if (!briefs || !words.get() || !engineId) return;
+    if (forgotten || !briefs || !words.get() || !engineId) return;
     if (named[0] === bots && named[1] === engineId) return;
     named = [bots, engineId];
     const names = Object.fromEntries(bots.map(({ id, name }) => [id, name]));
     // A failure is tried again at the next change.
-    void briefs.names(JSON.stringify({ engineId, names })).catch(() => (named = [null, null]));
+    void briefs
+      .names(engineId, JSON.stringify({ engineId, names }))
+      .catch(() => (named = [null, null]));
   };
   engine.store.subscribe(writeNames);
   writeNames();
@@ -172,6 +177,10 @@ export function createPush(
       choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
     setBot: (botId, on) => choose({ ...choices.get(), off: turned(choices.get().off, botId, on) }),
     setQuiet: (quiet) => choose({ ...choices.get(), quiet }),
+    forget: (engineId) => {
+      forgotten = true;
+      if (briefs) quietly(briefs.forgetNames(engineId));
+    },
     showWords: briefs && {
       on: words,
       set: (on) => {

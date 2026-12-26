@@ -275,11 +275,14 @@ function createRuntime(
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
-  // What the phone read, and the bots it folded or unfolded, are kept by the engine's id. They go
-  // only after the session itself, and a saved value too damaged to read never holds that up.
-  const forgetReads = (engineId: string | null) => {
+  // What the phone read, the bots it folded or unfolded, and the bots' names its notifications show
+  // are kept by the engine's id. They go only after the session itself, and a saved value too
+  // damaged to read never holds that up.
+  const forgetKept = (engineId: string | null) => {
+    if (engineId === null) return;
+    push?.forget(engineId);
     try {
-      if (engineId !== null) phoneReads.forget(engineId);
+      phoneReads.forget(engineId);
     } catch {
       // Left as it is, rather than written over.
     }
@@ -317,7 +320,7 @@ function createRuntime(
       keepMachine(READS_STORE, scope!, null);
       void ios.engineSessions.forget(joined).catch(() => {});
       void drafts.forget().catch(() => {});
-      forgetReads(client.state.connection.gatewayId ?? joined.engineId ?? null);
+      forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
       if (machines.get().length > 1) removeMachine(ios, shown);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
@@ -488,7 +491,7 @@ function createRuntime(
             );
             keepMachine(READS_STORE, scope!, null);
             if (replacement) return addMachine(ios, replacement, shown);
-            forgetReads(engineId);
+            forgetKept(engineId);
             documentThumbnails.clear();
             removeMachine(ios, shown);
           },

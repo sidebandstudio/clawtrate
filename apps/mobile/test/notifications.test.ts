@@ -511,6 +511,24 @@ describe("F-206: what iOS says, read each time the app comes to the foreground",
   });
 });
 
+it("#5925: forgetting the computer takes its bots' names from the notification extension", async () => {
+  const briefs = {
+    key: async () => ({ p256dh: "", auth: "" }),
+    names: vi.fn(async (_engineId: string, _json: string) => {}),
+    forgetNames: vi.fn(async (_engineId: string) => {}),
+    forget: vi.fn(async () => {}),
+  };
+  host.push = { sender: sender.url, system, briefs };
+  const runtime = await pair();
+  runtime.push!.showWords!.set(true);
+  const engineId = runtime.client.state.connection.gatewayId!;
+  expect(briefs.names).toHaveBeenCalledWith(engineId, expect.any(String));
+
+  await runtime.engineSession!.forget();
+  expect(briefs.forgetNames.mock.calls).toEqual([[engineId]]);
+  expect(briefs.forget).not.toHaveBeenCalled();
+});
+
 describe("in the background", () => {
   it("the engine socket closes, so the engine notifies the sender, and it opens again on coming back", async () => {
     host.push = { sender: sender.url, system, briefs: null };
