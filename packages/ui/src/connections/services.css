@@ -189,12 +189,15 @@
   height: 28px;
 }
 
-/* A long list scrolls by itself, so the card's buttons stay in reach. */
 .cx-choices {
   max-height: min(420px, 45dvh);
-  overflow-y: auto;
   border-radius: 12px;
   background: var(--bg-inset);
+}
+
+/* The bot list scrolls by itself, so the card's buttons stay in reach. */
+.cx-link-card .cx-choices {
+  overflow-y: auto;
 }
 
 .cx-choices .cx-choice {
