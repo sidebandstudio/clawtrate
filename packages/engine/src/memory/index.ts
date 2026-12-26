@@ -28,6 +28,8 @@ import {
   asMessage,
   BotError,
   codeOf,
+  FILE_HELD,
+  FILE_MAY_BE_HELD,
   hashText,
   PLAIN_NAME,
   readFile,
@@ -1484,7 +1486,7 @@ export function changeItem(
         entry !== undefined &&
         !dropEntry(place, botId, file, entry) &&
         error instanceof BotError &&
-        error.code === "unavailable"
+        (error.message === asMessage(FILE_HELD) || error.message === asMessage(FILE_MAY_BE_HELD))
       ) {
         throw new BotError(
           "unavailable",

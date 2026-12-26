@@ -176,29 +176,32 @@ it.each(["add", "item"])("#6117: profile.memory.%s retries the same held profile
   expect(e.read()).toBe(kind === "add" ? `${before}\n- ${text}` : text);
 });
 
-it("#6117: a failed archive rollback never repeats the same memory edit", async () => {
-  const e = await setUp("MEMORY.md", "EBUSY");
-  const archive = join(dirname(e.path), "archive", "memory.md");
-  let writes = 0;
-  const replacing = disk.replacing!;
-  disk.replacing = (target) => {
-    if (target === archive && ++writes === 2) {
-      throw Object.assign(new Error("held"), { code: "EBUSY" });
-    }
-    replacing(target);
-  };
-  const saved = e.peer.call("bot.memory.item", { botId, id: e.memory()[0]!.id, text });
-  await e.ping();
-  for (let n = 0; n < 5; n++) e.clock.advance(100);
-  expect(readFileSync(archive, "utf8").match(/<!-- archived /g)).toHaveLength(1);
-  expect(e.attempts).toEqual([0]);
-  expect(e.read()).toBe(before);
-  expect(await saved).toMatchObject({
-    ok: false,
-    reason:
-      "The memory didn't change, but its archive still has a copy. Close any program using either file and try again.",
-  });
-});
+it.each(["EBUSY", "EACCES", "ENOSPC"])(
+  "#6117: after %s and a failed archive rollback, the memory edit stops with the right reason",
+  async (code) => {
+    const e = await setUp("MEMORY.md", code);
+    const archive = join(dirname(e.path), "archive", "memory.md");
+    let writes = 0;
+    const replacing = disk.replacing!;
+    disk.replacing = (target) => {
+      if (target === archive && ++writes === 2) {
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      }
+      replacing(target);
+    };
+    const saved = e.peer.call("bot.memory.item", { botId, id: e.memory()[0]!.id, text });
+    await e.ping();
+    for (let n = 0; n < 5; n++) e.clock.advance(100);
+    expect(readFileSync(archive, "utf8").match(/<!-- archived /g)).toHaveLength(1);
+    expect(e.attempts).toEqual([0]);
+    expect(e.read()).toBe(before);
+    const reason =
+      code === "ENOSPC"
+        ? "Bot bot-1: ENOSPC."
+        : "The memory didn't change, but its archive still has a copy. Close any program using either file and try again.";
+    expect(await saved).toMatchObject({ ok: false, reason });
+  },
+);
 
 it("#6117: a held save ends when its connection closes", async () => {
   const e = await setUp("AGENTS.md", "EBUSY");
