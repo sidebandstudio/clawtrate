@@ -4,6 +4,7 @@ import {
   isSpeechService,
   isStopNow,
   jsonTextLength,
+  MAX_ATTACHMENTS_PER_MESSAGE,
   MAX_MENU_QUERY_CHARS,
   MAX_MENU_ROWS,
   MAX_SHOWN,
@@ -83,7 +84,7 @@ import {
   unkeptDrafts,
   writeDraft,
 } from "./kept-drafts.ts";
-import { attachedAs, keepFiles, keptFilesOf, type Attached } from "./kept-files.ts";
+import { attachedAs, keepFiles, keptFilesOf, limitPreviews, type Attached } from "./kept-files.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
 import { holdFiles, holdRecording } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
@@ -787,7 +788,22 @@ export function Composer({
   // An engine draft's files stay with it while this composer is away (Settings, Routines, another
   // task, a reconnect), until they are sent or removed: in this window's memory, and those the
   // engine keeps also once the app was closed (`kept-files`).
-  const [files, setFiles] = useState<Attached[]>(() => keptFilesOf(gateway, draftTask));
+  const [{ files, batchRefusal }, setAttachments] = useState<{
+    files: Attached[];
+    batchRefusal: { limit: number; attempt: number } | null;
+  }>(() => ({ files: keptFilesOf(gateway, draftTask), batchRefusal: null }));
+  const setFiles = useCallback(
+    (change: (current: Attached[]) => Attached[]) => {
+      setAttachments(({ files, batchRefusal }) => {
+        const next = change(files);
+        return {
+          files: limitPreviews(gateway, draftTask, next),
+          batchRefusal: next.length > 0 && next.length === files.length ? batchRefusal : null,
+        };
+      });
+    },
+    [gateway, draftTask],
+  );
   useEffect(() => keepFiles(gateway, draftTask, files), [gateway, draftTask, files]);
   const changeFiles = useCallback(
     (change: (current: Attached[]) => Attached[]) => {
@@ -799,12 +815,13 @@ export function Composer({
       keepFiles(scope, task, change(keptFilesOf(scope, task)));
       draftWritten(`files:${home}`);
     },
-    [homeToWrite],
+    [homeToWrite, setFiles],
   );
   // Files kept for this draft from elsewhere (a send put back by a composer that went) are drawn.
   useEffect(
-    () => onDraftWritten(`files:${draftKey}`, () => setFiles(keptFilesOf(gateway, draftTask))),
-    [draftKey, gateway, draftTask],
+    () =>
+      onDraftWritten(`files:${draftKey}`, () => setFiles(() => keptFilesOf(gateway, draftTask))),
+    [draftKey, gateway, draftTask, setFiles],
   );
   // Files only added here live in this window: a restart asks first while any wait, also while this
   // composer is away and an engine draft's files are kept for its return. Those the engine keeps
@@ -2530,31 +2547,49 @@ export function Composer({
     else void sendAs(view.mode);
   };
 
-  const addFiles = useCallback((list: FileList | File[]) => {
-    const added = [...list].map((file): Attached => ({
-      key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
-      name: file.name,
-      bytes: file.size,
-      mimeType: file.type || "application/octet-stream",
-      file,
-      info: null,
-      error: null,
-      preview: null,
-      drawing: drawable(file) ? file : null,
-      picture: drawable(file) ? file : null,
-    }));
-    // Added again, a file takes the place of one nothing was left of: of two with its name the other
-    // still waits.
-    setFiles((current) => {
-      const names = added.map((file) => file.name);
-      const left = current.filter((file) => {
-        const at = file.missing ? names.indexOf(file.name) : -1;
-        if (at !== -1) names.splice(at, 1);
-        return at === -1;
+  // The reading view sends its own file along with the ones in the box.
+  const fileLimit = Math.min(ceilings.files, MAX_ATTACHMENTS_PER_MESSAGE) - (readingFile ? 1 : 0);
+  const room = Math.max(0, fileLimit - files.length);
+  const addFiles = useCallback(
+    (list: FileList | File[]) => {
+      // Take the files while the event still owns them. Never copy an oversized list.
+      const added =
+        list.length > fileLimit
+          ? null
+          : [...list].map((file): Attached => ({
+              key: `${file.name}:${file.size}:${Math.random().toString(36).slice(2)}`,
+              name: file.name,
+              bytes: file.size,
+              mimeType: file.type || "application/octet-stream",
+              file,
+              info: null,
+              error: null,
+              preview: null,
+              drawing: drawable(file) ? file : null,
+              picture: null,
+            }));
+      // Check against the latest draft, even for two pastes before a render. A file added
+      // again replaces one missing file of the same name, only if the whole batch fits.
+      setAttachments(({ files, batchRefusal }) => {
+        const names = added?.map((file) => file.name) ?? [];
+        const left = files.filter((file) => {
+          const at = file.missing ? names.indexOf(file.name) : -1;
+          if (at !== -1) names.splice(at, 1);
+          return at === -1;
+        });
+        if (!added || left.length + added.length > fileLimit)
+          return {
+            files,
+            batchRefusal: { limit: fileLimit, attempt: (batchRefusal?.attempt ?? 0) + 1 },
+          };
+        return {
+          files: limitPreviews(gateway, draftTask, [...left, ...added]),
+          batchRefusal: null,
+        };
       });
-      return [...left, ...added];
-    });
-  }, []);
+    },
+    [fileLimit, gateway, draftTask],
+  );
   useImperativeHandle(attachFiles, () => addFiles, [addFiles]);
 
   // Pictures are drawn one at a time, in the order they are listed: a decode at full size can be
@@ -2578,13 +2613,19 @@ export function Composer({
         setFiles((current) =>
           current.map((each) =>
             // One that can't be decoded is a chip, and has no picture to open.
-            each.key === key
-              ? { ...each, preview, opened, drawing: null, picture: preview ? each.picture : null }
+            each.key === key && each.drawing
+              ? {
+                  ...each,
+                  preview,
+                  opened: preview ? opened : null,
+                  drawing: null,
+                  picture: preview && !opened ? each.drawing : null,
+                }
               : each,
           ),
         );
       });
-  }, [files, drawn]);
+  }, [files, drawn, setFiles]);
 
   // The host takes a file once the gateway's limits admit it: at once when it is chosen, or
   // after a reconnect brings a policy that does. Its key stays in `handing` for good: a render
@@ -2614,7 +2655,7 @@ export function Composer({
             settle({ error: error instanceof Error ? error.message : String(error) }),
         );
     }
-  }, [files, ceilings, bridge]);
+  }, [files, ceilings, bridge, setFiles]);
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (event.clipboardData.files.length > 0) {
@@ -3267,6 +3308,13 @@ export function Composer({
               </ul>
               {tooMuch && <p className="attachments-note">{refusalReason}</p>}
             </div>
+          )}
+          {batchRefusal?.limit === fileLimit && (
+            <p key={batchRefusal.attempt} className="attachments-note" role="alert">
+              {room === 0
+                ? "No files added. This message is full."
+                : `No files added. You can add ${room} more ${room === 1 ? "file" : "files"}.`}
+            </p>
           )}
           {readingRefused && <p className="attachments-note">{readingRefused}</p>}
           {dictating.phase !== "off" && (

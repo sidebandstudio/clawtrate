@@ -8,6 +8,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { test, type Locator, type Page } from "@playwright/test";
 import { bigPicture } from "../packages/core/test/big-picture-fixture.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
+import type { Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -740,6 +741,88 @@ const watchHost = (page: Page) =>
   });
 const hostCalls = (page: Page) =>
   page.evaluate(() => (window as unknown as { hostCalls: string[] }).hostCalls);
+
+const limitFiles = (page: Page, files: number) =>
+  page.evaluate((files) => {
+    const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: {
+        ...state.connection,
+        sendLimits: { ...state.connection.sendLimits!, files },
+      },
+    }));
+  }, files);
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`attachment limits at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1394: choosing too many files keeps the whole draft and says how many more fit", async ({
+      page,
+    }) => {
+      await open(page);
+      await limitFiles(page, 3);
+      const field = page.getByTestId("composer-input");
+      await field.fill("Keep my notes");
+      await attachTaken(page, [NOTES, PLAN]);
+      await watchHost(page);
+      await attach(page, [HARBOUR, SKETCH]);
+      const alert = page.locator(".composer").getByRole("alert");
+      await expect(alert).toHaveText("No files added. You can add 1 more file.");
+      await expect(chips(page)).toHaveText([/notes\.txt/, /plan\.pdf/]);
+      await expect(field).toHaveValue("Keep my notes");
+      await expect(page.getByTestId("send")).toBeEnabled();
+      await settle(page);
+      expect(await hostCalls(page)).toEqual([]);
+      await expect(page.locator(".composer")).toHaveScreenshot(
+        `composer-files-limit-dark-${size.name}.png`,
+      );
+
+      await attachTaken(page, [HARBOUR]);
+      await expect(alert).toHaveCount(0);
+      await expect(chips(page)).toHaveCount(3);
+      await attach(page, [SKETCH]);
+      await expect(alert).toHaveText("No files added. This message is full.");
+      await expect(chips(page)).toHaveCount(3);
+      await limitFiles(page, 2);
+      await field.press("Enter");
+      await expect(chips(page)).toHaveCount(3);
+      await expect(field).toHaveValue("Keep my notes");
+      await expect(page.getByTestId("send")).toBeDisabled();
+      await expect(page.locator(".attachments-note")).toHaveText(
+        "3 files attached. A message can carry up to 2 files.",
+      );
+    });
+  });
+}
+
+test("#1394: a drop or paste over the limit adds nothing, even to an empty message", async ({
+  page,
+}) => {
+  await open(page);
+  await limitFiles(page, 30);
+  const field = page.getByTestId("composer-input");
+  for (const kind of ["drop", "paste"] as const) {
+    await field.evaluate((input, kind) => {
+      const data = new DataTransfer();
+      for (let i = 0; i < 21; i++)
+        data.items.add(new File(["note"], `note-${i}.txt`, { type: "text/plain" }));
+      input.dispatchEvent(
+        kind === "paste"
+          ? new ClipboardEvent("paste", { clipboardData: data, bubbles: true })
+          : new DragEvent("drop", { dataTransfer: data, bubbles: true }),
+      );
+    }, kind);
+    await expect(page.locator(".composer").getByRole("alert")).toHaveText(
+      "No files added. You can add 20 more files.",
+    );
+    await expect(chips(page)).toHaveCount(0);
+    await attachTaken(page, [NOTES]);
+    await expect(page.locator(".composer").getByRole("alert")).toHaveCount(0);
+    await page.getByRole("button", { name: "Remove notes.txt" }).click();
+  }
+});
 
 test.describe("an attached picture opens larger", () => {
   test.use(contextFor(WIDE));
