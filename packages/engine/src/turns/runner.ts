@@ -130,6 +130,7 @@ import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setu
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
+import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import {
   changeNamer,
@@ -854,7 +855,7 @@ const SEPARATOR = sep === "\\" ? /[\\/]/ : /\//;
  */
 const HUNK_COUNT = /(?<=^|\s)Hunk \d+\/\d+(?=$|\s|[.,;:!?'"`)\]}>]{1,4}(?:$|\s))/g;
 /** The slash in an ordinary I/O error, only as whole words outside a path. */
-const IO_ERROR = /(?<=^|\s)I\/O error(?=$|\s|[.,;:!?](?:$|\s))/g;
+const IO_ERROR = /(?<=^|\s)I\/O error(?=$|\s|[.,;:!?](?:$|\s))/gi;
 /** Stands for a name put in, in the text `withoutPaths` keeps; as no space, nothing ends at it. */
 const PUT_IN = "\0";
 /**
@@ -970,7 +971,8 @@ function withoutPaths(
     const before = text.slice(from, found?.at);
     // Until it surely ends, a path found just before goes on: a separator there is its own.
     const stop = goesOn ? before.search(SURE_BREAK) : 0;
-    if (SEPARATOR.test(before.slice(0, stop === -1 ? undefined : stop))) return DETAIL_PATH_LINE;
+    const rest = before.slice(0, stop === -1 ? undefined : stop);
+    if (SEPARATOR.test(rest.replace(IO_ERROR, ""))) return DETAIL_PATH_LINE;
     // A name of the folder that no longer leads to it begins a path outside the folder.
     if (found?.folder !== undefined && !named.leads(found.folder)) return DETAIL_PATH_LINE;
     kept += before;
@@ -3846,11 +3848,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const startTurn: EffectHandler = async (effect, rest) => {
     const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
     turn.rest = rest;
+    const release = process.platform === "win32" ? await prepareReports() : undefined;
     try {
       await run(turn);
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
       failed(turn, error);
+    } finally {
+      release?.();
     }
     return undefined;
   };

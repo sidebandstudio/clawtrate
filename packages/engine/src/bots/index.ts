@@ -1379,6 +1379,11 @@ export function readBotPiece(
     const parts = partsInside(path);
     const top = openBot(root, id, "read").folders[0]!;
     const folders = walk(top.path, parts.slice(0, -1), false, top.whole);
+    if (folders && process.platform === "win32") {
+      const verify = verifyPaths(top.path, top.whole!);
+      if (steadyPathFacts(top.path, parts, top.whole, verify).unsure)
+        throw new BotError("unavailable", asMessage(FILE_UNREADABLE));
+    }
     const piece = folders && readPiece(folders, parts.at(-1) as string, offset, length, max);
     if (piece === undefined) throw new BotError("not-found", asMessage(FILE_GONE));
     return piece;
@@ -1473,7 +1478,7 @@ const FOLDER_PAGE_TRIES = 2;
 
 /**
  * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
- * their exact names after the exact name `after`: each as it is, a link as a link, never followed,
+ * their exact names after the exact name `after`: an entry identified as a link is listed as one,
  * with no size, and a file with a name elsewhere too as another kind, with no size or time. The
  * folder is read a batch at a time and only the page's worth of names is kept. `next` is the exact
  * name the next page starts after, null on the last page: the last of the page's names given, so a
@@ -1514,7 +1519,7 @@ export async function listBotFolder(
   }
 }
 
-/** A Windows folder and every folder on its way must stay put throughout enumeration. */
+/** Open the Windows folders before enumeration and hold them through the last lookup by path. */
 async function holdFolders(id: string, folders: readonly Folder[]): Promise<() => Promise<void>> {
   const changed = () => new BotError("invalid", "a folder changed while it was in use");
   const end = await holdFolder(folders).catch((error: unknown) =>
@@ -1638,7 +1643,7 @@ const fold = (text: string): string => {
  * name (one with a name elsewhere too is listed as another kind and never read): at most `limit`,
  * each with its exact `path` and the `name` that is shown, folder by folder from the top, each
  * folder's names in order of their exact names. It walks as `listBotFolder` reads, a batch at a
- * time and never through a link, into no folder of `WORKSPACE_SEARCH_SKIPPED` nor one more than
+ * time, skipping known links and going into no folder of `WORKSPACE_SEARCH_SKIPPED` nor one more than
  * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
  * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
  * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`

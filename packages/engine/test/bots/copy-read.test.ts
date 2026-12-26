@@ -50,6 +50,20 @@ describe("a copy of a bot", () => {
     expect(ownFiles(root, id).files.get(path)?.state).toBe(`${size}:${mtimeMs}`);
   });
 
+  it("#2111: a small file that cannot be read still tracks edits by size and fractional time", () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Notes", job: "", agent: "codex" });
+    const file = join(root, id, "MEMORY.md");
+    writeFileSync(file, "Draft");
+    fs.linkSync(file, join(root, "other.md"));
+    const state = () => ownFiles(root, id).files.get("MEMORY.md")?.state;
+    fs.utimesSync(file, 1700000000, 1700000000.123456);
+    expect(state()).toBe(`5:${fs.statSync(file).mtimeMs}`);
+    writeFileSync(file, "Edited");
+    fs.utimesSync(file, 1700000001, 1700000001.123456);
+    expect(state()).toBe(`6:${fs.statSync(file).mtimeMs}`);
+  });
+
   it("fails, leaving no folder, when a file changes while it is read", () => {
     const root = tempDir("bots-");
     createBot(root, { name: "Notes", job: "Keeps notes.", agent: "codex", id: "notes" });

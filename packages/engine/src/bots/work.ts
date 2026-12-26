@@ -36,7 +36,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
-import type { Bot, NewBot } from "./index.ts";
+import type { Bot, NewBot, PathFacts } from "./index.ts";
 import {
   clearUnfinishedCreate,
   copyBot,
@@ -1556,20 +1556,24 @@ export function taskFileReaders(options: {
       if ("refused" in page) return page;
       // Each row inside is walked as a file read walks it: one reached through a link is outside.
       const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
-      const facts = isReady(record, page.botId)
+      const facts: PathFacts[] = isReady(record, page.botId)
         ? botPathFacts(botsRoot, page.botId, inside)
         : inside.map(() => ({ size: null, linked: false }));
-      // A missing file loses its pin. A failed check says nothing about whether it's gone.
-      if (facts.some((fact) => "unsure" in fact && fact.unsure)) {
-        return { refused: "Couldn't check the task's files. Try again." };
-      }
+      // Keep the original cursor even on a page with no checked files. A missing file loses its
+      // pin, so never turn a failed check into a missing file or give its name to the caller.
+      let unchecked = 0;
       const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
-      const files = page.rows.map((row): TaskChangedFile => {
+      const files: TaskChangedFile[] = [];
+      for (const row of page.rows) {
         const fact = row.outside === 1 ? undefined : factsOf.get(String(row.path));
+        if (fact?.unsure) {
+          unchecked++;
+          continue;
+        }
         const outside = fact === undefined || fact.linked;
         const path = outside ? (String(row.path).split("/").at(-1) as string) : String(row.path);
         const size = outside ? null : fact.size;
-        return {
+        files.push({
           path,
           name: shownName(path),
           outside,
@@ -1579,9 +1583,16 @@ export function taskFileReaders(options: {
           ...(row.works_on != null && { worksOn: String(row.works_on) }),
           present: size !== null,
           size,
-        };
-      });
-      return { value: { files, next: page.next, complete: page.complete } };
+        });
+      }
+      return {
+        value: {
+          files,
+          next: page.next,
+          complete: page.complete,
+          ...(unchecked > 0 && { unchecked }),
+        },
+      };
     }),
     "task.files.file": fileReader((payload, caller) => {
       const { taskId, path } = payload;

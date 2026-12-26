@@ -885,21 +885,30 @@ function TaskLevel({
 }) {
   const { list, loading, error } = files;
   const all = list?.files ?? [];
+  const unchecked = list?.unchecked ?? 0;
+  const uncheckedNote = unchecked > 0 && (
+    <p className="files-note">
+      {unchecked} {unchecked === 1 ? "file" : "files"} couldn't be checked.
+    </p>
+  );
   // A file being written that the list does not have yet shows at the top of Changed.
-  const writingNew: TaskFile[] = [...marks]
-    .filter(
-      ([path, mark]) =>
-        mark === "writing" && !all.some((file) => file.path === path && file.worksOn === undefined),
-    )
-    .map(([path]) => ({
-      path,
-      workspacePath: null,
-      name: path.split("/").pop() ?? path,
-      kind: "modified",
-      missing: false,
-      size: null,
-      updatedAt: null,
-    }));
+  const writingNew: TaskFile[] = unchecked
+    ? []
+    : [...marks]
+        .filter(
+          ([path, mark]) =>
+            mark === "writing" &&
+            !all.some((file) => file.path === path && file.worksOn === undefined),
+        )
+        .map(([path]) => ({
+          path,
+          workspacePath: null,
+          name: path.split("/").pop() ?? path,
+          kind: "modified",
+          missing: false,
+          size: null,
+          updatedAt: null,
+        }));
   const newest = (a: TaskFile, b: TaskFile) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
   // A task's file is searched by its path, as the row shows its folder; one sent in chat by name.
   const nameOf = (file: TaskFile) => file.name;
@@ -1176,7 +1185,7 @@ function TaskLevel({
             Show all files
           </button>
         </div>
-      ) : total === 0 ? (
+      ) : total === 0 && !unchecked ? (
         <div className="work-empty">
           <span className="empty-mark">
             <FileIcon />
@@ -1185,7 +1194,12 @@ function TaskLevel({
           <p>Files {bot} reads or writes in this task appear here.</p>
         </div>
       ) : (
-        <div onKeyDown={onRowKeys} aria-busy={loading || undefined} ref={listRef}>
+        <div
+          className={total === 0 ? "work-empty" : undefined}
+          onKeyDown={onRowKeys}
+          aria-busy={loading || undefined}
+          ref={listRef}
+        >
           {sentGroup}
           {changed.length > 0 && (
             <FileGroup
@@ -1216,11 +1230,13 @@ function TaskLevel({
               {list.incomplete
                 ? "More of this task's files didn't fit here."
                 : `${list.omitted} more of this task's files didn't fit here.`}{" "}
-              Search covers only the files listed above.
+              {total > 0 && "Search covers only the files listed above."}
             </p>
           )}
+          {uncheckedNote}
         </div>
       )}
+      {total > 0 && shown === 0 && uncheckedNote}
       {workspaceRow}
     </>
   );

@@ -152,6 +152,11 @@ export function ownFiles(root: string, botId: string): OwnFiles {
         for (const each of names) look(inside, each, path);
         return;
       }
+      // Keep the saved fractional timestamp even when the file's bytes cannot be read.
+      if (part && !entry.isSymbolicLink()) {
+        const stats = entryAt(file);
+        if (stats) state = `${stats.size}:${stats.mtimeMs}`;
+      }
       if (entry.isSymbolicLink()) state = `link:${readlinkSync(file)}`;
       else if (part && entry.isFile() && entry.size <= READ_MAX_BYTES) {
         if (!takes(0, Number(entry.size))) return void unseen.push(path);
@@ -161,10 +166,6 @@ export function ownFiles(root: string, botId: string): OwnFiles {
         if (part.what === "allowed" && (runText += bytes.length) <= RUN_TEXT_MAX)
           for (const word of wordsRun(Buffer.from(bytes).toString()))
             if (run.add(word).size > RUN_WORDS_MAX) break;
-      } else if (part) {
-        // The saved state uses a fractional millisecond. BigIntStats.mtimeMs truncates it.
-        const stats = entryAt(file);
-        if (stats) state = `${stats.size}:${stats.mtimeMs}`;
       }
     } catch {
       // It can't be read, or is being written now.

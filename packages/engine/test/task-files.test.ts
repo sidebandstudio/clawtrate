@@ -305,7 +305,7 @@ async function readAll(peer: Peer, taskId: string, path: string, length: number)
   }
 }
 
-const retry = { refused: "Couldn't check the task's files. Try again." };
+const uncheckedPage = { files: [], next: null, complete: true, unchecked: 1 };
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 /**
  * Characters a file's name can hold that are shown as U+FFFD, in order: control characters, or on
@@ -357,7 +357,7 @@ function swappable(given?: string) {
 }
 
 describe("a task's files", () => {
-  it("#2111: a failed file check asks for a retry and a missing file still shows as gone", async () => {
+  it("#2111: a failed check counts the file without naming it and a missing file still shows as gone", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
     const taskId = await newTask(e.peer, botId);
@@ -370,12 +370,81 @@ describe("a task's files", () => {
     afterLooks(file, 2, () => {
       throw new Error("Unavailable");
     });
-    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
+    expect(await read(e.peer, "task.files", { taskId })).toEqual(uncheckedPage);
     expect(await files(e.peer, taskId)).toMatchObject([
       { path, present: true, size: NOTES.length },
     ]);
     unlinkSync(file);
     expect(await files(e.peer, taskId)).toMatchObject([{ path, present: false, size: null }]);
+  });
+
+  it("#2111: a page of unchecked files keeps its cursor and the rest of the task stays available", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const paths = ["ready.md", "first.md", "second.md"];
+    for (const path of paths) writeFileSync(join(folder, path), NOTES);
+    e.plan(() => [
+      [
+        changed(
+          "first",
+          paths.map((path) => ({ path, kind: "changed" })),
+        ),
+      ],
+    ]);
+    await turn(e.peer, taskId, 1);
+    onTestFinished(() => looking.before.clear());
+    for (const path of paths.slice(1)) {
+      const file = join(folder, path);
+      const fail = () => {
+        looking.before.set(file, fail);
+        throw new Error("Unavailable");
+      };
+      looking.before.set(file, fail);
+    }
+    const first = await read(e.peer, "task.files", { taskId, limit: 2 });
+    expect(first).toEqual({ files: [], unchecked: 2, next: expect.any(Number), complete: true });
+    const next = await read(e.peer, "task.files", { taskId, after: first.next });
+    expect(next).toMatchObject({
+      files: [{ path: "ready.md", present: true }],
+      next: null,
+      complete: true,
+    });
+    expect(next).not.toHaveProperty("unchecked");
+    const mixed = await read(e.peer, "task.files", { taskId });
+    expect(mixed).toEqual({ ...next, unchecked: 2 });
+    const olderReader = ({ files, next, complete }: Frame) => ({ files, next, complete });
+    expect(olderReader(mixed)).toEqual(next);
+    expect(await read(e.peer, "task.files.file", { taskId, path: "first.md" })).toEqual({
+      refused: "The bot can't read this file.",
+    });
+    expect((await readAll(e.peer, taskId, "ready.md", 20)).bytes).toBe(NOTES);
+    expect(await read(e.peer, "bot.workspace.search", { botId, query: "first.md" })).toEqual({
+      hits: [],
+      complete: true,
+    });
+  });
+
+  it("#2111: a file replacing a parent confirms a nested file is gone only after checking that parent", () => {
+    const root = tempDir("task-files-");
+    const path = join(root, "notes");
+    writeFileSync(path, NOTES);
+    const parent = lstatSync(path, { bigint: true });
+    const check = vi.fn(() => true);
+    expect(pathFacts(root, ["notes", "plan.md"], undefined, check)).toEqual({
+      size: null,
+      linked: false,
+    });
+    expect(check).toHaveBeenCalledWith(
+      ["notes"],
+      [expect.objectContaining({ dev: parent.dev, ino: parent.ino })],
+    );
+    check.mockReturnValue(false);
+    expect(pathFacts(root, ["notes", "plan.md"], undefined, check)).toEqual({
+      size: null,
+      linked: false,
+      unsure: true,
+    });
   });
 
   it("#2111 F-152: uses the final size and link count even when the file ID stays the same", () => {
@@ -787,7 +856,15 @@ describe("a task's files", () => {
     );
     looking.paths = undefined;
     expect(looking.then.size).toBe(0);
-    expect(whileChanged).toEqual(retry);
+    expect(whileChanged).toMatchObject({
+      unchecked: 1,
+      files: [
+        { path: "plain.md", size: NOTES.length },
+        { path: "note.md", outside: true },
+        { path: "note.md", outside: true },
+        { path: "note.md", outside: true },
+      ],
+    });
     // Each folder on the way is looked at again from the top, and nothing past one that changed. A
     // file whose size is told is looked at once more after.
     expect(looked).toEqual([
@@ -1079,7 +1156,7 @@ describe("a task's files", () => {
     // The list: just after the walk looks at `out`, until just after it looks past it. The walk's
     // last look at `out` finds it back, so only the file's own second look tells.
     looking.then.set(at("out"), swapUntil(looking.then, at("out", "note.md")));
-    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
+    expect(await read(e.peer, "task.files", { taskId })).toEqual(uncheckedPage);
     done();
     expect(await listed()).toEqual(ours);
     // A file's read, by the task and by the bot's folder: just after its file is first looked at,
@@ -1245,7 +1322,10 @@ describe("a task's files", () => {
       looking.ino.clear();
     }
     swapTop();
-    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
+    expect(await read(e.peer, "task.files", { taskId })).toEqual({
+      ...uncheckedPage,
+      unchecked: 2,
+    });
     expect(looking.then.size).toBe(0);
     looking.ino.clear();
     // A search goes into no folder of it.
@@ -1284,7 +1364,10 @@ describe("a task's files", () => {
       looking.ino.clear();
     }
     swapOut();
-    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
+    expect(await read(e.peer, "task.files", { taskId })).toMatchObject({
+      unchecked: 1,
+      files: [{ path: "note.md", present: true }],
+    });
     looking.ino.clear();
     // A file opened with one, then another at its path with the other: no bytes of it.
     looking.openIno.set(at("note.md"), first);
@@ -2054,6 +2137,13 @@ describe("a task's files", () => {
         failed("c10", join(cwd, "f.md"), `Hunk 2/2 failed, kept at ${join("/", "20", "26")}`),
         failed("c11", join(cwd, "g.md"), "I/O error"),
         failed("c12", join(cwd, "h.md"), "I/O error in other/folder"),
+        failed("c13", join(cwd, "i.md"), `Could not write ${join(cwd, "i.md")}: I/O error`),
+        failed("c14", join(cwd, "j.md"), `Could not write ${join(cwd, "j.md")}: i/o error`),
+        failed(
+          "c15",
+          join(cwd, "k.md"),
+          `Could not write ${join(cwd, "k.md")}: I/O error in other/folder`,
+        ),
       ],
     ]);
     await turn(e.peer, taskId, 1);
@@ -2074,6 +2164,9 @@ describe("a task's files", () => {
       ["f.md", DETAIL_PATH_LINE],
       ["g.md", "I/O error"],
       ["h.md", DETAIL_PATH_LINE],
+      ["i.md", "Could not write i.md: I/O error"],
+      ["j.md", "Could not write j.md: i/o error"],
+      ["k.md", DETAIL_PATH_LINE],
     ]);
     await e.started.close();
     const db = new DatabaseSync(join(e.home, "record.sqlite"));

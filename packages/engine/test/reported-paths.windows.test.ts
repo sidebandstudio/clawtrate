@@ -225,6 +225,59 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     }
   });
 
+  it("#2111: a cold turn starts the helper before its report and keeps it through idle gaps", async () => {
+    const root = realpathSync.native(tempDir("engine-reports-"));
+    const starts = join(root, "starts");
+    const resume = join(root, "resume");
+    writeFileSync(resume, "");
+    useFolderHelper(`
+      [IO.File]::AppendAllText('${starts.replaceAll("'", "''")}', 's')
+      while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(10) }
+      [Console]::Out.WriteLine('ready')
+      while ($null -ne ($line = [Console]::In.ReadLine())) {
+        $key = $line.Split(' ')[1]
+        [Console]::Out.WriteLine("$key 1")
+      }
+    `);
+    const { prepareFolderReads, prepareReports } = await import("../src/bots/hold-windows.ts");
+    const { changeNamer } = await import("../src/turns/changes.ts");
+    const name = changeNamer(root, []);
+    const change = { path: "notes.md", kind: "changed" as const };
+    writeFileSync(join(root, change.path), "Plan");
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const close = await prepareFolderReads();
+    const wait = vi.spyOn(Atomics, "wait");
+    try {
+      vi.advanceTimersByTime(10_001);
+      unlinkSync(resume);
+      const ready = prepareReports();
+      await vi.waitFor(() => expect(readFileSync(starts, "utf8")).toBe("ss"), { timeout: 3000 });
+      expect(wait).not.toHaveBeenCalled();
+      writeFileSync(resume, "");
+      const first = await ready;
+      const second = await prepareReports();
+      try {
+        first();
+        vi.advanceTimersByTime(10_001);
+        expect(name.report([change], "item").changes).toEqual([change]);
+        expect(readFileSync(starts, "utf8")).toBe("ss");
+      } finally {
+        second();
+      }
+      vi.advanceTimersByTime(10_001);
+      const last = await prepareReports();
+      last();
+      expect(readFileSync(starts, "utf8")).toBe("sss");
+    } finally {
+      wait.mockRestore();
+      writeFileSync(resume, "");
+      await close();
+    }
+  });
+
   for (const [when, request] of [
     ["disconnect during the first hold", 1],
     ["a late nested hold", 3],
@@ -323,17 +376,20 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
           { value: { bytes: "b25l" } },
           { value: { files: [{ size: 3 }] } },
         ]);
-        const check = vi.spyOn(helper, "verifyPaths").mockReturnValueOnce(() => false);
+        const check = vi.spyOn(helper, "verifyPaths").mockReturnValue(() => false);
         try {
           expect(await tasks["task.files"]!({ taskId }, other)).toEqual({
-            refused: "Couldn't check the task's files. Try again.",
+            value: { files: [], unchecked: 1, complete: true, next: null },
           });
-          expect(await tasks["task.files"]!({ taskId }, other)).toMatchObject({
-            value: { files: [{ size: 3 }] },
+          expect(await tasks["task.files.file"]!({ taskId, path }, other)).toEqual({
+            refused: "The bot can't read this file.",
           });
         } finally {
           check.mockRestore();
         }
+        expect(await tasks["task.files"]!({ taskId }, other)).toMatchObject({
+          value: { files: [{ size: 3 }] },
+        });
       } finally {
         hold.mockRestore();
         wait.mockRestore();

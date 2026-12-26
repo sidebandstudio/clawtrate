@@ -11,7 +11,7 @@
 // checked, is flushed before it is renamed into place, and is removed on failure only while the
 // entry at its random name is still the one made.
 //
-// The Windows Files readers also hold the folder chain and the file through the read. For
+// A Windows preview holds the folder chain and the file open through the read. For
 // operations that only check names, Node has no calls relative to an open folder (openat and
 // the like). A link put in place of a folder and taken out again
 // between two checks, with the same folder put back, is not seen: in that window a read can

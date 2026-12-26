@@ -1,7 +1,6 @@
-// On Windows a check before and after a read can't rule out a junction put in place for
-// the read alone, even if we repeat the check. Open each component relative to its parent,
-// without following reparse points. Keep the handles open without sharing deletion until
-// Node has finished. Give out nothing unless the holder confirms it kept those handles.
+// On Windows, open each component relative to its parent without following reparse points.
+// Listing and search still use paths. Open the folders before enumeration and keep their
+// handles through the last lookup. Discard the result if the helper loses the handles.
 import { basename } from "node:path";
 import { Worker } from "node:worker_threads";
 import type { Folder } from "./files.ts";
@@ -177,6 +176,7 @@ let idle: NodeJS.Timeout | undefined;
 let held = 0;
 let retryAt = 0;
 let engines = 0;
+let reporting = 0;
 const closing = new Set<Promise<void>>();
 const WAIT_MS = 5_000;
 
@@ -239,12 +239,15 @@ function rest(worker: Worker): void {
   if (worker !== pipe || held !== 0) return;
   worker.unref();
   clearTimeout(idle);
-  idle = setTimeout(() => stop(worker), 10_000).unref();
+  if (reporting === 0) idle = setTimeout(() => stop(worker), 10_000).unref();
 }
 
 /** Wait for startup off the engine thread, also on the first read after an idle stop. */
 async function warm(): Promise<void> {
-  if (pipe) return;
+  if (pipe) {
+    await pending;
+    return;
+  }
   const worker = (pipe = start());
   if (!worker) return;
   worker.ref();
@@ -258,6 +261,18 @@ async function warm(): Promise<void> {
   if (pending === ready) pending = undefined;
   clearTimeout(timer);
   rest(worker);
+}
+
+/** A turn can report files at any time, including after a long wait for an answer. */
+export async function prepareReports(): Promise<() => void> {
+  clearTimeout(idle);
+  // A new turn gets a fresh attempt even if a previous batch failed. Never restart per row.
+  if (reporting++ === 0 && !pipe) retryAt = 0;
+  await warm();
+  return () => {
+    reporting--;
+    if (pipe) rest(pipe);
+  };
 }
 
 /** Warm the shared helper on startup. The last engine waits for its child on shutdown. */
@@ -323,6 +338,8 @@ function request(
     if (entry && entry.dev !== top.dev) return undefined;
     fields.push(entry?.ino ?? "-", word(part));
   }
+  // A synchronous report must never wait for PowerShell startup after a lost helper.
+  if (!pipe && reporting && operation === "check") return undefined;
   const worker = (pipe ??= start());
   return worker && { worker, id, line: fields.join(" ") };
 }

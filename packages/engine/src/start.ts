@@ -639,7 +639,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       });
       await accountsClosed;
       await serverClosed;
-      // On Windows a pending folder read holds the folder in place even after disconnect.
+      // On Windows a pending folder read can hold an open handle after disconnect.
       if (process.platform === "win32") await Promise.allSettled(folderReads.values());
       await lanClosed;
       await workClosed;

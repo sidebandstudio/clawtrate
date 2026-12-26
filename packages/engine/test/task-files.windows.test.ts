@@ -196,7 +196,7 @@ async function readAll(peer: Peer, taskId: string, path: string, length: number)
 }
 
 describe.runIf(process.platform === "win32")("a task's files and a bot's folder on Windows", () => {
-  it("#2111 F-152: refuses repeated folder replacements while reading and recording files", async () => {
+  it("#2111 F-152: omits unchecked entries while reading and recording task files", async () => {
     const e = await engine();
     const { botId, folder } = await newBot(e);
     const taskId = await newTask(e.peer, botId);
@@ -254,7 +254,10 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
     }
     repeat("note.md");
     expect.soft(await read(e.peer, "task.files", { taskId })).toEqual({
-      refused: "Couldn't check the task's files. Try again.",
+      files: [],
+      unchecked: 1,
+      complete: true,
+      next: null,
     });
     reset();
     for (const [kind, payload] of [
@@ -299,6 +302,59 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
       refused: "That file is not one the task changed.",
     });
     expect((await readAll(e.peer, taskId, path, 3)).bytes).toBe(NOTES);
+  });
+
+  it("#2111: a turn prepares file reports before opening the session and releases them at the end", async () => {
+    const helper = await import("../src/bots/hold-windows.ts");
+    const { prepareReports } = helper;
+    const calls: string[] = [];
+    const prepare = vi.spyOn(helper, "prepareReports").mockImplementation(async () => {
+      const done = await prepareReports();
+      calls.push("ready");
+      return () => {
+        calls.push("released");
+        done();
+      };
+    });
+    onTestFinished(() => {
+      prepare.mockRestore();
+    });
+    const e = await engine();
+    const { botId } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    e.plan(() => {
+      calls.push("session");
+      return [[changed("first", [{ path: "plan.md", kind: "changed" }])]];
+    });
+    await turn(e.peer, taskId, 1);
+    await vi.waitFor(() => expect(calls).toEqual(["ready", "session", "released"]));
+  });
+
+  it("#2111: a regular file in place of a parent leaves the task's other files available", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const nested = "notes/plan.md";
+    mkdirSync(join(folder, "notes"));
+    writeFileSync(join(folder, nested), NOTES);
+    writeFileSync(join(folder, "other.md"), NOTES);
+    e.plan(() => [
+      [
+        changed("first", [
+          { path: nested, kind: "made" },
+          { path: "other.md", kind: "made" },
+        ]),
+      ],
+    ]);
+    await turn(e.peer, taskId, 1);
+    renameSync(join(folder, "notes"), join(folder, "old"));
+    writeFileSync(join(folder, "notes"), NOTES);
+    const page = await read(e.peer, "task.files", { taskId });
+    expect(page).not.toHaveProperty("unchecked");
+    expect(page.files).toMatchObject([
+      { path: "other.md", present: true },
+      { path: nested, present: false },
+    ]);
   });
 
   it("#2111 F-446: shows the latest size and time when a listed file is edited", async () => {

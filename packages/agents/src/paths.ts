@@ -70,7 +70,10 @@ function walkPast(
     if (index === parts.length - 1) return entry;
     if (entry === undefined || !entry.isDirectory()) {
       // The system goes no further, so a `..` past here takes back a part it cannot reach.
-      return parts.includes("..", index + 1) ? "unsure" : undefined;
+      if (parts.includes("..", index + 1)) return "unsure";
+      // A file in place of a parent is present. Verify that entry, not a missing name below it.
+      if (entry) folders.push({ path: at, entry });
+      return undefined;
     }
     folders.push({ path: at, entry });
   }
@@ -109,7 +112,8 @@ function walkTo(
   if (reached === "linked") return reached;
   let verified = true;
   if (verify && !failed && reached !== "unsure") {
-    const entries = [...folders.map(({ entry }) => entry), reached];
+    const entries: (SeenFolder | undefined)[] = folders.map(({ entry }) => entry);
+    if (folders.at(-1)?.entry.isDirectory() !== false) entries.push(reached);
     verified = verify(parts.slice(0, entries.length), entries);
   }
   if (seen !== undefined && !isSeen(folder, seen)) return "unsure";

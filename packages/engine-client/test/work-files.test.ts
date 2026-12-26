@@ -4,8 +4,9 @@ import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { ChangedFile, ScriptStep } from "@clawtrate/agents";
 import { CHANGED_WHILE_CHOOSING, type ClawtrateState, type FileRead } from "@clawtrate/core";
-import { FILE_GONE, FILE_NOT_ALLOWED } from "@clawtrate/engine/wire";
+import { FILE_GONE, FILE_NOT_ALLOWED, FILE_UNREADABLE } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import { EngineRefusal } from "../src/requests.ts";
 import { createEngineSession } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
 
@@ -54,6 +55,52 @@ const workspaceReads = (me: Peer) =>
   me.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === "bot.workspace");
 
 describe("the files a bot changed in a task, on the engine", () => {
+  it("#2111: counts unchecked files across pages independently of files that did not fit", async () => {
+    const { me, botId, write } = await botWith([
+      [changed("w1", [{ path: "plan.md", kind: "changed" }]), SAY],
+    ]);
+    write("plan.md", "Plan");
+    const { key } = await me.apply({ type: "createTask", botId, label: null, text: "Write." });
+    await atRev(me, botId, key, 1);
+    const read = me.client.read.bind(me.client);
+    const page = (await read("task.files", { taskId: key })) as {
+      files: unknown[];
+      next: number | null;
+      complete: boolean;
+    };
+    // An older engine leaves the count out.
+    const { files, next, complete } = page;
+    me.client.read = async (kind, payload) =>
+      kind === "task.files" ? { files, next, complete } : read(kind, payload);
+    const original = await me.apply({ type: "listTaskFiles", key });
+    expect(original.files).toMatchObject([{ path: "plan.md" }]);
+    expect(original).not.toHaveProperty("unchecked");
+    const pages = [
+      { files: [], next: 2, complete: false, unchecked: 2 },
+      { files, next, complete, unchecked: 1 },
+    ];
+    const cursors: unknown[] = [];
+    me.client.read = async (kind, payload) => {
+      if (kind === "task.files.file") throw new EngineRefusal(FILE_UNREADABLE);
+      if (kind !== "task.files") return read(kind, payload);
+      cursors.push(payload.after);
+      return pages.shift();
+    };
+    const list = await me.apply({ type: "listTaskFiles", key });
+    expect(cursors).toEqual([null, 2]);
+    expect(list).toMatchObject({
+      files: original.files,
+      unchecked: 3,
+      incomplete: true,
+      omitted: 0,
+    });
+    expect(await me.apply({ type: "readTaskFile", key, path: "held.md" })).toEqual({
+      status: "failed",
+      message: FILE_UNREADABLE,
+      retryable: false,
+    });
+  });
+
   it("lists each by its name, reads its bytes, and lists again when the list moves", async () => {
     const { me, botId, write } = await botWith([
       [

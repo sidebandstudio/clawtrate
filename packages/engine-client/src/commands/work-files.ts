@@ -20,6 +20,7 @@ import {
 import {
   FILE_GONE,
   FILE_NOT_ALLOWED,
+  FILE_UNREADABLE,
   type FolderEntry,
   type FolderFilePiece,
   type TaskChangedFile,
@@ -298,6 +299,7 @@ async function taskFilesPage(
 ) {
   const page = (await client.read("task.files", { taskId, after })) as {
     files: TaskChangedFile[];
+    unchecked?: number;
     next: number | null;
     complete: boolean;
   };
@@ -350,7 +352,9 @@ async function readFile(
     } catch (error) {
       if (
         error instanceof EngineRefusal &&
-        (error.reason === FILE_NOT_ALLOWED || error.reason === FILE_GONE)
+        (error.reason === FILE_NOT_ALLOWED ||
+          error.reason === FILE_GONE ||
+          error.reason === FILE_UNREADABLE)
       ) {
         return { status: "failed", message: error.reason, retryable: false };
       }
@@ -415,10 +419,12 @@ export const WORK_FILE_COMMANDS = {
     const hold = holdHere(client);
     const files: TaskFile[] = [];
     let complete = true;
+    let unchecked = 0;
     for (let after: number | null = null; ;) {
       const page = await taskFilesPage(client, hold, key, after);
       files.push(...page.files.map(taskFileOf));
       complete &&= page.complete;
+      unchecked += page.unchecked ?? 0;
       if (page.next === null) break;
       after = page.next;
     }
@@ -432,6 +438,7 @@ export const WORK_FILE_COMMANDS = {
       files: kept,
       omitted,
       ...(complete ? {} : { incomplete: true as const }),
+      ...(unchecked > 0 && { unchecked }),
       checkedAt: Date.now(),
     };
   },

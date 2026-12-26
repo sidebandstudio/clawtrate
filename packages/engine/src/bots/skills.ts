@@ -129,7 +129,8 @@ function entryAt(path: string): BigIntStats | undefined {
   }
 }
 
-const keyOf = (entry: SeenId): string => `${entry.dev}:${entry.ino}`;
+// Earlier notices used numeric stat IDs. Keep their spelling only in the saved notice key.
+const keyOf = (entry: SeenId): string => `${Number(entry.dev)}:${Number(entry.ino)}`;
 const last = (folders: readonly Folder[]): string => (folders.at(-1) as Folder).path;
 const otherPlace = (place: readonly string[]): readonly string[] =>
   SKILL_PLACES.find((each) => each[0] !== place[0]) as readonly string[];
