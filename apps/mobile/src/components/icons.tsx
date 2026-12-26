@@ -27,6 +27,8 @@ function SystemIcon({ name, color, size = 16 }: IconProps & { name: SymbolName }
 
 export const BackIcon = (props: IconProps) => <SystemIcon name="chevron.left" {...props} />;
 export const ChevronIcon = (props: IconProps) => <SystemIcon name="chevron.right" {...props} />;
+export const ChevronDownIcon = (props: IconProps) => <SystemIcon name="chevron.down" {...props} />;
+export const ChevronUpIcon = (props: IconProps) => <SystemIcon name="chevron.up" {...props} />;
 export const CheckIcon = (props: IconProps) => <SystemIcon name="checkmark" {...props} />;
 export const CloseIcon = (props: IconProps) => <SystemIcon name="xmark" {...props} />;
 export const CopyIcon = (props: IconProps) => <SystemIcon name="doc.on.doc" {...props} />;
@@ -42,6 +44,7 @@ export const MoreIcon = (props: IconProps) => <SystemIcon name="ellipsis" {...pr
 export const ShareIcon = (props: IconProps) => <SystemIcon name="square.and.arrow.up" {...props} />;
 export const HandleIcon = (props: IconProps) => <SystemIcon name="line.3.horizontal" {...props} />;
 export const ComposeIcon = (props: IconProps) => <SystemIcon name="square.and.pencil" {...props} />;
+export const PencilIcon = (props: IconProps) => <SystemIcon name="pencil" {...props} />;
 export const PinIcon = (props: IconProps) => <SystemIcon name="pin" {...props} />;
 export const PlusIcon = (props: IconProps) => <SystemIcon name="plus" {...props} />;
 export const LinkIcon = (props: IconProps) => <SystemIcon name="link" {...props} />;

@@ -34,7 +34,12 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { Outgoing } from "../src/components/Outgoing.tsx";
-import { fieldMaxHeight } from "../src/presentation/composer.ts";
+import {
+  draftExcerpt,
+  draftPlace,
+  fieldMaxHeight,
+  tuckable,
+} from "../src/presentation/composer.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import { OUTBOX_WORDS, outgoingRow } from "../src/presentation/outbox.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -63,6 +68,7 @@ vi.mock("react-native", async () => {
   const motion = (await import("./animated-native.ts")).animatedNative();
   return {
     ...motion,
+    LayoutAnimation: { configureNext: () => {}, Types: { easeInEaseOut: "easeInEaseOut" } },
     View: "View",
     Text: "Text",
     ScrollView: "ScrollView",
@@ -161,7 +167,7 @@ beforeEach(() => {
 
 /** The scroll view's and the field's native parts: what the chat asks of them. */
 const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
-const input = { focus: vi.fn() };
+const input = { focus: vi.fn(), blur: vi.fn(), setSelection: vi.fn() };
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView" ? scroll : element.type === "TextInput" ? input : null;
 
@@ -321,6 +327,14 @@ const buttons = (drawn: Drawn, name: string) =>
       ((node.props.accessibilityLabel as string | undefined) ?? textOf(node)) === name,
   );
 const field = (drawn: Drawn) => one(drawn, "composer-field");
+/** What the bar is drawn on where iOS has no glass: a solid surface filling it. */
+const surface = (drawn: Drawn) =>
+  Object.assign(
+    {},
+    ...one(drawn, "composer").find(
+      (node) => (node.type as unknown) === "View" && Array.isArray(node.props.style),
+    ).props.style,
+  ) as Record<string, unknown>;
 const type = (drawn: Drawn, text: string) => act(async () => field(drawn).props.onChangeText(text));
 /** A press, with the event React Native hands it. */
 const press = (node: ReactTestInstance) => act(async () => node.props.onPress({ nativeEvent: {} }));
@@ -455,9 +469,9 @@ describe("the composer at the foot of a task's chat on the engine (F-068)", () =
     expect(one(drawn, "composer").props.style).toMatchObject({
       minHeight: 48,
       borderRadius: 24,
-      backgroundColor: LIGHT["bg-raised"],
       borderColor: LIGHT["border-strong"],
     });
+    expect(surface(drawn)).toMatchObject({ borderRadius: 24, backgroundColor: LIGHT["bg-raised"] });
     expect(field(drawn).props).toMatchObject({
       placeholder: "Ask Otto",
       multiline: true,
@@ -509,10 +523,112 @@ describe("the composer at the foot of a task's chat on the engine (F-068)", () =
   it("in dark, the bar and Send take the dark palette", async () => {
     const drawn = await drawOn(await engineChat([]), { dark: true });
     await type(drawn, "Hello");
-    expect(one(drawn, "composer").props.style.backgroundColor).toBe(DARK["bg-raised"]);
+    expect(surface(drawn).backgroundColor).toBe(DARK["bg-raised"]);
     expect(one(drawn, "send").props.style({ pressed: false }).backgroundColor).toBe(
       DARK["bg-inverse"],
     );
+  });
+});
+
+describe("#5848: a long draft tucks away to read the chat", () => {
+  const DRAFT = "Tell the printer the paper is fine. Ask for ___ copies by Thursday, and a proof.";
+  const blank = { start: DRAFT.indexOf("___"), end: DRAFT.indexOf("___") + 3 };
+  const lines = (drawn: Drawn, count: number) =>
+    act(async () =>
+      field(drawn).props.onContentSizeChange({
+        nativeEvent: { contentSize: { width: 280, height: count * 20.4 + 20 } },
+      }),
+    );
+  const row = (drawn: Drawn) => one(drawn, "composer-row").props.style.display as string;
+  beforeEach(() => {
+    for (const each of Object.values(input)) each.mockClear();
+  });
+
+  it("from three lines, tucks into one line of the draft with the keyboard away, and opens again on its blank", async () => {
+    const drawn = await drawOn(await engineChat([]));
+    await type(drawn, DRAFT);
+    await lines(drawn, 2);
+    expect(all(drawn, "draft-tuck")).toEqual([]);
+    await lines(drawn, 3);
+    // The field lets go of the keyboard before it is hidden, so the bar rides down with it.
+    await act(async () => field(drawn).props.onFocus());
+    await press(one(drawn, "draft-tuck"));
+    expect(input.blur).toHaveBeenCalledOnce();
+    expect(row(drawn)).toBe("flex");
+    await act(async () => field(drawn).props.onBlur());
+    expect(row(drawn)).toBe("none");
+    const line = one(drawn, "draft-tucked");
+    expect(line.props.accessibilityLabel).toMatch(/^Draft\. ….*Ask for ___ copies/);
+    input.focus.mockClear();
+    await press(line);
+    expect(row(drawn)).toBe("flex");
+    expect(field(drawn).props.value).toBe(DRAFT);
+    expect(input.focus).toHaveBeenCalled();
+    expect(input.setSelection).toHaveBeenLastCalledWith(blank.start, blank.end);
+  });
+
+  it("a long draft kept from before can be tucked as the chat opens, before iOS says its text's size", async () => {
+    const drawn = await drawOn(await engineChat([]));
+    await type(drawn, DRAFT);
+    const laidOut = (height: number) =>
+      act(async () => field(drawn).props.onLayout({ nativeEvent: { layout: { height } } }));
+    await laidOut(2 * 20.4 + 20);
+    expect(all(drawn, "draft-tuck")).toEqual([]);
+    await laidOut(5 * 20.4 + 20);
+    expect(all(drawn, "draft-tuck")).toHaveLength(1);
+  });
+
+  it("a drag down on the grabber tucks it too, and Stop stays in reach", async () => {
+    const chat = await working();
+    const drawn = await drawOn(chat);
+    await sendText(drawn, "Take your time");
+    await settle(() => chat.task().status === "running");
+    await type(drawn, DRAFT);
+    await lines(drawn, 4);
+    const grip = drawn.renderer.root.find(
+      (node) =>
+        (node.type as unknown) === "GestureDetector" &&
+        node.findAll((each) => each.props.testID === "draft-grip").length > 0,
+    );
+    await act(async () => grip.props.gesture.onActivate());
+    expect(all(drawn, "draft-tucked")).toHaveLength(1);
+    expect(
+      all(drawn, "stop").filter((stop) => {
+        for (let at = stop.parent; at; at = at.parent)
+          if (at.props.testID === "composer-row") return false;
+        return true;
+      }),
+    ).toHaveLength(1);
+  });
+
+  it("opens where the caret or the selection was, unless a blank waits to be filled in", () => {
+    const at = (start: number, end = start) => ({ start, end });
+    expect(draftPlace("One two three", at(4))).toEqual(at(4));
+    expect(draftPlace("One two three", null)).toEqual(at(13));
+    expect(draftPlace(DRAFT, at(5, 12))).toEqual(at(5, 12));
+    expect(draftPlace(DRAFT, at(DRAFT.length))).toEqual(blank);
+    expect(draftPlace("___ and then ___", at(16))).toEqual(at(13, 16));
+    expect(draftPlace("___ and then ___", at(0))).toEqual(at(0, 3));
+    // Emphasis and names in code aren't blanks.
+    expect(draftPlace("__init__ is fine", at(9))).toEqual(at(9));
+    // Words taken out since leave the caret at the end.
+    expect(draftPlace("Short", at(40))).toEqual(at(5));
+  });
+
+  it("shows the words around that place on one line", () => {
+    expect(draftExcerpt(DRAFT, blank.start)).toBe(
+      "…is fine. Ask for ___ copies by Thursday, and a proof.",
+    );
+    expect(draftExcerpt("Two\n\nlines", 0)).toBe("Two lines");
+    // At the end, enough of what came before to fill the row.
+    expect(draftExcerpt(DRAFT, DRAFT.length).length).toBeGreaterThan(30);
+    const emoji = draftExcerpt("🌷".repeat(60), 60);
+    expect(emoji.isWellFormed()).toBe(true);
+  });
+
+  it("counts lines at the text size in use", () => {
+    expect(tuckable(3 * 20.4, 1)).toBe(true);
+    expect(tuckable(3 * 20.4, 2)).toBe(false);
   });
 });
 
@@ -778,6 +894,135 @@ describe("drafts on the engine (F-073)", () => {
     await settle(() => theirs().length === 1);
     expect(theirs()).toEqual(["Check the disk\nAnd then"]);
     expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  /**
+   * The connection in use dies but still looks open: what the phone writes that `drops` picks
+   * reaches nothing, though it is recorded as sent.
+   */
+  function goDead(chat: EngineChat, drops: (frame: Record<string, unknown>) => boolean) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (drops(frame)) sent.push(frame);
+      else send(data);
+    }) as typeof socket.send;
+    return socket;
+  }
+
+  /** iOS ends the app; the next launch opens the task's chat over what the store kept. */
+  async function relaunch(
+    chat: EngineChat,
+    storage: ReturnType<typeof memoryStorage>,
+    drawn: Drawn,
+  ) {
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    return back;
+  }
+
+  it("#5864: words sent on a connection that died but looked open come back to their task's box when iOS ends the app while they wait for the connection", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold(() => true);
+    const dead = goDead(chat, () => true);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.sending]);
+    // At last the socket closes: the message waits to go again once the phone reconnects.
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.reconnect]);
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    expect(yours(back)).toEqual([]);
+  });
+
+  it("#5864: words whose one resend was lost on the next connection too come back to their task's box when iOS ends the app, and not before", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold(() => true);
+    const first = goDead(chat, () => true);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    first.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
+    // The next connection lets the phone in, and loses the message it sends again too.
+    const second = goDead(chat, (frame) => frame.kind === "message.send");
+    await settle(() => sentOn(chat).length === 2);
+    second.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    // In this launch it waits to go again by itself: nothing comes back to the box to go twice.
+    expect(field(drawn).props.value).toBe("");
+    expect(yours(drawn)).toEqual(["outgoing-waiting: Check the disk"]);
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(texts(back, "composer-returned")).toEqual([
+      "This may already have been sent. Look before you send it again.",
+    ]);
+    expect(yours(back)).toEqual([]);
+  });
+
+  it("#5864: words whose answer was lost though the engine took them don't come back when iOS ends the app once its message is in the chat", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold((frame) => frame.t === "result" || frame.t === "task.events");
+    await sendText(drawn, "Check the disk");
+    await settle(() => chat.held.waiting().some((frame) => frame.t === "result"));
+    chat.held.drop();
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => outboxOf(chat).length === 0);
+    await settle(() => !(storage.data.get(DRAFTS_KEY) ?? "").includes("Check the disk"));
+    expect(sentOn(chat)).toEqual(["Check the disk"]);
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("");
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  it("#5864: words that came back to the box after 10 minutes on a dead connection are in the box once after iOS ends the app", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => outboxOf(chat).length === 0);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    const back = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(yours(back)).toEqual([]);
   });
 });
 

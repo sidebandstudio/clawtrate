@@ -451,6 +451,35 @@ describe("a chat whose conversation OpenCode doesn't have", () => {
     expect(said).toContain("The launch is on Friday");
   });
 
+  it.each([
+    ["the new one is gone too", 2, ["The launch is on Friday", "This chat is deleted after this"]],
+    ["it is the chat's first message", 1, []],
+  ] as const)(
+    "#5658: a message that fails as its conversation is gone says to send it again, and goes on so: %s",
+    async (_, goneIn, earlier) => {
+      const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+        startEnv: (nth) => ({
+          ...itsOwn(nth),
+          FAKE_SILENT: "1",
+          ...(nth === goneIn && { FAKE_DELETED: "1" }),
+        }),
+      });
+      const { botId, taskId } = await otto(peer);
+      await send(peer, "command", "bot.update", { botId, permissions: "full" });
+      for (const text of earlier) await sends(peer, taskId, text);
+      const text = "Please say what you were given";
+      expect(await sends(peer, taskId, text)).toMatchObject({
+        status: "failed",
+        failureMessage:
+          "OpenCode doesn't have this conversation any more. Send your message again to go on with what's in this chat.",
+      });
+      expect(await sends(peer, taskId, text)).toMatchObject(FINISHED);
+      expect(pids).toHaveLength(goneIn + 1);
+      const { said } = await chatOf(peer, taskId);
+      for (const each of [...earlier, `]\n${text}`]) expect(said).toContain(each);
+    },
+  );
+
   it("#5829: OpenCode doesn't say that it's gone: the message fails, and no new one begins", async () => {
     const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
       startEnv: (nth) => ({ ...itsOwn(nth), FAKE_LOCKED: "1" }),

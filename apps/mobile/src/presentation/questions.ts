@@ -21,6 +21,7 @@ import {
   lineOf,
   readingContextOf,
   selectLateQuestions,
+  type ActionCall,
   type ApprovalCard,
   type ConnectionState,
   type GatewayStamp,
@@ -88,16 +89,34 @@ function questionIdOf(identity: string, callId: string): string {
   return id;
 }
 
-/** The card an action line's call asked, matched by the gateway's id for it, never by order. */
+/**
+ * Whether two runs named are one, through a queued turn's rename (`queueAliases`): another run can
+ * use the same call id. Where either names none, the call id alone decides.
+ */
+function sameRun(
+  transcript: Pick<Transcript, "queueAliases">,
+  a: string | null | undefined,
+  b: string | null | undefined,
+): boolean {
+  const canonical = (id: string) => transcript.queueAliases[id] ?? id;
+  return !a || !b || canonical(a) === canonical(b);
+}
+
+/**
+ * The card an action line's call asked, matched by the gateway's id for it, never by order, and by
+ * its run where both name one.
+ */
 function askedBy(
   cards: readonly QuestionCard[],
-  callId: string,
-  sessionKey: string,
+  call: Pick<ActionCall, "id" | "runId">,
+  transcript: Pick<Transcript, "sessionKey" | "queueAliases">,
 ): QuestionCard | undefined {
-  return cards.find((card) =>
-    [card.runId, sessionKey].some(
-      (identity) => identity && card.id === questionIdOf(identity, callId),
-    ),
+  return cards.find(
+    (card) =>
+      sameRun(transcript, card.runId, call.runId) &&
+      [card.runId, transcript.sessionKey].some(
+        (identity) => identity && card.id === questionIdOf(identity, call.id),
+      ),
   );
 }
 
@@ -116,8 +135,7 @@ export function askedRows(
     if (step.status !== "running" && step.status !== "waiting") return [];
     const call = callFromStep(step, run);
     const line = lineOf(call, ctx);
-    if (line.kind !== "question" || askedBy(transcript.questions, call.id, transcript.sessionKey))
-      return [];
+    if (line.kind !== "question" || askedBy(transcript.questions, call, transcript)) return [];
     return [
       { kind: "asked", id: call.id, title: `${line.verb} ${line.object}`, question: line.detail },
     ];
@@ -142,8 +160,13 @@ export function withQuestions(
   const cards = transcript.questions.filter(
     (card) => card.status === "pending" || !lateCards.some((late) => coversQuestion(late, card)),
   );
+  const live = activeRun(transcript)?.id;
+  // An asked line is a call of the run going on (`askedRows`).
   const asks = askedRows(transcript, connection).filter(
-    (ask) => !lateCards.some((late) => late.toolCallId === ask.id),
+    (ask) =>
+      !lateCards.some(
+        (late) => late.toolCallId === ask.id && sameRun(transcript, late.runId, live),
+      ),
   );
   if (approvals.length === 0 && cards.length === 0 && asks.length === 0 && lateCards.length === 0)
     return [...rows];
@@ -159,10 +182,16 @@ export function withQuestions(
   const placed = new Set<string>();
   rows.forEach((each, index) => {
     if (each.kind !== "action") return;
+    const call = each.calls[0]!;
     const left = cards.filter((card) => !placed.has(card.id));
-    const card = askedBy(left, each.id, transcript.sessionKey);
-    const late = lateCards.find((late) => late.toolCallId === each.id && !placed.has(late.id));
-    const ask = asks.find((asked) => asked.id === each.id);
+    const card = askedBy(left, call, transcript);
+    const late = lateCards.find(
+      (late) =>
+        late.toolCallId === call.id &&
+        sameRun(transcript, late.runId, call.runId) &&
+        !placed.has(late.id),
+    );
+    const ask = asks.find((asked) => asked.id === call.id && sameRun(transcript, live, call.runId));
     const request = card ? row(card) : late ? lateRow(late) : ask;
     if (request) {
       placed.add(request.id);
@@ -220,7 +249,6 @@ export function withQuestions(
   // and the messages that wait. With no run going on, what an ended run wrote is drawn live until
   // history holds it (`chatRows`): before that.
   const shelf = new Set(shelfMessages(transcript).map((message) => message.id));
-  const live = activeRun(transcript)?.id;
   let end = rows.findIndex(
     (each) =>
       (each.kind === "bot" &&

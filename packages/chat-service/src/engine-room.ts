@@ -109,7 +109,10 @@ const KEEPS = {
 export const HOLD_MS = 2 * MINUTE;
 /** After this its person reads that it waits. */
 export const SAY_MS = 10_000;
-/** How many may wait of one person and in one room. */
+/**
+ * How many may wait of one person and in one room. What runs in that chat counts for its person: the
+ * engine takes no more open ones there, and would refuse one that was told to wait.
+ */
 export const MAX_HELD = { person: 5, room: 10 };
 /** How long an engine may be gone while something runs before its person reads that. */
 export const AWAY_MS = 2 * MINUTE;
@@ -271,6 +274,17 @@ const asksNew = (delivery: ChatDelivery): boolean =>
           : delivery.text,
       );
 
+const DONE = { as: "status", status: "done" } as const;
+const signGone = ({ at, linkId, threadId }: Run): ChatSend => ({
+  t: "call",
+  id: "",
+  kind: "send",
+  sendId: "",
+  at,
+  linkId,
+  threadId,
+  what: DONE,
+});
 /** Whether its person still waits for it and hasn't heard that the engine is gone. */
 const waits = ({ told }: Run): boolean => !told;
 const token = (value: unknown, max = 64): value is string =>
@@ -516,8 +530,8 @@ export class EngineRoom implements EnginePort {
       const away = kept.get<Away>("away");
       if (!away) return;
       const runs = change(away.runs);
-      if (runs.length > 0) return kept.put("away", { ...away, runs } satisfies Away);
-      kept.delete("away");
+      if (runs.length > 0) kept.put("away", { ...away, runs } satisfies Away);
+      else kept.delete("away");
       return this.#alarm();
     }
     const { check: before, runs: had = [], ...rest } = socket.state!;
@@ -567,13 +581,24 @@ export class EngineRoom implements EnginePort {
     // Written down first, so that it is said once whatever comes of it.
     const told = runs.map((run): Run => (waits(run) ? { ...run, told: true } : run));
     kept.put("away", { at, runs: told } satisfies Away);
+    // Of one thread the newest alone. One with its answer there says nothing beside others at work.
     const lines = new Map<string, Run>();
-    for (const run of runs)
-      if (waits(run)) lines.set(`${run.linkId} ${run.alone ? run.eventId : run.threadId}`, run);
+    const lineOf = (run: Run) => (run.alone ? named(run) : laneOf(run));
+    for (const run of runs.filter(waits)) {
+      const line = lineOf(run);
+      const works = runs.findLast((one) => !one.whole && lineOf(one) === line);
+      lines.set(line, works ?? run);
+    }
     await Promise.allSettled(
       [...lines.values()].map(async (run) => {
         const link = kept.get<Link>(`link:${run.linkId}`);
-        if (link) await this.#parts.installation(link.installationId).away(this.#id, run);
+        if (!link) return;
+        const room = this.#parts.installation(link.installationId);
+        if (!run.whole) await room.away(this.#id, run);
+        // Beside its answer only the sign that it works may still stand, and none at an address. What
+        // stands there of one that waits stays.
+        else if (!run.alone && !this.#waiting().some(besides(run)))
+          await room.send(this.#id, signGone(run));
       }),
     );
     return true;
@@ -617,11 +642,9 @@ export class EngineRoom implements EnginePort {
     if (!("text" in delivery) || !this.#host.kept.get(`link:${delivery.linkId}`)) return false;
     const all = [...this.#held.values()].map((one) => one.delivery);
     const { eventId, linkId, senderId, threadId } = delivery;
-    if (
-      all.length >= MAX_HELD.room ||
-      all.filter((one) => one.senderId === senderId).length >= MAX_HELD.person
-    )
-      return false;
+    const theirs = all.filter((one) => one.senderId === senderId).length;
+    const running = this.#runs().filter((run) => run.linkId === linkId).length;
+    if (all.length >= MAX_HELD.room || theirs + running >= MAX_HELD.person) return false;
     const name = named(delivery);
     this.#held.set(name, { delivery, handed });
     const alone = delivery.reply !== undefined && { alone: true as const };
@@ -758,7 +781,7 @@ export class EngineRoom implements EnginePort {
     const there = besides(run);
     const waits = this.#waiting().findLast(there);
     if (waits) return void this.#tellHeld(waits, waits.told ? "held" : "running");
-    const runs = this.#runs().findLast(there);
+    const runs = this.#runs().findLast((run) => there(run) && !run.whole);
     if (!runs) return;
     if (!runs.told) return void this.#tell(runs, "running");
     const link = this.#host.kept.get<Link>(`link:${run.linkId}`);
@@ -1624,12 +1647,21 @@ export class EngineRoom implements EnginePort {
     const late = typeof eventId === "string" && kept.get(`late:${linkId} ${eventId}`);
     // Of a press, as nothing of a question's names a card that goes.
     if (late && !keep) return { outcome: "failed", why: "too-late" };
+    let send = frame as unknown as ChatSend;
+    const isIts = (run: Run) => run.linkId === linkId && run.eventId === eventId;
+    // The engine never heard that all of it was posted.
+    if (
+      as === "status" &&
+      status === "failed" &&
+      this.#runs().some((run) => isIts(run) && run.whole)
+    )
+      send = {
+        ...send,
+        what: { ...("alone" in send.what && { alone: send.what.alone }), ...DONE },
+      };
     // Nothing more comes for it by itself, whatever becomes of this.
     if (eventId !== undefined && (as === "card" || (as === "status" && status !== "working")))
-      this.#change((runs) =>
-        runs.filter((run) => run.linkId !== linkId || run.eventId !== eventId),
-      );
-    let send = frame as unknown as ChatSend;
+      this.#change((runs) => runs.filter((run) => !isIts(run)));
     // What went before it was given up has its outcome, and keeps it.
     if (late && !kept.get(`send:${sendId}`)) {
       if (!ends) return { outcome: "failed", why: "too-late" };
@@ -1639,7 +1671,7 @@ export class EngineRoom implements EnginePort {
         (one) => one.linkId === linkId && one.threadId === threadId,
       );
       if (others || send.reply !== undefined || "alone" in send.what) return { outcome: "posted" };
-      send = { ...send, what: { as: "status", status: "done" } };
+      send = { ...send, what: DONE };
     }
     const most = CALLS_A_DAY + (ends ? ENDS_PAST : 0);
     const link = this.#consume({ sendId, at }, linkId, keep, most);
@@ -1650,6 +1682,15 @@ export class EngineRoom implements EnginePort {
       .catch((): ChatSendOutcome => ({ outcome: "uncertain" }))
       .then((outcome) => {
         if (keep) this.#settle(sendId, outcome);
+        // Looked at anew, as a line from before may still say that this comes later.
+        if (send.last && outcome.outcome === "posted")
+          this.#change((runs) =>
+            runs.map((run) => {
+              if (!isIts(run)) return run;
+              const { told: _, ...rest } = run;
+              return { ...rest, whole: true };
+            }),
+          );
         this.#sending.delete(sendId);
         return outcome;
       });

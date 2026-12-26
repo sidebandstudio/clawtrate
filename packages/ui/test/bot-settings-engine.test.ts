@@ -10,6 +10,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type EngineAgent,
   type GatewayAccount,
   type HostInfo,
   type WorkMachine,
@@ -109,7 +110,9 @@ function draw(
     admin = true,
     host = false,
     workMachines = [],
+    engineAgents,
   }: {
+    engineAgents?: EngineAgent[];
     workMachines?: WorkMachine[];
     bot?: Bot;
     admin?: boolean;
@@ -122,6 +125,7 @@ function draw(
   const state: ClawtrateState = {
     ...initialState,
     ...{ connection, accounts, bots: [bot], workMachines },
+    ...(engineAgents && { engineAgents }),
   };
   const bridge = {
     info,
@@ -442,6 +446,57 @@ describe("Model and permissions", () => {
     // What is known is of the program here, not of the one where the bot works.
     expect(drawn({ ...BOT, worksOn: "m1" })).not.toContain(line);
     expect(draw(true, "ready", bound())).not.toContain(line);
+  });
+
+  it("#5658: has Update under that line, only for a bot that works here", () => {
+    const { accounts, ...more } = bound();
+    const old = accounts.map((each) => ({ ...each, programNeeds: "asks" as const }));
+    const row = { agent: "codex", state: "ready", programNeeds: "asks", canUpdate: true };
+    const engineAgents = [row as EngineAgent];
+    const has = (bot: Partial<Bot>) =>
+      draw(
+        true,
+        "ready",
+        { ...more, accounts: old },
+        { bot: { ...BOT, ...bot }, engineAgents },
+      ).includes('data-testid="agent-update"');
+    expect(has({ permissions: "ask" })).toBe(true);
+    expect(has({ permissions: "ask", worksOn: "m1" })).toBe(false);
+  });
+
+  it("#5658: too old for any bot, a line under what it runs on says so, with Update, only for a bot that works here", () => {
+    const { accounts, ...more } = bound();
+    const old = accounts.map((each) => ({ ...each, programNeeds: "runs" as const }));
+    const row = { agent: "codex", state: "ready", programNeeds: "runs", canUpdate: true };
+    const engineAgents = [row as EngineAgent];
+    const html = (bot: Partial<Bot>) =>
+      draw(...([true, "ready", { ...more, accounts: old }] as const), {
+        bot: { ...BOT, ...bot },
+        engineAgents,
+      });
+    const line = "needs an update, so it can";
+    for (const permissions of ["ask", "full"] as const) {
+      const here = html({ permissions });
+      expect(here.split('data-testid="agent-update"')).toHaveLength(2);
+      expect(here.split(line)).toHaveLength(2);
+      expect(here.indexOf(line)).toBeLessThan(here.indexOf('data-testid="agent-update"'));
+    }
+    const there = html({ worksOn: "m1" });
+    expect(there).not.toContain('data-testid="agent-update"');
+    expect(there).not.toContain(line);
+  });
+
+  it("#5658: one that left nothing that starts has Try again and the person's command under that line", () => {
+    const { accounts, ...more } = bound();
+    const old = accounts.map((each) => ({ ...each, programNeeds: "asks" as const }));
+    const row = {
+      ...{ agent: "codex", state: "ready", programNeeds: "asks", canUpdate: true },
+      ...{ updateBroke: true, updateCommand: "a command" },
+    };
+    const engineAgents = [row as EngineAgent];
+    const html = draw(true, "ready", { ...more, accounts: old }, { bot: BOT, engineAgents });
+    for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in Terminal"])
+      expect(html).toContain(each);
   });
 
   it("is disabled for a viewer who can't manage the bot, and shows its state", () => {

@@ -191,6 +191,7 @@ it("#5338: runs that the service told won't run are stopped before their places 
 
 it("#5338: a late message its person started goes on though it was told won't run, and its place hears no more of it than its end", async () => {
   const f = await atWork();
+  f.service.ahead += 20 * 60_000;
   f.engine.clock.advance(20 * 60_000);
   await soon(() => expect(f.service.signedIn).toHaveLength(2));
   await soon(() => expect(f.engine.links()?.reachable).toBe(true));

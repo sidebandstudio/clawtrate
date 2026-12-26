@@ -105,7 +105,7 @@ function liveDetails(
     if (holds(drawnCalls, id, run.id)) return [{ type: "break", id, ref: null }];
     if (
       openQuestions.size > 0 &&
-      (openQuestions.has(id) ||
+      (openQuestions.has(actionKey({ id, runId: run.id })) ||
         openQuestions.has(askUserQuestionId(run.id, id)) ||
         openQuestions.has(askUserQuestionId(transcript.sessionKey, id)))
     )
@@ -265,10 +265,14 @@ export function withRunActivity(
     if (row.kind === "event" || row.kind === "received" || (row.kind === "user" && !row.steered))
       turn = row.id;
     if (row.kind === "approval-card" && row.card.runId) approvalCards.add(row.card.runId);
-    if (row.kind === "asked" || row.kind === "question") questions.add(row.id);
+    if (row.kind === "question") questions.add(row.id);
+    // An asked line is the call of the run going on, a late card its own run's: another run can
+    // use the same call id.
+    if (row.kind === "asked" && active) questions.add(actionKey({ id: row.id, runId: active.id }));
     if (row.kind === "late-question") {
-      questions.add(row.card.toolCallId);
-      positions.set(row.card.toolCallId, at);
+      const key = actionKey({ id: row.card.toolCallId, runId: row.card.runId });
+      questions.add(key);
+      positions.set(key, at);
     }
     const time =
       row.kind === "question" || row.kind === "approval-card"
@@ -360,7 +364,7 @@ export function withRunActivity(
         if (holds(drawnCalls, id, run.id)) continue;
         if (
           questions.size > 0 &&
-          (questions.has(id) ||
+          (questions.has(actionKey({ id, runId: run.id })) ||
             questions.has(askUserQuestionId(run.id, id)) ||
             questions.has(askUserQuestionId(transcript.sessionKey, id)))
         )

@@ -409,6 +409,7 @@ export class ChatServices {
 
   #ready({ at, ended, late = [], links, reading = [], reads, stopped }: ChatReadyHeard): void {
     this.#ahead = at - this.#options.clock.now();
+    this.chat.setRight();
     this.#canRead = reads === true;
     // Before anything else, as anything else may send. Nothing goes until all of it is read.
     this.#hushed = true;
@@ -470,7 +471,7 @@ export class ChatServices {
    * press was about waits again, and so does its card there.
    */
   #late(linkId: string, eventId: string): void {
-    const seq = this.chat.late(linkId, eventId);
+    const seq = this.chat.late(linkId, eventId, this.#ahead);
     const sign = seq !== undefined && this.#signs.get(seq);
     if (sign) this.#signs.set(seq, { ...sign, late: true });
   }
@@ -658,7 +659,13 @@ export class ChatServices {
     // posts is exact.
     const { until = Infinity } = checked?.what.kind === "press" ? checked.what : {};
     if (this.#options.clock.now() + this.#ahead >= until) return;
-    const result = checked === undefined ? "refused" : this.#take(checked);
+    // By this computer's clock, as everything here compares it with that.
+    const reply = checked?.reply && {
+      ...checked.reply,
+      until: checked.reply.until - this.#ahead,
+    };
+    const result =
+      checked === undefined ? "refused" : this.#take({ ...checked, ...(reply && { reply }) });
     this.#socket.got({ t: "got", linkId, eventId, result });
     // After that word of it, as with its last link over the engine leaves.
     if (checked?.what.kind === "removed") this.#over(linkId, checked.what.why);
@@ -722,6 +729,7 @@ export class ChatServices {
       others,
       direct,
       sentAt,
+      ahead: this.#ahead,
       ...(reply && { replyUntil: reply.until, alone: true }),
     });
     if ("seq" in received) {
@@ -1411,9 +1419,10 @@ export class ChatServices {
     return { value: { request, url } };
   }
 
+  /** `until` is by the service's clock. */
   #lasts(personId: string, attempt: Attempt, until: number): void {
     const { clock } = this.#options;
-    const ms = Math.min(Math.max(until - clock.now(), 0), 15 * 60_000);
+    const ms = Math.min(Math.max(until - this.#ahead - clock.now(), 0), 15 * 60_000);
     attempt.stop();
     attempt.stop = clock.after(ms, () => this.#give(personId, attempt, "expired"));
   }
@@ -1456,7 +1465,7 @@ export class ChatServices {
     attempt.places.push(
       ...places.map(({ name, place }) => ({ place, name: text(name), at: null })),
     );
-    this.#lasts(personId, attempt, this.#options.clock.now() + 10 * 60_000);
+    this.#lasts(personId, attempt, this.#options.clock.now() + this.#ahead + 10 * 60_000);
     this.#choose(personId, attempt);
     return { value: null };
   };

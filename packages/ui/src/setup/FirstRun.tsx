@@ -14,13 +14,15 @@ import {
   type SignInAccount,
 } from "@clawtrate/core";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { runsComputer } from "../access.ts";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { ENGINE_AGENT_LOGOS } from "../agent-logos.ts";
 import { Creature } from "../Avatar.tsx";
+import { workingBots } from "../engine-update.ts";
 import { FolderNote } from "../import/BringParts.tsx";
 import { foundByProduct, type ChosenNote, type Found } from "../import/run.ts";
 import { BRING_WORDS as B, foundWords } from "../import/words.ts";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector, shallowEqual } from "../bridge.tsx";
 import { providerName } from "../bots/runs-on-words.ts";
 import { ChevronIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -250,15 +252,205 @@ type Held =
 const startsSignIn = (row: EngineAgent | undefined): boolean =>
   row !== undefined && (row.canSignIn || row.signsInBy !== undefined);
 
-/** An agent whose version there runs no bot, too old or not tried yet: nothing else of it counts. */
+/**
+ * An agent whose version there runs no bot, too old or not tried yet, or that doesn't start since
+ * an update failed: nothing else of it counts.
+ */
 const isOff = (row: EngineAgent): boolean =>
-  (row.programNeeds === "runs" || row.programUntried !== undefined) &&
+  (row.programNeeds === "runs" || row.programUntried !== undefined || row.updateBroke === true) &&
   row.state !== "not-found" &&
   row.state !== "looking";
 
 /** An agent that needs nothing more here: signed in, or its free models are chosen. */
 const isReady = (row: EngineAgent | undefined): boolean =>
   row !== undefined && !isOff(row) && (row.state === "ready" || row.freeModels === "chosen");
+
+/**
+ * What an update of `row`'s agent that waits says: the bots at work on it on the engine's computer,
+ * of those this person sees, and which of them go on only once somebody answers. One whose run is
+ * queued doesn't hold it up. Undefined while no update waits.
+ */
+function useUpdateWaits(row: EngineAgent | undefined): string | undefined {
+  const { accounts, bots, tasksByBot } = useClawtrateSelector(
+    (state) => ({ accounts: state.accounts, bots: state.bots, tasksByBot: state.tasksByBot }),
+    shallowEqual,
+  );
+  if (row?.updateWaits !== true) return undefined;
+  const on = bots.filter(
+    ({ id, worksOn }) =>
+      !worksOn &&
+      accounts.bindings.some((each) => each.botId === id && each.provider === row.agent),
+  );
+  const asking = workingBots({ bots: on, tasksByBot }, ["waiting"]);
+  const working = workingBots({ bots: on, tasksByBot }, ["running", "waiting"]);
+  const once = W.updatesOnce(AGENT_FACTS[row.agent].name, working);
+  return asking === null ? once : `${once} ${W.waitForAnswer(asking)}`;
+}
+
+/** Update on the row of an agent too old there, as pressed here or running since elsewhere. */
+function useAgentUpdate(row: EngineAgent | undefined) {
+  const bridge = useBridge();
+  const [press, setPress] = useState<"pending" | "failed" | null>(null);
+  const waits = useUpdateWaits(row);
+  const running = waits !== undefined || row?.updating === true || press === "pending";
+  const waited = useRef(false);
+  useEffect(() => {
+    waited.current = waits !== undefined;
+  }, [waits]);
+  return {
+    running,
+    waits,
+    failed: (press === "failed" || row?.updateBroke === true) && !running,
+    update: () => {
+      if (row === undefined || running) return;
+      setPress("pending");
+      bridge.invoke({ type: "updateAgent", agent: row.agent }).then(
+        (end) => setPress(end.result === "failed" ? "failed" : null),
+        // Cut off while it waited: nothing was tried, and the row says whether it still waits.
+        () => setPress(waited.current ? null : "failed"),
+      );
+    },
+  };
+}
+
+/** Has the engine look at its agents again. */
+function LookAgain() {
+  const bridge = useBridge();
+  return (
+    <div className="fr-acts">
+      <Button
+        primary={false}
+        onClick={() => void bridge.invoke({ type: "refreshAccounts", fresh: true }).catch(() => {})}
+      >
+        {W.checkAgain}
+      </Button>
+    </div>
+  );
+}
+
+/** The engine said how a person updates it: one from before says nothing. */
+const saysHow = (row: EngineAgent): boolean =>
+  row.homebrewAhead === true || row.updateTo !== undefined || row.updateCommand !== undefined;
+
+/**
+ * What a person runs to update an agent themselves, behind Other ways, or why nothing is there.
+ * `inRow`, the agent's own row already has Check again.
+ */
+function UpdateByHand({ row, inRow = false }: { row: EngineAgent; inRow?: boolean }) {
+  if (row.homebrewAhead) return <p className="fr-line">{W.homebrewAhead}</p>;
+  if (row.updateTo !== undefined)
+    return (
+      <>
+        <p className="fr-line">{W.updateYourself(AGENT_FACTS[row.agent].name, row.updateTo)}</p>
+        {!inRow && <LookAgain />}
+      </>
+    );
+  if (row.updateCommand === undefined) return null;
+  return (
+    <OtherWays line={W.updateByHand}>
+      <Code line={row.updateCommand} />
+      <LookAgain />
+    </OtherWays>
+  );
+}
+
+/**
+ * Under a line that says an agent is too old: Update where the engine can, else the person's own
+ * ways. Nothing once it isn't, where the engine says no way, or for someone who may not change what
+ * the computer runs.
+ */
+export function AgentUpdate({
+  agent,
+  className = "",
+}: {
+  agent: string | null | undefined;
+  className?: string;
+}) {
+  const connection = useClawtrateSelector((state) => state.connection);
+  const agents = useClawtrateSelector((state) => state.engineAgents);
+  const row = agents?.find((each) => each.agent === agent);
+  const { running, waits, failed, update } = useAgentUpdate(row);
+  if (row?.programNeeds === undefined || !connection.canManage || !runsComputer(connection))
+    return null;
+  if (!running && !failed && !row.canUpdate && !saysHow(row)) return null;
+  const { name } = AGENT_FACTS[row.agent];
+  return (
+    <div className={`fr-update ${className}`.trim()} data-testid="agent-update">
+      {running && (
+        <p className="fr-line" role="status">
+          {waits ?? <span className="fr-shim">{W.updating(name)}</span>}
+        </p>
+      )}
+      {failed && (
+        <p className="fr-line" role="alert">
+          {row.updateBroke ? W.brokeUpdating(name) : W.didntUpdate(name)}
+        </p>
+      )}
+      {!running && !failed && row.updateLosesChats && (
+        <p className="fr-line">{W.losesChats(name, connection.computer ?? "this computer")}</p>
+      )}
+      {!running && row.canUpdate && (
+        <div className="fr-acts">
+          <Button primary={false} onClick={update}>
+            {failed ? W.tryAgain : W.update}
+          </Button>
+        </div>
+      )}
+      {!running && (failed || !row.canUpdate) && <UpdateByHand row={row} />}
+    </div>
+  );
+}
+
+/** An agent's row while it is too old there to run any bot. */
+function OldAgent({
+  row,
+  computer,
+  primary,
+  fold,
+  checkAgain,
+}: {
+  row: EngineAgent;
+  computer: string;
+  primary: boolean;
+  fold: Fold | undefined;
+  checkAgain: () => void;
+}) {
+  const { agent, state } = row;
+  const { name } = AGENT_FACTS[agent];
+  const { running, waits, failed, update } = useAgentUpdate(row);
+  return (
+    <li className="fr-agent" data-agent={agent} data-state={state} data-fold={fold}>
+      <div className="fr-row">
+        <AgentLogo logo={ENGINE_AGENT_LOGOS[agent]} className="fr-mark" />
+        <div className="fr-grow">
+          <p className="fr-name">{name}</p>
+          <p className="fr-line" role={running ? "status" : failed ? "alert" : undefined}>
+            {running
+              ? (waits ?? <span className="fr-shim">{W.updating(name)}</span>)
+              : failed
+                ? row.updateBroke
+                  ? W.brokeUpdating(name)
+                  : W.didntUpdate(name)
+                : W.updateFirst(name, computer)}
+          </p>
+          {!running && !failed && row.updateLosesChats && (
+            <p className="fr-line">{W.losesChats(name, computer)}</p>
+          )}
+        </div>
+        {!running && (
+          <Button primary={primary} onClick={row.canUpdate ? update : checkAgain}>
+            {!row.canUpdate ? W.checkAgain : failed ? W.tryAgain : W.update}
+          </Button>
+        )}
+      </div>
+      {!running && (failed || !row.canUpdate) && saysHow(row) && (
+        <div className="fr-by-hand">
+          <UpdateByHand row={row} inRow />
+        </div>
+      )}
+    </li>
+  );
+}
 
 /** The agent's own sign-in command, behind Other ways, for a sign-in that didn't finish. */
 function SignInCommand({
@@ -1470,6 +1662,17 @@ export function FirstRun({
     const { agent, state } = row;
     const facts = AGENT_FACTS[agent];
     const off = isOff(row);
+    if (off && row.programUntried === undefined)
+      return (
+        <OldAgent
+          key={agent}
+          row={row}
+          computer={computer}
+          primary={lead === agent}
+          fold={fold}
+          checkAgain={() => checkAgain(agent)}
+        />
+      );
     const signsIn = agent === "opencode" && state === "not-signed-in" && !off;
     const command =
       state === "not-found"
@@ -1481,11 +1684,7 @@ export function FirstRun({
     let end: ReactNode = null;
     if (state === "looking") line = <span className="fr-shim">{W.looking(computer)}</span>;
     else if (state === "not-found") line = W.notYet(computer);
-    else if (off)
-      line =
-        row.programUntried === undefined
-          ? W.updateFirst(facts.name, computer)
-          : W.untried(facts.name, row.programUntried);
+    else if (off) line = W.untried(facts.name, row.programUntried!);
     else if (signsIn) line = W.noFreeModels;
     else if (state === "not-signed-in") line = W.signInByHand;
     else if (state === "unchecked") line = W.unchecked(facts.name);
