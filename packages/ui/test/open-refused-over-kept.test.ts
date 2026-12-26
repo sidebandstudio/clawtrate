@@ -94,17 +94,17 @@ function drawn(transcript: Transcript | undefined, openError: string | null, kep
 }
 
 describe("a chat of a kept view the host refuses to open", () => {
-  it("#ISSUE: says why over the kept words, with Try again", () => {
+  it("#6121: says why over the kept words, with Try again", () => {
     const html = drawn(words, REFUSED);
     for (const said of [WORDS, `>${REASON}<`, "Try again"]) expect(html).toContain(said);
   });
 
-  it("#ISSUE: says why where no words were kept", () => {
+  it("#6121: says why where no words were kept", () => {
     const html = drawn(undefined, REFUSED);
     for (const said of [`>${REASON}<`, "Try again"]) expect(html).toContain(said);
   });
 
-  it("#ISSUE: says nothing while nothing was refused, nor once the chat is its own", () => {
+  it("#6121: says nothing while nothing was refused, nor once the chat is its own", () => {
     expect(drawn(words, null)).not.toContain("Try again");
     expect(drawn(words, REFUSED, false)).not.toContain(REASON);
   });

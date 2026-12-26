@@ -94,7 +94,7 @@ const end = (sent: Promise<unknown>) =>
 beforeEach(() => void vi.useFakeTimers());
 afterEach(() => void vi.useRealTimers());
 
-it("#ISSUE: a chat opened as the connection comes up is asked for once more on that connection", async () => {
+it("#6121: a chat opened as the connection comes up is asked for once more on that connection", async () => {
   const { bridge, asked, welcomed, changed, tell } = await appWindow();
   welcomed();
   const opened = end(bridge.send(OPEN));
@@ -112,7 +112,7 @@ it("#ISSUE: a chat opened as the connection comes up is asked for once more on t
   expect(asked).toHaveLength(2);
 });
 
-it("#ISSUE: a connection that comes up again meanwhile is asked once too", async () => {
+it("#6121: a connection that comes up again meanwhile is asked once too", async () => {
   const { bridge, asked, welcomed, tell } = await appWindow();
   welcomed();
   const opened = end(bridge.send(OPEN));
@@ -127,7 +127,7 @@ it("#ISSUE: a connection that comes up again meanwhile is asked once too", async
   expect(asked).toHaveLength(3);
 });
 
-it("#ISSUE: an open refused for another reason isn't asked for again, and says why", async () => {
+it("#6121: an open refused for another reason isn't asked for again, and says why", async () => {
   const { bridge, asked, refuses, welcomed, tell } = await appWindow();
   refuses("A view can hold 8 tasks open at once.");
   expect(await end(bridge.send(OPEN))).toBe("A view can hold 8 tasks open at once.");
@@ -137,7 +137,7 @@ it("#ISSUE: an open refused for another reason isn't asked for again, and says w
   expect(asked).toEqual([OPEN]);
 });
 
-it("#ISSUE: a chat left before the window hears of the connection is closed, never opened", async () => {
+it("#6121: a chat left before the window hears of the connection is closed, never opened", async () => {
   const { bridge, asked, welcomed, tell } = await appWindow();
   welcomed();
   const opened = end(bridge.send(OPEN));
@@ -149,7 +149,7 @@ it("#ISSUE: a chat left before the window hears of the connection is closed, nev
   expect(asked).toEqual([OPEN, CLOSE, CLOSE]);
 });
 
-it("#ISSUE: an open never follows to another computer or another engine", async () => {
+it("#6121: an open never follows to another computer or another engine", async () => {
   const elsewhere = await appWindow();
   elsewhere.welcomed();
   const first = end(elsewhere.bridge.send(OPEN));
@@ -170,7 +170,7 @@ it("#ISSUE: an open never follows to another computer or another engine", async 
   expect(replaced.asked).toEqual([OPEN]);
 });
 
-it("#ISSUE: an open refused with no new connection to come says so after a while", async () => {
+it("#6121: an open refused with no new connection to come says so after a while", async () => {
   const { bridge, asked, refuses } = await appWindow();
   refuses(NOT_YET);
   const opened = end(bridge.send(OPEN));
