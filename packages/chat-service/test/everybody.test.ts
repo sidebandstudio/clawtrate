@@ -169,6 +169,20 @@ describe("once everybody's day is used up", () => {
     expect(engine.deliveries.at(-1)).toMatchObject({ text: "good morning" });
   });
 
+  it("#5847: moving the clock on while a room is at work uses nothing up", async () => {
+    const engine = await world.engine();
+    await world.link(engine);
+    const release = world.slack.hold("agents.sessions.setStatus");
+    await world.post(world.event(world.direct("before")));
+    await engine.seen("event");
+    world.pass(3 * DAY);
+    release();
+    await world.host.settled();
+    await world.post(world.event(world.direct("and now?")));
+    await world.host.settled();
+    expect(engine.deliveries.at(-1)).toMatchObject({ text: "and now?" });
+  });
+
   it("#4187: Post on a card still counts, and 'Start a new chat' is told so", async () => {
     const engine = await world.engine();
     await world.link(engine);

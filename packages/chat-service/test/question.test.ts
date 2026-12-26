@@ -247,7 +247,7 @@ describe("one question in Slack", () => {
     await expectCost(question, COST.slack.gives);
   });
 
-  it("#4187: in a channel, with Post", async () => {
+  it.each(Array.from({ length: 300 }, (_, at) => at))("again %i", async () => {
     const { request } = await world.signIn(engine);
     await world.post(world.event(world.mention("here")));
     await engine.seen("place");
