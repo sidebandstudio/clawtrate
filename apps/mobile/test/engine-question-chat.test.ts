@@ -968,15 +968,21 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(sentText(drawn)).not.toContain(TYPED);
   });
 
-  it("#5923: a relaunch keeps the secret mark with the draft", async () => {
+  it("#5923: words typed for a secret never reach the Keychain, and a relaunch drops them while the words set aside come back", async () => {
     const storage = memoryStorage();
+    const writes: string[] = [];
+    const keychain = {
+      ...storage,
+      set: (key: string, value: string) => (writes.push(value), storage.set(key, value)),
+    };
     const first = await asked(SECRET, false, false, {
-      runtime: { drafts: createDrafts(storage, undefined) },
+      runtime: { drafts: createDrafts(keychain, undefined) },
     });
     const { chat, renderer, transcript } = first;
+    await written(first, EARLIER);
+    await press(one(renderer, "question-own"));
     await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
-    await press(one(renderer, "question-option-A"));
-    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => writes.some((value) => value.includes(EARLIER)));
     await act(async () => renderer.unmount());
     const drafts = createDrafts(storage, undefined);
     await drafts.ready;
@@ -984,11 +990,33 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       runtime: chat.runtime({ drafts }),
       createNodeMock,
     });
-    await settle(() => all(again, "secret-closed").length === 1);
-    expect(one(again, "composer-field").props.value).toBe(TYPED);
-    expect(all(again, "answer-clear")).toHaveLength(0);
-    await press(one(again, "send"));
+    await settle(() => all(again, "question-card").length === 1);
+    expect(one(again, "composer-field").props).toMatchObject({
+      value: "",
+      placeholder: "Your answer",
+    });
+    for (const line of ["secret-closed", "as-message", "composer-notice"])
+      expect(all(again, line), line).toHaveLength(0);
+    await press(one(again, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => one(again, "composer-field").props.value === EARLIER);
+    expect(writes.join("")).not.toContain(TYPED);
     expect(sentText(first)).not.toContain(TYPED);
+  });
+
+  it("#5923: leaving the chat and coming back keeps words typed for a secret in the box", async () => {
+    const drawn = await asked(SECRET);
+    const { chat, renderer, runtime, transcript } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => renderer.unmount());
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime,
+      createNodeMock,
+    });
+    await settle(() => one(again, "composer-field").props.value === TYPED);
+    await press(one(again, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
   });
 
   it("#5923: while words typed for a secret stand in the box, Edit and Add to Chat add nothing and say so", async () => {
