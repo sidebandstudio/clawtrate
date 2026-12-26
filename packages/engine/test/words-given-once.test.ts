@@ -18,7 +18,7 @@ const ask = (kind: "question" | "approval"): ScriptStep => ({
   prompt: "Which one?",
   options: kind === "approval" ? [{ id: "allow_once", label: "Allow" }] : [],
 });
-const maybe = (what: string, { bot = "Ada", who = bot } = {}) =>
+const maybe = (what: string, { bot = "Ada", who = bot }: { bot?: string; who?: string } = {}) =>
   `Clawtrate restarted before it could tell whether ${bot} got ${what}. ` +
   `Check what ${who} did before you send it again.`;
 
