@@ -135,8 +135,17 @@ export async function reach(
   const said = sshLines(proof.stderr);
   if (said.includes(SSH_RESOLVE_FAILED)) return { state: "unreachable" };
   const known = await lookUp(box, settings, signal);
-  if (!isWhole(known) || ![0, 1, KEYS_UNREAD].includes(known.code ?? -1))
+  if (!isWhole(known) || ![0, 1, KEYS_UNREAD].includes(known.code ?? -1)) {
+    // A sign-in banner can mention a network error. Only take one from ssh's connection line.
+    if (known.missing && !said.includes(SSH_KEY_REFUSED)) {
+      const reason = /^ssh: connect to host \S+ port \d+: (.+)$/m.exec(said)?.[1];
+      const failure = SSH_PHRASES.find(({ phrase, state }) =>
+        state === "sign-in-failed" ? said.includes(phrase) : reason === phrase,
+      );
+      if (failure?.state === "unreachable") return { state: "unreachable" };
+    }
     return { state: "ssh-failed" };
+  }
   const changed = SSH_KEY_CHANGED.test(said);
   const revoked = /revoked/i.test(said) ? ({ revoked: true } as const) : null;
   const refused = said.includes(SSH_KEY_REFUSED) && !changed;

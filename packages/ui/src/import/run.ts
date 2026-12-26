@@ -152,8 +152,21 @@ async function previewed(
   }
 }
 
-/** What a chosen folder that brought nothing says under Choose folder. */
-export type ChosenNote = "refused" | "link" | "missing" | "empty" | "failed" | "interrupted";
+/**
+ * What a chosen folder that brought nothing says under Choose folder. "windows": it is on Windows,
+ * where choosing a folder isn't available yet.
+ */
+export type ChosenNote =
+  | "refused"
+  | "link"
+  | "missing"
+  | "empty"
+  | "failed"
+  | "interrupted"
+  | "windows";
+
+/** A path as Windows gives one, from a drive or a share: no other system's picker does. */
+const WINDOWS_PATH = /^(?:[a-z]:|\\)/i;
 
 /**
  * The engine's refusal of a chosen folder, its `CHOSEN_REFUSED` (held equal by a test), found
@@ -166,7 +179,7 @@ export const ENGINE_CHOSEN_LINK = `${ENGINE_CHOSEN_REFUSED} A folder on its path
 export const ENGINE_CHOSEN_MISSING = `${ENGINE_CHOSEN_REFUSED} Nothing is at that path.`;
 
 /** The note for a chosen folder's rejection, by the engine's sentence in it. */
-function refusalNote(error: unknown): Exclude<ChosenNote, "empty" | "interrupted"> {
+function refusalNote(error: unknown): Exclude<ChosenNote, "empty" | "interrupted" | "windows"> {
   const said = error instanceof Error ? error.message : "";
   if (said.includes(ENGINE_CHOSEN_LINK)) return "link";
   if (said.includes(ENGINE_CHOSEN_MISSING)) return "missing";
@@ -252,8 +265,8 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
   /**
    * The home in a folder the person chose, read with the rest, by its id; "refused", "link" or
    * "missing" when the engine refuses the folder, "empty" when it has no bots, "failed" when it
-   * couldn't be asked, and null when the app moved to another engine. None of these folders is
-   * kept.
+   * couldn't be asked, "windows" for a folder on Windows, which the engine is never asked about,
+   * and null when the app moved to another engine. None of these folders is kept.
    */
   const choose = useCallback(
     async (path: string): Promise<{ home: string } | Exclude<ChosenNote, "interrupted"> | null> => {
@@ -261,6 +274,7 @@ export function useFound(bridge: ClawtrateBridge, enabled: boolean, engine: stri
       // is connected by then: a folder chosen on one engine is never read on another (#2381).
       const moved = () => connectedEngine(bridge.getState().connection) !== engine;
       if (engine === null || moved()) return null;
+      if (WINDOWS_PATH.test(path)) return "windows";
       let home: ImportHome | undefined;
       try {
         home = (await bridge.invoke({ type: "importHomes", path }))[0];

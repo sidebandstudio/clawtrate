@@ -1577,9 +1577,16 @@ export function writtenByPerson<T>(
 export function watchMemory(place: MemoryPlace, now: () => number): () => void {
   const { record } = place;
   const dropNotes = (botId: string, taskId: string, notes: MemoryFile) => {
-    record.memoryRows().forget(keyOf(botId, notes));
+    const key = keyOf(botId, notes);
     try {
       removeTaskNotes(place.botsRoot, botId, taskId);
+    } catch {
+      // Another program may still have the file open. The next start tries again.
+      record.memoryRows().keepForRemoval(key);
+      return;
+    }
+    record.memoryRows().forget(key);
+    try {
       // What the bot forgot from them goes too: the person deleted the task with its notes.
       changeArchive(place, botId, BOT_ARCHIVE, (text) =>
         archived(text)
@@ -1587,7 +1594,7 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
           .reduce((rest, { line }) => withoutLine(rest, line), text),
       );
     } catch {
-      // Its bot's folder is gone: nothing there to remove.
+      // The archive may be unavailable even after the notes are gone.
     }
   };
   // Notes the engine recorded for a task deleted while it stopped before they went.

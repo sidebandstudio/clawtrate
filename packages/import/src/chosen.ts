@@ -3,6 +3,7 @@
 import { lstatSync, realpathSync, type Stats } from "node:fs";
 import { join, parse, resolve, sep } from "node:path";
 import { WHY, findInside, isFile } from "./files.ts";
+import { foldersOf, isWithin } from "./same-folder.ts";
 
 const isInside = (path: string, folder: string): boolean =>
   path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
@@ -31,7 +32,8 @@ export function chosenHomeKind(
   dir: string,
   keepOut: readonly string[],
 ): "openclaw" | "hermes" | "link" | "missing" | undefined {
-  if (keepOut.some((folder) => isInside(dir, realOrResolved(folder)))) return undefined;
+  const kept = keepOut.map(realOrResolved);
+  if (kept.some((folder) => isInside(dir, folder))) return undefined;
   const { root } = parse(dir);
   let path = root;
   let stat: Stats | undefined;
@@ -43,6 +45,8 @@ export function chosenHomeKind(
       if (stat.isSymbolicLink()) return "link";
     }
     if (stat === undefined || !stat.isDirectory()) return undefined;
+    // Again as the system names it: the text it came as may be another name of a kept folder.
+    if (isWithin(realOrResolved(dir), foldersOf(kept))) return undefined;
     const uid = process.getuid?.();
     if (uid !== undefined && stat.uid !== uid) return undefined;
     const settings = findInside(dir, "openclaw.json");

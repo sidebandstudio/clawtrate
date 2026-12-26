@@ -74,6 +74,30 @@ for (const size of [WIDE, PHONE]) {
   test.describe(`ask about office files ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
 
+    for (const [scene, name, body, where] of [
+      ["artifact-deck", "crew-talk.pptx", "pptx", "slides 1–3"],
+      ["artifact-word", "trail-report.docx", "docx", "under Trail maintenance report"],
+    ] as const) {
+      test(`#1627: Select All in the reading view keeps the place of a quote from ${name}`, async ({
+        page,
+      }) => {
+        await open(page, scene);
+        await show(page, name, body);
+        await page.getByTestId("artifact-wide").click();
+        await expect(page.getByTestId("reading-bar")).toBeVisible();
+        await reader(page).press("ControlOrMeta+a");
+        await action(page).click();
+        // On a phone the drawer closes and the quote moves back to the conversation.
+        if (size.phone) await expect(reader(page)).toBeHidden();
+        else await expect(field(page)).toBeFocused();
+        await expect(chips(page).locator("span")).toHaveText(where);
+        await still(page);
+        await expect(page.getByTestId("composer")).toHaveScreenshot(
+          `ask-all-${body}-dark-${size.name}.png`,
+        );
+      });
+    }
+
     test("#1370: a slide's chip names its slide, and matches its baseline", async ({ page }) => {
       await open(page, "artifact-deck");
       await show(page, "crew-talk.pptx", "pptx");
@@ -284,6 +308,17 @@ for (const size of [PHONE, NARROW]) {
 
 test.describe("ask about office files behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1627: a selection from the preview edge names only the selected slide by its own number", async ({
+    page,
+  }) => {
+    await open(page, "artifact-deck");
+    await show(page, "crew-talk.pptx", "pptx");
+    // Make slide 2 the first one drawn so its position cannot stand in for its number.
+    await slide(page, 1).evaluate((element) => element.remove());
+    await quote(page, reader(page).locator(".reader-preview"), paragraph(page, 2, "Old mill"));
+    await expect(chips(page).locator("span")).toHaveText("slide 2");
+  });
 
   test("#1370: a presentation names the slide, its notes, the slides a passage runs across, and a cut deck's own number", async ({
     page,

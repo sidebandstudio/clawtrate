@@ -397,7 +397,7 @@ export function Shell({
   const closeRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const shellWidth = useElementWidth(shellRef);
-  const layout = useMainLayout(mainRef);
+  const layout = useMainLayout(mainRef, settings !== null);
   const onePane = shellWidth !== null && shellWidth < ONE_PANE_BELOW;
   // The sidebar's width (#792): the one this device keeps, else the default, fitted to the window.
   // At phone width the sidebar is the list pane and has no width of its own.

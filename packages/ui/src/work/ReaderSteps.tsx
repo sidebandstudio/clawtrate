@@ -13,11 +13,13 @@ export function ReaderSteps({
   place,
   onStep,
   focusRef,
+  controlsRef,
 }: {
   place: ReaderPlace;
   onStep: (step: Step) => void;
   /** The button pressed before the reader moved: it has focus again in the new file's head. */
   focusRef?: React.RefObject<Step | null>;
+  controlsRef?: React.Ref<HTMLSpanElement>;
 }) {
   const previous = useRef<HTMLButtonElement>(null);
   const next = useRef<HTMLButtonElement>(null);
@@ -47,7 +49,7 @@ export function ReaderSteps({
     );
   };
   return (
-    <span className="reader-steps" data-testid="reader-steps">
+    <span className="reader-steps" data-testid="reader-steps" ref={controlsRef}>
       {button("previous")}
       <span className="reader-place">{placeWords(place)}</span>
       {button("next")}

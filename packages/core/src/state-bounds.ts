@@ -1424,6 +1424,7 @@ const item = flagged<TranscriptItem>()({
   model: NAME,
   pictures: list(MAX_PICTURES_PER_ITEM, picture, { pool: "pictures" }),
   files: list(MAX_FILES_PER_ITEM, chatFile, { pool: "files" }),
+  handedOrdinal: NUMBER,
   attachments: list(MAX_ATTACHMENTS_PER_ITEM, sentAttachment, { pool: "attachments" }),
   links: list(MAX_SENT_LINKS_PER_ITEM, sentLink),
   quotes: list(MAX_QUOTES, replyQuote, { pool: "quotes" }),

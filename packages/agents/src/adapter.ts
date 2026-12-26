@@ -359,9 +359,10 @@ export interface DeviceSignIn {
   readonly exited: Promise<void>;
 }
 
+/** `find-late`: the look for the program took too long, so nothing was started. */
 export type DeviceSignInStart =
   | { readonly started: DeviceSignIn }
-  | { readonly failed: "not-found" | "device-off" | "could-not-start" };
+  | { readonly failed: "not-found" | "device-off" | "could-not-start" | "find-late" };
 
 export interface LookInput {
   readonly env: Readonly<Record<string, string>>;

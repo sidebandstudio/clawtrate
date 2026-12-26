@@ -1,4 +1,11 @@
-import { createStore, gatewayStamp, initialState, type Bot, type Task } from "@clawtrate/core";
+import {
+  createStore,
+  gatewayStamp,
+  initialState,
+  type Bot,
+  type Store,
+  type Task,
+} from "@clawtrate/core";
 import {
   createElement,
   useContext,
@@ -29,6 +36,7 @@ import {
   type BarProps,
 } from "../src/components/VerticalBar.tsx";
 import { ThreadLinksContext } from "../src/thread-links.ts";
+import type { PickedFile } from "../src/host/pickers.ts";
 import type { Tap } from "../src/host/push.ts";
 import type { WindowShape } from "../src/presentation/panes.ts";
 import type { Chat } from "../src/screens/Chat.tsx";
@@ -43,7 +51,12 @@ import { front } from "./navigation-native.ts";
 
 const drafts = createDrafts(memoryStorage());
 const work = { follow: vi.fn(), unfollow: vi.fn() };
-const client = { store: createStore(initialState) };
+const client = {
+  store: createStore(initialState),
+  get state() {
+    return this.store.get();
+  },
+};
 
 const native = vi.hoisted(() => ({
   base: null as Runtime | null,
@@ -58,6 +71,14 @@ const native = vi.hoisted(() => ({
   /** The notification tap that launched the app, and the one listening for taps since. */
   launchTap: null as Tap | null,
   tapped: null as ((tap: Tap) => void) | null,
+  /** The listener for files opened in Clawtrate, and every runtime's way to listen. */
+  openedFile: null as ((file: PickedFile) => void) | null,
+  opened: (listener: (file: PickedFile) => void) => {
+    native.openedFile = listener;
+    return () => {
+      native.openedFile = null;
+    };
+  },
   /** How many times a Duplicate sheet was mounted. */
   duplicateSheets: 0,
 }));
@@ -104,7 +125,7 @@ vi.mock("../src/reads.ts", () => ({
 vi.mock("../src/runtime.ts", async () => ({
   RuntimeContext: (await import("react")).createContext(null),
   shownRuntime: (() => {
-    const shown = {};
+    const shown = { opened: native.opened };
     return { get: () => native.base ?? shown, subscribe: () => () => {} };
   })(),
   useRuntime: (() => {
@@ -443,6 +464,54 @@ function shown(root: ReactTestInstance, type: string) {
   return found[0]!;
 }
 
+/** A paired computer, Forge, numbered by when it was paired. */
+const pair = (machines: Store<readonly Runtime[]>, generation: number) => {
+  const gatewayId = `engine-${generation}`;
+  const stamp = { gatewayId, target: 0, connectedAt: 1 };
+  const state = {
+    ...initialState,
+    connection: {
+      ...initialState.connection,
+      ...stamp,
+      engine: true,
+      status: "connected" as const,
+      computer: "Forge",
+      canOperate: true,
+    },
+    discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
+    bots: [bot],
+    tasksByBot: { [bot.id]: [first, second] },
+  };
+  return {
+    machines,
+    generation,
+    client: { state, store: createStore(state) },
+    engineSession: {
+      engineId: gatewayId,
+      host: `machine-${generation}.example`,
+      computer: "Forge",
+      named: true,
+    },
+    engine: true,
+    drafts: createDrafts(memoryStorage()),
+    work,
+    send: native.send,
+    redact: (s: string) => s,
+    redactExcerpt: (s: string) => s,
+    arrangements: { get: () => null },
+    opened: native.opened,
+    taps: {
+      launched: () => null,
+      listen: (listener: (tap: Tap) => void) => {
+        native.tapped = listener;
+        return () => {
+          native.tapped = null;
+        };
+      },
+    },
+  } as unknown as Runtime;
+};
+
 async function draw() {
   let renderer!: ReactTestRenderer;
   await act(async () => {
@@ -667,6 +736,87 @@ describe("#3272: screens on the system's stack", () => {
     await act(async () => shown(root, "ImportSheet").props.onClose(null));
     expect(shown(root, "Home")).toBeDefined();
   });
+});
+
+it("#6036: a file opened in Clawtrate waits for an engine and its connection, then opens Import with the file", async () => {
+  const file = {
+    uri: "file:///app/Documents/Inbox/wren.clawtrate-bot.json",
+    name: "wren.clawtrate-bot.json",
+    mimeType: "application/json",
+    bytes: 120,
+  };
+  const renderer = await shell();
+  const { root } = renderer;
+  await act(async () => native.openedFile!(file));
+  expect(host(root, "ImportSheet")).toHaveLength(0);
+  // Back from the app the file came from, the engine's connection opens again first.
+  const connection = (status: "connecting" | "connected") => {
+    const now = client.store.get();
+    client.store.set({
+      ...now,
+      connection: { ...now.connection, engine: true, canOperate: true, status },
+    });
+    // This mock's state is read as the app draws: drawn again, as the store's change would.
+    return act(async () => renderer.update(createElement(App, {})));
+  };
+  await connection("connecting");
+  expect(host(root, "ImportSheet")).toHaveLength(0);
+  await connection("connected");
+  expect(front(root).props).toMatchObject({
+    name: "import",
+    options: { presentation: "formSheet" },
+  });
+  expect(shown(root, "ImportSheet").props.opened).toEqual(file);
+  await act(async () => shown(root, "ImportSheet").props.onClose(null));
+  expect(shown(root, "Home")).toBeDefined();
+});
+
+it("#6036: a file opened before any computer is paired is kept, and Import opens with it once the first one connects", async () => {
+  const file = {
+    uri: "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
+    name: "wren.clawtrate-bot.json",
+    mimeType: "application/json",
+    bytes: 120,
+  };
+  const renderer = await draw();
+  const { root } = renderer;
+  expect(host(root, "Welcome")).toHaveLength(1);
+  await act(async () => native.openedFile!(file));
+  expect(host(root, "Welcome")).toHaveLength(1);
+  const machines = createStore<readonly Runtime[]>([]);
+  native.base = pair(machines, 1);
+  machines.set([native.base]);
+  await act(async () => renderer.update(createElement(App, {})));
+  expect(front(root).props).toMatchObject({ name: "import" });
+  const sheet = shown(root, "ImportSheet").props;
+  expect(sheet.opened).toEqual(file);
+  expect(sheet.state.connection.gatewayId).toBe("engine-1");
+});
+
+it("#6036: with several computers paired, a file opened in Clawtrate asks which computer first, then opens Import there", async () => {
+  const file = {
+    uri: "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
+    name: "wren.clawtrate-bot.json",
+    mimeType: "application/json",
+    bytes: 120,
+  };
+  const machines = createStore<readonly Runtime[]>([]);
+  const one = pair(machines, 1);
+  native.base = one;
+  machines.set([one, pair(machines, 2)]);
+  const { root } = await draw();
+  await act(async () => native.openedFile!(file));
+  expect(host(root, "ImportSheet")).toHaveLength(0);
+  const [sheet, choose] = native.picker.mock.calls[0]!;
+  expect(sheet).toMatchObject({
+    title: "Where should the new bot live?",
+    options: ["Forge 1", "Forge 2", "Cancel"],
+  });
+  await act(async () => choose(1));
+  expect(front(root).props).toMatchObject({ name: "import" });
+  const props = shown(root, "ImportSheet").props;
+  expect(props.opened).toEqual(file);
+  expect(props.state.connection.gatewayId).toBe("engine-2");
 });
 
 it("F-707: waiting work stays followed through opening a chat and Back, then releases on settlement", async () => {
@@ -955,53 +1105,8 @@ describe("F-207: a tapped notification", () => {
 
   it("#3721: Home, Settings and taps distinguish identical bot and task IDs on same-named machines", async () => {
     const machines = createStore<readonly Runtime[]>([]);
-    const pair = (generation: number) => {
-      const gatewayId = `engine-${generation}`;
-      const stamp = { gatewayId, target: 0, connectedAt: 1 };
-      const state = {
-        ...initialState,
-        connection: {
-          ...initialState.connection,
-          ...stamp,
-          engine: true,
-          status: "connected" as const,
-          computer: "Forge",
-          canOperate: true,
-        },
-        discovery: { ...initialState.discovery, status: "ready" as const, tasksRead: stamp },
-        bots: [bot],
-        tasksByBot: { [bot.id]: [first, second] },
-      };
-      return {
-        machines,
-        generation,
-        client: { state, store: createStore(state) },
-        engineSession: {
-          engineId: gatewayId,
-          host: `machine-${generation}.example`,
-          computer: "Forge",
-          named: true,
-        },
-        engine: true,
-        drafts: createDrafts(memoryStorage()),
-        work,
-        send: native.send,
-        redact: (s: string) => s,
-        redactExcerpt: (s: string) => s,
-        arrangements: { get: () => null },
-        taps: {
-          launched: () => null,
-          listen: (listener: (tap: Tap) => void) => {
-            native.tapped = listener;
-            return () => {
-              native.tapped = null;
-            };
-          },
-        },
-      } as unknown as Runtime;
-    };
-    const one = pair(1),
-      two = pair(2);
+    const one = pair(machines, 1),
+      two = pair(machines, 2);
     native.base = one;
     machines.set([one, two]);
     const renderer = await draw();

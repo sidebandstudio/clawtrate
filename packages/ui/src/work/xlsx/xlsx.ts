@@ -115,9 +115,10 @@ export function shapeOf(id: number, code: string | undefined): Shape {
     return DATE_FORMATS.has(id)
       ? {
           kind: "date",
-          date: ![18, 19, 20, 21, 45, 46, 47].includes(id),
-          time: [18, 19, 20, 21, 22, 45, 46, 47].includes(id),
-          seconds: [19, 21, 45, 46, 47].includes(id),
+          // Chinese, Japanese and Korean formats agree on clocks for 32 and 33. They differ on 34 and 35.
+          date: ![18, 19, 20, 21, 32, 33, 45, 46, 47].includes(id),
+          time: [18, 19, 20, 21, 22, 32, 33, 45, 46, 47].includes(id),
+          seconds: [19, 21, 33, 45, 46, 47].includes(id),
         }
       : { kind: "plain" };
   // What the code says once its quoted text, escapes and colours are out of the way.

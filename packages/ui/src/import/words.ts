@@ -204,6 +204,8 @@ export const BRING_WORDS = {
   folderMissing: "There's no folder at that path.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
+  /** On Windows, whatever the folder: trying again can't help. */
+  folderWindows: "Bringing bots over from a folder you choose isn't available on Windows yet.",
   /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
   folderInterrupted: "That folder wasn't checked because the connection changed. Choose it again.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",

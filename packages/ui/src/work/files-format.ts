@@ -48,6 +48,10 @@ export function shownFolder(path: string, workspacePath: string | null = null): 
   return within === null ? null : folderOf(within);
 }
 
+/** On the engine: how many of a task's files it couldn't check. It never says which. */
+export const uncheckedSentence = (count: number) =>
+  `${count} ${count === 1 ? "file" : "files"} couldn't be checked.`;
+
 /** On the engine: the one sentence for a file it can't show here. */
 export function engineLimitSentence(name: string, limit: FileLimit): string {
   return limit.code === "text-too-large"

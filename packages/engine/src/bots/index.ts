@@ -475,30 +475,40 @@ export function moveBot(
 export interface DiskNames {
   /** Names with accents, spaces and signs, not only plain ones (`PLAIN_NAME`). */
   takesNames: boolean;
+  /**
+   * Names with accents and spaces, as long as Windows holds them too: what a disk says that refuses
+   * some signs. Its own field, as an engine that doesn't know it sends plain names alone.
+   */
+  takesWindowsNames?: true;
   /** Two names that differ only in capitals, as two. */
   tellsCaseApart: boolean;
   /** Two names that differ only in how an accent is written, as two. */
   tellsAccentsApart: boolean;
 }
 
-/** Which names the disk under `root` holds, tried with a folder of its own there. */
+/** Which names the disk under `root` holds, each tried by itself with a folder of its own there. */
 export function diskNames(root: string): DiskNames {
-  const name = `${CREATING}case-\u00e9 :?-${randomUUID()}`;
-  const none = (other: string) => entryAt(join(root, other)) === undefined;
-  try {
-    mkdirSync(join(root, name));
+  /** Whether it holds a name with `part` in it, and has nothing under what `other` makes of it. */
+  const holds = (part: string, other?: (name: string) => string): boolean => {
+    const name = `${CREATING}case-${part}${randomUUID()}`;
     try {
-      return {
-        takesNames: true,
-        tellsCaseApart: none(name.toUpperCase()),
-        tellsAccentsApart: none(name.normalize("NFD")),
-      };
-    } finally {
-      rmdirSync(join(root, name));
+      mkdirSync(join(root, name));
+      try {
+        return other === undefined || entryAt(join(root, other(name))) === undefined;
+      } finally {
+        rmdirSync(join(root, name));
+      }
+    } catch {
+      return false;
     }
-  } catch {
-    return { takesNames: false, tellsCaseApart: false, tellsAccentsApart: false };
-  }
+  };
+  const takesNames = holds("\u00e9 :?-");
+  return {
+    takesNames,
+    ...(!takesNames && holds("\u00e9 -") && { takesWindowsNames: true }),
+    tellsCaseApart: holds("", (name) => name.toUpperCase()),
+    tellsAccentsApart: holds("\u00e9-", (name) => name.normalize("NFD")),
+  };
 }
 
 /**
@@ -1501,6 +1511,9 @@ async function readNames(id: string, at: string, take: (name: string) => void): 
 /** A page of a folder all of whose names are gone once looked at is read again at most this often. */
 const FOLDER_PAGE_TRIES = 2;
 
+/** On Windows, how long the checks of one page's files may take in all; the rest are left out. */
+const FOLDER_CHECKS_MAX_MS = 30_000;
+
 /**
  * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
  * their exact names after the exact name `after`: an entry identified as a link is listed as one,
@@ -1531,11 +1544,13 @@ export async function listBotFolder(
   });
   let disappeared = 0;
   let remaining: number | undefined;
+  let until: number | undefined;
   for (;;) {
     const release = process.platform === "win32" ? await holdFolders(id, folders) : undefined;
     let page;
     try {
-      page = await folderPage(id, folders, parts, after, limit);
+      until ??= performance.now() + FOLDER_CHECKS_MAX_MS;
+      page = await folderPage(id, folders, parts, after, limit, until);
     } finally {
       if (release) await release();
     }
@@ -1577,6 +1592,7 @@ async function folderPage(
   parts: readonly string[],
   after: string | null,
   limit: number,
+  until: number,
 ): Promise<
   | { entries: FolderEntry[]; next: string | null }
   | { skipThrough: string; count: number }
@@ -1621,7 +1637,9 @@ async function folderPage(
     const allPresent = found.size === limit;
     // The same page supplies @ suggestions. Check only this page, one file at a time.
     for (const [name, entry] of found) {
-      if (entry.isFile() && !(await checkFolderFile(folders, name, entry))) found.delete(name);
+      if (!entry.isFile()) continue;
+      const checked = performance.now() < until && (await checkFolderFile(folders, name, entry));
+      if (!checked) found.delete(name);
     }
     guard(label(id), () => confirmFolders(folders));
     if (!found.size && allPresent && kept.length > limit) {
