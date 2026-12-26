@@ -212,6 +212,7 @@ import { computerAsking } from "../host/computer-asks.ts";
 import { carryAppSettings, pageSettings } from "../host/app-settings.ts";
 import { carryComputers } from "../host/computer-requests.ts";
 import { savedViews } from "../host/saved-view.ts";
+import { answerWaitingFiles } from "../host/waiting-files.ts";
 import { windowRecovery } from "../host/window-recovery.ts";
 import {
   backgroundEngineHome,
@@ -1651,6 +1652,15 @@ async function startInterface(): Promise<void> {
   const sessions = new Map<number, BridgeSession>();
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
+    // The files a page added are this app's to keep or let go, whichever computer is in use by now.
+    const files = answerWaitingFiles(
+      command,
+      policy.attachments!,
+      (ids) =>
+        origin !== originOf(client.state) ||
+        !policy.attachments!.belongTo(ids, client.state.botHomeId),
+    );
+    if (files) return files.answer;
     if (
       command.type !== "useBotHome" &&
       command.type !== "retryBotHome" &&
@@ -1678,6 +1688,8 @@ async function startInterface(): Promise<void> {
         if (window && !window.isDestroyed() && window.webContents === contents)
           notifications.calling(null);
         old?.dispose();
+        // Nothing can name the files that page added and didn't send any more.
+        policy.attachments!.releasePage(id);
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
@@ -1732,7 +1744,7 @@ async function startInterface(): Promise<void> {
     return sendsGoing.follow(command, session.apply(command)).catch(crossedRefusal);
   });
   // Files arrive as bytes, never as paths: a renderer cannot make this process read a file of its choosing.
-  ipcMain.handle("clawtrate:attach", (_event, raw: unknown, origin: unknown) => {
+  ipcMain.handle("clawtrate:attach", (event, raw: unknown, origin: unknown) => {
     if (origin !== originOf(client.state)) throw new NotAvailable();
     const file = raw as { name?: unknown; type?: unknown; data?: unknown } | null;
     const data = file?.data;
@@ -1745,6 +1757,7 @@ async function startInterface(): Promise<void> {
       data.byteLength,
       () => Buffer.from(data).toString("base64"),
       client.state.botHomeId,
+      event.sender.id,
     );
   });
   // Saving a file the Work pane holds: its bytes arrive, never a path; the person picks

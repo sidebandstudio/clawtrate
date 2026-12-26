@@ -379,6 +379,9 @@ export const FILE_COMMANDS = {
     for (const id of command.attachmentIds) held.delete(id);
     drop(client, fileIds);
   },
+  async keepAttachments({ attachmentIds }, { policy }) {
+    return policy.attachments?.renew(attachmentIds) ?? attachmentIds;
+  },
   /**
    * A picture you sent, by its message and its place among the message's files; while it is still
    * on its way, from where its bytes are meanwhile.

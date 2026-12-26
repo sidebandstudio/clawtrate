@@ -39,6 +39,7 @@ import type { SpeechSource } from "./speech.ts";
 import type { CallSpeechSource, VoiceSource } from "./call-speech.ts";
 import {
   MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_PENDING_ATTACHMENTS,
   type AttachmentInfo,
   type AttachmentStore,
   validateAttachmentMeta,
@@ -755,6 +756,8 @@ export type BridgeCommand =
   | { type: "readRunRaw"; key: string; runId: string }
   /** Files the viewer attached and then removed from its draft: the host lets them go. */
   | { type: "releaseAttachments"; attachmentIds: string[] }
+  /** Files the viewer attached and still shows: the host keeps them, and answers those it lost. */
+  | { type: "keepAttachments"; attachmentIds: string[] }
   /** Ask again, with its own key, for a task creation the gateway refused, or whose outcome is unknown (it may create a second task). */
   | { type: "retryCreation"; creationId: string }
   /** Forget a task creation that failed, settled or cannot be established. */
@@ -2192,6 +2195,7 @@ export type BridgeResultByType = {
   readStepRaw: StepRead | null;
   readRunRaw: RunRawRead | null;
   releaseAttachments: void;
+  keepAttachments: string[];
   retryCreation: { key: string };
   dismissCreation: void;
   listTaskFiles: TaskFileList;
@@ -5756,12 +5760,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stepId: id(command.stepId, "step id"),
         ...(command.runId === undefined ? {} : { runId: id(command.runId, "run id") }),
       };
-    case "releaseAttachments": {
+    case "releaseAttachments":
+    case "keepAttachments": {
       const ids = command.attachmentIds;
-      if (!Array.isArray(ids) || ids.length > MAX_ATTACHMENTS_PER_MESSAGE)
+      if (!Array.isArray(ids) || ids.length > MAX_PENDING_ATTACHMENTS)
         throw new Error("invalid attachments");
       return {
-        type: "releaseAttachments",
+        type: command.type,
         attachmentIds: ids.map((each) => id(each, "attachment id")),
       };
     }
