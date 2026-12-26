@@ -71,6 +71,8 @@ function Check([string[]]$words) {
       # such as a control character that NTFS cannot store.
       if ($index -eq '-' -and $last -and $status -in -1073741772,-1073741766,-1073741773) { return 1 }
       if ($status -eq -1073741790) { return 2 }
+      # STATUS_SHARING_VIOLATION on the file itself means another program blocks the read.
+      if ($status -eq -1073741757 -and $last -and $words[0] -eq 'file') { return 3 }
       return 0
     }
     $handles.Add($handle)
@@ -154,7 +156,7 @@ child.stdin.on("error", fail);
 child.stdout.on("error", fail);
 createInterface({ input: child.stdout }).on("line", line => {
   if (line === "ready") return parentPort.postMessage("ready");
-  const match = /^(\d+) ([012])$/.exec(line);
+  const match = /^(\d+) ([0123])$/.exec(line);
   if (!match || !waiting.length || Number(match[1]) !== waiting[0].id) return fail();
   answer(Number(match[2]) + 1);
 });
@@ -301,6 +303,7 @@ function answered(worker: Worker, slot: Int32Array): boolean {
   if (result <= 0) unavailable(worker);
   else rest(worker);
   if (result === 3) throw Object.assign(new Error("access denied"), { code: "EACCES" });
+  if (result === 4) throw Object.assign(new Error("file in use"), { code: "EBUSY" });
   return result === 2;
 }
 

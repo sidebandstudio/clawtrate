@@ -25,7 +25,7 @@ import {
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { FILE_GONE, startEngine } from "../src/index.ts";
+import { FILE_GONE, FILE_UNREADABLE, startEngine } from "../src/index.ts";
 import { changeNamer } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
 import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
@@ -1269,6 +1269,25 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
         { stdio: "ignore" },
       );
     });
+  });
+
+  it("#2111: a locked task file stays listed and can be previewed once the lock is released", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const path = "plan.txt";
+    writeFileSync(join(folder, path), "Plan");
+    e.plan(() => [[changed("w1", [{ path, kind: "made" }])]]);
+    await turn(e.peer, taskId, 1);
+    const preview = () => read(e.peer, "task.files.file", { taskId, path });
+    const held = openSync(join(folder, path), constants.O_RDONLY | 0x10000000);
+    try {
+      expect(await files(e.peer, taskId)).toMatchObject([{ path, present: true, size: 4 }]);
+      expect(await preview()).toEqual({ refused: FILE_UNREADABLE });
+    } finally {
+      closeSync(held);
+    }
+    expect(await preview()).toMatchObject({ bytes: Buffer.from("Plan").toString("base64") });
   });
 
   it("#2111: treats a junction as a link, and refuses a hard link and what is not a plain file, on every read", async () => {
