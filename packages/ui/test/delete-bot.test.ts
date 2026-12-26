@@ -346,7 +346,7 @@ describe("Delete bot…: the result", () => {
       /Check for open files.*permission.*try again/,
     );
     expect(left("unavailable").lines[0]?.text).not.toContain("open in another program");
-    expect(left("changed").lines[0]?.text).toContain("left it alone");
+    expect(left("changed").lines[0]?.text).toMatch(/couldn't verify.*left it alone/);
   });
 
   it("F-050: a task-record clean-up that failed is said without a claim about folders", () => {

@@ -390,7 +390,8 @@ export function resultView(
           busy: "A file is open in another program. Close it. Clawtrate will try to delete it again the next time the engine starts.",
           unavailable:
             "Clawtrate couldn't delete all the files. Check for open files and make sure you have permission to delete them. Clawtrate will try again the next time the engine starts.",
-          changed: "The folder changed. Clawtrate left it alone.",
+          changed:
+            "Clawtrate couldn't verify this was still the bot's folder, so it left it alone.",
         }[outcome.filesLeft];
         return {
           title: `${name} and its chats were deleted`,

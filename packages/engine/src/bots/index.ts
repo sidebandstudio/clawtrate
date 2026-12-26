@@ -271,10 +271,12 @@ function checkTime(at: number): void {
 }
 
 /** The ids `.removed` holds, so a new bot never takes a folder an Undo would put back. */
-function removedIds(root: string): Set<string> {
-  const removed = join(root, REMOVED);
-  if (entryAt(removed)?.isDirectory() !== true) return new Set();
-  return new Set(readdirSync(removed).flatMap((entry) => REMOVED_ENTRY.exec(entry)?.[1] ?? []));
+export function removedIds(root: string): Set<string> {
+  return guard("the removed bots folder", () => {
+    const removed = join(root, REMOVED);
+    if (entryAt(removed)?.isDirectory() !== true) return new Set<string>();
+    return new Set(readdirSync(removed).flatMap((entry) => REMOVED_ENTRY.exec(entry)?.[1] ?? []));
+  });
 }
 
 /**
@@ -2045,7 +2047,7 @@ export function removedEntry(root: string, entry: string): { from: string; id: s
   return { from, id };
 }
 
-function readRemoved(root: string, entry: string) {
+export function readRemoved(root: string, entry: string) {
   const { from, id } = removedEntry(root, entry);
   const folders = walk(from, [], false) as Folder[];
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);

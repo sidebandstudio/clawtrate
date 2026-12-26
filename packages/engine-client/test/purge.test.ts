@@ -12,12 +12,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { bot, engine, peer, until } from "./engine.ts";
+import { bot, connected, engine, peer, until } from "./engine.ts";
 
 // Stand in for a program holding a file open, sometimes after the settings have gone.
 const disk = vi.hoisted(() => ({
   folder: "",
   attempts: 0,
+  blocked: 0,
+  renumber: false,
+  unknownBirth: "",
   code: "EBUSY",
   held: 0,
   partial: false,
@@ -37,7 +40,23 @@ vi.mock("node:fs", async (load) => {
     }
     fs.rmSync(path, options);
   };
-  return { ...fs, rmSync };
+  const lstatSync = ((path: Fs.PathLike, ...args: unknown[]) => {
+    if (path === disk.folder && disk.blocked > 0) {
+      disk.blocked--;
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    }
+    const found = (fs.lstatSync as (...args: unknown[]) => Fs.Stats | Fs.BigIntStats)(
+      path,
+      ...args,
+    );
+    if (found && "birthtimeNs" in found) {
+      if (path === disk.folder && disk.renumber) found.dev++;
+      if (disk.unknownBirth && (path === disk.unknownBirth || path === disk.folder))
+        found.birthtimeNs = 0n;
+    }
+    return found;
+  }) as typeof fs.lstatSync;
+  return { ...fs, rmSync, lstatSync };
 });
 
 async function setup(held: number, partial = false) {
@@ -52,6 +71,9 @@ async function setup(held: number, partial = false) {
   Object.assign(disk, { folder, held, attempts: 0, partial, replace: false });
   onTestFinished(() => {
     disk.folder = "";
+    disk.blocked = 0;
+    disk.renumber = false;
+    disk.unknownBirth = "";
     disk.code = "EBUSY";
   });
   const purge = (deleteFiles = true) =>
@@ -71,6 +93,85 @@ it("#6116: a file released on the second try goes with the bot", async () => {
   expect(await purge()).toMatchObject({ kind: "answered", purgeFailed: false, folder: "deleted" });
   expect(disk.attempts).toBe(2);
   expect(existsSync(folder)).toBe(false);
+});
+
+async function olderRemoval() {
+  const { first, home, botId, folder, purge } = await setup(0);
+  await purge(false);
+  await first.close();
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    db.prepare("DELETE FROM meta WHERE key = ?").run("removed-folder:" + botId);
+  } finally {
+    db.close();
+  }
+  const next = await engine([], { home });
+  const { client } = await peer(next.address);
+  await connected(client);
+  const reports: unknown[] = [];
+  client.onBotPurged((report) => reports.push(report));
+  const remove = async () => {
+    await client.command("bot.purge", { botId });
+    await until(client, () => !client.bot(botId));
+    await next.close();
+    expectNoRemoval(home);
+    return reports;
+  };
+  return { folder, home, botId, remove };
+}
+
+it("#6116: a temporary lookup failure retries verification for an older removal", async () => {
+  const { folder, botId, remove } = await olderRemoval();
+  disk.blocked = 1;
+  expect(await remove()).toEqual([{ botId, folder: "deleted" }]);
+  expect(existsSync(folder)).toBe(false);
+});
+
+it("#6116: an older removal never schedules an unverified folder for deletion", async () => {
+  const { folder, home, botId, remove } = await olderRemoval();
+  disk.blocked = 4;
+  expect(await remove()).toEqual([{ botId, filesLeft: "changed" }]);
+  expect(disk.blocked).toBe(0);
+  await engine([], { home });
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+});
+
+it("#6116: an older removal needs its own settings before it can delete anything", async () => {
+  const { folder, home, botId, remove } = await olderRemoval();
+  renameSync(join(folder, "bot.json"), join(folder, "old.json"));
+  expect(await remove()).toEqual([{ botId, filesLeft: "changed" }]);
+  await engine([], { home });
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+});
+
+it("#6116: a bot can use the same name while the old folder waits for cleanup", async () => {
+  const { first, folder, me, purge } = await setup(Infinity);
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  expect(await bot(me, "Notes")).toBe("notes-2");
+  await first.close();
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+});
+
+it("#6116: restart recognizes the original folder after the disk is renumbered", async () => {
+  const { first, home, folder, purge } = await setup(Infinity, true);
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  disk.renumber = true;
+  disk.held = 0;
+  const next = await engine([], { home });
+  expect(existsSync(folder)).toBe(false);
+  await next.close();
+  expectNoRemoval(home);
+});
+
+it("#6116: a missing birth time cannot prove the folder is still the same", async () => {
+  const { first, home, folder, bots, botId, purge } = await setup(0);
+  disk.unknownBirth = join(bots, botId);
+  expect(await purge()).toMatchObject({ filesLeft: "changed" });
+  await first.close();
+  expectNoRemoval(home);
+  await engine([], { home });
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
 });
 
 it("#6116: a held file waits across starts without keeping the chat or needing bot.json", async () => {
@@ -119,7 +220,8 @@ it("#6116: restart leaves a replacement folder and its files alone", async () =>
   writeFileSync(join(folder, "bot.json"), readFileSync(join(folder + "-old", "bot.json")));
   writeFileSync(join(folder, "keep"), "New");
   disk.held = 0;
-  await engine([], { home });
+  const next = await engine([], { home });
+  expect(await bot(await peer(next.address), "Notes")).toBe("notes-2");
   expect(readFileSync(join(folder, "keep"), "utf8")).toBe("New");
 });
 

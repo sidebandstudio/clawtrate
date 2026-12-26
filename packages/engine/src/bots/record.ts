@@ -101,7 +101,7 @@ import {
   type SettingChange,
 } from "../wire/frames.ts";
 import { asMessage, BotError, isDeviceName } from "./files.ts";
-import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
+import { checkInstructions, checkSoul, removedIds, SOUL_IS_JOB } from "./index.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
 import { shownList, type KeptModel } from "../agents/models.ts";
 import {
@@ -235,6 +235,8 @@ export interface BotRow {
 export interface BotView {
   bot(id: string): BotRow | undefined;
   bots(): BotRow[];
+  /** Ids still held on disk, even when a purge has already cleared the bot's row. */
+  removedBotIds(): Set<string>;
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
@@ -514,6 +516,7 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined ? undefined : toBot(row, botsRoot);
     },
     bots: () => listBotRows(db, botsRoot),
+    removedBotIds: () => (botsRoot === undefined ? new Set() : removedIds(botsRoot)),
     arrivingFrom(id) {
       const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
       if (row?.arriving !== 1) return undefined;
@@ -680,6 +683,12 @@ function freeId(taken: (id: string) => boolean, base: string): string {
     const id = n === 1 ? base : `${base}-${n}`;
     if (!isDeviceName(id) && !taken(id)) return id;
   }
+}
+
+/** Choose from the same free names the worker can claim, including after a partial deletion. */
+function newBotId(state: StateView, name: string): string {
+  const removed = state.removedBotIds();
+  return freeId((id) => removed.has(id) || idTaken(state, id), folderFor(name));
 }
 
 /** A change to a bot in the state given: its effect, and for `bot.json` a `bot.requested`. */
@@ -1235,7 +1244,7 @@ export function createBot(
     const agent = agentOf(payload.agent);
     const subscription = subscriptionFor(state, payload.subscription, agent);
     const bot: Bot = {
-      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      id: newBotId(state, name),
       name,
       ...withLabel(checkLabel(payload.label ?? null)),
       picture,
@@ -1454,7 +1463,7 @@ export const duplicateBot = (
     // Duplicate opens its copy to every bot; a bot can't open one that way.
     const closedTo = ownTurn === undefined ? null : source.closedTo;
     const bot: Bot = {
-      id: freeId((id) => idTaken(state, id), folderFor(name)),
+      id: newBotId(state, name),
       name,
       ...withLabel(label),
       picture,
