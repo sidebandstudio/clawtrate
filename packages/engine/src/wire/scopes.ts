@@ -187,10 +187,11 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "skills.inventory": "read",
   // A skill of the bot's own folder: its instruction file.
   "bot.skill": "read",
-  // The skills bots share: the list, one skill's files and text, and who changed or switched it.
+  // The skills bots share: the list, one skill's text, and who changed or switched it.
   "library.skills": "read",
   "library.skill": "read",
-  "library.files": "read",
+  // Every file of a skill with its text, a bot's own among them: as `bot.workspace.file`.
+  "library.files": "operate",
   "library.history": "read",
   // Each bot's own skills, none of them a copy of a shared one.
   "library.own": "read",

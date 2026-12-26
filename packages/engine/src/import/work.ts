@@ -34,7 +34,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
-import { keyKindOf } from "../key-files/index.ts";
+import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -62,6 +62,7 @@ import {
   type LeftItem,
   type Product,
 } from "./record.ts";
+import { sourcesOf, type Sources } from "./known-homes.ts";
 import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
@@ -95,6 +96,8 @@ interface FoundHome {
   id: string;
   product: Product;
   dir: string;
+  /** Other paths that gave this folder. */
+  names: string[];
   /** The Hermes profile `HERMES_HOME` names. */
   profile?: string;
   /** In a folder the person chose, not where the engine looks. */
@@ -107,16 +110,18 @@ const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0,
 function findHomes(from: ImportFrom): FoundHome[] {
   const env = { ...from.env };
   return [
-    ...findOpenClawHomes({ home: from.home, env }).map(({ dir }) => ({
+    ...findOpenClawHomes({ home: from.home, env }).map(({ dir, names = [] }) => ({
       id: idOf("openclaw", dir),
       product: "openclaw" as const,
       dir,
+      names,
     })),
     ...findHermesHomes({ home: from.home, env, platform: process.platform }).map(
-      ({ dir, profile }) => ({
+      ({ dir, names = [], profile }) => ({
         id: idOf("hermes", dir),
         product: "hermes" as const,
         dir,
+        names,
         ...(profile === undefined ? {} : { profile }),
       }),
     ),
@@ -151,7 +156,7 @@ function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | { re
   if (kind === "link") return { refused: CHOSEN_LINK };
   if (kind === "missing") return { refused: CHOSEN_MISSING };
   if (kind === undefined) return { refused: CHOSEN_REFUSED };
-  return { id: idOf(kind, dir), product: kind, dir, chosen: true };
+  return { id: idOf(kind, dir), product: kind, dir, names: [], chosen: true };
 }
 
 /**
@@ -173,6 +178,25 @@ function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
     found.dir,
     found.profile === undefined ? {} : { activeProfile: found.profile },
   );
+}
+
+/** The sources of what `home` holds, also when it was reached by another of its paths before. */
+function sourcesIn(
+  record: EngineRecord,
+  { product, names }: FoundHome,
+  home: OpenClawHome,
+  from: ImportFrom,
+): Sources {
+  // One the person chose may be one the engine found before.
+  let found: string[] = [];
+  try {
+    found = findHomes(from).flatMap((each) =>
+      each.product === product ? [each.dir, ...each.names] : [],
+    );
+  } catch {
+    // The person's own folder can't be listed, and the chosen home needn't be in it.
+  }
+  return record.view((state) => sourcesOf(state, product, home, [...names, ...found]));
 }
 
 /**
@@ -202,8 +226,6 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
-const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
-  `${product}:${home.id}:${bot.id}`;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -229,10 +251,6 @@ const cut = (text: string, max: number): string =>
  */
 const labelOf = (theme: string | undefined): string | undefined =>
   checkLabel(theme ?? null) ?? undefined;
-
-/** A schedule kept by its home and job, whichever bot runs it. */
-const scheduleSource = (product: Product, home: OpenClawHome, schedule: OpenClawSchedule): string =>
-  `${product}:${home.id}:schedule:${schedule.source.agent ?? ""}:${schedule.source.job ?? ""}`;
 
 /** A schedule's own time zone, or this computer's: the one the other product ran it in. */
 const zoneOf = (tz: string | undefined): string =>
@@ -284,7 +302,7 @@ function checkInFrom(
  * each that comes over as a check-in, by its source, and the reasons the others stay behind.
  */
 function schedulesOf(
-  product: Product,
+  sources: Sources,
   home: OpenClawHome,
   bot: OpenClawBot,
   now: number,
@@ -298,7 +316,7 @@ function schedulesOf(
     if ((schedule.agentId ?? home.defaultBot) !== bot.id) continue;
     const checkIn = checkInFrom(schedule, now);
     if (typeof checkIn === "string") left.push({ code: checkIn, where: schedule.name });
-    else made.push({ source: scheduleSource(product, home, schedule), checkIn });
+    else made.push({ source: sources.schedules.get(schedule) as string, checkIn });
   }
   return { made, left };
 }
@@ -369,12 +387,13 @@ export function importReaders(options: {
       } catch {
         return { refused: "That home cannot be read." };
       }
+      const sources = sourcesIn(record, found, home, importFrom);
       const counts = summarize(home).each;
       const start = after as number;
       const now = Date.now();
       const page = home.bots.slice(start, start + PREVIEW_PAGE);
       const bots = page.map((bot) => {
-        const source = botSource(found.product, home, bot);
+        const source = sources.bots.get(bot.id) as string;
         const {
           files,
           skills,
@@ -382,7 +401,7 @@ export function importReaders(options: {
           left: read,
         } = counts.find((each) => each.id === bot.id) as (typeof counts)[number];
         // What an import makes of the schedules: check-ins, and the reasons the rest stay.
-        const schedules = schedulesOf(found.product, home, bot, now);
+        const schedules = schedulesOf(sources, home, bot, now);
         const left: Counts = { ...read };
         for (const { code } of schedules.left) add(left, code);
         const removed = record.view(
@@ -753,6 +772,7 @@ export function importEffectHandlers(options: {
           }
           let whole = true;
           let kept = false;
+          const work = workTogether();
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
@@ -760,7 +780,7 @@ export function importEffectHandlers(options: {
               whole = false;
               continue;
             }
-            const kind = await keyKindOf(file.parts, read);
+            const kind = await keyKindOf(file.parts, read, work);
             // Not finished: the next import does.
             if (stopAsked()) kept = true;
             if (kind !== undefined && isSkillsOwn(file)) {
@@ -985,16 +1005,18 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
-      const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
+      // Once for the run, so its own bots change none.
+      const sources = sourcesIn(record, found, home, importFrom);
+      const bots = home.bots.filter((bot) => chosen.has(sources.bots.get(bot.id) as string));
       progress.bots.total = bots.length;
       progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
       try {
         for (const bot of bots) {
           checkStop();
-          const source = botSource(found.product, home, bot);
+          const source = sources.bots.get(bot.id) as string;
           const result: ImportedBot = { source, botId: null, came: {}, left: {} };
           results.push(result);
-          const schedules = schedulesOf(found.product, home, bot, now());
+          const schedules = schedulesOf(sources, home, bot, now());
           try {
             await copyBot(bot, source, result, schedules, found.product);
           } catch (error) {

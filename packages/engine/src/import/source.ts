@@ -14,7 +14,7 @@ import {
   type SeenFolder,
 } from "@clawtrate/import";
 import { codeOf, isNewPlainName, isSampleEnv } from "../bots/files.ts";
-import { keyKindByName } from "../key-files/index.ts";
+import { folderNameSays, keyKindByName } from "../key-files/index.ts";
 
 export type Read =
   | Uint8Array
@@ -78,7 +78,8 @@ export interface SkillFile {
 
 /**
  * A skill folder's plain files, its `SKILL.md` first; what is not copied is left, a key file among
- * them, which is known by its name here and never opened. Throws when the skill's folder is not the
+ * them, which is known by its name here and never opened. A program's own folder for sign-ins, such
+ * as `.ssh`, is left as one, by its name, and not listed. Throws when the skill's folder is not the
  * one the home's reader found, or a folder in it changes while it is listed.
  */
 export function skillFiles(
@@ -102,7 +103,11 @@ export function skillFiles(
         const id = folderId(path);
         if (id === undefined) throw new Error("A skill's folder changed while it was listed.");
         visit(own, [...folders, { path, id }]);
-      } else if (keyKindByName(own) !== undefined) leave("skillSecretFiles", path);
+      } else if (
+        keyKindByName(own) !== undefined ||
+        (entry.isDirectory() && folderNameSays(entry.name) === "sign-ins")
+      )
+        leave("skillSecretFiles", path);
       else if (entry.isSymbolicLink()) leave("skillLinks", path);
       else if (!entry.isFile() || !(fits || isSampleEnv(entry.name)))
         leave("skillOtherFiles", path);

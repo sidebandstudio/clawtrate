@@ -387,7 +387,7 @@ describe("bringing bots over", () => {
     const path = join(home, "record.sqlite");
     const record = openRecord(path);
     try {
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       const hash = createHash("sha256").update(instructions).digest("hex");
       for (const botId of ["imported", "linked"]) {
         expect(

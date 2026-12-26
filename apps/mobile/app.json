@@ -18,7 +18,30 @@
           "NSAllowsLocalNetworking": true
         },
         "NSLocalNetworkUsageDescription": "Clawtrate uses your local network to connect to the computer running your bots when you pair this iPhone.",
-        "NSPhotoLibraryAddUsageDescription": "Clawtrate adds a picture to Photos when you choose Save Image."
+        "NSPhotoLibraryAddUsageDescription": "Clawtrate adds a picture to Photos when you choose Save Image.",
+        "UTExportedTypeDeclarations": [
+          {
+            "UTTypeIdentifier": "dev.clawtrate.bot",
+            "UTTypeDescription": "Clawtrate bot",
+            "UTTypeConformsTo": ["public.json"],
+            "UTTypeTagSpecification": { "public.filename-extension": ["clawtratebot"] }
+          }
+        ],
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Clawtrate bot",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Owner",
+            "LSItemContentTypes": ["dev.clawtrate.bot"]
+          },
+          {
+            "CFBundleTypeName": "JSON",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.json"]
+          }
+        ],
+        "LSSupportsOpeningDocumentsInPlace": false
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [
@@ -31,6 +54,7 @@
     },
     "plugins": [
       "./config/with-switcher-privacy.mjs",
+      "./config/with-opened-files.mjs",
       "./config/with-briefs.mjs",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",

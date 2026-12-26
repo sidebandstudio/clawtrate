@@ -86,7 +86,7 @@ export async function answerMachineCommand<C extends MachineCommand>(
       case "machinePhoneRemove":
         return (await machines.phoneRemove(command.deviceId)) as Answer;
       case "machineVerify": {
-        const link = machines.checkLink(command.homeId);
+        const link = machines.checkLink(command.homeId, command);
         if (link !== null && isTailscaleCheckLink(link)) await openExternal(link);
         return undefined as Answer;
       }

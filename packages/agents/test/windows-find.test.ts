@@ -823,7 +823,7 @@ describe("#2108: a PATH folder that doesn't answer", () => {
 
 describe("#2108: Codex on macOS and Linux", () => {
   it.each(["darwin", "linux"] as const)(
-    "#2108: %s finds and starts Codex as before, and never reads a Windows launcher",
+    "#2108: %s finds Codex as before, starts that program, and never reads a Windows launcher",
     async (platform) => {
       const dir = tempDir("windows-find-posix-");
       const files = madeUp(npmCodex("C:\\Users\\sam").files);
@@ -831,23 +831,27 @@ describe("#2108: Codex on macOS and Linux", () => {
       expect(await findCodex({ PATH: dir }, undefined, host)).toBeUndefined();
       writeFileSync(join(dir, "codex.cmd"), npmScriptLauncher(CODEX_SCRIPT), { mode: 0o755 });
       expect(await findCodex({ PATH: dir }, undefined, host)).toBeUndefined();
+      await expect(codexToStart({ PATH: dir }, undefined, host)).rejects.toThrow(
+        new ProgramNotFoundError(CODEX_NOT_INSTALLED),
+      );
       writeFileSync(join(dir, "codex"), "#!/bin/sh\n", { mode: 0o755 });
       expect(await findCodexProgram({ PATH: dir }, undefined, host)).toEqual({
         path: join(dir, "codex"),
       });
-      // A start leaves the name to the system's own search of the PATH, with nothing added.
+      // #5623: a start is of the program found, never of its bare name, with nothing added.
+      const program = join(dir, "codex");
       const env = { PATH: dir, CODEX_MANAGED_BY_NPM: "0", OSC7577_TOKEN: "pane" };
       const codex = await codexToStart(env, undefined, host);
-      expect(codex).toEqual({ path: "codex" });
+      expect(codex).toEqual({ path: program });
       expect(codexLaunch(codexInput(env), codex)).toEqual({
-        command: "codex",
+        command: program,
         args: ["app-server"],
         cwd: BOT,
         env,
       });
-      expect(codexToolServerList(codexInput(env), codex).command).toBe("codex");
+      expect(codexToolServerList(codexInput(env), codex).command).toBe(program);
       expect(imageLaunch({ ...codexInput(env), prompt: "?", model: "m" }, [], codex).command).toBe(
-        "codex",
+        program,
       );
       expect(files.asked).toEqual([]);
     },

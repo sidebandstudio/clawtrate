@@ -40,7 +40,7 @@ import {
 import { isAbsolute, join, resolve } from "node:path";
 import { BotError, codeOf, isOwnName } from "./files.ts";
 import { makeJunctions, type Lacking, type LinkFrom, type Made, type SeenId } from "./junctions.ts";
-import { scanPlaces, scanPlacesSync, type LinkRead, type PlaceRead } from "./scan.ts";
+import { scanPlaces, type LinkRead, type PlaceRead } from "./scan.ts";
 
 /** The two places, inside a bot's folder, where the agents' programs look for its skills. */
 export const SKILL_PLACES = [
@@ -69,6 +69,8 @@ export interface LeftSkill {
   name: string | null;
   path: string;
   key: string;
+  /** Working links in a place that still has a warning. Only the runner needs these. */
+  linked?: readonly string[];
 }
 
 /**
@@ -77,6 +79,8 @@ export interface LeftSkill {
  * `signal` stops.
  */
 export interface SkillCalls {
+  /** A changed junction target leaves a place incomplete without a warning for the person. */
+  incomplete?(path: string, linked: readonly string[]): void;
   link: (target: string, path: string) => void;
   list: (path: string, max: number) => string[];
   junctions: (
@@ -348,13 +352,18 @@ function readTarget(path: string): string | undefined {
 }
 
 /** A place that could not be used, keyed by the deepest entry found on its way. */
-function placeLeft(folder: string, place: readonly string[]): LeftSkill {
+function placeLeft(
+  folder: string,
+  place: readonly string[],
+  linked: readonly string[] = [],
+): LeftSkill {
   const first = seen(join(folder, place[0] as string));
   const found = (first?.isDirectory() ? seen(join(folder, ...place)) : undefined) ?? first;
   return {
     reason: "place",
     name: null,
     path: place.join("/"),
+    ...(linked.length && { linked }),
     key: found === undefined ? "none" : `${keyOf(found)}:${found.mode}`,
   };
 }
@@ -379,6 +388,7 @@ function lacking(
   wanted: ReadonlyMap<string, Source>,
   names: readonly string[],
   left: LeftSkill[],
+  linked: string[],
 ): [string, Source][] {
   const where = place.join("/");
   const byFold = new Map([...wanted.keys()].map((name) => [folded(name), name]));
@@ -395,8 +405,9 @@ function lacking(
     }
     if (entry === undefined) continue; // Gone since it was listed.
     const target = asRead(at, targetOf(name, from));
-    const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
-    if (!linked) inTheWay(left, where, name, entry);
+    const correct = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
+    if (correct) linked.push(name);
+    else inTheWay(left, where, name, entry);
   }
   // On a system that ignores case, another case of the name is the same entry: left to its owner.
   return [...wanted].filter(([name]) => !taken.has(folded(name)));
@@ -409,6 +420,7 @@ function linkPlace(
   wanted: ReadonlyMap<string, Source>,
   calls: SkillCalls,
   left: LeftSkill[],
+  linked: string[],
 ): void {
   if (wanted.size === 0) return;
   const folders = makePlace(top, place);
@@ -416,12 +428,13 @@ function linkPlace(
   const listed = namesIn(folders, calls);
   // Past the bound, the place gets no links: what is beyond the names read is not known.
   if (listed.more) throw new BotError("too-large", "too many entries in the place");
-  for (const [name, from] of lacking(place, at, wanted, listed.names, left)) {
+  for (const [name, from] of lacking(place, at, wanted, listed.names, left, linked)) {
     const path = join(at, name);
     try {
       confirmFolders(folders);
       calls.link(targetOf(name, from), path);
       confirmFolders(folders);
+      linked.push(name);
     } catch (error) {
       // Anything else (a refused link, a place that changed) stops the place.
       if (codeOf(error) !== "EEXIST") throw error;
@@ -437,6 +450,7 @@ interface Planned {
   place: readonly string[];
   at: string;
   lacking: Lacking;
+  linked: string[];
   from: ReadonlyMap<string, Source>;
 }
 
@@ -453,6 +467,7 @@ function planPlace(
   seen: (name: string, from: Source) => readonly SeenId[],
   calls: SkillCalls,
   left: LeftSkill[],
+  linked: string[],
 ): Planned | undefined {
   if (wanted.size === 0) return undefined;
   const folders = walkSeen(top, []) as Folder[];
@@ -466,7 +481,7 @@ function planPlace(
   if (folders.length > place.length) {
     const listed = namesIn(folders, calls);
     if (listed.more) throw new BotError("too-large", "too many entries in the place");
-    missing = lacking(place, last(folders), wanted, listed.names, left);
+    missing = lacking(place, last(folders), wanted, listed.names, left, linked);
   }
   if (missing.length === 0) return undefined;
   const seenIds = place.map((_, index) => {
@@ -482,6 +497,7 @@ function planPlace(
     place,
     at: join(top.path, ...place),
     lacking: { parts: place, seen: seenIds, links },
+    linked,
     from: new Map(missing),
   };
 }
@@ -519,10 +535,19 @@ async function makePlanned(
       const path = join(each.at, name);
       const entry = seen(path);
       const target = asRead(each.at, targetOf(name, each.from.get(name) ?? "bot"));
-      if (entry === undefined || (entry.isSymbolicLink() && readTarget(path) === target)) continue;
+      if (entry === undefined) continue;
+      if (entry.isSymbolicLink() && readTarget(path) === target) {
+        each.linked.push(name);
+        continue;
+      }
       inTheWay(left, each.place.join("/"), name, entry);
     }
-    if (result === undefined || result.stopped) left.push(placeLeft(top.path, each.place));
+    if (result === undefined || result.stopped) {
+      left.push(placeLeft(top.path, each.place, [...each.linked, ...(result?.made ?? [])]));
+    } else if (result.made.length + result.taken.length < each.lacking.links.length) {
+      // The helper answered every request. Any link neither made nor taken had a changed target.
+      calls.incomplete?.(each.place.join("/"), [...each.linked, ...result.made]);
+    }
   });
 }
 
@@ -533,13 +558,15 @@ async function makePlanned(
  * answered whole. `given` stands in for some of the system's calls. On Windows it waits for what
  * makes the junctions, which `signal` stops; elsewhere it answers once its calls are done. It works
  * in the folder first seen at `folder`, which must be the one `seen` when given; when there is none
- * such, each place is answered whole.
+ * such, each place is answered whole. `noLinkAt` are the paths, `/` between their parts, where no link
+ * goes: a skill the bot had there comes back to them.
  */
 export function linkSkills(
   folder: string,
   given: Partial<SkillCalls> = {},
   signal?: AbortSignal,
   seen?: SeenId,
+  noLinkAt: readonly string[] = [],
 ): LeftSkill[] | Promise<LeftSkill[]> {
   const calls: SkillCalls = { ...SYSTEM_CALLS, ...given };
   const top = topAt(folder);
@@ -549,6 +576,7 @@ export function linkSkills(
   const mine = skillsIn(top, ["skills"], calls);
   const own = mine.skills;
   const ownFolded = new Set(own.map(folded));
+  const waiting = new Set(noLinkAt.map(folded));
   const left: LeftSkill[] = [];
   // Each place read once: the agent's own skills there, each unreadable entry said.
   const found = new Map(SKILL_PLACES.map((place) => [place, skillsIn(top, place, calls, left)]));
@@ -574,14 +602,18 @@ export function linkSkills(
     for (const name of here.skills) {
       if (!ownFolded.has(folded(name))) wanted.delete(name);
     }
+    for (const name of [...wanted.keys()]) {
+      if (waiting.has(folded([...place, name].join("/")))) wanted.delete(name);
+    }
+    const linked: string[] = [];
     try {
-      if (process.platform !== "win32") linkPlace(top, place, wanted, calls, left);
+      if (process.platform !== "win32") linkPlace(top, place, wanted, calls, left, linked);
       else {
-        const plan = planPlace(top, place, wanted, seenOf, calls, left);
+        const plan = planPlace(top, place, wanted, seenOf, calls, left, linked);
         if (plan !== undefined) planned.push(plan);
       }
     } catch {
-      left.push(placeLeft(folder, place));
+      left.push(placeLeft(folder, place, linked));
     }
   }
   if (planned.length === 0) return left;
@@ -620,34 +652,38 @@ export const isSkillPlace = (parts: readonly string[]): boolean =>
  * where another bot can come to be. A place that cannot be read whole counts, and so does a folder
  * that is not the one `seen`. The places are read through open folders, each held while they are
  * read, with no link followed and nothing written (`scanPlaces`, scan.ts), so no folder put in the
- * place of one, or of a folder above it, can turn the read to another. The engine waits for it.
+ * place of one, or of a folder above it, can turn the read to another.
  */
-export function carriesLinksOutSync(folder: string, moving: boolean, seen?: SeenId): boolean {
-  const home = resolve(folder);
-  const top = topAt(home);
-  if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
-    return true;
-  }
-  return judged(home, moving, scanPlacesSync(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1));
-}
-
-/** As `carriesLinksOutSync`, but the engine goes on with its other work while the places are read. */
 export async function carriesLinksOut(
   folder: string,
   moving: boolean,
   seen?: SeenId,
+  signal?: AbortSignal,
 ): Promise<boolean> {
+  return (await skillLinkCheck(folder, moving, seen, signal)) !== "safe";
+}
+
+/** Check again can tell an incomplete scan apart from a link known to lead out. */
+export async function skillLinkCheck(
+  folder: string,
+  moving: boolean,
+  seen?: SeenId,
+  signal?: AbortSignal,
+): Promise<"safe" | "unsafe" | "unchecked"> {
   const home = resolve(folder);
   const top = topAt(home);
   if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
-    return true;
+    return "unchecked";
   }
-  return judged(home, moving, await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1));
+  const read = await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1, signal);
+  if (read === undefined || read.some(({ state }) => state === "bad" || state === "more")) {
+    return "unchecked";
+  }
+  return judged(home, moving, read) ? "unsafe" : "safe";
 }
 
 /** Whether the places of the folder `home`, as they were read, carry a link out of it. */
-function judged(home: string, moving: boolean, read: readonly PlaceRead[] | undefined): boolean {
-  if (read === undefined) return true;
+function judged(home: string, moving: boolean, read: readonly PlaceRead[]): boolean {
   return SKILL_PLACES.some((place, index) => {
     const found = read[index];
     if (found?.state === "none") return false;

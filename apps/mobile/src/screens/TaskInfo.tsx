@@ -37,6 +37,7 @@ import {
   folderOf,
   formatSize,
   taskFileKey,
+  uncheckedSentence,
 } from "../../../../packages/ui/src/work/files-format.ts";
 import { typeWords } from "../../../../packages/ui/src/work/file-kind.ts";
 import { BotDocument, BotFiles } from "../components/BotFiles.tsx";
@@ -835,6 +836,8 @@ export function TaskInfo({
   const marks = changeMarks(transcript);
   const sorted = sortFiles(list?.files ?? [], sort);
   const emptyList = !!list && sorted.length === 0;
+  const unchecked = list?.unchecked ?? 0;
+  const noFiles = emptyList && unchecked === 0;
   // Null: a command with no time (the engine's, #2504) may have run since the check.
   const commandsRan = list && transcript ? commandsSince(transcript, list.checkedAt) : false;
   const handedOver = transcript && handedOverEntries(transcript);
@@ -1020,7 +1023,7 @@ export function TaskInfo({
             ) : (
               // With no files, Refresh shows unless no command can have run since the check (F-448);
               // offline, the line still says when the list was last checked.
-              (!emptyList || commandsRan !== false || !online) && (
+              (!noFiles || commandsRan !== false || !online) && (
                 <ListingControls
                   sort={sort}
                   setSort={setSort}
@@ -1041,7 +1044,7 @@ export function TaskInfo({
                 online={online}
               />
             )}
-            {emptyList && !handedOver?.length && <Txt>No files yet</Txt>}
+            {noFiles && !handedOver?.length && <Txt>No files yet</Txt>}
             {(["modified", "read"] as const).map((kind) => {
               const entries = sorted.filter((entry) => entry.kind === kind);
               if (entries.length === 0) return null;
@@ -1087,6 +1090,11 @@ export function TaskInfo({
             })}
             {list && list.omitted > 0 && (
               <Txt color="text-muted">{list.omitted} more files couldn't fit in this list.</Txt>
+            )}
+            {unchecked > 0 && (
+              <Txt color="text-muted" testID="task-files-unchecked">
+                {uncheckedSentence(unchecked)}
+              </Txt>
             )}
             <FileRow
               name={redact(workspace)}

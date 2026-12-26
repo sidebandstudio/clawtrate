@@ -16,6 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SkillsSection } from "../src/bots/BotSkills.tsx";
 import { setBotSettingsOpener, settlement } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { botsNamed, followerIds, foundBy, skillRows } from "../src/settings/skills-list.ts";
@@ -60,6 +61,7 @@ function stateOf(bots: Bot[], more: Partial<ClawtrateState["connection"]> = {}):
       engine: true,
       library: true,
       gatewayId: "engine-1",
+      canOperate: true,
       canManage: true,
       ...more,
     },
@@ -73,6 +75,52 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+it.each([true, false])(
+  "#2112: the bot shows both reasons once under the old skill name, with a local copy %s",
+  async (local) => {
+    const name = "notes";
+    const renamed = "The old copy couldn't be renamed.";
+    const taken = "A folder already has this name.";
+    const state = stateOf(BOTS);
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async () => ({
+        own: local ? [{ name, editable: true, shared: true }] : [],
+        agent: [],
+        left: [renamed, taken, renamed].map((why) => ({ name, why })),
+      }),
+    } as unknown as ClawtrateBridge;
+    const children = createElement(SkillsSection, {
+      botId: "wren",
+      name: "Wren",
+      agent: "Codex",
+      unused: [],
+      commandsRev: 0,
+      runs: "",
+      admin: true,
+      connection: state.connection,
+      removed: null,
+      changes: { by: () => null, gone: () => [] },
+      onOpen: vi.fn(),
+      onAdd: vi.fn(),
+      onUndo: vi.fn(),
+      onUndone: vi.fn(),
+      onReread: vi.fn(),
+      announce: vi.fn(),
+    });
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children }));
+    });
+    opened = tree;
+    const rows = tree.root.findAll((node) => node.props.className === "b-row-main");
+    expect(rows).toHaveLength(1);
+    const reasons = tree.root.findAll((node) => node.type === "small");
+    expect(reasons.map((node) => node.children.join(""))).toEqual([renamed, taken]);
+  },
+);
 
 /** The page as in a window; `answer` is the stand-in's to each command that isn't a plain read. */
 async function mount(
@@ -1045,7 +1093,7 @@ describe("Settings › Skills", () => {
     expect(page.text(foot)).toContain("It changed again.");
   });
 
-  it("#4321: a device that only reads sees what's different and nothing to press; an engine from before offers none of it", async () => {
+  it("#4321: a Member sees what's different and nothing to press; an engine from before offers none of it", async () => {
     const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
     const reading = await mount(library, {
       state: stateOf(BOTS, { libraryOwn: true, canManage: false }),
@@ -1058,6 +1106,28 @@ describe("Settings › Skills", () => {
     const before = await mount(library);
     await before.open("shared:s-tide");
     expect(before.shown()).not.toContain(W.see);
+  });
+
+  it("#2112: a device that may only read is told in a sentence that it can't open a bot's files; nothing is asked of the engine and nothing failed", async () => {
+    const library = { shared: [shared("tide", stands("wren", { changed: true }))], own: [] };
+    const only = { libraryOwn: true, canOperate: false, canManage: false };
+    const files = vi.fn(() => filesOf("Ask.", "a"));
+    const page = await mount(library, { state: stateOf(BOTS, only), files });
+    await page.open("shared:s-tide");
+    await page.press(`${W.see}: Wren`);
+    expect(page.shown()).toContain(W.different);
+    expect(page.shown()).toContain(
+      "This device can't open a bot's files, so it can't show what's different.",
+    );
+    expect(files).not.toHaveBeenCalled();
+    expect(page.shown()).not.toContain(W.comparing);
+    expect(page.shown()).not.toContain(W.again);
+    expect(page.all((node) => node.props.role === "alert")).toEqual([]);
+    // Once it may, the page it is on compares them.
+    await page.become(stateOf(BOTS, { ...only, canOperate: true }));
+    expect(files).toHaveBeenCalledTimes(2);
+    expect(page.shown()).not.toContain(W.cantOpen);
+    expect(page.shown()).toContain(W.nothing);
   });
 
   it("#4321: the same skill on several bots is joined from its row, with Undo; not where one of them can't be shared", async () => {

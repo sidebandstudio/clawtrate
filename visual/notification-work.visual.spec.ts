@@ -316,6 +316,51 @@ for (const [size, fold] of [
     });
   });
 
+test.describe("1100, the sidebar folded, with the chat's width measured a frame late", () => {
+  test.use(contextFor(FOLDED));
+
+  // The page measures the pane at the end of a frame, after that frame has moved focus. Here the
+  // measurement always comes too late for it, as it now and then does by itself.
+  test.beforeEach(({ page }) =>
+    page.addInitScript(() => {
+      const Observer = window.ResizeObserver;
+      window.ResizeObserver = class extends Observer {
+        constructor(measured: ResizeObserverCallback) {
+          super((entries, observer) => {
+            if (!entries.some(({ target }) => target.matches(".main-pane")))
+              return measured(entries, observer);
+            requestAnimationFrame(() => measured(entries, observer));
+          });
+        }
+      };
+    }),
+  );
+
+  for (const kind of KINDS)
+    test(`#6087: a notification chosen under Settings gives its ${kind} focus`, async ({
+      page,
+    }) => {
+      await waiting(page, kind, "docked", DISK, true);
+      await openSettings(page);
+      await choose(page, kind);
+      await usable(page, kind);
+      await expect(reader(page)).toBeVisible();
+      await answersOnce(page, kind);
+    });
+
+  test("#6087: closing Settings gives focus back to the message box beside a file", async ({
+    page,
+  }) => {
+    await waiting(page, "question", "docked", DISK, true);
+    const box = page.locator(".composer-input");
+    await box.focus();
+    await openSettings(page);
+    await closeSettings(page);
+    await expect(box).toBeFocused();
+    await expect(reader(page)).toBeVisible();
+  });
+});
+
 for (const size of [NARROW, PHONE])
   test.describe(`${size.name}, under Settings`, () => {
     test.use(contextFor(size));

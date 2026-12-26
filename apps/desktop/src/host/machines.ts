@@ -133,7 +133,10 @@ export function lasting(reached: MachineResult): WaitGaveUp | null {
     case "key-not-kept":
       return { why: "key-not-kept" };
     case "sign-in-failed":
-      return { why: "sign-in-failed" };
+      return {
+        why: "sign-in-failed",
+        ...("why" in reached && reached.why === "passphrase" && { passphrase: true }),
+      };
     case "key":
       return { why: "key", found: (reached as KeyResult).found };
     case "ssh-failed":
@@ -400,9 +403,9 @@ export type MachinesRuntime = OtherComputerRuntime & {
   /**
    * The page of the Tailscale check the try shown waits on, for the main process to check and open
    * when the person asks; null when none waits. `homeId`: that machine's own check only, while it
-   * is shown. Never shown, kept or logged.
+   * is shown. Verify supplies the check the person saw. Its page is never shown, kept or logged.
    */
-  checkLink(homeId?: string): string | null;
+  checkLink(homeId?: string, expected?: Pick<MachineCheck, "key" | "target">): string | null;
   /** The device a notice of one that joined as this person is about, while that is known here. */
   joinedDevice(id: string): JoinedDevice | null;
 };
@@ -707,8 +710,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const machines: Machine[] = [];
   /** The machine the latest Add was for, while it isn't kept yet: its run and check are shown. */
   let adding: Machine | null = null;
-  /** The machine the latest Add was for: its check stays the prompt's once the Add has ended. */
-  let lastAdd: Machine | null = null;
+  /** A setup whose check ended on the prompt can be tried again even away from that computer. */
+  let lastEnded: Machine["check"] = null;
   /** The machine an Add or Connect again is setting up, while it runs: its check is the press's. */
   let settingUp: Machine | null = null;
   let run: MachineRun | null = null;
@@ -807,22 +810,30 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       machine.check.adds ||
       machine.pressed ||
       machine.kept?.current === true);
-  /** The check the window's prompt shows: the press's setup's, else the one in use's, else an Add's. */
-  const checked = () =>
-    [adding?.kept === null ? adding : null, settingUp, current(), lastAdd].find(
-      (each) => each !== null && checkShown(each),
-    ) ?? null;
-  /** A machine's own check as the windows are told it, while it is shown; else null. */
-  const checkOf = (machine: Machine): MachineCheck | null =>
-    checkShown(machine)
-      ? {
-          state: machine.check!.link === null ? "ended" : "waiting",
-          name: shownName(machine),
-          key: machine.check!.key,
-          ...(machine.id === "" ? {} : { id: machine.id }),
-          ...(machine.id === "" || machine.check!.adds ? { target: machine.name } : {}),
-        }
-      : null;
+  /** A setup or the computer in use can ask now. An old check must never hide either. */
+  const checked = () => {
+    const used = current();
+    const first = adding?.kept === null && !adding.dropped ? adding : null;
+    const waiting = [settingUp, used].find(
+      (each) => each !== null && checkShown(each) && each.check!.link !== null,
+    );
+    if (waiting) return waiting;
+    // A Connect again can leave the prompt open after its page has moved on to the failure.
+    if (lastEnded !== null) {
+      if (first?.check === lastEnded) return first;
+      const last = machines.find((each) => each.check === lastEnded);
+      if (last) return last;
+    }
+    return [used, first].find((each) => each !== null && checkShown(each)) ?? null;
+  };
+  /** A machine's check as the windows are told it, without its page. */
+  const checkOf = (machine: Machine): MachineCheck => ({
+    state: machine.check!.link === null ? "ended" : "waiting",
+    name: shownName(machine),
+    key: machine.check!.key,
+    ...(machine.id === "" ? {} : { id: machine.id }),
+    ...(machine.id === "" || machine.check!.adds ? { target: machine.name } : {}),
+  });
 
   /** A machine's own state: its client's, with what its last client read until its own read lands. */
   const liveOf = (machine: Machine): ClawtrateState => {
@@ -850,6 +861,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     ...(machine.gaveUp?.why === "key" &&
       !machine.revoked &&
       state.connection.status !== "connected" && { keyFound: machine.gaveUp.found }),
+    ...(machine.gaveUp?.why === "sign-in-failed" &&
+      machine.gaveUp.passphrase &&
+      !machine.revoked &&
+      state.connection.status !== "connected" && { passphrase: true }),
   });
 
   /** What the windows see: the engine of the machine in use, else the other runtime's. */
@@ -867,7 +882,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
               ? {}
               : {
                   list: machines.map((each) => {
-                    const check = checkOf(each);
+                    const check = checkShown(each) ? checkOf(each) : null;
                     return {
                       id: each.id,
                       target: each.name,
@@ -889,7 +904,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
                     ...(computers.setup.join === null ? {} : { join: computers.setup.join }),
                   },
                 }),
-            ...(checking === null ? {} : { check: checkOf(checking)! }),
+            ...(checking === null ? {} : { check: checkOf(checking) }),
           };
     const base = withShownNames(computers.client.state);
     const here = base.connection;
@@ -1190,6 +1205,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.ended !== last.ended ||
           home.replaced !== last.replaced ||
           home.keyFound !== last.keyFound ||
+          home.passphrase !== last.passphrase ||
           home.connecting !== last.connecting ||
           home.bots !== last.bots ||
           home.cantMakeBots !== last.cantMakeBots ||
@@ -1823,7 +1839,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (!trying) return;
         trying = false;
         if (machine.check === null || machine.check.key !== key) return;
+        const onPrompt = !signal.aborted && checked() === machine;
         machine.check = signal.aborted ? null : { key, link: null, adds };
+        // A reconnect by itself belongs on the prompt only while that computer is in use.
+        if (onPrompt) lastEnded = machine === settingUp ? machine.check : null;
         // Why an earlier Connect again failed is older than what stopped this Add.
         if (adds && !signal.aborted) machine.failed = null;
         refresh();
@@ -2592,7 +2611,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
-    lastAdd = added;
     const held = newKey;
     const first = added.kept === null;
     const end = () => void endRun(added);
@@ -3521,9 +3539,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     isPast: computers.isPast,
     addCode: computers.addCode,
     addKept: computers.addKept,
-    checkLink: (homeId) => {
+    checkLink: (homeId, expected) => {
       const machine = homeId === undefined ? checked() : byId(homeId);
-      return machine !== null && checkShown(machine) ? (machine.check?.link ?? null) : null;
+      if (machine === null || !checkShown(machine)) return null;
+      if (expected) {
+        if (machine.check!.key !== expected.key) return null;
+        // An unlisted Add can have ended while Verify crossed from the window.
+        if (homeId === undefined && (machine.id !== "" || machine.name !== expected.target))
+          return null;
+      }
+      return machine.check!.link;
     },
     joinedDevice: (id) => joins.find(id),
     devicesOn: () => {

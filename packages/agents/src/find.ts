@@ -75,6 +75,26 @@ export class ProgramNeedsError extends Error {
   }
 }
 
+/**
+ * What `look` gives, or `signal`'s reason as soon as it aborts, and before `look` begins when it
+ * already has. A file read that never answers can't be ended: nobody waits for it any more.
+ */
+export async function untilStopped<T>(
+  signal: AbortSignal | undefined,
+  look: () => Promise<T>,
+): Promise<T> {
+  if (signal === undefined) return look();
+  signal.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const stop = (): void => stopped.reject(signal.reason);
+  signal.addEventListener("abort", stop, { once: true });
+  try {
+    return await Promise.race([look(), stopped.promise]);
+  } finally {
+    signal.removeEventListener("abort", stop);
+  }
+}
+
 /** The PATH of `env`, whatever the case of its name. */
 export const pathOf = (env: Readonly<Record<string, string>>): string =>
   Object.entries(env).find(([key]) => key.toUpperCase() === "PATH")?.[1] ?? "";
