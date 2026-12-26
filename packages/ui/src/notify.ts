@@ -20,7 +20,7 @@ import {
   type Task,
   type TaskNotify,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { liveRead } from "./TaskModel.tsx";
 
 /** The host's switches and the system's answer, once read; null before, and where there are none. */
@@ -157,18 +157,39 @@ export function botRefusal(failure: unknown, name?: string): string {
   return `Couldn't keep this for ${name}.${full ? ` ${limit}` : ""}`;
 }
 
+// Settings can open over a bot's own settings. A retry in either retires the other's earlier save.
+const botSaveStarts = new WeakMap<DesktopNotifications, Set<(id: string) => void>>();
+
 /** The switch and "Off for a while" change the same setting. Only its latest save speaks. */
-export function useBotNotificationSaves(refused: (id: string) => void) {
+export function useBotNotificationSaves(
+  host: DesktopNotifications | undefined,
+  refused: (id: string) => void,
+) {
   const pending = useRef(new Map<string, Promise<NotificationsSnapshot>>());
   const [errors, setErrors] = useState(new Map<string, string>());
+  useLayoutEffect(() => {
+    if (!host) return;
+    const listeners = botSaveStarts.get(host) ?? new Set<(id: string) => void>();
+    botSaveStarts.set(host, listeners);
+    const requests = pending.current;
+    const clear = (id: string) => {
+      requests.delete(id);
+      setErrors((was) => {
+        if (!was.has(id)) return was;
+        const next = new Map(was);
+        next.delete(id);
+        return next;
+      });
+    };
+    listeners.add(clear);
+    return () => {
+      listeners.delete(clear);
+      requests.clear();
+    };
+  }, [host]);
   const save = async (id: string, request: Promise<NotificationsSnapshot>, name?: string) => {
+    if (host) for (const clear of botSaveStarts.get(host) ?? []) clear(id);
     pending.current.set(id, request);
-    setErrors((was) => {
-      if (!was.has(id)) return was;
-      const next = new Map(was);
-      next.delete(id);
-      return next;
-    });
     try {
       const kept = await request;
       return pending.current.get(id) === request ? kept : null;

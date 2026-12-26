@@ -115,7 +115,7 @@ export function NotificationsPage({
     return bots.some((bot) => bot.id === whose) ? botOffUntil(snapshot, whose) : undefined;
   });
   // Only the newest change puts a row back or clears what it shows.
-  const botSaves = useBotNotificationSaves(field.refused);
+  const botSaves = useBotNotificationSaves(host, field.refused);
   const enabledChanges = useRef(0);
   const changes = useRef(0);
   if (!host || !snapshot) return null;

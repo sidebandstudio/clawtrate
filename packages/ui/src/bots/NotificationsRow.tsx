@@ -167,7 +167,7 @@ export function NotificationsRow({
   const field = useUntilField((whose) =>
     whose === botId ? snapshot && botOffUntil(snapshot, botId) : undefined,
   );
-  const { errors, save } = useBotNotificationSaves(field.refused);
+  const { errors, save } = useBotNotificationSaves(host, field.refused);
   if (!host || !snapshot) return null;
   const speak = (until: number) =>
     announce(offUntilAnnouncement(`for ${name}`, until, snapshot.clock));

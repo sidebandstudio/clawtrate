@@ -74,9 +74,9 @@ const connection = (page: Page, status: "reconnecting" | "connected") =>
 
 const said = (page: Page) => page.getByTestId("b-announcer").filter({ hasText: /./ });
 
-/** The first save fails only once the next has been sent. The fixture keeps the rest. */
-const holdFirstSave = (page: Page) =>
-  page.evaluate(() => {
+/** Refuse the first save at once or when the next arrives. The fixture keeps the rest. */
+const holdFirstSave = (page: Page, rejectOn: 1 | 2 = 2) =>
+  page.evaluate((rejectOn) => {
     const host = (window as unknown as { clawtrateNotifications: DesktopNotifications })
       .clawtrateNotifications;
     const first = Promise.withResolvers<NotificationsSnapshot>();
@@ -84,16 +84,42 @@ const holdFirstSave = (page: Page) =>
     const hold =
       <Args extends unknown[]>(write: (...args: Args) => Promise<NotificationsSnapshot>) =>
       (...args: Args) => {
-        if (++sent === 1) return first.promise;
-        if (sent === 2) first.reject(new Error("not kept"));
-        return write(...args);
+        if (++sent === rejectOn) first.reject(new Error("not kept"));
+        return sent === 1 ? first.promise : write(...args);
       };
     host.setBot = hold(host.setBot);
     host.setOffFor = hold(host.setOffFor);
-  });
+  }, rejectOn);
 
 test.describe("notifications off for a while", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  for (const rejectOn of [1, 2] as const)
+    test(`#1414: retrying in Settings clears the bot's own error even when the first save fails ${rejectOn === 1 ? "before" : "during"} the retry`, async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&access=admin&panel=open&tab=settings&notify=on`,
+      );
+      await onEngine(page);
+      await holdFirstSave(page, rejectOn);
+      const row = page.getByRole("region", { name: "Notifications" });
+      const toggle = row.getByRole("switch");
+      await toggle.click();
+      if (rejectOn === 1)
+        await expect(row.getByRole("alert")).toHaveText("Couldn't keep this on this device.");
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(page);
+      await settings.getByRole("button", { name: "Notifications", exact: true }).click();
+      const otto = settings.getByRole("switch", { name: "Otto" });
+      await otto.click();
+      await expect(otto).toHaveAttribute("aria-checked", "false");
+      await page.keyboard.press("Escape");
+      await expect(toggle).toBeVisible();
+      await expect(toggle).toHaveAttribute("aria-checked", "false");
+      await expect(row.getByRole("alert")).toHaveCount(0);
+    });
 
   for (const view of ["Settings", "the bot's own settings"])
     for (const retry of ["switch", "pause"])
