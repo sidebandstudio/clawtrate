@@ -53,6 +53,12 @@ async function running(
   agent.openSession = async (input) => {
     const session = await open(input);
     if (input?.cwd !== folder) return session;
+    if (hang === "exit" && agent.started.length > 0) {
+      session.subscribe((event) => {
+        if (event.type === "session" && event.status === "closed") disk.log.push("idle closed");
+      });
+      return session;
+    }
     if (hang === "exit") input.programStarted?.(end.promise.then(() => true as const));
     if (hang === "open") {
       disk.log.push("opening");
@@ -133,6 +139,19 @@ const notStopped = {
   listed: true,
   message: "Notes couldn't be stopped.",
 };
+
+it("#6117: Delete waits for the active program to exit before closing idle sessions", async () => {
+  const { me, botId, confirm, end } = await running("exit");
+  const { key } = await me.apply({ type: "createTask", botId, text: "Idle", label: "Idle" });
+  await me.apply({ type: "openSession", key });
+  await until(me.client, () => me.client.record(key)?.turns[0]?.status === "finished");
+  const result = confirm();
+  await vi.waitFor(() => expect(disk.log).toContain("closed"));
+  expect(disk.log).toEqual(["stop", "closing", "closed"]);
+  end();
+  expect(await result).toMatchObject({ kind: "answered" });
+  expect(disk.log).toEqual(["stop", "closing", "closed", "idle closed", "move"]);
+});
 
 it("#6117: Delete still waits for a local program after its session closed and the first Delete timed out", async () => {
   const { confirm, folder, clock, end } = await running("exit");

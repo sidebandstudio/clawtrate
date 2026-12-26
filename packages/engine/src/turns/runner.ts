@@ -639,7 +639,7 @@ export interface TurnRunner {
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
    * closed. A confirmed Delete waits for the running turns it stopped first.
    */
-  closeBot(botId: string, stopping?: boolean): Promise<void>;
+  closeBot(botId: string, stopping?: readonly string[]): Promise<void>;
   /**
    * Has each task's next turn of the bot open its session anew, going on with its conversation: a
    * file its program reads as it starts has changed. A running turn goes on as it is.
@@ -1455,7 +1455,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   /** Separate from reusable sessions until close succeeds. A refusal waits for the next Delete. */
   const ending = new Map<AgentSession, { botId: string; done: Promise<boolean> | null }>();
   // A session can close before its program exits, even while it is still opening.
-  const programs = new Map<Promise<true>, string>();
+  const programs = new Map<Promise<true>, { botId: string; taskId: string }>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
   const unlinked = new Map<string, Map<string, Set<string>>>();
@@ -1748,7 +1748,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return closeProgram(held.session, held.botId, held.ownFolder);
   };
 
-  const closeBot = async (botId: string, stopping = false): Promise<void> => {
+  const closeBot = async (botId: string, stopping?: readonly string[]): Promise<void> => {
     const timeout = Promise.withResolvers<never>();
     const unconfirmed = new BotError("stop-unconfirmed", "the bot couldn't be stopped");
     const cancel = clock.after(STOP_CONFIRM_MS, () => timeout.reject(unconfirmed));
@@ -1766,18 +1766,31 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       for (const [session, entry] of previous) {
         if (ending.get(session) === entry) void closeProgram(session, botId);
       }
-      for (const [taskId, held] of sessions) {
-        if (held.botId === botId) void closeSession(taskId, held);
+      const closeSessions = async (tasks?: Set<string>) => {
+        const includes = (taskId: string) => tasks === undefined || tasks.has(taskId);
+        for (const [taskId, held] of sessions) {
+          if (held.botId === botId && includes(taskId)) void closeSession(taskId, held);
+        }
+        const closed = [...ending.values()]
+          .filter((entry) => entry.botId === botId)
+          .map(({ done }) => done ?? false);
+        const confirmed = await Promise.race([Promise.all(closed), timeout.promise]);
+        if (confirmed.includes(false)) throw unconfirmed;
+        if (stopping) {
+          const exits = [...programs]
+            .filter(([, owner]) => owner.botId === botId && includes(owner.taskId))
+            .map(([exit]) => exit);
+          await Promise.race([Promise.all(exits), timeout.promise]);
+        }
+      };
+      // Interrupt can end a turn before this handler runs. Its program must exit before the idle ones close.
+      if (stopping?.length) {
+        const tasks = record.view(
+          (state) => new Set(stopping.flatMap((id) => state.turn(id)?.taskId ?? [])),
+        );
+        await closeSessions(tasks);
       }
-      const closed = [...ending.values()]
-        .filter((entry) => entry.botId === botId)
-        .map(({ done }) => done ?? false);
-      const confirmed = await Promise.race([Promise.all(closed), timeout.promise]);
-      if (confirmed.includes(false)) throw unconfirmed;
-      if (stopping) {
-        const exits = [...programs].filter(([, id]) => id === botId).map(([exit]) => exit);
-        await Promise.race([Promise.all(exits), timeout.promise]);
-      }
+      await closeSessions();
     } finally {
       stopLinks.signal.removeEventListener("abort", shutdown);
       cancel();
@@ -3208,7 +3221,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       cwd: bot.folder,
       ...(machine === undefined && {
         programStarted(exited: Promise<true>) {
-          programs.set(exited, task.botId);
+          programs.set(exited, { botId: task.botId, taskId: task.id });
           void exited.then(() => programs.delete(exited));
         },
       }),

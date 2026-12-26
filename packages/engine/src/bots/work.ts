@@ -334,9 +334,9 @@ export function botEffectHandlers(
     }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
-      await closeBot(botId, payload.stopWork === true);
-      const running = Array.isArray(payload.running) ? payload.running : [];
-      const stopped = record.view((state) => running.map((id) => state.turn(String(id))?.status));
+      const running = Array.isArray(payload.running) ? payload.running.map(String) : [];
+      await closeBot(botId, payload.stopWork === true ? running : undefined);
+      const stopped = record.view((state) => running.map((id) => state.turn(id)?.status));
       if (stopped.includes("running") || stopped.includes("failed"))
         throw new BotError("stop-unconfirmed", "the bot couldn't be stopped");
       const { createdAt } = heldNow(botId);
