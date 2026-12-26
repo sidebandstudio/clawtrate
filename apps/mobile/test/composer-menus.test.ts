@@ -1306,6 +1306,33 @@ describe("a chip in the draft on the engine (F-073)", () => {
   });
 });
 
+describe("#5864: Message taken back, on the engine", () => {
+  it("#5864: with no reason, draws its title alone, on a send and on Start as new task", async () => {
+    const { drawn } = await onEngine({
+      refuse: (command) =>
+        command.type === "sendMessage" || command.type === "createTask"
+          ? Promise.reject(Object.assign(new Error(""), { kind: "send-taken-back" }))
+          : null,
+    });
+    const lines = () =>
+      one(drawn, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf);
+    await focus(drawn);
+    await typeAt(drawn, "Check the disk");
+    await press(one(drawn, "send"));
+    await drawn.answered();
+    expect(lines()).toEqual(["Message taken back."]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    await act(async () => one(drawn, "send").props.onLongPress({ nativeEvent: {} }));
+    const sheet = native.sheets.at(-1)!;
+    await act(async () => sheet.choose(sheet.options.options.indexOf("Start as new task")));
+    await drawn.answered();
+    expect(drawn.commands.filter((each) => each.type === "createTask")).toHaveLength(1);
+    expect(lines()).toEqual(["Message taken back."]);
+  });
+});
+
 describe("a credential this device holds, on the engine", () => {
   const redact = (text: string) => text.split("held-credential").join("•••");
 

@@ -280,7 +280,7 @@ const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
   title: string;
-  reason: string;
+  reason: string | null;
   answer?: { id: string; words: string };
   /** Of the person's own doing (`takenBackSend`): a plain note, not an error. */
   quiet?: true;
@@ -1135,7 +1135,7 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            reason: refusalWords(error, redact),
+            reason: refusalWords(error, redact) || null,
             ...(quiet && { quiet }),
           });
         }
@@ -1259,7 +1259,7 @@ export function Composer({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: backTitle(error, M.notStarted),
-          reason: refusalWords(error, redact),
+          reason: refusalWords(error, redact) || null,
           ...(quiet && { quiet }),
         });
       } else {
