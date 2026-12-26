@@ -25,8 +25,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "homelab, engine restarting."
-  - button "Settings"
 - separator "Sidebar width"
 - region "homelab Your bots":
   - button "Back to Computers": Computers

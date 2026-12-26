@@ -36,7 +36,7 @@ import { ComputerPlace, MacComputer } from "./work/MacComputer.tsx";
 import type { ArtifactRequest } from "./work/artifact-request.ts";
 import { FilesTab } from "./work/FilesTab.tsx";
 import { useHasUnsaved } from "./bots/Instructions.tsx";
-import type { FileRequest } from "./work/links.tsx";
+import type { FileRequest, StepRef } from "./work/links.tsx";
 import { TabBar } from "./work/TabBar.tsx";
 import "./work/computer.css";
 import "./work/files.css";
@@ -143,7 +143,7 @@ export const WorkPanel = memo(function WorkPanel({
   fileRequest: FileRequest | null;
   /** A file a bot handed over, to open in Files (work-pane.md, section 13). */
   artifactRequest?: ArtifactRequest | null;
-  onShowInChat: ((stepId: string, from: { path: string }) => void) | null;
+  onShowInChat: ((step: StepRef, from: { path: string }) => void) | null;
   /** "Show in chat" on a handed-over file: its row in the conversation. */
   onShowArtifact?: (rowId: string) => void;
   onFilePath: (path: string | null) => void;

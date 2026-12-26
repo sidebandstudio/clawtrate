@@ -28,6 +28,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { Avatar } from "../Avatar.tsx";
@@ -39,8 +40,8 @@ import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { fullDate, machineName } from "../format.ts";
 import { isNotAvailable } from "../NotAvailable.tsx";
 import { railTaskTitle } from "../rail-task-title.ts";
-import { ChevronIcon, ClockIcon, RowsIcon } from "../icons.tsx";
-import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { ChevronIcon, ClockIcon, InfoIcon, RowsIcon } from "../icons.tsx";
+import { InfoSheet } from "./InfoSheet.tsx";
 import {
   BackTo,
   AgentTile,
@@ -81,6 +82,7 @@ import {
   MISSING_WORDS,
   OTHERS,
   scaleTop,
+  ownTone,
   tonesOf,
   untilReset,
   usageReport,
@@ -240,7 +242,7 @@ function accountNamer(accounts: readonly GatewayAccount[]): Names["account"] {
     if (account) return providerName(account, accounts);
     if (key === UNKNOWN_ACCOUNT) return "Provider not recorded";
     const agent = removed && (ENGINE_AGENT_NAMES[removed.agent] ?? removed.agent);
-    return [agent ?? "A removed provider", removed?.name].filter(Boolean).join(" · ");
+    return [agent || "A removed provider", removed?.name].filter(Boolean).join(" · ");
   };
 }
 
@@ -517,14 +519,22 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 /** Behind the "i": what the figures count, the tokens in full, the price and what is missing. */
 function Measured({
   tokens,
+  cost,
+  note,
   history,
   at,
   now,
+  onClose,
 }: {
   tokens: UsageView;
+  /** The API equivalent in figures, or a dash where nothing has a price. */
+  cost: string;
+  /** What the figure says under it: how much has a price, or why there is no value. */
+  note: string | undefined;
   history: UsageHistory;
   at: number;
   now: number;
+  onClose: () => void;
 }) {
   const { totals } = tokens;
   const counted = history.countedFrom;
@@ -548,25 +558,43 @@ function Measured({
     ["Total tokens", totals.total],
   ] as const;
   return (
-    <InfoCard id="usage-measured" block>
+    <InfoSheet title={MEASURED} testId="usage-measured" onClose={onClose}>
       <div className="u-measured">
         <p>
           The chart follows your filters. It includes work recorded by Clawtrate on the selected
           accounts, including routines and bot handoffs.
         </p>
-        <h5>Token breakdown</h5>
-        <dl>
-          {parts.map(([name, n]) => (
-            <div key={name}>
-              <dt>{name}</dt>
-              <dd>{totals.runs > 0 && totals.unreported === totals.runs ? "–" : fullCount(n)}</dd>
-            </div>
-          ))}
-        </dl>
-        <h5>API equivalent</h5>
+        <SettingsGroup heading="Token breakdown">
+          <SettingsCard testId="usage-breakdown">
+            {parts.map(([name, n]) => (
+              <SettingsRow key={name} title={name}>
+                {totals.runs > 0 && totals.unreported === totals.runs ? "–" : fullCount(n)}
+              </SettingsRow>
+            ))}
+          </SettingsCard>
+        </SettingsGroup>
+        <SettingsGroup heading={FIGURE_NAMES.cost}>
+          <SettingsCard>
+            <SettingsRow
+              title="Estimated value"
+              line={
+                <>
+                  About what these tokens would cost at API prices.
+                  {note && (
+                    <>
+                      <br />
+                      {note}
+                    </>
+                  )}
+                </>
+              }
+            >
+              {cost}
+            </SettingsRow>
+          </SettingsCard>
+        </SettingsGroup>
         <p>
-          About what these tokens would cost at API prices. For Claude it is what Claude Code itself
-          reports, or worked out from{" "}
+          For Claude it is what Claude Code itself reports, or worked out from{" "}
           <a href={PRICE_SOURCES.claude.url} target="_blank" rel="noreferrer">
             Anthropic's published prices
           </a>{" "}
@@ -582,9 +610,11 @@ function Measured({
         </p>
         <p data-testid="usage-notes">{notes.join(" ")}</p>
       </div>
-    </InfoCard>
+    </InfoSheet>
   );
 }
+/** The sheet's title, and the "i" that opens it. */
+const MEASURED = "How usage is calculated";
 const PRICES_READ = new Date(`${PRICE_SOURCES.claude.read}T12:00:00`).toLocaleDateString("en-US", {
   month: "short",
   day: "numeric",
@@ -631,6 +661,7 @@ function Report({
   zone: string;
 }) {
   const [table, setTable] = useState(false);
+  const [measured, setMeasured] = useState(false);
   const tableId = useId();
   const now = useNow();
   const { view, tokens, cost, none } = report;
@@ -684,10 +715,28 @@ function Report({
           </button>
         ))}
         <span className="u-info">
-          <InfoTip id="usage-measured" about="how usage is calculated" describes={false} />
+          <button
+            type="button"
+            className="info-tip-button"
+            aria-label={MEASURED}
+            title={MEASURED}
+            onClick={() => setMeasured(true)}
+          >
+            <InfoIcon />
+          </button>
         </span>
       </div>
-      <Measured tokens={tokens} history={history} at={at} now={now} />
+      {measured && (
+        <Measured
+          tokens={tokens}
+          cost={valueText("cost", none.cost ? null : value.cost, true)}
+          note={note("cost")}
+          history={history}
+          at={at}
+          now={now}
+          onClose={() => setMeasured(false)}
+        />
+      )}
       <div className="u-controls">
         <div className="u-legend">
           {lines.map((line) => (
@@ -1421,6 +1470,7 @@ export function useUsagePage({
   active,
   shown,
   away,
+  asked,
   toNav,
   announce,
   onOpenAccount,
@@ -1433,6 +1483,8 @@ export function useUsagePage({
   shown: boolean;
   /** A subscription's page, opened from here, is shown: its way back is to what was left. */
   away: boolean;
+  /** Providers opened it: for that subscription alone, or null for all; once for each press. */
+  asked: { account: string | null } | null;
   toNav: ReactNode;
   announce: (text: string) => void;
   /** Opens a subscription's page in Providers. */
@@ -1445,6 +1497,14 @@ export function useUsagePage({
   const [accounts, setAccounts] = useState<string[] | null>(null);
   const [bot, setBot] = useState<string | null>(null);
   if (!active && !away && bot !== null) setBot(null);
+  const [answered, setAnswered] = useState<typeof asked>(null);
+  if (asked !== answered) {
+    setAnswered(asked);
+    if (asked !== null) {
+      setAccounts(asked.account === null ? null : [asked.account]);
+      setBot(null);
+    }
+  }
   const read = useHistory(range, active, shown);
   useLimitsRead(active && shown);
   // Where the use isn't theirs to see, neither is a bot's week.
@@ -1478,6 +1538,8 @@ export function useUsagePage({
   );
   for (const each of report?.tokens.accounts ?? []) if (!all.has(each.key)) all.set(each.key, each);
   for (const key of accounts ?? []) if (!all.has(key)) all.set(key, { key, agent: "" });
+  // The only one there is, is all of them: nothing more to show.
+  const some = all.size > 1 ? accounts : null;
   const byAccount = grouping === "account" || bot !== null;
   // Codex and Claude Code keep their colours whichever is listed first.
   const agents = ["codex", "claude"];
@@ -1489,6 +1551,7 @@ export function useUsagePage({
   const botTone = tonesOf(
     report?.tokens.bots.map((line) => line.key) ?? [],
     byAccount ? [] : (report?.lines.map((line) => line.key) ?? []),
+    (key) => ownTone(bots.find((each) => each.id === key)),
   );
   const lines = report
     ? drawnLines(
@@ -1502,10 +1565,10 @@ export function useUsagePage({
   const top = (
     <PageAction>
       <div className="u-top">
-        {choices && (bot === null || accounts !== null) && (
+        {choices && (bot === null || some !== null) && (
           <AccountsChoice
             all={[...all.values()]}
-            chosen={accounts}
+            chosen={some}
             onChange={setAccounts}
             name={names.account}
           />
@@ -1538,11 +1601,13 @@ export function useUsagePage({
             setFigure={setFigure}
             grouping={bot === null ? grouping : "account"}
             setGrouping={bot === null ? setGrouping : null}
-            chosen={accounts !== null}
+            chosen={some !== null}
             onAll={() => {
-              setAccounts(null);
-              // The button goes with its press: the keyboard moves on to what says the choice.
-              document.querySelector<HTMLElement>(".u-scope")?.focus();
+              // The button goes with its press: the keyboard moves on to what says the choice, or
+              // to the page's title where that is off, with one subscription left to choose.
+              flushSync(() => setAccounts(null));
+              const says = document.querySelector<HTMLElement>(".u-scope:enabled");
+              (says ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
             }}
             lines={lines}
             onLegend={

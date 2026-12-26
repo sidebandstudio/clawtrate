@@ -14,7 +14,6 @@ import { useContext, useEffect, useRef, useState, type ReactNode, type Ref } fro
 import { Creature } from "./Avatar.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
-import { CommandLine } from "./ConnectScreen.tsx";
 import { CREW, useEnterLink, useFocusOnShow, useHeldPress } from "./OtherComputer.tsx";
 import { waitingJoin } from "./join-words.ts";
 import { JoinButtons, JoinWaiting } from "./JoinWait.tsx";
@@ -77,6 +76,7 @@ export function useBackgroundScreen(
 const FAILED: Partial<Record<BackgroundButton["send"], string>> = {
   start: startFailedWords({ kind: "not-started", why: "failed" }).words,
   update: updateFailedWords({ state: "failed" }),
+  back: updateFailedWords({ state: "failed", back: true }),
 };
 
 const sameWords = (a: BackgroundRow | null, b: BackgroundRow) =>
@@ -114,7 +114,7 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
     held !== null &&
     (held.under ||
       isBareOffer(row) ||
-      (!["look", "start", "update"].includes(held.button.send) &&
+      (!["look", "start", "update", "back"].includes(held.button.send) &&
         (engine?.app === "on" || sameWords(row, held.row))));
   useEffect(() => {
     if (held !== null && !keep) setHeld(null);
@@ -146,9 +146,11 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
           ? { type: "backgroundEngineStart", drawn: what }
           : button.send === "update"
             ? { type: "backgroundEngineUpdate", drawn: what }
-            : button.send === "connect"
-              ? { type: "backgroundEngineConnect", drawn: what, sharing: button.sharing }
-              : { type: "backgroundEngineWithout", drawn: what };
+            : button.send === "back"
+              ? { type: "backgroundEngineBack", drawn: what, to: button.to }
+              : button.send === "connect"
+                ? { type: "backgroundEngineConnect", drawn: what, sharing: button.sharing }
+                : { type: "backgroundEngineWithout", drawn: what };
     running.current = true;
     setSaid(still);
     setHeld({ row: on, button, under: true });
@@ -312,9 +314,8 @@ function Buttons({
 }
 
 /**
- * One card: the state's or the offer's title, its one grey line, the command to run and its
- * buttons, at the page's `size`. `cover`: in the cover's place, where the keyboard starts on its
- * button as it shows.
+ * One card: the state's or the offer's title, its one grey line and its buttons, at the page's
+ * `size`. `cover`: in the cover's place, where the keyboard starts on its button as it shows.
  */
 function Card({
   engine,
@@ -358,7 +359,7 @@ function Card({
   });
   const { grey, main } = Buttons({ row: drawn, pressed, press, mainRef, size });
   // One button and only a title: they share the row, as in the page's other rows.
-  const inRow = !grey && drawn.line === null && drawn.command === null;
+  const inRow = !grey && drawn.line === null;
   if (join)
     return (
       <div
@@ -394,11 +395,6 @@ function Card({
         </span>
         {inRow && main}
       </div>
-      {drawn.command && (
-        <div className="other-code">
-          <CommandLine command={drawn.command} label="Copy command" />
-        </div>
-      )}
       {(grey || main) && !inRow && (
         <div className="settings-card-row other-actions">
           {grey}
@@ -466,11 +462,6 @@ export function BackgroundEngineCover({ read }: { read: boolean }) {
           </h2>
           {drawn.line && <p>{drawn.line}</p>}
         </div>
-        {drawn.command && (
-          <div className="other-code loading-code">
-            <CommandLine command={drawn.command} label="Copy command" />
-          </div>
-        )}
         {main}
         {grey}
         <FailedNote failed={failed} />

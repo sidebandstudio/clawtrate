@@ -301,6 +301,12 @@ export type Step = {
    */
   engineTool?: string;
   /**
+   * On the engine, what the call used of a connected service, as its record says
+   * (`WorkItem.service`): its `tool`, one thing it offers by its `address`, or with neither the
+   * list of that. No `name` where the program doesn't say it apart, or for every service's list.
+   */
+  service?: { name?: string; tool?: string; address?: string };
+  /**
    * With `engineTool`: the title of the record the call acted on, as a row shows it
    * (`engineRowTitle`): one line, at most `ENGINE_ROW_TITLE_CHARS` long.
    */
@@ -1001,6 +1007,12 @@ export type OutgoingMessage = {
    * (`queued`), where Cancel, Edit and Tell it now act on it.
    */
   onItsWay?: true;
+  /**
+   * With `onItsWay`: its connection ended before its answer came. It is `waiting` for the next one,
+   * then goes `again` by itself under its own id once its task was read, or comes back to the
+   * composer. Cancel gives it back to the composer it came from.
+   */
+  carried?: "waiting" | "again";
   /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.

@@ -7,6 +7,7 @@ import {
   AttachmentStore,
   toBase64,
   type ClawtrateState,
+  type GatewayAccount,
   type WebSocketLike,
 } from "@clawtrate/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -14,6 +15,9 @@ import { WebSocket } from "ws";
 import { ScriptedAgent, type AgentLook } from "../../../packages/agents/src/index.ts";
 import { ENGINE_SEND_LIMITS, NOT_AVAILABLE } from "../../../packages/engine-client/src/index.ts";
 import { startEngine, type Engine } from "../../../packages/engine/src/index.ts";
+import { WORKS_ON_WORDS } from "../../../packages/ui/src/bots/works-on-words.ts";
+import { engineCreateLine, engineState } from "../../../packages/ui/src/bots/words.ts";
+import { engineMachine, machineName } from "../../../packages/ui/src/format.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { engineClient } from "../src/engine.ts";
 import { homeModel } from "../src/lists.ts";
@@ -444,6 +448,44 @@ describe("the app on an engine", () => {
     expect(said().payload).toMatchObject({ drafts: true });
     phone.client.stop();
   });
+
+  it.each([
+    ["Studio", "Studio"],
+    [" ", "your computer"],
+  ])(
+    "#5572: on the engine's own credential the phone names a computer called %j as %s, never this Mac",
+    async (host, place) => {
+      const there = await startEngine({
+        home: join(tempDir("mobile-engine-"), "home"),
+        ownerSecret: hint.credential,
+        agents: new Map(),
+        env: {},
+        computer: { host, os: "macOS 27.0", arch: "arm64" },
+      });
+      const url = `ws://127.0.0.1:${there.port}/ws`;
+      const phone = engineClient(
+        (at) => new WebSocket(at) as never,
+        url,
+        { credential: hint.credential },
+        new AttachmentStore({ newId: randomUUID }),
+      );
+      try {
+        await phone.client.connect({ url });
+        await vi.waitFor(() => expect(phone.client.state.connection.status).toBe("connected"));
+        const { connection } = phone.client.state;
+        const codex = (status: string) => ({ provider: "codex", status }) as GatewayAccount;
+        // New bot's line under Create and its rows; the Runs on sheet's rows.
+        expect(engineCreateLine(codex("missing"), true, engineMachine(connection)!)).toBe(
+          `Codex isn't signed in on ${place}, so it can't run this bot.`,
+        );
+        expect(engineState(codex("not-found"), engineMachine(connection)!)).toBe(`Not on ${place}`);
+        expect(WORKS_ON_WORDS.signedInOn(machineName(connection))).toBe(`Signed in on ${place}`);
+      } finally {
+        phone.client.stop();
+        await there.close();
+      }
+    },
+  );
 
   it("keeps drafts in memory", () => {
     const at = runtime.drafts.place(runtime.client.state.connection, "agent:ada:roses").key;

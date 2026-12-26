@@ -4,9 +4,11 @@
 import {
   chmodSync,
   existsSync,
+  lutimesSync,
   mkdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -98,6 +100,24 @@ while [ ! -e '${answer}' ] && [ "$tries" -lt 600 ]; do /bin/sleep 0.05; tries=$(
             ),
           };
         }),
+    /** Another version beside the one in use, whole, and kept from before an update. */
+    keep: (version: string) => {
+      const lib = join(root, version, "lib");
+      mkdirSync(lib, { recursive: true });
+      for (const name of ["node", "engine.mjs"]) writeFileSync(join(lib, name), "");
+      rmSync(join(root, "previous"), { force: true });
+      symlinkSync(version, join(root, "previous"));
+    },
+    /** The note an update left as it ended, with this version in use. */
+    note: (update: object) => {
+      rmSync(join(root, "current"), { force: true });
+      symlinkSync("1.0.0", join(root, "current"));
+      // As it was long before.
+      lutimesSync(join(root, "current"), 1, 1);
+      const now = Date.now();
+      const said = { from: "1.0.0", begunAt: now, endedAt: now, ...update };
+      writeFileSync(join(root, "last-update.json"), `${JSON.stringify(said)}\n`);
+    },
     /** What the run under way prints, and ends. */
     say: (said: unknown) => {
       writeFileSync(

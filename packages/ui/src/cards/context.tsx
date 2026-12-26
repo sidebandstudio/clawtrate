@@ -18,13 +18,13 @@ export type StepState = { open: boolean; focused: boolean };
 /**
  * A call drawn as an ordinary step hands its state to the T3 Code card it becomes once the engine
  * has its record: the card is open, and has focus, as the step was. Only one of them is drawn at a
- * time.
+ * time. A call is known by its `actionKey`.
  */
 export type StepHandover = {
   /** The step's state, as the reader leaves it. */
-  note: (callId: string, state: StepState) => void;
+  note: (key: string, state: StepState) => void;
   /** The state the step had, if it was drawn. */
-  stateOf: (callId: string) => StepState | undefined;
+  stateOf: (key: string) => StepState | undefined;
 };
 
 /**

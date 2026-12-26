@@ -242,6 +242,7 @@ export const BOT_COMMANDS = {
       effort: command.effort,
       picture: pictureOf(command.avatar),
       ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
+      ...(command.proposal === undefined ? {} : { proposal: command.proposal }),
     };
     // Under the Create's own id (#3734), the engine answers a second try with the first one's
     // receipt: the bot it made, or its refusal.
@@ -617,6 +618,11 @@ export const BOT_COMMANDS = {
       ...(isCopy(name) && { shared: true as const }),
     }));
     return { own: found, agent, ...(left.length > 0 && { left }) };
+  },
+  async listUnusedSkills(command, { client }) {
+    return (await client.read("bot.skills.unused", { botId: command.botId })) as {
+      names: string[];
+    };
   },
   async readBotSkill(command, { client }) {
     const { name, text, hash, file, made } = (await client.read("bot.skill", {

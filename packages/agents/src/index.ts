@@ -1,6 +1,7 @@
 export type * from "./adapter.ts";
 export {
   COULD_NOT_LOOK,
+  ASK_PARTS,
   FOLDER_PARTS,
   MAX_SUBSCRIPTION_WINDOWS,
   STOP_TASKS_WAIT_MS,
@@ -56,20 +57,29 @@ export {
   TOOL_SERVER_NAME,
 } from "./engine-tools.ts";
 export {
+  folderChangedLine,
   FolderSettingsError,
   settingsRefusalOf,
   settingsRefusalText,
   type SettingsRefusal,
+  unusedSkills,
 } from "./claude/plain.ts";
 export {
   CantAnswerOnlyError,
   CantAskEveryTimeError,
+  RULES_NOT_TAKEN,
+  RulesNotTakenError,
   isProgram,
   pathOf,
+  PROGRAM_NEEDS,
+  ProgramNeedsError,
+  programNeedsLine,
   ProgramNotFoundError,
   programOnPath,
   SignInNeededError,
 } from "./find.ts";
+export { isFrom } from "./acp/protocol.ts";
+export { majorOf, untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
@@ -94,6 +104,8 @@ export {
   NAME_MAX_CHARS,
   type ProgramCall,
   type ProgramResult,
+  runProgram,
+  spawnProgram,
   type StartedProgram,
   type StartProgram,
 } from "./name.ts";
@@ -125,6 +137,7 @@ export { OPENCODE } from "./acp/opencode.ts";
 export { freeModelLine, freePickLine } from "./acp/opencode-free.ts";
 export { KIRO } from "./acp/kiro.ts";
 export { COPILOT, COPILOT_SIGN_IN } from "./acp/copilot.ts";
+export { commandsSent } from "./acp/launch.ts";
 export { ownCommandIn } from "./acp/session.ts";
 export { ACP_ASK } from "./acp/asks.ts";
 export {

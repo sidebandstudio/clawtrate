@@ -5,7 +5,7 @@
 // text, and the agent's with one line. The profile over a gateway is in bot-profile.test.ts.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   AttachmentStore,
@@ -21,6 +21,7 @@ import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
 import { engineClient } from "../src/engine.ts";
 import type { Permission } from "../src/host/push.ts";
@@ -84,9 +85,12 @@ const SKILLS = [
 /**
  * A bot named Pip on garden-small, made through the phone's own engine client on an engine whose
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
- * turn has run and the agent has said what it offers.
+ * turn has run and the agent has said what it offers. With `decides`, its agent decides by itself
+ * when it asks.
  */
-async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine>[0] } = {}) {
+async function pip(
+  options: { skills?: boolean; turns?: Parameters<typeof engine>[0]; decides?: true } = {},
+) {
   const started = await engine(
     options.turns ?? [
       [
@@ -94,7 +98,10 @@ async function pip(options: { skills?: boolean; turns?: Parameters<typeof engine
         { type: "say", pieces: ["Done."] },
       ],
     ],
-    { look: async () => ({ found: true, signedIn: true, models: MODELS }) },
+    {
+      look: async () => ({ found: true, signedIn: true, models: MODELS }),
+      ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
+    },
   );
   // Every frame the phone's client sends the engine, as `peer` records them.
   const frames: Array<{ t: string; kind: string; payload: unknown }> = [];
@@ -408,6 +415,21 @@ describe("a bot's profile on the engine", () => {
       }));
     });
     expect(modifierOf(toggle().props, "disabled")).toBe(true);
+  });
+
+  it("#5616: on an agent that decides by itself when it asks, Ask before changes is a row that says so, with no switch", async () => {
+    const chosen = await pip({ decides: true });
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("bot-decides-itself"));
+    expect(ids(view)).not.toContain("bot-ask-first");
+    const row = view.root.find(
+      (node) => typeof node.type === "string" && node.props.testID === "bot-decides-itself",
+    );
+    expect(modifierOf(row.props, "accessibilityLabel")).toBe("Codex decides this itself.");
+    // Its name above it, in the row the switch had.
+    let stack = row.parent!;
+    while (stack.type !== ("VStack" as never)) stack = stack.parent!;
+    expect(stack.findAll((node) => node.children.includes("Ask before changes"))).not.toEqual([]);
   });
 
   it("#4412: Uses your profile is the system's switch, not a hosted one, and saves both choices to the bot after a visit to its memory", async () => {
@@ -781,6 +803,52 @@ describe("a bot's profile on the engine", () => {
     // Saved, the page closes on the profile, which names the new model.
     await waitFor(() => value().findByType("Text" as never).children[0] === "Garden Large");
     expect(ids(view)).not.toContain("profile-detail");
+  });
+
+  it("#5819: with one computer, Runs on moves the bot onto a subscription there the engine hasn't looked at yet, with the Mac's command, and its next task runs on it", async () => {
+    const chosen = await pip();
+    const { client, session, engine: phone, botId } = chosen;
+    const { made } = await phone.command("subscription.add", {
+      agent: "codex",
+      name: "Work",
+      home: realpathSync(tempDir("profile-work-")),
+    });
+    const work = await until(phone, (state) =>
+      state.accounts.accounts.find((each) => each.subscription === made[0]),
+    );
+    expect(work.ownSignIn).toBe("unchecked");
+    const view = await profile(chosen);
+    await waitFor(() => ids(view).includes("profile-runs-on"));
+    await pressButton(view, "profile-runs-on");
+    const choice = view.root.find(
+      (node) =>
+        typeof node.type === "string" &&
+        node.props.testID === "move-bot-choice-codex" &&
+        String(modifierOf(node.props, "accessibilityLabel")).includes("Work"),
+    );
+    await act(async () => choice.props.onPress({ nativeEvent: {} }));
+    await pressButton(view, "move-bot-confirm");
+    await waitFor(() => ids(view).includes("move-bot-error") || !ids(view).includes("move-bot"));
+    expect(ids(view)).not.toContain("move-bot-error");
+    expect(chosen.sent).toContainEqual({
+      type: "changeBotAccount",
+      botId,
+      account: work.id,
+      provider: "codex",
+      model: "garden-small",
+      effort: null,
+      stamp: chosen.stamp,
+    });
+    await waitFor(
+      () =>
+        client.state.accounts.bindings.find((each) => each.botId === botId)?.account === work.id,
+    );
+    const { key } = await act(() =>
+      session.apply({ type: "createTask", botId, text: "Water the beds", label: null }),
+    );
+    await act(() => session.apply({ type: "openSession", key }));
+    await waitFor(() => phone.record(key)?.turns[0]?.status === "finished");
+    expect(phone.record(key)?.turns[0]?.subscriptionId).toBe(made[0]);
   });
 
   it("#5230: the Model row is a plain fact for someone who may not change bots", async () => {

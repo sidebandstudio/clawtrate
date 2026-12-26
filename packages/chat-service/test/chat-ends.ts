@@ -14,6 +14,7 @@ import {
   CHANNEL as SERVER_CHANNEL,
   createServer,
   DIRECT as BEAS,
+  idAt,
   OTHER_CHANNEL,
 } from "./listener/server.ts";
 import { BOT } from "./stand-ins.ts";
@@ -56,16 +57,21 @@ export interface Person {
   opens?(url: string): Promise<string>;
   /** Uses the app in a place while a link is being made, and reads what it says. */
   chooses(where: Where): Promise<void>;
-  /** Types to the app, and gives the thread that is in. `again`: the service sends it twice. */
+  /**
+   * Types to the app, and gives the thread that is in. `again`: the service sends it twice.
+   * `late`: it comes so long after it was typed.
+   */
   types(
     text: string,
     where?: Where,
-    more?: { thread?: string; file?: FileIn; again?: boolean },
+    more?: { thread?: string; file?: FileIn; again?: boolean; late?: number },
   ): Promise<string>;
   /** Everything that stands in the place now, their own messages left out. */
   sees(where?: Where): string[];
   /** Presses the newest button of that name. */
   presses(label: string, where?: Where): Promise<void>;
+  /** Deletes what they typed last, where the service tells the app. */
+  deletes?(where?: Where): Promise<void>;
   /** Stop, where the service offers one. */
   stops?(thread: string, where?: Where): Promise<void>;
   /** The files that came out, by name. */
@@ -146,11 +152,11 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     },
     /** Files the bot hands over in its next runs. */
     hands: {} as Record<string, string>,
-    /** The engine starts, or starts again over the same home, `ahead` of this computer's clock. */
-    async start(home?: string, ahead = 0) {
+    /** The engine starts, or starts again over the same home, with its clock `later` than it was. */
+    async start(home?: string, later = 0) {
       offline = false;
       const clock = steppedClock();
-      clock.advance(ahead);
+      if (home !== undefined) clock.advance(engine.clock.now() - clock.now() + later);
       const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
       engine = await chatEngine({ origin } as ChatStandIn, {
         ...(home !== undefined && { home }),
@@ -221,11 +227,26 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       await engine.call("retry");
       await soon(() => expect(engine.links()?.reachable).toBe(true));
     },
+    /** The service hears Discord, also after it started again. */
+    listens: () => server.ready(listener),
+    /** So many questions wait at the service for their computer. */
+    async waits(count: number) {
+      await soon(() => expect(world.waiting()).toHaveLength(count));
+      await world.host.settled();
+    },
+    /** Time passes for the service, while there is no engine. */
+    async alone(ms: number) {
+      world.pass(ms);
+      await world.host.tick();
+      await world.host.settled();
+    },
     /** Time passes for both ends, and the service does what it planned for it. */
     async passes(ms: number) {
       world.pass(ms);
       engine.clock.advance(ms);
-      // The engine ends a socket that says nothing from one ping to the next.
+      // The engine ends a socket that says nothing from one ping to the next. The second answer
+      // comes after the pong to a ping sent just now, however soon time passes again.
+      await engine.waiting();
       await engine.waiting();
       await world.host.tick();
       await world.host.settled();
@@ -246,6 +267,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
         replaces,
       });
       await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked", linkId }));
+      // Nobody asks within a blink of that, and each look moves the service's clock on a little.
+      await ends.passes(3_000);
       return linkId;
     },
     /** What a person wrote and what the bot said, of each chat the engine has. */
@@ -268,7 +291,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
       });
     }
   };
-  await Promise.all([ends.start(), server.ready(server.listen())]);
+  const listener = server.listen();
+  await Promise.all([ends.start(), server.ready(listener)]);
   return journal.follow(ends);
 }
 export type Ends = Awaited<ReturnType<typeof bothEnds>>;
@@ -306,7 +330,9 @@ export function atSlack(ends: Ends): Person {
   /** Which line an address answers for: Slack gives one with each press. */
   const pressed = new Map<string, Line>();
   let count = 0;
-  const stamp = () => `${(world.now() / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
+  let last = { channel: "", ts: "" };
+  const stamp = (late = 0) =>
+    `${((world.now() - late) / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
 
   /** What Slack makes of all it was asked for. */
   const lines = (): Line[] => {
@@ -378,6 +404,7 @@ export function atSlack(ends: Ends): Person {
     const request = world.event(event);
     for (const one of again ? [request, request] : [request])
       expect((await world.post(one)).status).toBe(200);
+    last = event;
     return event as typeof event & { thread_ts?: string };
   };
 
@@ -400,14 +427,18 @@ export function atSlack(ends: Ends): Person {
       await say(where, "here", {});
       await world.host.settled();
     },
-    async types(text, where = "own", { thread, file, again } = {}) {
+    async types(text, where = "own", { thread, file, again, late } = {}) {
       const files = file && [
         { id: "F0IN", user: ANA, name: file.name, mimetype: "text/plain", size: file.size },
       ];
       const { ts } = await say(
         where,
         text,
-        { ...(thread && { thread_ts: thread }), ...(files && { subtype: "file_share", files }) },
+        {
+          ...(thread && { thread_ts: thread }),
+          ...(files && { subtype: "file_share", files }),
+          ...(late && { ts: stamp(late) }),
+        },
         again,
       );
       return thread ?? ts;
@@ -432,6 +463,12 @@ export function atSlack(ends: Ends): Person {
         actions: [{ action_id: id, value, action_ts: stamp() }],
       };
       expect((await world.post(world.slackAction(payload))).status).toBe(200);
+    },
+    async deletes() {
+      const { channel, ts } = last;
+      const event = { type: "message", subtype: "message_deleted", channel_type: "im", channel };
+      const previous_message = { user: ANA, ts };
+      await world.post(world.event({ ...event, deleted_ts: ts, previous_message }));
     },
     async stops(thread, where = "own") {
       const event = { type: "agent_session_stopped", channel: CHANNELS[where], user: ANA };
@@ -544,6 +581,7 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     }
     return (JSON.parse(String(request.init.body)) as { id: string }).id;
   };
+  let last = { id: "", channel_id: "" };
   /** A thread belongs to the channel it was opened in. */
   const placeOf = new Map<string, string>();
   const lines = (where: Where): Line[] => {
@@ -597,8 +635,9 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
       await interact(CHANNELS[where], { type: 2, data });
     },
-    async types(text, where = "own", { thread, file, again } = {}) {
+    async types(text, where = "own", { thread, file, again, late } = {}) {
       const channel = CHANNELS[where];
+      const id = late && { id: idAt(world.now() - late) };
       if (way === "command") {
         const options = [
           { type: 3, name: "question", value: text },
@@ -606,18 +645,20 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
         ];
         const resolved = file && { attachments: { [fileOf(file).id]: fileOf(file) } };
         const data = { type: 1, name: "ask", options, ...(resolved && { resolved }) };
-        return interact(channel, { type: 2, data }, undefined, again);
+        return interact(channel, { type: 2, data, ...id }, undefined, again);
       }
       const attachments = file ? [fileOf(file)] : [];
       const message =
         where === "own"
-          ? server.direct(text, { attachments })
+          ? server.direct(text, { attachments, ...id })
           : server.message({
               content: `<@${ME}> ${text}`,
               channel_id: thread ?? channel,
               attachments,
+              ...id,
             });
       const one = gateway.happen("MESSAGE_CREATE", message);
+      last = message;
       if (again) gateway.repeat(one);
       if (where === "own") return channel;
       placeOf.set(thread ?? message.id, channel);
@@ -642,6 +683,9 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       );
     },
     ...(way === "written" && {
+      deletes: async () => {
+        gateway.happen("MESSAGE_DELETE", { id: last.id, channel_id: last.channel_id });
+      },
       stops: async (_: string, where: Where = "own") => person.presses("Stop", where),
     }),
     files: () => [...gateway.files, ...discord.files].map(({ name }) => name),

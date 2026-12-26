@@ -1935,6 +1935,22 @@ export function liveCommand(
             : { ...rest, atReset: { at, state: "waiting" as const } };
         }),
       }));
+      // Its row as the client folds it: at rest while the message waits, else as its run ended.
+      set({
+        ...get(),
+        tasksByBot: Object.fromEntries(
+          Object.entries(get().tasksByBot).map(([botId, tasks]) => [
+            botId,
+            tasks.map((task) => {
+              if (task.key !== OPEN_TASK) return task;
+              const { waitsForReset: _, ...rest } = task;
+              return command.cancel
+                ? { ...rest, status: "failed" as const }
+                : { ...rest, status: "idle" as const, waitsForReset: true as const };
+            }),
+          ]),
+        ),
+      });
       return Promise.resolve();
     case "retryNotRun": {
       const transcript = get().transcripts[OPEN_TASK];

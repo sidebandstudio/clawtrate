@@ -324,6 +324,7 @@ export const BOT_CHANGE_DECIDERS: Record<string, Decider> = {
               ...(event.payload.speaker !== undefined && {
                 speaker: { ...speaker, ...besideSender(event.payload.speaker) },
               }),
+              ...(change === "message" && { googleFrom: [task.id] }),
               ...(change === "schedule" && {
                 fields: { ...(event.payload.fields as Payload), askedFor },
               }),

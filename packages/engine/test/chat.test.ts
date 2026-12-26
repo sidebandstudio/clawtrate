@@ -606,12 +606,12 @@ it("#4187: an event from before a move or a relink starts nothing on the new lin
   expect(moved.id).not.toBe(first.id);
   expect(f.links()).toEqual([moved.id]);
   expect(f.chat.receive(old)).toEqual({ result: "gone" });
-  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: moved.id })).toEqual({ result: "changed" });
 
   f.chat.unlink(SAM, moved.id);
   f.clock.advance(1000);
   const relinked = f.link();
-  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "refused" });
+  expect(f.chat.receive({ ...old, linkId: relinked.id })).toEqual({ result: "changed" });
   expect(f.events).toEqual([]);
 
   await f.take(f.message(relinked));
@@ -674,10 +674,10 @@ it("#4187: starting a message that waited ends the retry that waits in its chat,
   await vi.waitFor(() => expect(f.chat.outcome(late)).toBe("posted"));
 });
 
-it("#4187: a time from before the link, or far ahead of this clock, is refused", async () => {
+it("#4187: a time from before the link, or far ahead of this clock, starts nothing", async () => {
   const f = await open();
   const link = f.link();
-  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "refused" });
+  expect(f.chat.receive(f.message(link, { sentAt: f.now - 1 }))).toEqual({ result: "changed" });
   const ahead = { sentAt: f.now + LATE_MS + 1 };
   expect(f.chat.receive(f.message(link, ahead))).toEqual({ result: "refused" });
   expect(f.count("chat_events")).toBe(0);
@@ -715,8 +715,18 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   f.chat.dismiss(SAM, late);
   const taken = f.chat.receive(next);
   expect(taken.result).toBe("waiting");
-  expect(f.chat.receive(next)).toEqual({ result: "duplicate" });
+  expect(f.chat.receive(next)).toEqual({ result: "waiting" });
   expect(f.chat.waiting(SAM).map((each) => each.seq)).toContain("seq" in taken && taken.seq);
+});
+
+it("#5841: an answer on its way takes no place of a question", async () => {
+  const f = await open();
+  const link = f.link();
+  f.posting = () => new Promise(() => {});
+  for (let n = 0; n < LINK_OPEN_MAX; n += 1) await f.take(f.message(link));
+  const states = f.db.prepare("SELECT DISTINCT state FROM chat_events").all();
+  expect(states.map((row) => row.state)).toEqual(["claimed"]);
+  expect(f.chat.receive(f.message(link)).result).toBe("running");
 });
 
 it("#4187: a person has at most twenty open messages on all their links, and nobody else's count", async () => {
@@ -1093,6 +1103,20 @@ it("#4187: only an Owner links a bot, from a device that may manage, and nothing
   refused(SAM);
   expect(f.links()).toEqual([]);
   expect(f.record.view((state) => state.ownerPerson())).toBeNull();
+});
+
+it("#5851: says which agent keeps a bot from being linked, and nothing of one that can be", async () => {
+  const f = await open();
+  const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+  f.commit("bot.update", { botId: "maple", ...kiro }, APP);
+  expect(f.chat.notLinkable("maple")).toBeUndefined();
+  f.limits = false;
+  expect(f.chat.notLinkable("maple")).toBe("kiro");
+  expect(f.chat.notLinkable("cedar")).toBe("codex");
+  f.limits = true;
+  f.db.exec("UPDATE bots SET works_on = 'mac-2' WHERE id = 'maple'");
+  expect(f.chat.notLinkable("maple")).toBe("other");
+  expect(f.chat.notLinkable("nobody")).toBe("other");
 });
 
 it("#4187: only a bot here, on an agent that can be held to only answering, is linked", async () => {
@@ -1902,9 +1926,7 @@ it("#4187: a post with no answer after a minute is uncertain, its person is told
   const answers: ((_: boolean) => void)[] = [];
   f.posting = () => new Promise<boolean>((resolve) => void answers.push(resolve));
   const seqs: number[] = [];
-  // One under way is still open: a service that answers nothing isn't given more and more.
   for (let n = 0; n < LINK_OPEN_MAX; n += 1) seqs.push(await f.take(f.message(link)));
-  expect(f.chat.receive(f.message(link))).toEqual({ result: "full" });
   f.clock.advance(POST_MS - 1);
   await tick();
   expect([f.chat.outcome(seqs[0]!), f.notices]).toEqual([undefined, []]);

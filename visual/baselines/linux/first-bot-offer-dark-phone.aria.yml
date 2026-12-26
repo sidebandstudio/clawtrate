@@ -5,6 +5,7 @@
   - button "Show work panel"
   - heading "Juniper" [level=1]
   - heading "Send a message to start" [level=2]
+  - button "Fill in an example"
   - region "Setting Juniper up":
     - paragraph: Juniper hasn't been asked to set itself up yet.
     - button "Ask Juniper to set up"

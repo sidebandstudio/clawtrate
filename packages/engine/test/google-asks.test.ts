@@ -17,6 +17,7 @@ import { briefOf } from "../src/devices/brief.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL, TOOLS } from "../src/index.ts";
 import { CHANGED } from "../src/tools/asking.ts";
 import { googleTools } from "../src/tools/google.ts";
+import { taskHandoff } from "../src/turns/handoff.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addDevice, addPerson, createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
@@ -710,6 +711,26 @@ it("#4249: a chat with words from Slack is not the owner's alone, and an account
   const { call, cards } = await s.session(taskId);
   expect((await call("read_calendar")).refused).toBe(true);
   expect(cards()).toEqual([]);
+});
+
+it("#5717: a read asks in a chat brought over whose old messages nobody is known to have written", async () => {
+  const s = await setup();
+  s.grant("calendar-read");
+  expect(await (await s.chat()).asksToRead()).toBe(false);
+  const taskId = taskIdOf(s.commit("task.create", { botId: BOT, title: "" }, OWNERS));
+  const bring = s.db.prepare(`INSERT INTO messages (id, task_id, role, text, status, created_at,
+    ordinal, source, line_json) VALUES (?, ?, ?, ?, 'whole', 0, ?, ?, ?)`);
+  bring.run("old-1", taskId, "person", "What's on today?", -3, "openclaw:pebble:m1", null);
+  bring.run("old-2", taskId, "bot", "Two meetings.", -2, "openclaw:pebble:m2", null);
+  const line = JSON.stringify({ kind: "fresh-start", product: "openclaw", at: 0, goesOn: true });
+  bring.run("line", taskId, "system", "Brought over", -1, "import-line:openclaw:i1", line);
+  const messageId = s.send(taskId);
+  // The bot isn't given the old words with the first message, but can read them.
+  const given = { taskId, before: messageId, timeZone: "UTC", readTask: true };
+  expect(taskHandoff(s.record, given)).toBeUndefined();
+  const first = await s.started(messageId);
+  expect(await first.asksToRead()).toBe(true);
+  expect(await (await s.next(first)).asksToRead()).toBe(true);
 });
 
 it("#2531: a moved chat still knows who wrote each message once its bot works here", async () => {

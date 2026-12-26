@@ -13,8 +13,15 @@ export const keyedSocket = (
   carrier: EngineSocket,
   key: string,
   found?: (what: KeyFound | null) => void,
+  slow?: boolean,
 ): EngineSocket =>
-  check.keyedSocket(carrier as unknown as WebSocket, key, found) as unknown as EngineSocket;
+  check.keyedSocket(
+    carrier as unknown as WebSocket,
+    key,
+    found,
+    {},
+    slow,
+  ) as unknown as EngineSocket;
 
 /** `check.pinnedSocket`: a socket that opens only where the connection itself shows `pin`'s key. */
 export const pinnedSocket = (

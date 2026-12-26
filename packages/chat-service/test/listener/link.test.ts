@@ -22,6 +22,7 @@ import {
   type ToListener,
   type Heard,
 } from "../../src/listener/protocol.ts";
+import { MINUTE } from "../../src/room.ts";
 import { LINES } from "../../src/words.ts";
 import { engineKey } from "../stand-ins.ts";
 import { LOGIN } from "./gateway-stand-in.ts";
@@ -62,9 +63,100 @@ describe("The listener and the service", () => {
     await soon(() => expect(listener.health()).toContain("waiting=1"));
     await server.world.restart();
     await soon(() => expect(listener.health()).toMatch(/service=1 .*waiting=0/));
-    // The engine wasn't back yet, so its person was told. Nothing goes to the engine again.
+    // The engine isn't back in time, so its person is told. Nothing goes to the engine again.
+    await soon(() => expect(server.world.waiting()).toHaveLength(1));
+    server.world.pass(2 * MINUTE);
+    await server.world.host.tick();
     await soon(() => expect(server.gateway.texts(DIRECT)).toContain(LINES.unreachable("Otto")));
     expect(engine.deliveries).toHaveLength(1);
+  });
+
+  it("#5721: a message deleted before the service took it is never handed over", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    await server.world.host.close();
+    await soon(() => expect(listener.health()).toContain("service=0"));
+    const message = server.direct("never mind");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(listener.health()).toContain("waiting=1"));
+    server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    await server.world.restart();
+    await soon(() => expect(listener.health()).toMatch(/service=1 .*waiting=0/));
+    await server.world.host.settled();
+    expect(server.world.waiting()).toEqual([]);
+    expect(server.gateway.texts(DIRECT)).toEqual([]);
+  });
+
+  it("#5721: a deletion is taken at once, however slow Discord is to take the line away", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    engine.socket.terminate();
+    await engine.closed;
+    const message = server.direct("never mind");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(server.world.waiting()).toHaveLength(1));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toHaveLength(1));
+    await server.world.host.settled();
+    const { promise, resolve } = Promise.withResolvers<void>();
+    // Until that ends Discord gives no answer.
+    server.gateway.next.push(promise);
+    server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+    await soon(() => expect(server.world.waiting()).toEqual([]));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    resolve();
+    await server.world.host.settled();
+    expect(server.gateway.texts(DIRECT)).toEqual([]);
+  });
+
+  it("#5721: a deletion that didn't get through goes again, and what it names doesn't run", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    engine.socket.terminate();
+    await engine.closed;
+    const message = server.direct("never mind");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(server.world.waiting()).toHaveLength(1));
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    await server.world.host.settled();
+    server.world.host.lost.add("takeBack");
+    server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+    await soon(() => expect(server.world.lines).toContain("A message wasn't taken."));
+    expect(listener.health()).toContain("waiting=1");
+    expect(server.world.waiting()).toHaveLength(1);
+    server.world.host.lost.delete("takeBack");
+    server.opened.at(-1)!.close();
+    await soon(() => expect(server.world.waiting()).toEqual([]));
+    await soon(() => expect(listener.health()).toMatch(/service=1 .*waiting=0/));
+    await soon(() => expect(server.gateway.texts(DIRECT)).toEqual([]));
+  });
+
+  it("#5721: the service hears of a deletion by ids alone, and only of a message the app was sent", async () => {
+    const engine = await server.engine();
+    await server.link(engine, "direct");
+    const listener = server.listen();
+    await server.ready(listener);
+    const heard = vi.spyOn(ListenerRoom.prototype, "message");
+    const frames = () =>
+      heard.mock.calls
+        .map(([, text]) => JSON.parse(String(text)) as { t: string; message?: object })
+        .filter(({ t }) => t === "deleted");
+    const message = server.direct("never mind");
+    server.gateway.happen("MESSAGE_CREATE", message);
+    await soon(() => expect(engine.deliveries).toHaveLength(1));
+    server.gateway.happen("MESSAGE_DELETE", { id: "990000000000000009", channel_id: DIRECT });
+    server.gateway.happen("MESSAGE_DELETE", { id: message.id, channel_id: DIRECT });
+    await soon(() => expect(frames()).toHaveLength(1));
+    const ids = { id: message.id, user: BEA, channel: DIRECT, server: null };
+    expect(frames()).toEqual([{ t: "deleted", message: ids }]);
+    await soon(() => expect(listener.health()).toContain("waiting=0"));
+    heard.mockRestore();
   });
 
   it("#4187: a new start goes on where the service had taken everything", async () => {

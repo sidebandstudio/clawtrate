@@ -5,7 +5,7 @@
 // read, and once it let this Mac go. The host is the desktop app on its engine (`?other=`, the fixture's
 // `other-computer.ts`); every address and code is made up.
 import { test, type Page } from "@playwright/test";
-import type { BotHome, ClawtrateState } from "../packages/core/src/index.ts";
+import type { BotHome, ClawtrateState, FoundMachine } from "../packages/core/src/index.ts";
 import {
   contextFor,
   escapeSettings,
@@ -82,6 +82,17 @@ async function computer(page: Page) {
     .click();
   return settings;
 }
+
+/** The other computers this one's SSH settings and Tailscale name. */
+const finds = (page: Page, found: FoundMachine[]) =>
+  page.evaluate((found) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+    };
+    const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+    clawtrateFixture.invoke = (command) =>
+      command.type === "machinesFound" ? Promise.resolve(found) : invoke(command);
+  }, found);
 
 /** Add a machine › Set up over SSH, then Have a setup code?: the sheet that pastes one. */
 async function pasteSheet(page: Page) {
@@ -247,6 +258,53 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(command).toBeVisible();
       await picture(sheet, `other-computer-where-ways-dark-${size.name}.png`);
     });
+
+    test("#5715: with no other computer known, Add computer starts with the code and where to get it, and Over SSH goes on to its name", async ({
+      page,
+    }) => {
+      await open(page);
+      await finds(page, []);
+      const settings = await computer(page);
+      const button = settings.getByRole("button", { name: /^Add computer/ });
+      const row = settings.getByRole("button", { name: /^Set up over SSH/ });
+      await button.click();
+      await row.click();
+      const sheet = page.getByTestId("other-computer");
+      await expect(sheet.getByRole("heading", { name: "Add a computer" })).toBeVisible();
+      await expect(sheet.getByRole("textbox", { name: "Setup code" })).toBeFocused();
+      await expect(sheet.getByText("Where to get the code")).toBeInViewport({ ratio: 1 });
+      await expect(page.getByTestId("add-machine")).toHaveCount(0);
+      await picture(page, `add-computer-code-dark-${size.name}.png`);
+      // The code as it is read, with the place to get one still there.
+      await sheet.getByRole("textbox", { name: "Setup code" }).fill(LINK);
+      await expect(sheet.getByTestId("other-leads")).toContainText("studio.example.net");
+      await expect(sheet.getByRole("button", { name: "Connect", exact: true })).toBeEnabled();
+
+      await sheet.getByRole("button", { name: /^Over SSH/ }).click();
+      await expect(sheet).toHaveCount(0);
+      const add = page.getByTestId("add-machine");
+      await expect(add.getByRole("textbox")).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(add).toHaveCount(0);
+      await expect(row).toBeFocused();
+    });
+
+    for (const from of ["ssh", "tailscale"] as const)
+      test(`#5715: where ${from === "ssh" ? "the SSH settings name" : "Tailscale names"} another computer, Add computer asks for its name first`, async ({
+        page,
+      }) => {
+        await open(page);
+        await finds(page, [
+          { name: "attic", names: ["attic"], from: [from], windows: false, online: null },
+        ]);
+        const settings = await computer(page);
+        await settings.getByRole("button", { name: /^Add computer/ }).click();
+        await settings.getByRole("button", { name: /^Set up over SSH/ }).click();
+        const add = page.getByTestId("add-machine");
+        await expect(add.getByRole("textbox")).toBeFocused();
+        await expect(add.getByRole("button", { name: /^Have a setup code/ })).toBeVisible();
+        await expect(page.getByTestId("other-computer")).toHaveCount(0);
+      });
 
     test("#5452: Connect over SSH goes back to Add a computer where the sheet stood over it, its name kept", async ({
       page,
@@ -554,7 +612,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Connecting to studio…",
-        "Connecting to studio…",
+        "Connecting…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-opening-dark-${size.name}.png`);
@@ -566,7 +624,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Still connecting to studio…",
-        "Still connecting to studio…",
+        "Connecting…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
       await picture(page, `other-computer-loading-slow-dark-${size.name}.png`);
@@ -587,7 +645,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         page,
         "Loading your bots",
         "Still connecting to studio…",
-        "Still connecting to studio…",
+        "Connecting…",
       );
       await expect(screen.getByRole("button")).toHaveCount(0);
     });
@@ -620,9 +678,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await screen.getByRole("button", { name: "Try again" }).click();
       await expect(screen.getByRole("status")).toHaveText("Loading your botsConnecting to studio…");
       await expect(screen.getByRole("button")).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "studio" })).toContainText(
-        "Connecting to studio…",
-      );
+      await expect(page.getByRole("button", { name: "studio" })).toContainText("Connecting…");
       await picture(page, `other-computer-loading-trying-dark-${size.name}.png`);
     });
 

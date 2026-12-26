@@ -100,6 +100,8 @@ import {
 } from "./bots/setup-ask.ts";
 import { FirstRequestLine } from "./bots/FirstRequestField.tsx";
 import {
+  chatExample,
+  FILL_EXAMPLE,
   placeOnce,
   requestNotSentWords,
   sendRequestWords,
@@ -141,6 +143,7 @@ import {
   followDraft,
   onComposerSent,
   reachable,
+  useFieldEmpty,
   type AddDraft,
   type AttachFiles,
   type NeedsYou,
@@ -165,6 +168,7 @@ import {
   shelfMessages,
   statusLineFor,
   steersOutside,
+  stopNotice,
   withOpenQuestions,
   folderWords,
   type FolderWords,
@@ -234,11 +238,12 @@ import { keptApart, MessageBoundary, MessageWords } from "./MessageBoundary.tsx"
 import { ChatDocuments, ChatDocumentsContext } from "./BotFiles.tsx";
 import { FilesSaved, MessageFilesProvider } from "./MessageFiles.tsx";
 import { messageFiles, type MessageFiles } from "./message-files.ts";
-import { WorkLinksContext } from "./work/links.tsx";
+import { WorkLinksContext, type CallRef } from "./work/links.tsx";
 import { OldDrafts } from "./OldDrafts.tsx";
 import { FollowingContext } from "./brief/Repeat.tsx";
 import { drawnBrief } from "./brief/words.ts";
 import { itemIdentity, NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
+import { moveFloor, pressPlace } from "./press-place.ts";
 import { keepShown, landOn, prepareHistoryJump, rowAtEdge, turnAtLine } from "./reading-line.ts";
 import { useShowCommands, useShowThinking } from "./preferences.ts";
 import { BriefTurn, StartedLine, starterOf, type Starter } from "./StartedBy.tsx";
@@ -505,18 +510,6 @@ function TaskTranscript({
       </div>
     </div>
   );
-}
-
-/** Only the floor moves. Passing its position through the scroller's style
- * would make the browser revisit the visible messages on every change. */
-function moveFloor(scroller: HTMLElement, top: number) {
-  // Among the scroller's own last children, since a mark can be drawn after the floor (Repeat.tsx).
-  // Read from the end: this runs on every scroll, and a search would walk the whole transcript.
-  for (let child = scroller.lastElementChild; child; child = child.previousElementSibling)
-    if (child instanceof HTMLElement && child.classList.contains("transcript-floor")) {
-      child.style.top = `${top}px`;
-      return;
-    }
 }
 
 /**
@@ -838,6 +831,7 @@ const TranscriptView = memo(function TranscriptView({
         thinking: thinkingShown,
         nothingNewFor,
         personAtMac: task.personAtMac,
+        loadsTools: task.loadsTools,
         team: teamQuiet,
       }),
     [
@@ -939,6 +933,9 @@ const TranscriptView = memo(function TranscriptView({
   const following = useRef(opensAt === null);
   const followTop = useRef<number | null>(null);
   const lastTop = useRef(0);
+  // What a pointer that is down here has pressed. Until it is up, the end is still followed, and
+  // the view goes to it only after.
+  const [press] = useState(pressPlace);
   // The transcript's floor keeps the scrollable area at least one
   // view below where the end was put, so the browser never clamps the scroll
   // under a followed end when the content shrinks or the view grows. A clamp
@@ -949,15 +946,20 @@ const TranscriptView = memo(function TranscriptView({
   // Only a place the view can rest at becomes the floor. An elastic bounce reports scroll
   // positions past either end; kept as the floor, one past the end would make itself reachable,
   // and every bounce would add empty space below the last message.
-  const pinAt = useCallback((top: number | null) => {
-    const element = scroller.current;
-    const held =
-      top === null || !element
-        ? top
-        : Math.min(Math.max(top, 0), element.scrollHeight - element.clientHeight);
-    followTop.current = held;
-    if (element) moveFloor(element, held ?? 0);
-  }, []);
+  const pinAt = useCallback(
+    (top: number | null) => {
+      const element = scroller.current;
+      const held =
+        top === null || !element
+          ? top
+          : Math.min(Math.max(top, 0), element.scrollHeight - element.clientHeight);
+      followTop.current = held;
+      if (!element) return;
+      if (press.holding()) press.pin(held ?? 0);
+      else moveFloor(element, held ?? 0);
+    },
+    [press],
+  );
   const holdingQuestion = useRef(false);
   const toEnd = useCallback(() => {
     const element = scroller.current;
@@ -1017,7 +1019,7 @@ const TranscriptView = memo(function TranscriptView({
   const follow = useCallback(() => {
     const element = scroller.current;
     // A jump that opened a fold puts the view itself: its scroll is still to be seen (onScroll).
-    if (!element || element.querySelector(`[${JUMP_OPENED}]`)) return;
+    if (!element || press.holding() || element.querySelector(`[${JUMP_OPENED}]`)) return;
     // The browser reports a scroll a frame late, so an update can arrive before it. A view
     // moved up from where the end was put was scrolled away by the reader, and onScroll will
     // stop following it: so does this, instead of pulling it back (#3402).
@@ -1042,7 +1044,7 @@ const TranscriptView = memo(function TranscriptView({
     pinAt(null);
     following.current = false;
     setAtEnd(false);
-  }, [toEnd, pinAt]);
+  }, [toEnd, pinAt, press]);
 
   // The page before what is shown, read when the reader reaches the top (#1670), one at a time.
   // Its top in view asks by itself only once for each first item: a read that brought nothing is
@@ -1156,7 +1158,7 @@ const TranscriptView = memo(function TranscriptView({
       !element.querySelector(`[${JUMP_OPENED}]`);
     const near = kept || (distance < 1 && element.scrollTop > lastTop.current);
     lastTop.current = element.scrollTop;
-    if (kept && distance > 1 && !holdingQuestion.current) toEnd();
+    if (kept && distance > 1 && !holdingQuestion.current && !press.holding()) toEnd();
     else if (near) pinAt(element.scrollTop);
     // Just up from the end, the floor stays where the end was put, so content shrinking below
     // the reader can't clamp their place.
@@ -1166,7 +1168,7 @@ const TranscriptView = memo(function TranscriptView({
     setAtEnd(near);
     setFarFromEnd(!near && distance >= element.clientHeight);
     if (near) setSeenActivity(activity);
-  }, [activity, toEnd, pinAt, askEarlier, keepPlace]);
+  }, [activity, toEnd, pinAt, askEarlier, keepPlace, press]);
   useEffect(() => {
     onScrollRef.current = onScroll;
   }, [onScroll]);
@@ -1311,7 +1313,7 @@ const TranscriptView = memo(function TranscriptView({
       }),
     [task.key, jumpToLatest, toPlace],
   );
-  useHoldPlace(scroller, following, followTop, follow, firstDrawn, holdPlace);
+  useHoldPlace(scroller, following, followTop, follow, press, firstDrawn, holdPlace);
   // Opened where the reader of the kept view was; at the window's start when the kept window no
   // longer holds it. The place is held from here, so this comes after what holds it.
   useLayoutEffect(() => {
@@ -1756,9 +1758,25 @@ const TranscriptView = memo(function TranscriptView({
 /**
  * A main conversation with nothing in it. A starter's (F-676) says what to ask it for, while its
  * job is still the starter's own; any other bot's, or one whose job isn't read yet, says what all do.
- * The job is the one `JobLine` takes: read on each connection, or saved since in Settings.
+ * The job is the one `JobLine` takes: read on each connection, or saved since in Settings. A bot
+ * nobody has written to offers an example of a first message (`onExample`).
  */
-function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState }) {
+function MainEmpty({
+  bot,
+  connection,
+  first,
+  fieldEmpty,
+  onExample,
+}: {
+  bot: Bot;
+  connection: ConnectionState;
+  /** The conversation first setup has just opened. */
+  first: boolean;
+  /** While the message field holds words, the example keeps its place unseen, so nothing moves. */
+  fieldEmpty: boolean;
+  /** Puts the words in the message field, unsent; null where no example is offered. */
+  onExample: ((words: string) => void) | null;
+}) {
   const bridge = useBridge();
   const online = connection.status === "connected";
   const at = connection.connectedAt;
@@ -1784,12 +1802,25 @@ function MainEmpty({ bot, connection }: { bot: Bot; connection: ConnectionState 
     <EmptyState
       under
       bot={bot}
-      title="Nothing here yet"
+      title={first ? "Send a message to start" : "Nothing here yet"}
       body={
-        (job && starterAsk(job, bot.name)) ??
-        `Ask ${bot.name} anything. Bigger work can go in its own task.`
+        first
+          ? null
+          : ((job && starterAsk(job, bot.name)) ??
+            `Ask ${bot.name} anything. Bigger work can go in its own task.`)
       }
-    />
+    >
+      {onExample && (
+        <button
+          type="button"
+          className="button"
+          data-away={!fieldEmpty || undefined}
+          onClick={() => onExample(chatExample(job))}
+        >
+          {FILL_EXAMPLE}
+        </button>
+      )}
+    </EmptyState>
   );
 }
 
@@ -1914,6 +1945,8 @@ type LiveOptions = {
   nothingNewFor?: number | null;
   /** The bot waits while someone uses its Mac. */
   personAtMac?: boolean | undefined;
+  /** The run waits while OpenCode loads the person's own tools. */
+  loadsTools?: boolean | undefined;
   /** The calls that have just ended and still say they run (`useQuickSteps`). */
   quick?: ReadonlySet<string>;
   /**
@@ -1935,7 +1968,7 @@ type LiveOptions = {
   /** What waits for the person here from Slack and Discord (`openWaits`). */
   services?: ReturnType<typeof openWaits>;
   /** Bring the running action's card into view; false when there is none. */
-  onShowAction: (callId: string) => boolean;
+  onShowAction: (call: CallRef) => boolean;
   onReview: () => void;
   leaving: { key: string; run: Run } | null;
 };
@@ -2050,7 +2083,7 @@ export function buildLive(
     if (!message || placed.has(id) || resent.messages.has(id)) return;
     if (!outgoingBubbles(transcript).includes(message)) return;
     placed.add(id);
-    signature.push(`${id}:${message.status}`);
+    signature.push(`${id}:${message.status}:${message.carried ?? ""}`);
     foot.push(
       <OutgoingBubble
         key={`out-${id}`}
@@ -2168,7 +2201,7 @@ export function buildLive(
   const sending = active ? null : sendingLineFor(transcript, options.connected);
   if (active) {
     status = statusLineFor(active, transcript, options);
-    const running = status.callId;
+    const running = status.callId && { id: status.callId, runId: active.id };
     // A wait this tier can't answer. The gateway doesn't send it the request; the engine does.
     if (
       active.state === "waiting" &&
@@ -2192,7 +2225,8 @@ export function buildLive(
     signature.push(status.phrase, status.thought ?? "");
     // In a bot team's open chat the team's line says who works. With commands shown, what the lead
     // does is still under a line of its own.
-    const phrase = !options.team || !!status.thought || !!options.personAtMac;
+    const phrase =
+      !options.team || !!status.thought || !!options.personAtMac || !!options.loadsTools;
     if (phrase || !options.quiet)
       statusRows.push(
         <WorkingLine
@@ -2674,6 +2708,7 @@ export function Conversation({
     connection.status !== "connected" &&
     (stage === "opening" || stage === "slow" || stage === "trying");
   const draftScope = draftScopeOf(connection);
+  const fieldEmpty = useFieldEmpty(draftScope, task?.key ?? "");
   const exchanges = useThemeExchanges(draftScope, task?.key);
   // An older build's draft of this chat, kept under its address, moves to the engine's own scope
   // only where a machine's kept view from before proves whose it is (`provenLegacyScope`); once a
@@ -2824,7 +2859,7 @@ export function Conversation({
   });
   // The status line brings the running action's card into view and focuses its line (7.8).
   const onShowAction = useCallback(
-    (callId: string) => showAction(callId, sectionRef.current ?? document),
+    (call: CallRef) => showAction(call, sectionRef.current ?? document),
     [],
   );
 
@@ -3056,21 +3091,8 @@ export function Conversation({
   const stopNotices: Notice[] =
     transcript && bot
       ? transcript.runs.flatMap((run) => {
-          // Each refusal by when it came: the next one is said, also in the words of one dismissed.
-          const id = `${run.id}:${run.stopErrorAt ?? ""}:${run.stopError}`;
-          return run.stopError && !dismissedStops.has(id)
-            ? [
-                {
-                  id,
-                  ...(run.stopUnconfirmed
-                    ? {
-                        title: `${bot.name} may still be working.`,
-                        reason: "Clawtrate couldn't confirm that it stopped.",
-                      }
-                    : { title: `Couldn't stop ${bot.name}.`, reason: run.stopError }),
-                },
-              ]
-            : [];
+          const notice = stopNotice(run, bot.name);
+          return notice && !dismissedStops.has(notice.id) ? [notice] : [];
         })
       : [];
 
@@ -3080,6 +3102,8 @@ export function Conversation({
       transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
+  const hasComposer =
+    !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
   const folder = folderWords(bot);
   let body: ReactNode;
   // With a task open, what its transcript holds: its messages, its loading, or a state of its own.
@@ -3246,8 +3270,22 @@ export function Conversation({
     body = <TeamStart team={team} chat={task.teamChat!} />;
   } else if (itemCount === 0 && !hasLive && (closed || othersChat)) {
     body = <EmptyState under bot={bot} title="Nothing here yet" body={null} />;
-  } else if (itemCount === 0 && !hasLive && task.isMain === true && !firstConversation) {
-    body = <MainEmpty bot={bot} connection={connection} />;
+  } else if (itemCount === 0 && !hasLive && task.isMain === true) {
+    // Offered while nobody has written to the bot, in any of its tasks.
+    const offersExample =
+      hasComposer &&
+      setupAsk === null &&
+      !bot.archivedTasks &&
+      (tasksByBot[bot.id] ?? []).every((each) => each.key === task.key);
+    body = (
+      <MainEmpty
+        bot={bot}
+        connection={connection}
+        first={firstConversation}
+        fieldEmpty={fieldEmpty}
+        onExample={offersExample ? (words) => addDraft.current?.(words, []) : null}
+      />
+    );
   } else if (itemCount === 0 && !hasLive) {
     body = (
       <EmptyState
@@ -3327,8 +3365,6 @@ export function Conversation({
     const run = composerFor(transcript, { bot: bot.name, connected: true, chosen: null }).stoppable;
     return run && { name: `Stop ${bot.name}`, command: { type: "stopRun", key, runId: run.id } };
   };
-  const hasComposer =
-    !firstRun && !closed && !othersChat && (interactive || saved || reconnecting !== null);
   // What stands in the composer's place where it is away for good.
   const inPlace = task &&
     bot &&

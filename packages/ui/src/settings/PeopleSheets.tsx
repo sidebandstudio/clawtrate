@@ -23,8 +23,7 @@ import { createPortal } from "react-dom";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
 import { CopyFace, useCopied } from "../copied.tsx";
-import { CommandLine } from "../ConnectScreen.tsx";
-import { KEY_WORDS, keyLine, keyWordsOf, MakeNewKey } from "../EngineKey.tsx";
+import { KEY_WORDS, keyLine, MakeNewKey, makesKeyHere } from "../EngineKey.tsx";
 import { atStart } from "../format.ts";
 import { CheckIcon } from "../icons.tsx";
 import { isTailscaleHost } from "../OtherComputer.tsx";
@@ -89,6 +88,7 @@ const whyNot = (answer: Exclude<PersonChange, { kind: "done" }>, failed: string)
 
 /** Why there is no code, with Make a new key where that is what it takes. */
 function CodeStop({ problem, here, onKey }: { problem: Problem; here: string; onKey: () => void }) {
+  const { info } = useBridge();
   const { connection, botHomes } = useClawtrateState();
   const [asking, setAsking] = useState(false);
   if (problem.kind === "refused") return <Stop>{problem.reason}</Stop>;
@@ -96,15 +96,10 @@ function CodeStop({ problem, here, onKey }: { problem: Problem; here: string; on
   if (problem.kind === "no-way-in") return <Stop>{MACHINES_WORDS.noPhone(here)}</Stop>;
   if (problem.kind !== "no-key") return <Stop>{problemLine(problem, here)}</Stop>;
   // Only the app on the engine's own computer can make the key again.
-  if (!connection.scopes.includes("owner")) {
-    const words = keyWordsOf(connection, botHomes);
+  if (!makesKeyHere(info, connection, botHomes))
     return (
-      <>
-        <Stop>{words[problem.why](problem.why === "gone" ? atStart(here) : here)}</Stop>
-        {words.command && <CommandLine command={words.command} label={KEY_WORDS.copy} />}
-      </>
+      <Stop>{KEY_WORDS.there[problem.why](problem.why === "gone" ? atStart(here) : here)}</Stop>
     );
-  }
   return (
     <>
       <Stop>{keyLine(problem)}</Stop>

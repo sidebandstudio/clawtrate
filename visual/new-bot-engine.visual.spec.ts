@@ -249,6 +249,45 @@ async function freeModelsOffered(page: Page, owner: boolean) {
   );
 }
 
+/**
+ * OpenCode there and signed in, but too old for any bot (`runs`) or for one that asks (`asks`), or
+ * of a version no bot runs on yet.
+ */
+async function openCodeThat(
+  page: Page,
+  is: Pick<GatewayAccount, "programNeeds" | "programUntried">,
+) {
+  await page.evaluate(
+    (is) =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts,
+            {
+              ...state.accounts.accounts[0]!,
+              id: "opencode:opencode",
+              provider: "opencode",
+              title: "OpenCode",
+              detail: "Through OpenCode on this Mac.",
+              ...is,
+            },
+          ],
+          models: [
+            ...state.accounts.models,
+            { ...state.accounts.models[0]!, provider: "opencode", name: "OpenCode picks" },
+          ],
+        },
+      })),
+    is,
+  );
+}
+
 const NONE_READY = "No agent is ready on this Mac yet.";
 const SET_UP_AGENTS = "Set up an agent";
 
@@ -516,6 +555,52 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-owner-sets-up-dark-${size.name}.png`);
+    });
+
+    test("an OpenCode too old for any bot can't be chosen on Runs on, and its row says so", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programNeeds: "runs" });
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Needs an update" }),
+      ).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-needs-update-dark-${size.name}.png`);
+    });
+
+    test("#5467: an OpenCode no bot runs on yet can't be chosen on Runs on, and its row says which version", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programUntried: 2 });
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Version 2 doesn't work yet" }),
+      ).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-version-2-dark-${size.name}.png`);
+    });
+
+    test("an OpenCode too old to ask first says what to update, and Create waits while the bot is to ask", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programNeeds: "asks" });
+      await choices.getByRole("radio", { name: "OpenCode" }).click();
+      const line = newBot(page).getByRole("status").filter({
+        hasText: "Update OpenCode on this Mac to use Ask before changes.",
+      });
+      await expect(line).toBeVisible();
+      await expect(newBot(page).getByTestId("create")).toBeDisabled();
+      await line.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-cant-ask-dark-${size.name}.png`);
+      await newBot(page).getByRole("radio", { name: "Let it work without asking" }).click();
+      await expect(line).toHaveCount(0);
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
     });
 
     test("F-034: with no agent ready, Runs on says so and Set up opens the agents to set up; Create stays off", async ({

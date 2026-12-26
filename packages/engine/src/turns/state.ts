@@ -3,6 +3,7 @@ import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
+import { passGoogleRead } from "../connections/google-models.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
@@ -33,6 +34,7 @@ import { keepRunUse } from "./use.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
+  serviceOfCall,
   type ReferenceRead,
   type RequestAction,
   type TargetEnd,
@@ -228,6 +230,18 @@ const askedOfRow = (row: Row): Asked =>
         : ((JSON.parse(String(row.handoff)) as { files: TaskFile[] | null }).files ?? []),
   });
 
+/** What a row's call used of a connected service: the one rule the live event uses. */
+function serviceOfRow(row: Row): Pick<WorkItem, "service"> {
+  const service = serviceOfCall({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    engineTool: row.engine_tool,
+    input: () => keptInput(row.input_json),
+  });
+  return service === undefined ? {} : { service };
+}
+
 /**
  * items.engine_existed: 1 when the call found its item already there, this when it was refused. A
  * refused call has no title: its engine_title is its `refusedFiles` as JSON, when it has one.
@@ -254,6 +268,7 @@ export const toItem = (row: Row): WorkItem => ({
     ? {}
     : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
+  ...serviceOfRow(row),
   ...(row.engine_tool == null || row.engine_title == null
     ? {}
     : row.engine_existed === REFUSED
@@ -373,6 +388,7 @@ type TurnView = Pick<
   | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
+  | "sentElsewhere"
   | "lastTurn"
   | "turnsOfMessage"
   | "callCount"
@@ -465,6 +481,13 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
         messageId,
       ),
+    // Asked once for the task, never once a message: a long chat has thousands.
+    sentElsewhere: (taskId) =>
+      stmt(
+        db,
+        `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
+      ).get(taskId) !== undefined,
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
     turnsOfMessage: (messageId) =>
       db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
@@ -1072,9 +1095,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // Written, and flushed with this commit, before the input goes: from here a restart can't
     // know whether the agent has it.
     attemptTo(db, value(event, "turnId"), "sending", event.occurredAt);
-    // The replies that came back late, given with the turn.
-    const replies = Array.isArray(event.payload.replies) ? event.payload.replies : [];
-    for (const id of replies) {
+    // The replies that came back late, given with the turn, and the lines its note told of.
+    const { replies = [], lines = [] } = event.payload as Record<string, string[] | undefined>;
+    for (const id of [...replies, ...lines]) {
       db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
         event.occurredAt,
         String(id),
@@ -1120,8 +1143,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
     ).run(event.payload.failureKind === "engine-restarted" ? 1 : null, turnId);
     db.prepare(
-      "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
-    ).run(turnId);
+      `UPDATE messages SET status = 'whole'
+       WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
+    ).run(event.taskId, turnId);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
@@ -1440,8 +1464,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
   // keeps that a call was given the reply, and whose words it holds, which nothing else says.
-  "handoff.target"(db, { payload, occurredAt }) {
+  "handoff.target"(db, { taskId, payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
+    passGoogleRead(db, payload.taskId, taskId);
     db.prepare(
       `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, unproven = ?, given_at = ?
        WHERE task_id = ?`,

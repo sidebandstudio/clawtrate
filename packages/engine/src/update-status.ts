@@ -3,10 +3,10 @@
 // writes, takes a lock or asks an engine, so it answers with none running, and beside an older one.
 import { lstatSync } from "node:fs";
 import { join } from "node:path";
-import { readLastUpdate, type LastUpdate } from "./last-update.ts";
+import { endedUpdate, isOf, readLastUpdate, type LastUpdate } from "./last-update.ts";
+import { CURRENT_LINK, versionInUse } from "./program-folder.ts";
 import { readBack, readSwitch, switchedAt } from "./record-switch.ts";
-import { CURRENT_LINK } from "./service.ts";
-import { sameFolder, updateRunning, versionInUse } from "./update.ts";
+import { updateRunning } from "./update-lock.ts";
 import {
   updateBackSaid,
   updateBusyThen,
@@ -24,9 +24,6 @@ export type UpdateSaid = Partial<Omit<LastUpdate, "result" | "home">> & {
 };
 
 const without = ({ home: _, ...update }: LastUpdate) => update;
-/** Whether the update is `home`'s, or no home's of its own. */
-const isOf = (kept: LastUpdate, home: string) =>
-  kept.home === undefined || sameFolder(kept.home, home);
 
 /**
  * The last update of the program in `root` as far as `home` goes; undefined when none is known: it
@@ -63,18 +60,18 @@ function overOf(root: string, home: string): UpdateSaid | undefined {
       return { result: "unfinished", from, to, ...(begunAt !== undefined && { begunAt }) };
     }
     if (kept === undefined || !isOf(kept, home)) return undefined;
-    const inUse = versionInUse(root);
-    const linkedAt = Math.floor(lstatSync(join(root, CURRENT_LINK)).mtimeMs);
     const { result, from, to, endedAt } = kept;
     if (result === undefined || endedAt === undefined) {
+      const inUse = versionInUse(root);
+      const linkedAt = Math.floor(lstatSync(join(root, CURRENT_LINK)).mtimeMs);
       // Ended after its engine had taken the new version over for good: only its end is missing.
       if (inUse === to) return { ...without(kept), result: "updated" };
       return inUse === from && linkedAt <= kept.begunAt
         ? { ...without(kept), result: "cut-off" }
         : undefined;
     }
-    const left = result === "failed" || result === "rolled-back" ? from : to;
-    return inUse === left && linkedAt <= endedAt ? { ...without(kept), result } : undefined;
+    const ended = endedUpdate(root, home);
+    return ended && { ...without(ended), result: ended.result };
   } catch {
     return undefined;
   }
@@ -111,6 +108,8 @@ function why({ reason, step, missing }: UpdateSaid, command: string): string {
     case "no-file":
     case "not-newer":
       return UPDATE_REASONS_THEN[reason];
+    case "bad-signature":
+      return UPDATE_REASONS_THEN[reason] + again;
     case "busy":
       return updateBusyThen(HERE) + again;
     case "no-room":

@@ -1,7 +1,7 @@
 - dialog "Clawtrate 0.2.0":
   - heading "Clawtrate 0.2.0" [level=2]
   - button "Download"
-  - group "Engine update":
-    - status: Engine 0.0.9 is behind Clawtrate 0.1.0 Otto is working, so updating now stops it.
+  - group "Clawtrate update":
+    - status: Clawtrate 0.1.0 is available for Devbox Otto is working, so updating now stops it.
     - button "Update when it finishes"
     - button "Update now"

@@ -16,6 +16,7 @@ import {
   type Step,
   type Transcript,
 } from "@clawtrate/core";
+import { actionKey } from "../../../../packages/ui/src/actions/view-state.ts";
 import { shownLineOf } from "./memory.ts";
 import { messageBubbleKey } from "../../../../packages/ui/src/message-words.ts";
 import { isMessagedStep } from "./messaged.ts";
@@ -53,12 +54,20 @@ export const runUnfolds = (row: ActivityRow, effort: string | null) =>
   (row.finished !== null &&
     actionWords.RUN_LINE.record(row.finished.model, row.finished.effort ?? effort) !== "");
 
-const callsOf = (row: Detail) =>
+/**
+ * What a row's calls, or its thought's segments, are known by: each by its run as well
+ * (`actionKey`), since another run can use the same id.
+ */
+const keysOf = (row: Detail) =>
   row.kind === "action"
-    ? row.calls.map((call) => call.id)
+    ? row.calls.map(actionKey)
     : row.kind === "messaged"
-      ? [row.callId]
-      : [];
+      ? [actionKey({ id: row.callId, runId: row.runId })]
+      : row.thought.segments.map(actionKey);
+
+/** Whether `keys` holds a call or step of a run: by the two, or by its id where no run was named. */
+const holds = (keys: ReadonlySet<string>, id: string, runId: string | undefined) =>
+  keys.has(actionKey({ id, runId })) || keys.has(id);
 
 function actionDetail(calls: readonly ActionCall[], ctx: ReadingContext): Detail {
   const first = calls[0]!;
@@ -81,7 +90,8 @@ function liveDetails(
 ): Detail[] {
   const entries = run.steps.flatMap<FeedEntry<null>>((step) => {
     if (step.kind === "reasoning") {
-      if (!showThinking || drawnThoughts.has(step.id) || !step.output?.text.trim()) return [];
+      if (!showThinking || holds(drawnThoughts, step.id, run.id) || !step.output?.text.trim())
+        return [];
       const text = excerpt(step.output.text);
       // Older history can give the same segment a row id without its live step id.
       const already = historicalThoughts.get(text) ?? 0;
@@ -89,13 +99,13 @@ function liveDetails(
         historicalThoughts.set(text, already - 1);
         return [];
       }
-      return [{ type: "reasoning", segment: { ...segmentFromStep(step), text } }];
+      return [{ type: "reasoning", segment: { ...segmentFromStep(step, run.id), text } }];
     }
     const id = step.toolCallId ?? step.id;
-    if (drawnCalls.has(id)) return [{ type: "break", id, ref: null }];
+    if (holds(drawnCalls, id, run.id)) return [{ type: "break", id, ref: null }];
     if (
       openQuestions.size > 0 &&
-      (openQuestions.has(id) ||
+      (openQuestions.has(actionKey({ id, runId: run.id })) ||
         openQuestions.has(askUserQuestionId(run.id, id)) ||
         openQuestions.has(askUserQuestionId(transcript.sessionKey, id)))
     )
@@ -113,7 +123,7 @@ function liveDetails(
     if (group.type === "thought") thought(group.thought);
     if (group.type === "card") {
       thought(group.thought);
-      rows.push({ kind: "messaged", id: group.key, callId: group.key });
+      rows.push({ kind: "messaged", id: group.key, callId: group.key, runId: run.id });
     }
     if (group.type === "action" || group.type === "fold") {
       const calls =
@@ -137,9 +147,6 @@ type Block = {
   deferred?: () => Detail[];
 };
 
-const detailIds = (row: Detail) =>
-  row.kind === "thought" ? row.thought.segments.map(({ id }) => id) : callsOf(row);
-
 /** Fold the work after placing the question cards and outbox. Those rows keep their own places. */
 export function withRunActivity(
   rows: readonly ChatShownRow[],
@@ -161,8 +168,13 @@ export function withRunActivity(
   for (const approval of transcript.approvals) {
     if (approval.status !== "pending") continue;
     if (approval.runId && !approval.runEnded) approvalRuns.add(approval.runId);
-    if (approval.toolCallId) pending.add(approval.toolCallId);
-    if (approval.stepId) pending.add(approval.stepId);
+    // A queued turn's approval names the gateway's id of the run this client keeps under the send's.
+    const runId =
+      approval.runId === null
+        ? undefined
+        : (transcript.queueAliases[approval.runId] ?? approval.runId);
+    if (approval.toolCallId) pending.add(actionKey({ id: approval.toolCallId, runId }));
+    if (approval.stepId) pending.add(actionKey({ id: approval.stepId, runId }));
   }
   for (const run of transcript.runs) {
     runsById.set(run.id, run);
@@ -170,10 +182,11 @@ export function withRunActivity(
     if (run.pendingCards.some((card) => card.kind === "approval")) approvalRuns.add(run.id);
     for (const step of run.steps) {
       const id = step.toolCallId ?? step.id;
-      owner.set(id, run);
-      if (step.approvalId && step.status === "waiting") pending.add(id);
-      if (pending.has(step.id)) pending.add(id);
-      if (pending.has(id) && (run.state === "running" || run.state === "waiting"))
+      const key = actionKey({ id, runId: run.id });
+      owner.set(key, run);
+      if (step.approvalId && step.status === "waiting") pending.add(key);
+      if (holds(pending, step.id, run.id)) pending.add(key);
+      if (holds(pending, id, run.id) && (run.state === "running" || run.state === "waiting"))
         approvalRuns.add(run.id);
     }
   }
@@ -222,36 +235,44 @@ export function withRunActivity(
     if (detail.kind === "action") {
       if (
         detail.calls.some(
-          (call) => pending.has(call.id) && call.status === "waiting" && call.readOnly,
+          (call) =>
+            holds(pending, call.id, call.runId) && call.status === "waiting" && call.readOnly,
         )
       )
         approvalCards.add(target.row.id);
       target.calls.push(...detail.calls);
       if (pending.size > 0) {
-        const waiting = detail.calls.filter((call) => pending.has(call.id));
+        const waiting = detail.calls.filter((call) => holds(pending, call.id, call.runId));
         if (waiting.length > 0) {
           for (const call of waiting) kept.push(placed(actionDetail([call], ctx)));
-          const rest = detail.calls.filter((call) => !pending.has(call.id));
+          const rest = detail.calls.filter((call) => !holds(pending, call.id, call.runId));
           if (rest.length > 0) target.details.push(placed(actionDetail(rest, ctx)));
           return;
         }
       }
     }
-    if (detail.kind === "messaged" && pending.has(detail.callId)) kept.push(placed(detail));
+    if (detail.kind === "messaged" && holds(pending, detail.callId, detail.runId))
+      kept.push(placed(detail));
     else target.details.push(placed(detail));
   };
 
   let turn = "history";
   for (let at = 0; at < rows.length; at += 1) {
     const row = rows[at]!;
-    positions.set(row.id, at);
+    const folds = row.kind === "action" || row.kind === "thought" || row.kind === "messaged";
+    // A call's or a thought's place is kept by its run as well (`keysOf`), never by its id alone.
+    if (!folds) positions.set(row.id, at);
     if (row.kind === "event" || row.kind === "received" || (row.kind === "user" && !row.steered))
       turn = row.id;
     if (row.kind === "approval-card" && row.card.runId) approvalCards.add(row.card.runId);
-    if (row.kind === "asked" || row.kind === "question") questions.add(row.id);
+    if (row.kind === "question") questions.add(row.id);
+    // An asked line is the call of the run going on, a late card its own run's: another run can
+    // use the same call id.
+    if (row.kind === "asked" && active) questions.add(actionKey({ id: row.id, runId: active.id }));
     if (row.kind === "late-question") {
-      questions.add(row.card.toolCallId);
-      positions.set(row.card.toolCallId, at);
+      const key = actionKey({ id: row.card.toolCallId, runId: row.card.runId });
+      questions.add(key);
+      positions.set(key, at);
     }
     const time =
       row.kind === "question" || row.kind === "approval-card"
@@ -270,23 +291,18 @@ export function withRunActivity(
       block(active.id, at).row.running = row;
       continue;
     }
-    if (row.kind === "action" || row.kind === "thought" || row.kind === "messaged") {
-      const ids = callsOf(row);
+    if (folds) {
+      const keys = keysOf(row);
       let run: Run | undefined;
-      for (const id of ids) {
-        drawnCalls.add(id);
-        if (!run) run = owner.get(id);
+      for (const key of keys) {
+        (row.kind === "thought" ? drawnThoughts : drawnCalls).add(key);
+        if (!run) run = owner.get(key);
       }
-      if (row.kind === "thought") {
-        for (const segment of row.thought.segments) {
-          drawnThoughts.add(segment.id);
-          if (!run) run = owner.get(segment.id);
-        }
-        if (!run && row.runId) run = runsById.get(row.runId);
-      }
+      if (!run && row.kind === "thought" && row.runId) run = runsById.get(row.runId);
       if (!run) run = prompts.get(turn);
       const target = block(run?.id ?? `history:${turn}`, at);
       // A fold from history may straddle a step that is still held only in the stream.
+      const ids = row.kind === "action" ? row.calls.map((call) => call.id) : [];
       if (row.kind === "action" && ids.length > 1 && run) {
         const first = run.steps.findIndex((step) => step.toolCallId === ids[0]);
         const last = run.steps.findIndex((step) => step.toolCallId === ids.at(-1));
@@ -299,13 +315,13 @@ export function withRunActivity(
         ) {
           row.calls.forEach((call, index) => {
             const position = at + index / (2 * row.calls.length);
-            positions.set(call.id, position);
+            positions.set(actionKey(call), position);
             add(target, actionDetail([call], ctx), position);
           });
           continue;
         }
       }
-      for (const id of detailIds(row)) positions.set(id, at);
+      for (const key of keys) positions.set(key, at);
       add(target, row, at);
       continue;
     }
@@ -338,17 +354,17 @@ export function withRunActivity(
       for (let i = 0; i < run.steps.length; i += 1) {
         const step = run.steps[i]!;
         if (step.kind === "reasoning") {
-          if (showThinking && !drawnThoughts.has(step.id) && step.output?.text.trim()) {
+          if (showThinking && !holds(drawnThoughts, step.id, run.id) && step.output?.text.trim()) {
             hasUndrawnThought = true;
           }
           continue;
         }
         const id = step.toolCallId ?? step.id;
-        if (pending.has(id) || pending.has(step.id)) hasPendingStep = true;
-        if (drawnCalls.has(id)) continue;
+        if (holds(pending, id, run.id) || holds(pending, step.id, run.id)) hasPendingStep = true;
+        if (holds(drawnCalls, id, run.id)) continue;
         if (
           questions.size > 0 &&
-          (questions.has(id) ||
+          (questions.has(actionKey({ id, runId: run.id })) ||
             questions.has(askUserQuestionId(run.id, id)) ||
             questions.has(askUserQuestionId(transcript.sessionKey, id)))
         )
@@ -362,7 +378,7 @@ export function withRunActivity(
           for (const { row: detail } of target.details) {
             if (detail.kind !== "thought") continue;
             for (const segment of detail.thought.segments) {
-              if (!owner.has(segment.id))
+              if (!owner.has(actionKey(segment)))
                 historicalThoughts.set(
                   segment.text,
                   (historicalThoughts.get(segment.text) ?? 0) + 1,
@@ -374,6 +390,7 @@ export function withRunActivity(
           const known = run.steps.map((step) => {
             const id = step.toolCallId ?? step.id;
             return (
+              positions.get(actionKey({ id, runId: run.id })) ??
               positions.get(id) ??
               positions.get(askUserQuestionId(run.id, id)) ??
               positions.get(askUserQuestionId(transcript.sessionKey, id))
@@ -464,7 +481,7 @@ export function withRunActivity(
               }
               append(actionDetail(group, ctx), at);
             } else {
-              append(detail, detailPlace(detailIds(detail)[0] ?? detail.id));
+              append(detail, detailPlace(detail.id));
             }
           }
         };

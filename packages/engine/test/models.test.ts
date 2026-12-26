@@ -2,7 +2,12 @@
 // the model can, a refused model told plainly; and the list itself, as the engine keeps it.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { ScriptedAgent, type AgentModel, type ScriptStep } from "@clawtrate/agents";
+import {
+  RulesNotTakenError,
+  ScriptedAgent,
+  type AgentModel,
+  type ScriptStep,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { shellModels, shownModels, type KeptModel } from "../src/agents/models.ts";
 import {
@@ -224,6 +229,61 @@ describe("what a turn runs on", () => {
     };
     expect(ended.payload).toMatchObject(busy);
     expect(e.record.snapshot(e.taskId).turns[0]).toMatchObject(busy);
+  });
+
+  it.each([
+    [
+      "rulesNotTaken",
+      "Codex didn't take the rules for Ask before changes, so nothing was sent.",
+      " Its hooks may be switched off. Try again, or let Bot run on something else.",
+    ],
+    [
+      "rulesOverruled",
+      "An administrator's settings let Codex use a tool without asking, so Ask before changes doesn't work here.",
+      " Let Bot run on something else.",
+    ],
+  ] as const)(
+    "#5080: a program that doesn't start by the rules of asking first (%s) gets no message, and the chat says what to do, a routine only what was",
+    async (why, what, next) => {
+      const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi."] }]] });
+      const open = agent.openSession.bind(agent);
+      agent.openSession = () => Promise.reject(new RulesNotTakenError(why, "Not taken."));
+      const e = engine(agent);
+      const { payload } = await e.turn();
+      expect(payload).toMatchObject({ status: "failed", failureMessage: what + next });
+      const { events } = e.command("checkin.create", {
+        ...{ botId: "bot-1", name: "Morning", text: "Plan the day." },
+        schedule: { kind: "once", at: 1e12 },
+      });
+      const ended = until(e.record, (event) => event.kind === "turn.ended");
+      const { id } = events[0]!.payload.checkIn as { id: string };
+      e.command("checkin.run", { checkInId: id });
+      expect((await ended).payload).toMatchObject({ status: "failed", failureMessage: what });
+      expect(agent.started).toEqual([]);
+      // The next message starts it anew.
+      agent.openSession = open;
+      expect((await e.turn()).payload).toMatchObject({ status: "finished" });
+    },
+  );
+
+  it("#5080: a run whose program didn't check first says so, and in a routine leaves out what to do", async () => {
+    const failure = { kind: "other" as const, notChecked: true as const, message: "Stopped." };
+    const stopped: ScriptStep[] = [{ type: "end", outcome: "failed", failure }];
+    const e = engine(new ScriptedAgent({ turns: [stopped, stopped] }));
+    const what =
+      "Codex took a step without checking with Clawtrate first, so this run was stopped.";
+    const line = `${what} Send your message again. If it happens again, update Codex.`;
+    expect((await e.turn()).payload).toMatchObject({ status: "failed", failureMessage: line });
+    const made = e.command("checkin.create", {
+      botId: "bot-1",
+      name: "Morning",
+      text: "Plan the day.",
+      schedule: { kind: "once", at: 1e12 },
+    });
+    const { id } = made.events[0]!.payload.checkIn as { id: string };
+    const ended = until(e.record, (event) => event.kind === "turn.ended");
+    e.command("checkin.run", { checkInId: id });
+    expect((await ended).payload).toMatchObject({ status: "failed", failureMessage: what });
   });
 
   it("tells a refused model in one plain sentence an app can act on", async () => {

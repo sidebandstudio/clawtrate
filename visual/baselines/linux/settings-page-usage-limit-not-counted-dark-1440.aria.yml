@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Usage":
   - heading "Usage" [level=3]
@@ -38,7 +36,7 @@
     - button "Total tokens 67.08M" [pressed]
     - button "API equivalent $98.06 Not a bill · Prices cover 93% of tokens"
     - button "Cached input 41.59M"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - button "Filter to Codex": Codex
   - button "Filter to Claude Code": Claude Code
   - radiogroup "Compare usage by":

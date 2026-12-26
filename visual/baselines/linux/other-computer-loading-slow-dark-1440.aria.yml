@@ -10,7 +10,7 @@
       - button "Add a bot"
   - status
   - button "Routines"
-  - button "studio, still connecting to studio."
+  - button "studio, connecting."
   - button "Settings"
 - separator "Sidebar width"
 - status:

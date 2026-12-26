@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Claude Code · Work":
   - button "Back to Providers": Providers
@@ -37,6 +35,7 @@
     - switch "New bots start here"
   - term: Bots on it
   - definition: Marlow
+  - button "See usage"
   - text: Marlow moves to Claude Code.
   - button "Remove…"
   - alertdialog "Remove Claude Code · Work?":

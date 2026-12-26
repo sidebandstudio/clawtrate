@@ -12,6 +12,6 @@
     - heading "Loading your bots" [level=2]
     - paragraph: They're starting on this Mac.
   - button "Routines"
-  - button "This Mac, connecting to this Mac."
+  - button "This Mac, connecting."
   - button "Settings"
 - status

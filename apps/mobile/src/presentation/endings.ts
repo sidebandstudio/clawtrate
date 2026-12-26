@@ -7,8 +7,8 @@
 // completed run, so it has no failure card. A run's ending follows its last steer. While the engine
 // still holds the run or a joined steer, or no message anchors it, the ending is at the foot.
 // Each run's rows are kept while the run and what they're read from stay the same.
-// The notices above the composer that a Stop the gateway refused leaves are here too. Pure, so
-// the unit tests cover it.
+// The notices above the composer that a Stop that didn't go through leaves are here too. Pure,
+// so the unit tests cover it.
 
 import {
   actionWords,
@@ -34,6 +34,7 @@ import {
   historyEnding,
   resentCopies,
   steersMayRun,
+  stopNotice,
   stoppedWithLines,
   turnErrorOf,
   type EngineConnection,
@@ -89,7 +90,7 @@ export type TurnErrorRow = {
    * On the engine, a usage limit that stopped the run, as the record says: when it resets, as
    * reported, and the subscription the run ran on (`usedUpOf`).
    */
-  limit: Pick<RunError, "kind" | "resetsAt" | "subscription"> | null;
+  limit: Pick<RunError, "kind" | "resetsAt" | "subscription" | "free"> | null;
   /** A routine's run: the routine Run now runs, and when the run began (`failedRunOffer`). */
   routine: { id: string; at: number } | null;
 };
@@ -601,16 +602,16 @@ export type Notice = {
   id: string;
   title: string;
   reason: string | null;
-  /** The run whose Stop the gateway refused. */
+  /** The run whose Stop didn't go through. */
   stop?: string;
   /** Try again is offered: that run is the one Stop stops here now. */
   again?: true;
 };
 
 /**
- * The notices a refused Stop leaves (section 16, "The stop request fails"): "Couldn't stop Otto."
- * with the gateway's reason, until it is dismissed (`dismissed`: the refusal dismissed, by run),
- * and Try again while that run is the one Stop stops here (`stoppable`).
+ * The notices a Stop that didn't go through leaves (section 16, "The stop request fails"), in the
+ * desktop's words (`stopNotice`), until that refusal is dismissed (`dismissed`: the notice's id,
+ * by run), and Try again while that run is the one Stop stops here (`stoppable`).
  */
 export function stopNotices(
   transcript: Transcript | undefined,
@@ -618,17 +619,10 @@ export function stopNotices(
   dismissed: ReadonlyMap<string, string>,
   stoppable: string | null,
 ): Notice[] {
-  return (transcript?.runs ?? []).flatMap((run) =>
-    run.stopError && dismissed.get(run.id) !== run.stopError
-      ? [
-          {
-            id: `${run.id}:${run.stopError}`,
-            title: `Couldn't stop ${bot}.`,
-            reason: run.stopError,
-            stop: run.id,
-            ...(run.id === stoppable ? { again: true as const } : {}),
-          },
-        ]
-      : [],
-  );
+  return (transcript?.runs ?? []).flatMap((run) => {
+    const notice = stopNotice(run, bot);
+    return notice && dismissed.get(run.id) !== notice.id
+      ? [{ ...notice, stop: run.id, ...(run.id === stoppable ? { again: true as const } : {}) }]
+      : [];
+  });
 }

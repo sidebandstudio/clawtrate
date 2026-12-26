@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Pip":
   - button "Back to Usage": Usage
@@ -38,7 +36,7 @@
     - button "Total tokens 9.15M" [pressed]
     - button "API equivalent $14.11 Not a bill"
     - button "Cached input 5.67M"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - button "Codex" [disabled]
   - slider "Inspect daily total tokens. Use the arrow keys.": "29"
   - text: Daily · Oct 18 – Nov 16

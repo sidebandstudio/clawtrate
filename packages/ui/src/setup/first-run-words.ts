@@ -5,20 +5,28 @@ import { atStart } from "../format.ts";
 
 type Failure = Extract<AgentInstallEnd, { result: "failed" }>["reason"];
 
-/** What each agent is, as the page names it. */
+/**
+ * What each agent is, as the page names it. `needs`: which plan it takes, as its maker says it,
+ * for a person who hasn't set it up yet.
+ */
 export const AGENT_FACTS: Readonly<
-  Record<EngineAgentKind, { name: string; maker: string; plan: string; account: string }>
+  Record<
+    EngineAgentKind,
+    { name: string; maker: string; plan: string; needs?: string; account: string }
+  >
 > = {
   claude: {
     name: "Claude Code",
     maker: "Anthropic",
     plan: "Your Claude plan",
+    needs: "Needs a paid Claude plan",
     account: "Claude account",
   },
   codex: {
     name: "Codex",
     maker: "OpenAI",
     plan: "Your ChatGPT plan",
+    needs: "Works with any ChatGPT plan, even the free one",
     account: "ChatGPT account",
   },
   opencode: {
@@ -72,12 +80,37 @@ export const FIRST_RUN_WORDS = {
   notYet: (where: string) =>
     `Not on ${where} yet. Install it with this command, then press Check again.`,
   signInByHand: "Not signed in yet. Sign in with this command, then press Check again.",
-  planNotHere: (plan: string, where: string) => `${plan}. Not on ${where}.`,
   notSignedIn: "Not signed in",
   /** `where`: the machine the agent runs on, as `notHere` names it. */
   unreachable: (name: string, where: string) =>
     `${atStart(where)} won't let Clawtrate reach ${name}'s sign-in.`,
   unchecked: (name: string) => `Couldn't check ${name}.`,
+  untried: (name: string, version: number) => `${name} ${version} doesn't work with Clawtrate yet.`,
+  updateFirst: (name: string, computer: string) => `Update ${name} on ${computer} to use it.`,
+  update: "Update",
+  /** Above Update, for a version whose chats the new one doesn't take over. */
+  losesChats: (name: string, computer: string) =>
+    `Any chats you had in ${name} itself won't show there after this update. Their files stay on ${computer}.`,
+  updating: (name: string) => `Updating ${name}…`,
+  /** While Update waits for bots at work on it, as the engine's own update says it. */
+  updatesOnce: (name: string, bots: { who: string; one: boolean } | null) =>
+    bots === null
+      ? `${name} updates once the bots finish.`
+      : `${name} updates once ${bots.who} ${bots.one ? "finishes" : "finish"}.`,
+  /** Then, for the ones that go on only once somebody answers. */
+  waitForAnswer: ({ who, one }: { who: string; one: boolean }) =>
+    `${who} ${one ? "is" : "are"} waiting for an answer.`,
+  didntUpdate: (name: string) => `${name} didn't update.`,
+  brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
+  updateByHand: "Run this command in Terminal, then press Check again.",
+  /**
+   * Once bots run on OpenCode 2, this becomes "Homebrew installed this copy, so it updates there."
+   * with `brew upgrade opencode` under Other ways.
+   */
+  homebrewAhead:
+    "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
+  updateYourself: (name: string, version: string) =>
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
   ready: "Ready",
   setUp: "Set up",
   signIn: "Sign in",
@@ -121,6 +154,12 @@ export const FIRST_RUN_WORDS = {
     `${subscription} is already signing in. Finish that first.`,
   waitingFor: (name: string) => `Waiting for ${name}`,
   signInDidnt: "Sign-in didn't finish.",
+  /** One the page itself starts: Try again opens the sign-in for `account`. */
+  signInDidntOpens: (account: string) =>
+    `Try again. Your browser opens a page where you sign in with your ${account}.`,
+  /** The same on the iPhone, where the page opens from the sign-in's `button`. */
+  signInDidntPress: (button: string, account: string) =>
+    `Try again, then press ${button} and sign in with your ${account}.`,
   signInDidntLine: (name: string) =>
     `Try again, or sign in inside ${name} itself, then press Check again.`,
   /** A named subscription's: signing in inside the program itself signs in the agent's own. */
@@ -167,6 +206,15 @@ export const FIRST_RUN_WORDS = {
   set: "You're set. Start makes your first bot.",
   start: "Start",
 };
+
+/**
+ * Under an agent to set up, on the first-run page and in Settings' Providers: the plan it takes
+ * and, once the engine has looked (`where`), that it isn't on the computer.
+ */
+export function toSetUp(agent: EngineAgentKind, where?: string): string {
+  const { needs, plan } = AGENT_FACTS[agent];
+  return `${needs ?? plan}.${where === undefined ? "" : ` ${FIRST_RUN_WORDS.notHere(where)}`}`;
+}
 
 /** Before the code of a sign-in that has one: whose page it goes in. */
 export const DEVICE_START: Partial<Record<EngineAgentKind, string>> = {

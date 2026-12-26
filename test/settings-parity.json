@@ -83,6 +83,7 @@
     "listProfileItems",
     "listSharedSkills",
     "listUnclaimedRoutines",
+    "listUnusedSkills",
     "listWorkspace",
     "lookT3Code",
     "otherComputerCancel",
@@ -113,11 +114,13 @@
   ],
   "person": [
     "addBotReference",
+    "backgroundEngineBack",
     "backgroundEngineCancel",
     "backgroundEngineConnect",
     "backgroundEngineLetIn",
     "backgroundEngineNewKey",
     "backgroundEngineRemove",
+    "backgroundEngineSharingOff",
     "backgroundEngineStart",
     "backgroundEngineUpdate",
     "backgroundEngineWithout",
@@ -191,6 +194,7 @@
     "undoBotName",
     "undoSharedSkill",
     "unlinkService",
+    "updateAgent",
     "updateBotTeam",
     "useBotHome",
     "useFreeModels",
@@ -316,6 +320,7 @@
       "windowClose.signIn"
     ],
     "person": [
+      "appUpdates.moveToApplications",
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
       "appUpdates.setIdleInstall",

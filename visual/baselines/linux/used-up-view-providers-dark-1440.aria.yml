@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Claude Code":
   - button "Back to Providers": Providers
@@ -37,5 +35,6 @@
     - switch "New bots start here" [checked] [disabled]
   - term: Bots on it
   - definition: Otto, main, Juniper and 1 more
+  - button "See usage"
   - status
 - status

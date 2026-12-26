@@ -324,8 +324,8 @@ test.describe("on a read-only device", () => {
         await expect(said(reader, "The coder has it.")).toHaveCount(1);
         await openRunActions(reader);
         await expect(step).toHaveCount(1);
-        // Made: the call returned, as the engine recorded it.
-        await expect(step).toHaveAttribute("data-status", "made");
+        // Done: the engine recorded that the service's call ended well.
+        await expect(step).toHaveAttribute("data-status", "done");
         await expect(reader.getByTestId("t3-card")).toHaveCount(0);
         await expect(reader.getByTestId("messaged-card")).toHaveCount(0);
         await step.locator(":scope > summary").click();

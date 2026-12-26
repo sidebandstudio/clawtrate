@@ -6,8 +6,11 @@ import {
   MAX_ASKED_BOT_CHARS,
   MAX_ASKED_CHARS,
   MAX_ENGINE_TITLE_CHARS,
+  MAX_SERVICE_ADDRESS_CHARS,
+  MAX_SERVICE_NAME_CHARS,
   MAX_STARTED_TASK_ID_CHARS,
   recoveryOf,
+  serviceOfCall,
   type AgentRequest,
   type AskedFile,
   type FilesRefused,
@@ -153,6 +156,21 @@ const engineCallOf = (
       : {}),
   };
 };
+
+/** What an item's call used of a connected service, as an event names it; nothing for any other. */
+function serviceCallOf({ service }: Payload): Pick<WorkItem, "service"> {
+  if (typeof service !== "object" || service === null) return {};
+  const { name, tool, address } = service as Record<string, unknown>;
+  const said = (value: unknown, max: number): value is string =>
+    typeof value === "string" && value !== "" && value.length <= max;
+  return {
+    service: {
+      ...(said(name, MAX_SERVICE_NAME_CHARS) ? { name } : {}),
+      ...(said(tool, MAX_SERVICE_NAME_CHARS) ? { tool } : {}),
+      ...(said(address, MAX_SERVICE_ADDRESS_CHARS) ? { address } : {}),
+    },
+  };
+}
 
 const MAIL_STATES = ["sending", "sent", "not-sent", "unconfirmed"] as const;
 
@@ -337,6 +355,26 @@ function lineUndone(
   };
 }
 
+/** The proposal of the kind on the event's message, with the receipt the engine gives it now. */
+function answered(
+  record: TaskRecord,
+  { payload }: StoredEvent,
+  kind: "bot-team-proposed" | "bot-proposed",
+): TaskRecord {
+  const messageId = text(payload, "messageId");
+  return {
+    ...record,
+    messages: change(
+      record.messages,
+      ({ id, line }) => id === messageId && line?.kind === kind,
+      (message) => ({
+        ...message,
+        line: { ...message.line!, receipt: payload.receipt } as Message["line"],
+      }),
+    ),
+  };
+}
+
 /**
  * A bot message begins now, or a steer is sent into its turn now, after every item its turn holds
  * (`TaskRecord.begun`), unless the record already knows the message: then where it began is known
@@ -514,13 +552,14 @@ export const PROJECT: Record<string, Projector> = {
     for (const each of items ?? []) {
       const turnId = String(each.turnId);
       const last = Math.max(0, ...added.filter((i) => i.turnId === turnId).map((i) => i.ordinal));
+      const call = { id: String(each.id), kind: "tool_call", title: String(each.title) };
+      const service = serviceOfCall(call);
       added.push({
-        id: String(each.id),
+        ...call,
+        ...(service === undefined ? {} : { service }),
         turnId,
         taskId,
-        kind: "tool_call",
         status: "completed",
-        title: String(each.title),
         detail: null,
         ordinal: last + 1,
       });
@@ -600,24 +639,10 @@ export const PROJECT: Record<string, Projector> = {
       ),
     };
   },
-  // The same for a proposed bot team's card, once the team was saved from it.
-  "botTeam.proposal.receipt": (record, event) => {
-    const messageId = text(event.payload, "messageId");
-    return {
-      ...record,
-      messages: change(
-        record.messages,
-        (message) =>
-          message.id === messageId &&
-          message.line?.kind === "bot-team-proposed" &&
-          message.line.receipt === null,
-        (message) => ({
-          ...message,
-          line: { ...message.line!, receipt: event.payload.receipt } as Message["line"],
-        }),
-      ),
-    };
-  },
+  // The same for a proposed bot team's card, once the team was saved from it, and for a suggested
+  // bot's, once it was made from it.
+  "botTeam.proposal.receipt": (record, event) => answered(record, event, "bot-team-proposed"),
+  "bot.proposal.receipt": (record, event) => answered(record, event, "bot-proposed"),
   // A newer write of the setting a bot's line changed: the line's Undo is gone.
   "setting.replaced": (record, event) => {
     const messageId = text(event.payload, "messageId");
@@ -1003,6 +1028,7 @@ export const PROJECT: Record<string, Projector> = {
       ...(Array.isArray(payload.filesRead)
         ? { filesRead: payload.filesRead as ReferenceRead[] }
         : {}),
+      ...serviceCallOf(payload),
     };
     // The first the engine said holds, as its projector keeps it; an event without one leaves it.
     const engine = engineCallOf(payload);

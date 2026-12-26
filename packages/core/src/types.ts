@@ -279,9 +279,9 @@ export type ConnectionState = {
   bundledEngine?: true;
   /**
    * On the engine, the computer its bots run on, as the app says it: "this Mac" or "this PC" to
-   * the engine's owner, the computer's name to a paired app, "this computer" when not told. The
-   * desktop app on this Mac's background engine is paired, and says "this Mac" too, or the
-   * person's own name for it.
+   * the engine's owner there, the computer's name to a paired app or to an owner's on another
+   * device (the iPhone), "this computer" when not told. The desktop app on this Mac's background
+   * engine is paired, and says "this Mac" too, or the person's own name for it.
    */
   computer?: string;
   /** The desktop app on its engine: the other computer it remembers, when there is one. */
@@ -547,6 +547,11 @@ export type Bot = {
    * Absent for a bot neither is about.
    */
   google?: { choice?: string; agents?: Record<string, string>; access?: string };
+  /**
+   * On the engine, what it works without while it asks before changes, in its words; absent where
+   * nothing is left out for that.
+   */
+  asksWithout?: string;
   /** On the engine, what the bot does without asking, as the person answered "Always allow". */
   allowed?: AllowedAction[];
   /**
@@ -815,6 +820,11 @@ export type Task = {
    */
   cutOff?: true;
   /**
+   * On the engine, its last run stopped on a plan's limit and its message waits to go again at the
+   * reset: `status` is `idle` meanwhile, and `failed` again when it won't go.
+   */
+  waitsForReset?: true;
+  /**
    * On the engine, while a request of it is open: how its last run ended, by that run's id, which
    * `status` can't say while an earlier run's request keeps it waiting. `asks`: a request of its own is open.
    */
@@ -837,6 +847,11 @@ export type Task = {
   routineRun?: TaskRoutineRun;
   /** On the engine, its bot waits because someone uses its Mac: present and true only meanwhile. */
   personAtMac?: true;
+  /**
+   * On the engine, its run waits while OpenCode loads the tools the person added to it: present and
+   * true only meanwhile.
+   */
+  loadsTools?: true;
   /**
    * On the engine, its bot has the engine's Mac: present and true only meanwhile, and only on a
    * connection that may watch it.
@@ -1490,6 +1505,27 @@ export type EngineAgent = {
   freeModels?: "offered" | "chosen";
   /** The program's version, when the look learned it. */
   version?: string;
+  /** What the program is too old for: any bot (`runs`), or one that asks before changes. */
+  programNeeds?: "runs" | "asks";
+  /**
+   * Then: the engine can update it where it is (`updateAgent`), that waits for the bots at work on
+   * it to finish, or that runs now.
+   */
+  canUpdate?: true;
+  updateWaits?: true;
+  updating?: true;
+  /** Chats the person had in the program itself won't show there after that update. */
+  updateLosesChats?: true;
+  /** An update failed, and since then the program doesn't start. */
+  updateBroke?: true;
+  /** What a person runs to update it themselves. */
+  updateCommand?: string;
+  /** Homebrew put it there and now has only a version no bot runs on, so there is no command. */
+  homebrewAhead?: true;
+  /** Only the person can update it, the way they installed it: the version it needs. */
+  updateTo?: string;
+  /** The first number of the program's version, when that is a later one no bot runs on yet. */
+  programUntried?: number;
   signingIn: boolean;
   /** How the last sign-in the engine started ended. */
   lastSignIn: "finished" | "not-finished" | "code-refused" | "expired" | "failed" | null;
@@ -1659,7 +1695,7 @@ export type ImportResult = {
 /** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
 export type ImportLeftItem = { code: string; where: string; count?: number };
 
-/** How `installAgent` ended: the engine's own answer. */
+/** How `installAgent` or `updateAgent` ended: the engine's own answer. */
 export type AgentInstallEnd =
   | { result: "already" | "installed" }
   | {
@@ -1856,8 +1892,11 @@ export type DeletedBots = { bots: DeletedBot[]; wait?: boolean };
  * task's bot renamed itself, which `renameId` undoes. `undone` once the record says so.
  */
 export type EngineLine =
-  /** `fresh-start`: what is above it was brought over from `product`; `at` is when. */
-  | { kind: "fresh-start"; product: ImportProduct; at: number }
+  /**
+   * `fresh-start`: what is above it was brought over from `product`; `at` is when. `goesOn`: the bot
+   * is given the last of it; else it can read it.
+   */
+  | { kind: "fresh-start"; product: ImportProduct; at: number; goesOn?: true }
   | { kind: "skill-left"; reason: "in-the-way" | "place"; name: string | null; path: string }
   | { kind: "skills-left"; count: number }
   /**
@@ -1974,6 +2013,19 @@ export type EngineLine =
       revision: number | null;
       team: ProposedBotTeam;
       receipt: BotTeamReceipt | null;
+    }
+  /**
+   * `bot-proposed`: the task's bot suggested a new bot, its `name` and the whole of its `job`. No bot
+   * was made; a person makes it in New bot, opened from its card. `receipt`: the bot that Create
+   * made, kept by the engine in the same write; null until then.
+   */
+  | {
+      kind: "bot-proposed";
+      botId: string;
+      proposalId: string;
+      name: string;
+      job: string;
+      receipt: { botId: string; name: string } | null;
     }
   /**
    * `runs-on-changed`: the task's bot moved the bot `botId` (named `bot` then) from `from` to `to`
@@ -2869,10 +2921,11 @@ export interface ServiceLinksState {
   reachable: boolean;
   links: ServiceLink[];
   /**
-   * The bots that can't be linked now, and why: `codex`, its agent can't be held to only
-   * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
+   * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that
+   * can't be held to only answering; `other`, it isn't ready or works on another computer. Any
+   * other bot can be.
    */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  cannotLink: { botId: string; why: string }[];
   /**
    * The one linking under way that this device started, or how it ended; null for none. The engine
    * sends it to that device alone: no other device of the person can finish it.

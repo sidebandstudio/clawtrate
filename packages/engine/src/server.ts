@@ -127,6 +127,7 @@ import type { EngineRecord } from "./record.ts";
 import { NOT_IN_TASK } from "./tools/files.ts";
 import { MCP_PATH, type ToolEndpoint } from "./tools/server.ts";
 import type { Live } from "./turns/live.ts";
+import type { LoadingTasks } from "./turns/loading.ts";
 import type { KeptWork } from "./keep-work.ts";
 import {
   allowedBy,
@@ -327,6 +328,8 @@ export interface EngineServerOptions {
   bufferedAmount?: (socket: WebSocket) => number;
   /** What streams but is not stored, sent as `task.live` to the followers of its task. */
   live?: Live;
+  /** The tasks the shell shows as waiting for the person's tools to load. */
+  loading?: LoadingTasks;
   /** The tools for agents, answered at `/mcp`; told the address once the server listens. */
   tools?: ToolEndpoint;
   /**
@@ -715,7 +718,14 @@ export function checkOwnerSecret(secret: unknown): void {
 /** Puts the record on a WebSocket at `/ws`. */
 export async function startEngineServer(options: EngineServerOptions): Promise<EngineServer> {
   const { record, ownerSecret, host = "127.0.0.1", port = 0 } = options;
-  const { allowedOrigins = [], readers = {}, callers = {}, clock = SYSTEM_CLOCK, live } = options;
+  const {
+    allowedOrigins = [],
+    readers = {},
+    callers = {},
+    clock = SYSTEM_CLOCK,
+    live,
+    loading,
+  } = options;
   const { tools, programs, tunnel, lan, ownWork, updates, sessionsChanged, push, machines } =
     options;
   const { bufferedAmount = (socket: WebSocket) => socket.bufferedAmount } = options;
@@ -1055,12 +1065,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const personAt = tools?.personAtMac?.task();
     const usedIn = watchesMac(connection) ? tools?.macSession?.task() : undefined;
     const rows =
-      personAt === undefined && usedIn === undefined
+      personAt === undefined && usedIn === undefined && !tasks.some(({ id }) => loading?.has(id))
         ? tasks
         : tasks.map((task) => ({
             ...task,
             ...(task.id === personAt && { personAtMac: true as const }),
             ...(task.id === usedIn && { usesMac: true as const }),
+            ...(loading?.has(task.id) && { loadsTools: true as const }),
           }));
     const told = changesMac(connection) ? rows : rows.map(({ mayUseMac: _, ...task }) => task);
     return shellForKinds(
@@ -4217,6 +4228,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   const unsubscribeUpdates = updates?.subscribe(queueShell);
   const unsubscribePerson = tools?.personAtMac?.subscribe(queueShell);
   const unsubscribeSession = tools?.macSession?.subscribe(queueShell);
+  const unsubscribeLoading = loading?.subscribe(queueShell);
 
   const shutDown = async (): Promise<void> => {
     unsubscribe();
@@ -4234,6 +4246,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     unsubscribeUpdates?.();
     unsubscribePerson?.();
     unsubscribeSession?.();
+    unsubscribeLoading?.();
     devices.close();
     marks.requests.close();
     const stopped = new Promise<void>((resolve) => http.close(() => resolve()));

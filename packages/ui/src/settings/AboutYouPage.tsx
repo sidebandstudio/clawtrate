@@ -1,6 +1,6 @@
 // Settings › General › About you: what the person's bots remember about them, across chats. It is the
-// list About you is on a bot's Memory page, with its Edit, Forget with Undo and Add, read without
-// choosing a bot. The engine gives it only to the person it is about.
+// list About you is on a bot's Memory page, with its Edit, Forget with Undo and Add at the title,
+// read without choosing a bot. The engine gives it only to the person it is about.
 
 import type { ConnectionState, MemoryItems } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -87,8 +87,14 @@ export function AboutYouPage({
         {items &&
           group("personal", null, ABOUT_YOU_LINE, items, {
             scope: "personal",
-            label: "Add something about you",
+            label: "Add fact",
+            atTitle: true,
           })}
+        {items && (
+          <p className="sp-group-foot">
+            A detail meant for just one bot belongs in its own memory.
+          </p>
+        )}
         {foot}
       </div>
     </SettingsPage>

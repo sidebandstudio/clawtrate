@@ -15,6 +15,7 @@ import type {
 import {
   cleanJob,
   firstChoice,
+  isProposalRefused,
   MADE_THEN_REMOVED,
   MAX_BOT_JOB_CHARS,
   nameTaken,
@@ -93,6 +94,7 @@ import {
   moveTyped,
   takeTyped,
   holdCreate,
+  isSuggested,
   type CreateChoices,
   CREATE,
   askLabel,
@@ -107,12 +109,15 @@ import {
   requestGiven,
   unconfirmedWords,
   unsentDraft,
+  type SuggestedBot,
   type UnsentDraft,
 } from "./first-request.ts";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import {
   ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
+  cantAskLine,
   effortFor,
   engineCreateLine,
   engineState,
@@ -145,6 +150,8 @@ type Draft = {
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
   request?: string;
+  /** The card it was opened from. Its words are the card's to keep, never New bot's own. */
+  suggested?: Pick<SuggestedBot, "proposal" | "on"> | undefined;
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
@@ -429,6 +436,7 @@ export function NewBot({
   // which engine that one has.
   const typedOn = useRef(engineAt(draft.homeId) ?? openedOn);
   const keepFor = (typed: Draft, on: string | null, sent?: string) => {
+    if (typed.suggested) return;
     typedOn.current = moveTyped(typed, typedOn.current, on, sent);
   };
   const setDraft = (change: (draft: Draft) => Draft) =>
@@ -478,6 +486,9 @@ export function NewBot({
       if (ready && !heldUsable) attemptDone(own, first);
       else attemptHeld(own, first);
     }
+    // One opened from a card leaves nothing behind but a Create that waits, which has its draft.
+    const waits = keptAttempt(openedOn, first);
+    if (isSuggested(recall(KEPT)) && !(waits && createWaits(waits))) remember(KEPT, null);
     // Closed while the starters are added, or before the first bot was opened: its request and
     // its unsent words still go to it.
     if (madeFirst)
@@ -565,6 +576,7 @@ export function NewBot({
       effort,
       job: job ?? left?.job ?? was.job,
       permissions,
+      suggested: typed?.draft?.suggested,
       chosenOn: homeId ? accounts.readOn : null,
     }));
     if (first) setTicked(starters ?? []);
@@ -730,6 +742,16 @@ export function NewBot({
     showAccounts &&
     accounts.status === "ready" &&
     accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
+  /** Why this bot can't ask before changes, while it is to: Create waits for it. */
+  const cantAsk =
+    canAskFirst && (draft.permissions ?? "ask") === "ask"
+      ? cantAskLine(
+          first
+            ? (firstChoice?.account ?? null)
+            : (accounts.accounts.find((each) => each.id === draft.account) ?? null),
+          computer,
+        )
+      : null;
   /** The first bot as Create sends it: the account and model first setup chose. */
   const firstSent = (): Draft => ({
     ...draft,
@@ -759,11 +781,15 @@ export function NewBot({
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
             permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
             ...(first && startersShown && ticked.length > 0 ? { starters: ticked } : {}),
+            // On another computer it is a bot like any other: the card isn't there.
+            ...(sent.suggested && sent.suggested.on === openedOn
+              ? { proposal: sent.suggested.proposal }
+              : {}),
           }
         : null;
     const choices = heldChoices ?? pressed;
     if (!choices) return;
-    if (heldChoices ? !heldUsable : !(first || listedChoice)) return;
+    if (heldChoices ? !heldUsable : !(first || listedChoice) || cantAsk !== null) return;
     if (!first && !heldChoices && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
     if (pending.current || !canSubmitHere || !admin) return;
@@ -875,7 +901,7 @@ export function NewBot({
         attemptDone(tried, first);
       } else if (!sameDraft(bridge.getState())) return null;
       remember(first ? firstDraft(openedOn) : KEPT, null);
-      keepTyped(null, openedOn);
+      if (!draft.suggested) keepTyped(null, openedOn);
       announce(`Created ${name}`);
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
@@ -922,6 +948,9 @@ export function NewBot({
         if (first) setFirstRequestFailed(true);
         else {
           const said = error instanceof Error ? error.message : String(error);
+          // Its card can't be used any more: what stands here is the person's own from now on, and
+          // the next press makes an ordinary bot of it.
+          if (isProposalRefused(said)) setDraft((was) => ({ ...was, suggested: undefined }));
           // A name another bot has, by the list the app holds, is said under the name, which
           // takes focus on its step. Anything else stays above Create, where it was pressed: a
           // bot made, then removed, too, whatever bot has its name since.
@@ -1218,7 +1247,11 @@ export function NewBot({
     const plainCreate = createLabel(startersShown ? ticked.length : 0);
     const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
-    const createOff = preparing || !canSubmitHere || !admin || (held ? !heldUsable : !firstChoice);
+    const createOff =
+      preparing ||
+      !canSubmitHere ||
+      !admin ||
+      (held ? !heldUsable : !firstChoice || cantAsk !== null);
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -1307,12 +1340,10 @@ export function NewBot({
     // Create stands where an account is to be chosen, off until one that can answer is: the line
     // under it says why.
     const offered = ready && canSubmitHere && admin;
+    const firstAccount =
+      firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
-      ? engineCreateLine(
-          firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null,
-          candidates.length > 0,
-          computer,
-        )
+      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ?? cantAsk)
       : null;
     foot = (
       <>
@@ -1357,6 +1388,9 @@ export function NewBot({
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {line}
           </p>
+        )}
+        {line && !preparing && firstAccount?.programNeeds === "asks" && (
+          <AgentUpdate agent={firstAccount.provider} />
         )}
         {offered && candidates.length === 0 && !preparing && setUpAgents}
       </>
@@ -1614,6 +1648,12 @@ export function NewBot({
               onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
               disabled={holding}
             />
+            {cantAsk !== null && (
+              <p className="b-hint" role="status">
+                {cantAsk}
+              </p>
+            )}
+            {cantAsk !== null && <AgentUpdate agent={provider} />}
           </>
         )}
         {admin && !loading && accounts.accounts.length > 0 && (
@@ -1698,7 +1738,11 @@ export function NewBot({
       !canSubmitHere ||
       (held
         ? !heldUsable
-        : !draft.account || !listedChoice || !draft.model || !jobGiven(draft.job));
+        : !draft.account ||
+          !listedChoice ||
+          !draft.model ||
+          !jobGiven(draft.job) ||
+          cantAsk !== null);
     foot = !showAccounts ? (
       waitingForHome()
     ) : !admin ? (

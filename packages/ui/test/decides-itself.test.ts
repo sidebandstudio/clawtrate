@@ -2,7 +2,14 @@
 // agent it goes to decides that by itself.
 import type { ClawtrateState } from "@clawtrate/core";
 import { expect, it } from "vitest";
-import { asksFirstNow, decidesItself, needsYes, notHeldTo } from "../src/bots/decides-itself.ts";
+import {
+  asksFirstNow,
+  decidesItself,
+  decidesThere,
+  needsYes,
+  neverAsksNow,
+  notHeldTo,
+} from "../src/bots/decides-itself.ts";
 
 const on = (provider: string, agents?: { agent: string; canAskFirst?: boolean }[]) =>
   ({
@@ -32,6 +39,14 @@ it("#2990: a bot set to ask before changes counts as asking first on Claude Code
   expect(asksFirstNow(on("kiro"), bot("ask"))).toBe(false);
   expect(decidesItself(on("kiro").engineAgents, "kiro")).toBe(true);
   expect(decidesItself(undefined, "kiro")).toBe(false);
+});
+
+it("#5080: a bot with full access never asks on Claude Code, and on Kiro that is for Kiro to decide", () => {
+  expect(neverAsksNow(on("claude"), bot("full"))).toBe(true);
+  expect(neverAsksNow(on("claude"), bot("ask"))).toBe(false);
+  expect(neverAsksNow(on("kiro"), bot("full"))).toBe(false);
+  expect(decidesThere(on("kiro"), bot("full"))).toBe("kiro");
+  expect(decidesThere(on("claude"), bot("full"))).toBeUndefined();
 });
 
 it("#2990: above a move's own button, both sentences stand together", () => {

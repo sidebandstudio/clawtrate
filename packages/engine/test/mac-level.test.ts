@@ -42,6 +42,8 @@ const LOOK = { action: "screenshot" };
 const CLICK = { action: "click", x: 120, y: 40 };
 /** Room for the engine to ask the Mac again, which it does about once a second, on any machine. */
 const MAC_ASKED_AGAIN = 20_000;
+/** Room for what comes at once too, as a busy machine can stop for a second: a wait ends with it. */
+const waitFor = <T>(there: () => T | Promise<T>) => vi.waitFor(there, 10_000);
 /** One call of every action the tool takes. An action added later fails to compile here. */
 const CALLS: Record<(typeof input.action.options)[number], Frame> = {
   screenshot: {},
@@ -137,7 +139,7 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
   const cards = async (taskId: string) => (await shown(taskId)).requests as Frame[];
   /** The task's open card, once there is one that isn't `last`. */
   const card = (taskId: string, last?: Frame) =>
-    vi.waitFor(async () => {
+    waitFor(async () => {
       const open = (await cards(taskId)).find((each) => each.status === "open");
       expect(open).toBeDefined();
       expect(open!.id).not.toBe(last?.id);
@@ -158,7 +160,7 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
 
   /** The next session's tools, once its turn runs. */
   const session = async (index: number) => {
-    await vi.waitFor(() => expect(opened.length).toBeGreaterThan(index));
+    await waitFor(() => expect(opened.length).toBeGreaterThan(index));
     const { url, bearerToken } = opened[index]!.toolServer!;
     const mcp = new Client({ name: "test", version: "1" });
     const headers = { Authorization: `Bearer ${bearerToken}` };
@@ -180,7 +182,7 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
     const taskId = String((made.made as string[])[0]);
     await send(by, "command", "message.send", { taskId, text: "Hello" });
     const tools = await session(index);
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect((await shown(taskId)).turns).toMatchObject([{ status: "running" }]),
     );
     return { taskId, ...tools };
@@ -207,7 +209,7 @@ async function engineOn(host: ComputerHost | null, home = tempDir("ml-")) {
   const stop = async (taskId: string) => {
     const turn = ((await shown(taskId)).turns as Frame[]).find((each) => each.status === "running");
     await send(me, "command", "turn.stop", { turnId: turn!.id });
-    await vi.waitFor(async () =>
+    await waitFor(async () =>
       expect(((await shown(taskId)).turns as Frame[]).map((each) => each.status)).not.toContain(
         "running",
       ),

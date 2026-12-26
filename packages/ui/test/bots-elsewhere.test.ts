@@ -143,7 +143,11 @@ async function mount(first: ClawtrateState, child: React.ReactElement) {
     send: () => new Promise(() => {}),
     invoke: (command: BridgeCommand) => {
       sent.push(command);
-      if (command.type === "machinesFound") return Promise.resolve([]);
+      // One its SSH settings name, so Add computer goes to that name first (#5715).
+      if (command.type === "machinesFound")
+        return Promise.resolve([
+          { name: "attic", names: ["attic"], from: ["ssh"], windows: false, online: null },
+        ]);
       if (command.type === "workMachineRemove") return Promise.resolve({ kind: "removed" });
       if (command.type === "otherComputerForget") return Promise.resolve({ state: forgotten });
       if (command.type === "workCode")

@@ -31,7 +31,12 @@ enum ClawtrateMenu {
         complete([])
         return
       }
-      complete(elements(offer, choose: choose))
+      let items = elements(offer, choose: choose)
+      if let title = offer.title, !title.isEmpty {
+        complete([UIMenu(title: title, options: .displayInline, children: items)])
+      } else {
+        complete(items)
+      }
     }])
     menu.preferredElementSize = .large
     return menu

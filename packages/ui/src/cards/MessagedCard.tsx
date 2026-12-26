@@ -60,6 +60,7 @@ import {
   type MessagedKey,
 } from "./model.ts";
 import { CUT_WORDS } from "../message-words.ts";
+import { actionKey } from "../actions/view-state.ts";
 import { WorkLinksContext } from "../work/links.tsx";
 import { CardExchangeReader, type CardExchange } from "./exchange.ts";
 import { losesWords } from "./kept-words.ts";
@@ -323,6 +324,7 @@ export function BotMessageCardView({
       open={open}
       data-target="bot"
       data-call={card.toolCallId ?? undefined}
+      data-call-run={card.runId}
       data-state={shown}
       data-connection={lost ? "lost" : undefined}
       data-live={line.live ? "" : undefined}
@@ -528,7 +530,9 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
   // The ordinary step this call was drawn as until the engine had its record, as the reader left it.
   const handover = useStepHandover();
   const [handed] = useState(() =>
-    card.toolCallId ? handover?.stateOf(card.toolCallId) : undefined,
+    card.toolCallId
+      ? handover?.stateOf(actionKey({ id: card.toolCallId, runId: card.runId }))
+      : undefined,
   );
   const key = T3_KEYS[card.state];
   const [open, setOpen] = useState(handed?.open === true);
@@ -553,6 +557,7 @@ export function T3CodeCardView({ card, read }: { card: T3CodeCard; read: StepRaw
       className="card messaged"
       data-target="t3code"
       data-call={card.toolCallId ?? undefined}
+      data-call-run={card.runId}
       data-state={key}
       data-connection={lost ? "lost" : undefined}
       id={domId}

@@ -12,9 +12,11 @@ import {
   type MachineRun,
   removalStop,
 } from "@clawtrate/core";
-import { ENGINE_PROGRAM } from "../background-engine.ts";
 import { namesInLine } from "../bots/runs-on-words.ts";
 import { JOIN_WORDS } from "../join-words.ts";
+
+/** The engine's program as an install keeps it: the full path, which every computer finds. */
+export const ENGINE_PROGRAM = "~/.local/bin/clawtrate-engine";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
@@ -463,6 +465,7 @@ export const MACHINES_WORDS = {
   hideDownload: "Hide QR code",
   downloadQr: "QR code for Clawtrate on TestFlight",
   scanDownload: "Scan with your iPhone camera to open TestFlight.",
+  testFlightFirst: "First install TestFlight, Apple's app for early versions. Then Clawtrate.",
   /** Said as a thing the engine doesn't have yet. */
   phoneLater: "Connecting a phone",
   // A phone's code from a machine added over SSH, when its engine made none.

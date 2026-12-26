@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "This Mac Your bots":
   - button "Back to Computers": Computers
@@ -37,10 +35,8 @@
   - button "About Connect a phone or computer"
   - text: Once you let devices in, they can connect from anywhere with Tailscale.
   - button "Let devices in"
-  - text: "To remove every phone and app at once, including this one, run this in Terminal:"
-  - code: ~/.local/bin/clawtrate-engine sharing off
-  - button "Copy command"
-  - paragraph: This also disconnects this app. To connect it again, you then need the administrator's command on this Mac.
+  - text: Disconnects every phone and app from your bots on this Mac, this app too.
+  - button "Remove all phones and apps"
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - paragraph: Remove any you don't know.

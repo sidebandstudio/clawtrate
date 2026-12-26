@@ -24,8 +24,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "Devbox, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Connections":
   - heading "Connections" [level=3]
@@ -41,6 +39,9 @@
     - button "Discord, Direct messages Otto has access":
       - text: Discord, Direct messages Direct messages
       - img "Otto has access"
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
     - paragraph: Access to an account is separate for every bot. A new bot starts with none.
   - dialog "Otto is linked":
     - heading "Otto is linked" [level=2]

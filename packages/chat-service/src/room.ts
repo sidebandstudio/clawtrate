@@ -14,7 +14,7 @@ import type {
   ChatServicePlace,
 } from "@clawtrate/core";
 import type { Seal } from "./crypto.ts";
-import type { Heard, ListenerCall } from "./listener/protocol.ts";
+import type { Deleted, Heard, ListenerCall } from "./listener/protocol.ts";
 import type { CallAnswer } from "./slack.ts";
 
 /** A room's own small store. Each call is done, and lasting, when it returns. */
@@ -70,9 +70,19 @@ export interface RoomHost {
 
 /**
  * What came of a delivery: the engine's own word, or why it has none. `spent`: the engine may ask
- * for nothing more today, so no answer could come.
+ * for nothing more today, so no answer could come. `held`: a question that waits for its computer
+ * (`InstallationPort.held`). `ended` and `taken-back`: one that waited and won't run, because its
+ * person stopped it or deleted it.
  */
-export type Delivered = ChatGot["result"] | "away" | "silent" | "not-linked" | "spent";
+export type Delivered =
+  | ChatGot["result"]
+  | "away"
+  | "silent"
+  | "not-linked"
+  | "spent"
+  | "held"
+  | "ended"
+  | "taken-back";
 
 export type ChatRemoved = Extract<ChatDelivery, { kind: "removed" }>;
 
@@ -105,12 +115,21 @@ export interface Run {
   alone?: true;
   /** Its person has read that the computer can't be reached. */
   told?: true;
+  /** Its answer is there (`ChatSend.last`), and the engine hasn't said yet that it's over. */
+  whole?: true;
 }
+
+/** One that waits for its computer, with the address it is answered at, which is in memory alone. */
+export type HeldRun = Run & { reply?: string };
+/** A question as its service names it when it is deleted: by its event, or by when it was sent. */
+export type Question = { eventId: string } | { sentAt: number };
 
 export interface EnginePort {
   deliver(delivery: ChatDelivery): Promise<Delivered>;
-  /** The link is over at its installation. */
-  ended(removed: ChatRemoved): Promise<void>;
+  /** The link is over at its installation. What still waited for its computer, which won't run. */
+  ended(removed: ChatRemoved): Promise<HeldRun[]>;
+  /** Its person deleted a question there. Nothing changes unless it still waits for its computer. */
+  takeBack(linkId: string, question: Question): Promise<void>;
   /** Slack never confirmed the end of this workspace's sign-in, whose last link was this engine's. */
   unrevoked(service: ChatServiceName, workspaceId: string): Promise<void>;
   /** It has, or the sign-in is someone else's now, after `end` said that it hadn't yet. */
@@ -191,6 +210,11 @@ export interface InstallationPort {
   send(engineId: string, send: ChatSend): Promise<ChatSendOutcome>;
   /** The engine can't be reached: a line in the place of this one's sign. */
   away(engineId: string, run: Run): Promise<void>;
+  /**
+   * What to show of a question that waits for its computer. `held`: that it does, once that takes a
+   * while. `running`: the sign that its bot works. Anything else is what came of it.
+   */
+  held(engineId: string, run: HeldRun, now: Delivered): Promise<void>;
   /** Taken once it returns; the work goes on after. `full`: everybody's day is used up. */
   slackEvent(envelope: unknown, full: boolean): Promise<void>;
   slackAction(payload: unknown, full: boolean): Promise<void>;
@@ -202,6 +226,8 @@ export interface InstallationPort {
   ): Promise<object | null>;
   /** A mention or a direct message, from the listener. Taken once it returns. */
   discordHeard(message: Heard, full: boolean): Promise<void>;
+  /** One of those was deleted, says the listener. */
+  discordDeleted(message: Deleted): Promise<void>;
   /** The person took the app away at the service, at this time. */
   removed(at: number): Promise<void>;
   /** Where a file named by a delivery is read, for the one request that asks. */

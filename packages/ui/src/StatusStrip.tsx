@@ -2,7 +2,7 @@ import { LIVE_UPDATES_NOT_STARTED, type ClawtrateState, type Transcript } from "
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ordinaryUpdate, updatingHere, updatingStripWords } from "./bots/update-words.ts";
 import { computerTitle, otherInside } from "./computer-title.ts";
-import { botsElsewhere, machineName } from "./format.ts";
+import { machineName } from "./format.ts";
 import { ChevronIcon } from "./icons.tsx";
 import { taskInSync, type SyncPhase } from "./live-flags.ts";
 import {
@@ -14,7 +14,7 @@ import {
   type WaitStage,
 } from "./OtherComputer.tsx";
 import { detailText } from "./strip-detail.ts";
-import { ENGINE_RESTARTING, restartingOn } from "./engine-update.ts";
+import { restartingSaid } from "./engine-update.ts";
 import { OpenLoginItems, type StartHere } from "./BackgroundEngine.tsx";
 import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
 
@@ -202,10 +202,9 @@ export function stripFor(
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
         const restarting = state.engineUpdate?.phase === "restarting";
         const name = machineName(connection);
-        const restart = botsElsewhere(connection) ? restartingOn(name) : ENGINE_RESTARTING;
         return {
           tone: "busy",
-          text: restarting ? restart : waitLine(stage, name),
+          text: restarting ? restartingSaid(connection) : waitLine(stage, name),
           more: null,
           action: restarting ? null : "retry",
           countdown: false,

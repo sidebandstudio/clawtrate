@@ -38,9 +38,14 @@ export const dayOf = (at: number): string =>
   new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 
 /** The line where a conversation brought over ends, and what follows it. */
-export const freshStartWords = (product: "openclaw" | "hermes", at: number, bot: string) => ({
+export const freshStartWords = (
+  { product, at, goesOn }: Extract<EngineLine, { kind: "fresh-start" }>,
+  bot: string,
+) => ({
   title: `Brought over from ${PRODUCT_NAMES[product]} on ${dayOf(at)}`,
-  line: `${bot} starts fresh from here, with its memory.`,
+  line: goesOn
+    ? `${bot} goes on from here, with its memory and the last messages above.`
+    : `${bot} can read these messages when you ask.`,
 });
 
 /**
@@ -178,6 +183,12 @@ export const settingJobWords = (line: SettingChanged): string | null =>
   line.setting === "job" && line.job !== undefined
     ? `“${line.job}${line.jobCut ? "…" : ""}”`
     : null;
+
+/** A bot one suggested, in words alone: that nothing is made yet, or what was. */
+export const suggestedBotWords = (line: Extract<EngineLine, { kind: "bot-proposed" }>): string =>
+  line.receipt === null
+    ? `Suggested a new bot: ${line.name}. It isn't made yet. You can make it in New bot.`
+    : `Created ${line.receipt.name}.`;
 
 type RunSettingChanged = Extract<EngineLine, { kind: "run-setting-changed" }>;
 
@@ -345,7 +356,7 @@ export function engineLineWords(
 ): EngineLineWords | null {
   switch (line.kind) {
     case "fresh-start":
-      return plain(freshStartWords(line.product, line.at, bot).title);
+      return plain(freshStartWords(line, bot).title);
     case "skill-left": {
       if (line.reason === "place") {
         return { before: `${bot}'s skills couldn't be set up in `, path: line.path, after: "." };
@@ -357,6 +368,8 @@ export function engineLineWords(
         after: " is in the way. It was left as it is.",
       };
     }
+    case "bot-proposed":
+      return plain(suggestedBotWords(line));
     case "skills-left":
       return plain(`${line.count} more couldn't be set up.`);
     case "tools-shadowed": {

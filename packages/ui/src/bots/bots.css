@@ -845,6 +845,15 @@ button.b-choice[data-held] {
   margin-right: 14px;
 }
 
+/* An old agent's update, under its row and level with its words. */
+.b-choice-update {
+  padding: 0 14px 12px 58px;
+}
+
+.b-choice-update > .fr-acts:first-child {
+  margin-top: 0;
+}
+
 /* "Let the gateway choose": set apart from the accounts, its whole line readable. */
 .b-choices.b-gw {
   margin-top: 12px;
@@ -3659,12 +3668,8 @@ pre.instructions-text {
   text-wrap: pretty;
 }
 
-/* Settings › Providers, one subscription: the lone Remove… clear of the card above it, and the
-   line naming where its bots move wrapped as a paragraph is (rule 26). */
-.b-subscription-remove {
-  margin-top: 12px;
-}
-
+/* Settings › Providers, one subscription: the line naming where its bots move, wrapped as a paragraph
+   is (rule 26). */
 .b-subscription-moves {
   text-wrap: pretty;
 }
@@ -3818,6 +3823,11 @@ pre.instructions-text {
 
 .b-skill-removed .button {
   margin-left: 4px;
+}
+
+/* A skill's row of two lines stands off its edges as "Messages from other bots" does. */
+.b-skills button.b-open:has(small) {
+  padding-block: 8px;
 }
 
 /* What is said of a skill wraps, and whose it is stays whole beside it. */

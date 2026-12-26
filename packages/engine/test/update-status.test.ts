@@ -74,7 +74,7 @@ describe("#5167: the line on the last update", () => {
       [{ reason: "no-feed" }, `Couldn't reach the update server.${AGAIN}`],
       [
         { reason: "bad-signature" },
-        `The download wasn't signed by Clawtrate, so it wasn't installed.${AGAIN}`,
+        `The update server's answer wasn't signed by Clawtrate.${AGAIN}`,
       ],
       [{ reason: "bad-feed" }, `The update server's answer couldn't be read.${AGAIN}`],
       [{ reason: "bad-download" }, `The download didn't finish intact.${AGAIN}`],

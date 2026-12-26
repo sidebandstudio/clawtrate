@@ -242,10 +242,10 @@ jobs:
   # macos-package.
   macos:
     needs: changes
-    if: needs.changes.outputs.macos == 'true'
+    if: needs.changes.outputs.macos == 'true' && github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
-    steps:
+    steps: &macos-steps
       - uses: actions/checkout@v7
       - *pnpm
       - *node
@@ -259,6 +259,8 @@ jobs:
           CLAWTRATE_REAL_PMSET: "1"
       # The speech helper built as packaging builds it, its probe, and an app carrying it signed ad hoc.
       - run: pnpm exec vitest run apps/desktop/test/mac/speech-helper.test.ts
+      # The launcher built as packaging builds it, and what macOS counts the program it starts as.
+      - run: pnpm exec vitest run apps/desktop/test/mac/engine-launcher.test.ts
       # The iPhone Swift checks require Mac frameworks and no Simulator.
       - run: pnpm exec vitest run apps/mobile/test/swift.test.ts --reporter=verbose
       # The engine's certificate as LibreSSL and macOS read it.
@@ -278,14 +280,34 @@ jobs:
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
 
+  # The same job for a pull request. It starts once lint, types and unit tests are green, and pull
+  # requests hold at most three Macs at a time: the last digit of the number picks one of three
+  # lines, and a pull request's own Mac jobs stand in different ones. The merge queue and main
+  # keep the other Macs and never wait here.
+  macos-pr:
+    needs: [changes, lint, typecheck, test]
+    if: >-
+      !cancelled() && needs.changes.outputs.macos == 'true' &&
+      github.event_name == 'pull_request' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    concurrency:
+      group: >-
+        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '1' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '2' ||
+        '3' }}
+      queue: max
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps: *macos-steps
+
   # Unsigned Mac packaging, ad hoc signed and not notarized.
   # Pull requests build only the runner's architecture; pushes to main build both arm64 and x64.
   macos-package:
     needs: changes
-    if: needs.changes.outputs.macos-package == 'true'
+    if: needs.changes.outputs.macos-package == 'true' && github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
-    steps:
+    steps: &macos-package-steps
       - uses: actions/checkout@v7
       - *pnpm
       - *node
@@ -307,6 +329,23 @@ jobs:
           name: mac-packaged-results
           path: test-results/
           retention-days: 3
+
+  # The same for a pull request, as macos-pr.
+  macos-package-pr:
+    needs: [changes, lint, typecheck, test]
+    if: >-
+      !cancelled() && needs.changes.outputs.macos-package == 'true' &&
+      github.event_name == 'pull_request' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    concurrency:
+      group: >-
+        mac-of-three-${{ (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '2' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '3' ||
+        '1' }}
+      queue: max
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps: *macos-package-steps
 
   # A single spec or a website-only run needs one runner. Main uses five for the light
   # scenes left by a verified queue run. Full runs check the text records and rule checks,
@@ -582,6 +621,26 @@ jobs:
       # It takes about a minute. A stuck app should cost minutes, not the job's whole limit.
       - run: pnpm test:desktop-updates
         timeout-minutes: 5
+
+  # The one check of the windows job's that takes about two minutes, on a runner of its own.
+  windows-probe:
+    needs: changes
+    if: needs.changes.outputs.windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      # The repository's line endings, as on macOS and Linux.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - *pnpm
+      - *node
+      - *install
+      - uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/electron/Cache
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('node_modules/.pnpm/electron@*/node_modules/electron/package.json') }}
+      - run: node -e "require('electron')"
+        working-directory: apps/desktop
       # Skipped elsewhere: the upgrade trial's first-window probe in Windows PowerShell 5.1, against
       # Electron windows of the test's own, each on a data folder in a temporary folder. The variable
       # makes another machine or a missing binary fail the check instead of skipping it. A run that
@@ -780,10 +839,13 @@ jobs:
         older-clients,
         e2e-engine,
         macos,
+        macos-pr,
         macos-package,
+        macos-package-pr,
         visual-linux,
         engine-package,
         windows,
+        windows-probe,
         windows-package,
         keychain,
       ]

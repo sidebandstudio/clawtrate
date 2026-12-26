@@ -5,12 +5,14 @@ import { test, type Locator, type Page } from "@playwright/test";
 import {
   contextFor,
   expect,
+  NOW,
   openFixture,
   OTTO_DISK,
   picture,
   settingsPage,
   SIZES,
 } from "./fixture.ts";
+import { engineSubscriptions } from "./engine-subscriptions.ts";
 import type { Fixture } from "./link-chips-helpers.ts";
 import { pairedMac } from "./paired-mac.ts";
 
@@ -27,6 +29,7 @@ const GROUPS = [
 
 async function open(page: Page, theme: "dark" | "light", more = "") {
   await openFixture(page, `${ENGINE}${more}`, theme);
+  await engineSubscriptions(page);
   // The bots may be let use the Mac they live on.
   await page.evaluate(() => {
     const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
@@ -292,6 +295,65 @@ for (const theme of ["dark", "light"] as const)
       }
     });
   });
+
+test.describe("settings frame, its foot", () => {
+  test.use(contextFor(WIDE));
+
+  test("#5506: the computer stands under Settings' list only while its state says something, and not for a dropped second", async ({
+    page,
+  }) => {
+    await page.clock.install({ time: NOW });
+    const foot = page.locator(".rail-footer");
+    const status = (change: "connected" | "reconnecting" | "disconnected") =>
+      page.evaluate((status) => {
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Fixture };
+        fixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, status },
+        }));
+      }, change);
+    await open(page, "dark");
+    await expect(foot).toBeHidden();
+    await page.clock.pauseAt(NOW.getTime() + 60_000);
+    // Dropped for a second and back: nothing to say, however often.
+    for (let time = 0; time < 3; time += 1) {
+      await status("reconnecting");
+      await page.clock.runFor(1_000);
+      await expect(foot).toBeHidden();
+      await status("connected");
+      await page.clock.runFor(1_000);
+      await expect(foot).toBeHidden();
+    }
+    await status("reconnecting");
+    await page.clock.runFor(2_000);
+    await expect(foot).toBeVisible();
+    await expect(foot).toContainText("Connecting…");
+    // The app tries by itself: grey, not amber.
+    await expect(foot.locator(".status-dot")).toHaveAttribute("data-status", "busy");
+    // It doesn't go while the keyboard is on it.
+    await foot.locator(".gateway-pill").focus();
+    await status("connected");
+    await expect(foot).toContainText("Running");
+    await page.locator("#b-section-title").focus();
+    await expect(foot).toBeHidden();
+    // What asks for the person comes at once, stays while the app tries again, and goes at once.
+    await status("disconnected");
+    await expect(foot).toBeVisible();
+    await status("reconnecting");
+    await expect(foot).toBeVisible();
+    await status("connected");
+    await expect(foot).toBeHidden();
+    await page.clock.resume();
+    // Beside the chats it always shows, and the gear has the keyboard back that opened Settings.
+    await page.keyboard.press("Escape");
+    await expect(foot).toBeVisible();
+    await foot.getByRole("button", { name: "Settings" }).click();
+    await expect(page.locator("#b-section-title")).toBeFocused();
+    await expect(foot).toBeHidden();
+    await page.keyboard.press("Escape");
+    await expect(foot.getByRole("button", { name: "Settings" })).toBeFocused();
+  });
+});
 
 // The smallest window the app allows, where the list is longer than the space it has.
 test.describe("settings frame, in the smallest window", () => {

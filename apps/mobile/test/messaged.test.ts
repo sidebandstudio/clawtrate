@@ -42,6 +42,7 @@ import {
   createSameView,
   isMessagedStep,
   messagedCards,
+  messagedKey,
   messagedView,
   rawToCopy,
   receivedView,
@@ -264,6 +265,16 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(isMessagedStep(step)).toBe(true);
     expect(isMessagedStep({ ...step, raw: null })).toBe(false);
     expect(isMessagedStep({ ...step, toolName: "read" } as Step)).toBe(false);
+  });
+
+  it("#5781 #5802: a card reads Raw of its own run's call, and keeps its open state by its run and call", () => {
+    expect(viewOf(sent({ status: "ok", reply: "Yes." })).raw).toMatchObject({
+      kind: "call",
+      stepId: "tool:c1",
+      runId: "run-s",
+    });
+    const key = (runId: string) => messagedKey({ kind: "messaged", callId: "c1", runId });
+    expect(key("run-s")).not.toBe(key("run-t"));
   });
 
   it("F-122: folded, the card says Messaged, the recipient, the message's first line and the state, starting at Call started; its name is the line in full; every word scrubbed", () => {

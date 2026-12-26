@@ -191,6 +191,7 @@ it("#5338: runs that the service told won't run are stopped before their places 
 
 it("#5338: a late message its person started goes on though it was told won't run, and its place hears no more of it than its end", async () => {
   const f = await atWork();
+  f.service.ahead += 20 * 60_000;
   f.engine.clock.advance(20 * 60_000);
   await soon(() => expect(f.service.signedIn).toHaveLength(2));
   await soon(() => expect(f.engine.links()?.reachable).toBe(true));
@@ -488,6 +489,26 @@ it("#4187: an answer to be read first waits in Clawtrate for its person alone, a
   await soon(() =>
     expect(f.service.posted.at(-1)?.what).toMatchObject({ as: "status", status: "done" }),
   );
+});
+
+it("#5721: that an answer waits to be read first is said again as the same once its line was cut", async () => {
+  const f = await atWork();
+  const said = () =>
+    f.service.sends.filter(
+      ({ eventId, what }) =>
+        eventId !== undefined && what.as === "status" && what.status === "waiting",
+    );
+  f.service.sending = () => (said().length === 1 ? "silent" : { outcome: "posted" });
+  f.write("100.1", "What is on today?", [calendar, say("Harbour lunch.")]);
+  await f.answer("answer_first");
+  await soon(() => expect(said()).toHaveLength(1));
+  f.service.cut();
+  await soon(() => expect(f.engine.links()?.reachable).toBe(false));
+  f.engine.clock.advance(60_000);
+  await soon(() => expect(said()).toHaveLength(2));
+  const [first, again] = said();
+  expect(again!.sendId).toBe(first!.sendId);
+  expect(again!.at).toBe(first!.at);
 });
 
 it("#4187: the app is told why a later answer in the chat waits too", async () => {

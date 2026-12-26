@@ -16,6 +16,7 @@ import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
+import { AgentUpdate } from "./setup/FirstRun.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
@@ -25,6 +26,7 @@ import {
   modelsThere,
   withModelsOf,
   type ComputerUseChange,
+  isPersonsOwn,
   isTerminal,
   refusedWeekLimit,
   type Bot,
@@ -80,6 +82,23 @@ import { transcriptInSync } from "./live-flags.ts";
 
 const NOT_SENT_AGAIN = "Couldn't send it again.";
 
+/** How long a message goes with nothing said of it. */
+const STILL_SENDING_MS = 5_000;
+
+/** Whether a message on its way to the engine has gone this long without an answer. */
+function useStillSending(goes: boolean): boolean {
+  const [still, setStill] = useState(false);
+  useEffect(() => {
+    if (!goes) return;
+    const timer = setTimeout(() => setStill(true), STILL_SENDING_MS);
+    return () => {
+      clearTimeout(timer);
+      setStill(false);
+    };
+  }, [goes]);
+  return goes && still;
+}
+
 /** Your message while the engine holds it, with what is known about its delivery. */
 export function OutgoingBubble({
   message,
@@ -95,6 +114,20 @@ export function OutgoingBubble({
     void bridge.send({ type: "retryMessage", key: taskKey, messageId: message.id });
   const remove = () =>
     void bridge.send({ type: "deleteMessage", key: taskKey, messageId: message.id });
+  // It goes back to the composer, whatever became of the connection.
+  const takeBack = (
+    <button
+      type="button"
+      className="link-button"
+      onClick={() =>
+        void bridge.send({ type: "cancelQueued", key: taskKey, messageId: message.id })
+      }
+    >
+      Take back
+    </button>
+  );
+  const goes = message.onItsWay === true && message.status === "sending" && !message.unanswered;
+  const still = useStillSending(goes && connected && !message.carried);
   // Only a message the gateway accepted takes your colour.
   const accepted = message.status === "sent" || message.status === "unconfirmed";
   const hasText = message.text.trim() !== "";
@@ -119,8 +152,23 @@ export function OutgoingBubble({
       break;
     case "awaiting-access":
     case "sending":
-      // Only one that waits for the connection: one the engine never answered is not sent again.
-      if (!connected && !message.unanswered) caption = <span>Sends when reconnected</span>;
+      // One the engine took, whose own message is still to come, waits for nothing.
+      if (message.unanswered) break;
+      if (!connected || message.carried === "waiting")
+        caption = (
+          <>
+            <span>Sends when reconnected</span>
+            {goes && takeBack}
+          </>
+        );
+      else if (message.carried === "again") caption = <span>Sending again…</span>;
+      else if (still)
+        caption = (
+          <>
+            <span>Still sending…</span>
+            {takeBack}
+          </>
+        );
       break;
     case "checking":
       caption = <span>No answer from the gateway yet. Checking whether it was sent…</span>;
@@ -597,6 +645,9 @@ function RunEndingCard({
   // With a team, a message is sent again only by the one who sent it, in a chat of theirs, to a bot
   // that takes theirs.
   const elses = othersChat || isElses(transcript, run.anchorItemId) || !takesChats(bot);
+  // Only the person's own message goes again: never another bot's, nor its bot's own brief.
+  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
+  const persons = asked && isPersonsOwn(asked, []) ? asked.id : null;
   // On the engine nothing is sent again while the connection is away or this chat hasn't caught up
   // on it: a press then would be kept and go later, without a press.
   const behind =
@@ -612,7 +663,7 @@ function RunEndingCard({
     // A run with no message of its own here (one a history window began inside) has nothing to send.
     // Only a run whose message never reached its agent offers to send it again.
     const again = restart === undefined || restart.sendAgain;
-    const messageId = again && !elses && !runNow ? run.anchorItemId : null;
+    const messageId = again && !elses && !runNow ? persons : null;
     const handoffs = run.handoffs ? handoffLines(run.handoffs, nameOfBot(bots)) : [];
     const sendAgain = (pastWeek = false) => {
       if (behind || !messageId) return;
@@ -837,7 +888,7 @@ function RunEndingCard({
       : null;
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
-  const again = connection?.engine === true && run.anchorItemId ? run.anchorItemId : null;
+  const again = connection?.engine === true ? persons : null;
   const resend: Resend | null =
     elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
   const retry = again === null && !othersChat && !runNow ? planned.retry : null;
@@ -853,7 +904,6 @@ function RunEndingCard({
       </div>
     );
   // The person's own message, the last thing in this chat, can go again at the reset the run gave.
-  const asked = transcript.items.find((item) => item.id === run.anchorItemId);
   const waits = run.atReset?.state === "waiting" ? run.atReset.at : null;
   const resets = waits ?? run.error?.resetsAt ?? null;
   const mayWait =
@@ -862,7 +912,6 @@ function RunEndingCard({
     connection.canOperate &&
     resend !== null &&
     asked?.via === undefined &&
-    asked?.sender === undefined &&
     transcript.runs.at(-1)?.id === run.id;
   // One that waits stands until the engine says what became of it: by this clock its time may have
   // come while the engine still sends it.
@@ -1159,6 +1208,14 @@ function RunEndingCard({
       {way === "model" ? "Change model" : "Change account"}
     </button>
   );
+  // On the engine, its program there is too old for this bot, as the record says now: no run of it
+  // starts until that is updated, which the last run's card offers.
+  const old = programs.engineAgents?.find((each) => each.agent === binding?.provider)?.programNeeds;
+  const updates =
+    run.error?.kind === "other" &&
+    bot.worksOn == null &&
+    (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
+    transcript.runs.at(-1)?.id === run.id;
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;
@@ -1336,6 +1393,7 @@ function RunEndingCard({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
+      {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
       {runNow?.under}
       {(resend ||
         runNow?.button ||

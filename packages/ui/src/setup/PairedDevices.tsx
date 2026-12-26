@@ -156,6 +156,7 @@ export function PairedDevices({
   joined,
   opened = false,
   announce,
+  onNames,
 }: {
   machine: string;
   canManage: boolean;
@@ -173,10 +174,17 @@ export function PairedDevices({
   /** Settings was opened for them: the heading takes the keyboard once the list is there. */
   opened?: boolean;
   announce: ((text: string) => void) | null;
+  /** The names of the devices other than this app, whenever the list is read; none until it is. */
+  onNames?: (names: readonly string[]) => void;
 }) {
   const bridge = useBridge();
   const boundTo = `${connectedOn} ${canManage}`;
   const [read, setRead] = useState<Read>({ kind: "reading" });
+  useEffect(() => {
+    const listed = read.kind === "listed" ? read.devices : [];
+    const self = read.kind === "listed" ? read.self : null;
+    onNames?.(listed.filter(({ id }) => id !== self).map(({ name }) => name));
+  }, [read, onNames]);
   const [note, setNote] = useState<Note | null>(null);
   const [editing, setEditing] = useState<(Pressed & { draft: string }) | null>(null);
   const [asking, setAsking] = useState<(Pressed & { action: "remove" | "mark" }) | null>(null);

@@ -2,6 +2,7 @@ import {
   App,
   appearanceStore,
   BridgeProvider,
+  followStorageWrites,
   followUnsent,
   leaveUndoKeyToMenu,
   runUndoOnOffer,
@@ -33,6 +34,8 @@ async function boot() {
     api.onMenuUndo(() => {
       if (!runUndoOnOffer()) api.undoInPage();
     });
+    // What is typed here is on the disk soon after, also when the app ends without a quit.
+    followStorageWrites(api.storageWritten);
     // An update that installs by itself waits while anything here is unsent.
     if (api.setUnsent) followUnsent(api.setUnsent);
     if (api.platform === "darwin")

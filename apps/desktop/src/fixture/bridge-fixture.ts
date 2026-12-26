@@ -1255,7 +1255,8 @@ export function createFixtureBridge(
     if (command.type === "listKeptRules") return null;
     if (SKILL_COMMANDS.includes(command.type)) {
       sent.push(command);
-      const writes = command.type !== "listBotSkills" && command.type !== "readBotSkill";
+      const reads = ["listBotSkills", "listUnusedSkills", "readBotSkill"];
+      const writes = !reads.includes(command.type);
       if (writes && !state.connection.canManage)
         throw new Error("Changing skills requires admin access.");
       const answer = await skills.run(command as Parameters<typeof skills.run>[0]);
@@ -1825,6 +1826,7 @@ export function createFixtureBridge(
       case "readStepRaw": {
         const transcript = state.transcripts[command.key];
         const step = transcript?.runs
+          .filter((run) => command.runId === undefined || run.id === command.runId)
           .flatMap((run) => run.steps)
           .find((each) => each.id === command.stepId);
         return (step?.raw ? { status: "available", raw: step.raw } : null) as BridgeResultFor<C>;

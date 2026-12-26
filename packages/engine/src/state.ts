@@ -14,16 +14,18 @@ import { RUN_SETTING_PROJECTORS } from "./bots/run-settings.ts";
 import { SETTING_CHANGE_PROJECTORS, settingChangeView } from "./setting-changes.ts";
 import { askedUpdateView } from "./asked-update.ts";
 import { MAKE_PROJECTORS, makeView } from "./bots/make.ts";
-import { BOT_PROJECTORS, botView } from "./bots/record.ts";
+import { BOT_PROJECTORS, botView, saidWithoutOf } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_PROJECTORS, botTeamChatView } from "./bots/team-chat.ts";
 import { BOT_TEAM_PROJECTORS, botTeamView } from "./bots/teams.ts";
-import { IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
+import { anewFrom } from "./import/anew.ts";
+import { broughtFrom, IMPORT_PROJECTORS, importView, lineOf } from "./import/record.ts";
 import { MOVE_PROJECTORS } from "./move.ts";
 import { broughtMarks, keptWriter, labelShown, ownersOwn } from "./moved-writer.ts";
 import { CALL_PROJECTORS, callOf, callView } from "./calls/record.ts";
 import { PROPOSE_PROJECTORS } from "./briefs/propose.ts";
 import { BRIEF_PROJECTORS, briefView } from "./briefs/state.ts";
 import { CHECKIN_PROJECTORS, checkInView } from "./checkins/state.ts";
+import { passGoogleRead, passNamedReads } from "./connections/google-models.ts";
 import { CONNECTION_PROJECTORS, connectionView, LOCAL_PERSON } from "./connections/record.ts";
 import { broughtIn, HEARD_SERVICE, othersFiles, type Outside } from "./chat/tables.ts";
 import { ownerName, PEOPLE_PROJECTORS } from "./devices/people.ts";
@@ -363,6 +365,13 @@ const SQL_TASK_BY_ID = "SELECT * FROM tasks WHERE id = ?";
 const SQL_TASK_CHAIN = "SELECT chain_json FROM tasks WHERE id = ?";
 const SQL_MAIN_TASK = "SELECT * FROM tasks WHERE bot_id = ? AND main = 1";
 const SQL_MESSAGES_BY_TASK = "SELECT * FROM messages WHERE task_id = ? ORDER BY ordinal";
+// Found by the lines' own sources (`import/record.ts`), so no message above them is read.
+const OWN = `task_id = :taskId AND ordinal > COALESCE((SELECT MAX(ordinal) FROM messages
+  WHERE task_id = :taskId AND source >= 'import-line:' AND source < 'import-line;'), -1)`;
+const SQL_OWN_MESSAGES = `SELECT * FROM messages WHERE ${OWN} ORDER BY ordinal`;
+const SQL_OWN_ASKED = `SELECT COUNT(*) AS count FROM (SELECT 1 FROM messages
+  WHERE ${OWN} AND role = 'person' AND id <> :except ORDER BY ordinal LIMIT :most)`;
+const SQL_HEARD_IN = "SELECT 1 FROM messages WHERE task_id = ? AND via IS NOT NULL LIMIT 1";
 // A `message_bot` call's reply is its first turn's words. A person's handed message's answer may be
 // a retry's: the words of its latest attempt, the one that answered, never a file's caption.
 const SQL_MESSAGE_BOT_REPLY = `SELECT messages.* FROM handoffs
@@ -401,6 +410,8 @@ const SQL_HELD_FILE = `SELECT files.* FROM files
              JOIN messages ON messages.id = files.message_id AND messages.task_id = files.task_id
            WHERE files.id = ? AND files.task_id = ? AND messages.by_client = 1 AND ${PERSON_WROTE}`;
 const SQL_SENT_BY_CLIENT = "SELECT by_client FROM messages WHERE id = ?";
+const SQL_BEGAN_WITH = `SELECT check_in_id FROM messages
+           WHERE task_id = ? AND role = 'person' ORDER BY ordinal LIMIT 1`;
 /** `unknownSince` of a message, but for one brought over, which reads as the owner's. */
 const UNKNOWN_WORDS = `(messages.source IS NULL
              AND ${unknownSince("messages.person_id", "messages.created_at")})`;
@@ -558,6 +569,12 @@ const SQL_UNTOLD_UNLINKS = `SELECT messages.id, link.value AS link FROM messages
              AND json_extract(link.value, '$.unlinkedAt') IS NOT NULL
              AND json_extract(link.value, '$.toldAt') IS NULL
            ORDER BY messages.ordinal, link.key`;
+// A turn's note tells of one once, and marks it as given then.
+const SQL_UNTOLD_LINES = `SELECT id FROM messages AS line
+           WHERE task_id = ? AND source LIKE 'import-line:%' AND handed_at IS NULL
+             AND EXISTS (SELECT 1 FROM messages AS here WHERE here.task_id = line.task_id
+               AND here.source IS NULL AND here.role <> 'system' AND here.ordinal < line.ordinal)
+           ORDER BY ordinal`;
 
 /**
  * Reads the state rows; it has no way to write them. `pendingMail`: the live calls waiting on an
@@ -591,6 +608,10 @@ export function stateView(
       const rows = stmt(db, SQL_MESSAGES_BY_TASK).all(taskId);
       return toMessages(db, rows);
     },
+    ownMessages: (taskId) => toMessages(db, stmt(db, SQL_OWN_MESSAGES).all({ taskId })),
+    ownAsked: (taskId, except, most) =>
+      Number(stmt(db, SQL_OWN_ASKED).get({ taskId, except, most })?.count),
+    heardIn: (taskId) => stmt(db, SQL_HEARD_IN).get(taskId) !== undefined,
     messageBotReply(sourceTaskId, taskId) {
       return answerOf(toMessages(db, stmt(db, SQL_MESSAGE_BOT_REPLY).all(sourceTaskId, taskId)));
     },
@@ -638,6 +659,14 @@ export function stateView(
     sentByClient(id) {
       return stmt(db, SQL_SENT_BY_CLIENT).get(id)?.by_client === 1;
     },
+    begunByPerson(taskId) {
+      const row = stmt(db, SQL_TASK_BY_ID).get(taskId);
+      if (row === undefined) return false;
+      const { isMain, startedBy } = toTask(row);
+      const routine = stmt(db, SQL_BEGAN_WITH).get(taskId)?.check_in_id != null;
+      return isMain || (startedBy === null && !routine);
+    },
+    saidWithout: (botId) => readMeta(db, saidWithoutOf(botId)),
     speakerOf(id) {
       return speakerFrom(stmt(db, SQL_SPEAKER).get(id));
     },
@@ -771,6 +800,8 @@ export function stateView(
           }),
       );
     },
+    broughtFrom: (taskId) => broughtFrom(db, taskId),
+    anewFrom: (taskId) => anewFrom(db, taskId),
     membersIn: (taskId) =>
       stmt(db, SQL_MEMBERS_IN)
         .all(taskId)
@@ -799,6 +830,10 @@ export function stateView(
           return { messageId: String(row.id), taskId: linked, name };
         });
     },
+    untoldLines: (taskId) =>
+      stmt(db, SQL_UNTOLD_LINES)
+        .all(taskId)
+        .map((row) => String(row.id)),
     ...turns,
     waitingMail: (connectionId) =>
       [...pendingMail].flatMap(([id, mail]) => {
@@ -986,6 +1021,11 @@ export const PROJECTORS: Record<string, Projector> = {
     const elsewhere =
       typeof event.payload.fromTask === "string" && event.payload.unfinished === undefined;
     if (event.payload.others === true || elsewhere) broughtIn(db, String(event.taskId), "words");
+    // What was read of a Google account there counts as read here. A line that gives a bot team's
+    // open chat names the chats itself; a routine has a mark of its own.
+    if (elsewhere && chatNote == null) passGoogleRead(db, event.payload.fromTask, event.taskId);
+    passNamedReads(db, event);
+    passGoogleRead(db, event.payload.checkInId, event.taskId);
     if (handed !== undefined) handOff(db, event, handed);
     if (typeof event.payload.via === "string") writeMeta(db, HEARD_SERVICE, 1);
     copyFiles(db, event);

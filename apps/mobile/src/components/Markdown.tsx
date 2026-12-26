@@ -50,10 +50,19 @@ import {
   type Inline,
 } from "../markdown.ts";
 import { FileLinksContext } from "../file-links.ts";
+import { ThreadLinksContext } from "../thread-links.ts";
+import type { Passage } from "../reply-quotes.ts";
+import {
+  buildSelectableDoc,
+  passageFromSelection,
+  type SelectableLink,
+  type SelectableRun,
+} from "../selectable-markdown.ts";
 import { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useInFront, useReduceMotion } from "./motion.ts";
+import { SelectableText } from "./SelectableText.tsx";
 import { ThreadLine } from "./ThreadLink.tsx";
 import { Txt } from "./ui.tsx";
 
@@ -502,12 +511,148 @@ export function QuestionText({
   );
 }
 
+function SelectableMarkdown({
+  text,
+  mark,
+  onSelectQuote,
+}: {
+  text: string;
+  mark: { start: number; end: number } | null;
+  onSelectQuote: ((passage: Passage) => void) | null;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const held = useHeldText();
+  const fileLinks = useContext(FileLinksContext);
+  const threadLinks = useContext(ThreadLinksContext);
+  const fileOpenerVersion = useSyncExternalStore(
+    fileLinks?.subscribe ?? noSubscribe,
+    () => fileLinks?.opener ?? null,
+  );
+  const hasThreadLinks = Boolean(threadLinks);
+  const doc = useMemo(
+    () =>
+      buildSelectableDoc(text, mark, {
+        redact,
+        hasThreadLinks,
+        hasFileLink: (url) => Boolean(fileLinks?.opener(url)),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by mark's place and link availability
+    [text, mark?.start, mark?.end, redact, hasThreadLinks, fileLinks, fileOpenerVersion],
+  );
+
+  const openSelectableLink = (links: readonly SelectableLink[], index: number) => {
+    const link = links[index];
+    if (!link) return;
+    if (link.kind === "file") {
+      fileLinks?.opener(link.url)?.();
+    } else {
+      openLink(link.url, redact);
+    }
+  };
+  const holdSelectableLink = (links: readonly SelectableLink[], index: number) => {
+    const link = links[index];
+    if (!link || link.kind !== "url") return;
+    showAddress(link.url, redact);
+  };
+
+  const codeRun = (codeText: string): SelectableRun[] => [
+    {
+      text: codeText,
+      style: "mono",
+      color: "text",
+      fill: "none",
+      strikethrough: false,
+      underline: false,
+      linkIndex: -1,
+      paragraphSpacing: 0,
+      headIndent: 0,
+      firstLineHeadIndent: 0,
+      blockquote: false,
+    },
+  ];
+
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      {doc.segments.map((segment, segIndex) => {
+        if (segment.kind === "selectable") {
+          return (
+            <SelectableText
+              key={segIndex}
+              runs={segment.runs}
+              canQuote={Boolean(onSelectQuote)}
+              spokenLabel={segment.spoken}
+              accessibilityActions={held?.accessibilityActions}
+              onAccessibilityAction={held?.onAccessibilityAction}
+              onQuote={
+                onSelectQuote
+                  ? (range) => {
+                      const passage = passageFromSelection(doc.words, segment.wordOffsets, range);
+                      if (passage) onSelectQuote(passage);
+                    }
+                  : undefined
+              }
+              onLinkPress={(index) => openSelectableLink(segment.links, index)}
+              onLinkLongPress={(index) => holdSelectableLink(segment.links, index)}
+              fallback={<Blocks blocks={segment.blocks} />}
+            />
+          );
+        }
+        if (segment.kind === "code") {
+          return (
+            <SidewaysScroll
+              key={segIndex}
+              style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
+            >
+              <View style={{ padding: S["space-3"] }}>
+                <SelectableText
+                  runs={codeRun(segment.text)}
+                  baseSize={S["text-sm"]}
+                  noWrap
+                  canQuote={Boolean(onSelectQuote)}
+                  accessibilityActions={held?.accessibilityActions}
+                  onAccessibilityAction={held?.onAccessibilityAction}
+                  onQuote={
+                    onSelectQuote
+                      ? (range) => {
+                          const passage = passageFromSelection(
+                            doc.words,
+                            segment.wordOffsets,
+                            range,
+                          );
+                          if (passage) onSelectQuote(passage);
+                        }
+                      : undefined
+                  }
+                  fallback={
+                    <Txt
+                      size={S["text-sm"]}
+                      style={{ fontFamily: FONTS.mono }}
+                      selectable={held === null}
+                      {...held}
+                    >
+                      {segment.text}
+                    </Txt>
+                  }
+                />
+              </View>
+            </SidewaysScroll>
+          );
+        }
+        return <Blocks key={segIndex} blocks={[segment.block]} />;
+      })}
+    </View>
+  );
+}
+
 export function Markdown({
   text,
   filePreview = false,
   streaming = false,
   onScreen = false,
   mark = null,
+  selectable = false,
+  onSelectQuote = null,
 }: {
   text: string;
   filePreview?: boolean;
@@ -515,12 +660,23 @@ export function Markdown({
   onScreen?: boolean;
   /** Where in `text` a sent quote's passage is, highlighted (`passageRange`). */
   mark?: { start: number; end: number } | null;
+  /** Render finished bot text inside a native selectable view so long-press selects a word. */
+  selectable?: boolean;
+  /** Called when the person picks Quote on a native text selection inside this reply. */
+  onSelectQuote?: ((passage: Passage) => void) | null;
 }) {
   const blocks = useMemo(
-    () => parseMarkdown(text, mark),
+    () => (selectable && !streaming && !filePreview ? [] : parseMarkdown(text, mark)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by its place, not its object
-    [text, mark?.start, mark?.end],
+    [text, mark?.start, mark?.end, selectable, streaming, filePreview],
   );
+  if (selectable && !streaming && !filePreview) {
+    return (
+      <FilePreview.Provider value={false}>
+        <SelectableMarkdown text={text} mark={mark} onSelectQuote={onSelectQuote} />
+      </FilePreview.Provider>
+    );
+  }
   return (
     <FilePreview.Provider value={filePreview}>
       <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />

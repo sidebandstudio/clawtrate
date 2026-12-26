@@ -82,6 +82,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
         },
       }),
     ...(bot.askFirst !== undefined && { askFirst: [...bot.askFirst] }),
+    ...(bot.asksWithout !== undefined && { asksWithout: bot.asksWithout }),
     ...(bot.canAsk !== undefined && {
       canAsk: {
         ...(bot.canAsk.without && { without: [...bot.canAsk.without] }),
@@ -266,6 +267,8 @@ function routineRunOf({ routineRun: run }: ShellTask): Pick<Task, "routineRun"> 
 export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
   const asking = askingOf(task);
   const waitingFor = task.waitingFor === "approval" || task.waitingFor === "question";
+  // Its message goes again by itself at the plan's reset: nothing failed for the lists meanwhile.
+  const waitsForReset = task.status === "failed" && task.waitsForReset === true;
   // The list goes by a task's last message, as the engine orders it.
   const updatedAt = task.lastMessageAt ?? task.updatedAt;
   return {
@@ -276,7 +279,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     preview: task.previewPlain ? task.preview : plainPreview(task.preview),
     ...(task.missedRun && { missedRun: task.missedRun }),
     updatedAt,
-    status: TASK_STATUS[task.status] ?? "idle",
+    status: waitsForReset ? "idle" : (TASK_STATUS[task.status] ?? "idle"),
     unread: task.unread,
     // A person's mark: an open chat's read on opening leaves it (`useGatewayRead`).
     ...(task.markedUnreadAt === undefined ? {} : { unreadMarker: task.markedUnreadAt }),
@@ -290,6 +293,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...(task.filesRev === undefined ? {} : { filesRev: task.filesRev }),
     ...(task.lastMessageAt === null && { noMessages: true as const }),
     ...(task.cutOff === true && { cutOff: true as const }),
+    ...(waitsForReset && { waitsForReset }),
     ...(task.lastRun && {
       lastRun: {
         id: task.lastRun.turnId,
@@ -304,6 +308,7 @@ export function taskOf(task: ShellTask, bot: ShellBot | undefined): Task {
     ...routineOf(task),
     ...routineRunOf(task),
     ...(task.personAtMac === true && { personAtMac: true as const }),
+    ...(task.loadsTools === true && { loadsTools: true as const }),
     ...(task.usesMac === true && { usesMac: true as const }),
     ...(task.mayUseMac === true && { mayUseMac: true as const }),
     ...(task.cantChange === true && { cantChange: true as const }),
@@ -357,6 +362,16 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   installUnfinished: agent.installUnfinished,
   ...(agent.signedOutBecause === undefined ? {} : { signedOutBecause: agent.signedOutBecause }),
   ...(agent.version === undefined ? {} : { version: agent.version }),
+  ...(agent.programNeeds === undefined ? {} : { programNeeds: agent.programNeeds }),
+  ...(agent.programUntried === undefined ? {} : { programUntried: agent.programUntried }),
+  ...(agent.canUpdate === true && { canUpdate: true }),
+  ...(agent.updateWaits === true && { updateWaits: true }),
+  ...(agent.updating === true && { updating: true }),
+  ...(agent.updateBroke === true && { updateBroke: true }),
+  ...(agent.updateLosesChats === true && { updateLosesChats: true }),
+  ...(agent.updateCommand === undefined ? {} : { updateCommand: agent.updateCommand }),
+  ...(agent.homebrewAhead === true && { homebrewAhead: true }),
+  ...(agent.updateTo === undefined ? {} : { updateTo: agent.updateTo }),
   signingIn: agent.signingIn,
   lastSignIn: agent.lastSignIn,
   // Absent from an engine that gives no mark: the page then keeps to what it saw running.
@@ -638,5 +653,6 @@ function tunnelOf(tunnel: ShellTunnel | undefined): TunnelState | undefined {
   const known = LOOK_REASONS.find((each) => each === tunnel.reason);
   const reason = tunnel.reason === undefined ? {} : { reason: known ?? "failed" };
   const ours = on && tunnel.ours !== undefined ? { ours: tunnel.ours } : {};
-  return { looking, working, available, ...reason, on, ...ours };
+  const pending = tunnel.offPending === true ? { offPending: true } : {};
+  return { looking, working, ...pending, available, ...reason, on, ...ours };
 }

@@ -147,7 +147,7 @@ export function ExchangePage({
   const messages = held?.messages;
   const links = useMemo<WorkLinks>(
     () => ({
-      pathsOf: () => ({ paths: [], change: false }),
+      filesOf: () => null,
       openFile: nothing,
       back: null,
       goBack: nothing,

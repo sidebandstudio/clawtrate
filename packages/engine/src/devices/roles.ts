@@ -26,11 +26,12 @@ export const NEW_MAIN_REFUSED = "Only a Manager or the owner can start a new mai
 /** Why a Member's message goes to no bot whose program the engine can't have ask first. */
 export const CANT_ASK_REFUSED =
   "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
-/** Why a bot that asks before changes doesn't run: `program` is too old where it works, `there`. */
-export const updateToAskLine = (
-  program: string,
-  there = process.platform === "darwin" ? "this Mac" : "this computer",
-): string => `Update ${program} on ${there} to use Ask before changes.`;
+/**
+ * Why a bot that asks before changes doesn't run: `program` is too old where it works, `there`. The
+ * computer goes by its name, since the line is read on any device.
+ */
+export const updateToAskLine = (program: string, there: string): string =>
+  `Update ${program} on ${there} to use Ask before changes.`;
 /** Why a Member can't answer, skip or decline in a turn their own words didn't start. */
 export const ANSWER_REFUSED = "Only a Manager or the owner can answer this.";
 
@@ -159,6 +160,7 @@ export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   "subscription.default.set",
   "subscription.removal",
   "agent.install",
+  "agent.update",
   "agent.sign-in.away",
   "agent.sign-in.code",
   "agent.sign-in.away.stop",

@@ -424,12 +424,17 @@ describe("a shared skill in the folder of each bot it is on for", () => {
       },
     ],
   ];
-  it.each(betweenFiles)(
-    "#4861: %s between two files: no half copy stays, and the bot has the old skill, the new one or none",
-    async (_what, happens) => {
-      for (const first of [true, false]) {
+  // A test for each: every file makes a home of its own, and both in one test passed a test's time on
+  // a busy machine.
+  for (const [which, first] of [
+    ["first", true],
+    ["newer", false],
+  ] as const)
+    it.each(betweenFiles)(
+      `#4861: %s between two files of a ${which} copy: no half copy stays, and the bot has the old skill, the new one or none`,
+      async (_what, happens) => {
         for (let nth = 0; nth < 6; nth++) {
-          const where = `${first ? "first" : "newer"} copy, after file ${nth}`;
+          const where = `after file ${nth}`;
           const at = await large(first);
           let after: ReturnType<Happens> | undefined;
           afterFile(nth, () => (after = happens(at)));
@@ -442,9 +447,8 @@ describe("a shared skill in the folder of each bot it is on for", () => {
           expect(next.skills(), where).toEqual(wanted);
           expect(next.why(at.tide.id), where).toBeUndefined();
         }
-      }
-    },
-  );
+      },
+    );
 
   it.each([
     ["and the record says so", true],

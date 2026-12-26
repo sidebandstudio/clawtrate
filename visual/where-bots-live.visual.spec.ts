@@ -633,7 +633,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("3: the ready state beside the title keeps the whole name within the page", async ({
       page,
     }) => {
-      const long = "Studio-MacBook-Pro-Upstairs-Office-Desk2";
+      const long = "Studio-Upstairs-Office-Beside-The-Window";
       await open(page);
       const shown = await onMachine(page, null, long);
       const part = shown.locator(".fr-part.wbl-first");
@@ -1077,6 +1077,34 @@ test.describe("Where your bots live, with Settings opened over it, dark, at 1440
     await expect(sheet).toBeVisible();
     await expect(sheet.getByRole("textbox")).toHaveValue("homelab");
     await expect(page.locator("dialog[open]")).toHaveCount(dialogs);
+  });
+
+  test("#5715: with no other computer found, Another computer starts with the code, and Over SSH goes on to its name and back to the page", async ({
+    page,
+  }) => {
+    const shown = await open(page, []);
+    // The look is over: this computer's own button is the main one.
+    await expect(shown.getByRole("button", { name: "Use this Mac" })).toHaveAttribute(
+      "data-variant",
+      "primary",
+    );
+    await page.getByRole("button", { name: /^Another computer/ }).click();
+    const code = page.getByTestId("other-computer");
+    await expect(code.getByRole("heading", { name: "Add a computer" })).toBeVisible();
+    await expect(code.getByText("Where to get the code")).toBeVisible();
+    await expect(page.getByTestId("add-machine")).toHaveCount(0);
+    await code.getByRole("button", { name: /^Over SSH/ }).click();
+    await expect(code).toHaveCount(0);
+    const add = page.getByTestId("add-machine");
+    await expect(add.getByRole("textbox")).toBeFocused();
+    await add.getByRole("textbox").fill("homelab");
+    await add.getByRole("button", { name: "Add", exact: true }).click();
+    await expect(page.getByTestId("machine-run")).toBeVisible();
+    expect(await calls(page)).toContainEqual({
+      type: "machineAdd",
+      name: "homelab",
+      by: expect.any(String),
+    });
   });
 
   test("#4446: a setup code's sheet hides Add a computer, and the page stays behind it", async ({

@@ -176,14 +176,18 @@ async function rulesArePlain(path: string, look: Look): Promise<boolean> {
   return true;
 }
 
+/** Whether this one folder is a checkout that leads to another, as a git worktree does. */
+async function leadsToCheckout(folder: string): Promise<boolean> {
+  const git = await entryAt(join(folder, ".git"));
+  if (git === undefined) return false;
+  return !git.isDirectory() || (await entryAt(join(folder, ".git", "commondir"))) !== undefined;
+}
+
 /** Whether Claude Code finds nothing set up in this one folder. */
 async function folderIsPlain(folder: string, look: Look): Promise<boolean> {
   if ((await entryAt(join(folder, ".mcp.json"))) !== undefined) return false;
-  const git = await entryAt(join(folder, ".git"));
-  // One that leads to another checkout: Claude Code reads settings there too.
-  if (git !== undefined && !git.isDirectory()) return false;
-  if (git !== undefined && (await entryAt(join(folder, ".git", "commondir"))) !== undefined)
-    return false;
+  // Claude Code reads settings in the other checkout too.
+  if (await leadsToCheckout(folder)) return false;
   const own = join(folder, ".claude");
   const entry = await entryAt(own);
   if (entry === undefined) return true;
@@ -234,6 +238,18 @@ export async function folderLook(
     const gone = (error as NodeJS.ErrnoException).code === "ENOENT";
     return gone && again ? folderLook(folder, env, cwd, false) : "set-up";
   }
+}
+
+/** Whether the bot's `folder` or `cwd`, where a call runs, is in a git worktree. */
+export async function inWorktree(
+  folder: string,
+  env: Readonly<Record<string, string>>,
+  cwd: string,
+): Promise<boolean> {
+  const homes = await homesOf(env);
+  for (const start of new Set([folder, cwd]))
+    for (const each of await upFrom(start, homes)) if (await leadsToCheckout(each)) return true;
+  return false;
 }
 
 /**
@@ -287,6 +303,13 @@ export const settingsRefusalText = (whose: string, refusal: SettingsRefusal): st
   refusal === "unchecked"
     ? `${whose[0]!.toUpperCase()}${whose.slice(1)}'s folder can't be checked right now. Try again, or turn off Ask before changes.`
     : `A settings file in ${whose}'s folder can't be read (${refusal}). Fix or remove it, then try again.`;
+
+/**
+ * What a turn ends with when its program can't go on as the bot's folder is now. `again` asks for the
+ * message once more: only a person has one to send, not a routine or another bot.
+ */
+export const folderChangedLine = (again: boolean): string =>
+  `This bot's folder changed.${again ? " Send your message once more." : ""}`;
 
 /** The refusal another computer's engine sent, checked again: undefined for what is none. */
 export const settingsRefusalOf = (given: unknown): SettingsRefusal | undefined =>
@@ -412,13 +435,24 @@ export interface GivenSkill {
   readonly names: readonly string[];
 }
 
-/**
- * The skills in the folder `path` that can be given so, the names of those that can't, and whether
- * one there is a plugin, which is none of either.
- */
+/** The most bytes of a skill's text that are read for its header. */
+const HEADER_MAX_BYTES = 64 * 1024;
+/** The start of the file at `path`, as far as a header goes. */
+async function startOf(path: string): Promise<string> {
+  if (!(await stat(path)).isFile()) return "";
+  const file = await open(path, "r");
+  try {
+    const { buffer, bytesRead } = await file.read(Buffer.alloc(HEADER_MAX_BYTES), 0);
+    return buffer.toString("utf8", 0, bytesRead);
+  } finally {
+    await file.close();
+  }
+}
+
+/** The skills in the folder `path` that can be given so, and the names of those that can't. */
 async function skillsToGive(path: string, left: Left) {
   const given: GivenSkill[] = [];
-  const not: string[] = [];
+  const not: { readonly name: string; readonly plugin: boolean }[] = [];
   let plugins = false;
   for (const name of (await namesAt(path, left)).toSorted()) {
     const at = join(path, name);
@@ -431,10 +465,10 @@ async function skillsToGive(path: string, left: Left) {
       !parts.some((part) => part.startsWith(".claude") || PLUGIN_PARTS.has(part)) &&
       (await isHeld(() => helpersAreHeld(join(at, "agents"), left)));
     if (!alone) {
-      if (!plugin) not.push(name);
+      not.push({ name, plugin });
       continue;
     }
-    const text = await readFile(join(at, "SKILL.md"), "utf8").catch(() => "");
+    const text = await startOf(join(at, "SKILL.md")).catch(() => "");
     const header =
       /^\uFEFF?---[ \t]*\r?\n[\s\S]*?^name:[ \t]*["']?([\p{L}\p{N}_. -]+?)["']?[ \t]*\r?$/mu;
     const called = header.exec(text.split(/\r?\n---[ \t]*(?:\r?\n|$)/u, 1)[0]!)?.[1] ?? name;
@@ -489,6 +523,8 @@ export interface FolderSetup {
   readonly missing?: readonly FolderPart[];
   /** Whether some or all of the folder's skills are left out, where any is. */
   readonly skillsOut?: "some" | "all";
+  /** The names of those in the bot's own folder that are, plugins among them. */
+  readonly leftOut?: readonly string[];
 }
 
 /** Of a folder that is plain, or that its program was started in as if it was. */
@@ -573,6 +609,7 @@ export async function heldFolder(
   }
   const near = alone ? [real] : [...(await upFrom(real, homes))];
   const skills: GivenSkill[] = [];
+  const leftOut: string[] = [];
   let out = false;
   if (without.has("project"))
     for (const each of near) {
@@ -587,7 +624,11 @@ export async function heldFolder(
       if (found.plugins) missing.add("plugins");
       // Of two with one name the nearer one counts.
       const has = (name: string) => skills.some(({ path }) => basename(path) === name);
-      if (found.not.some((name) => !has(name))) out = true;
+      for (const { name, plugin } of found.not) {
+        if (has(name)) continue;
+        if (each === real) leftOut.push(name);
+        if (!plugin) out = true;
+      }
       for (const skill of found.given) if (!has(basename(skill.path))) skills.push(skill);
     }
   const { deny, ask } = rulesTogether(rules);
@@ -619,8 +660,15 @@ export async function heldFolder(
     ),
     missing: FOLDER_PARTS.filter((part) => missing.has(part)),
     ...(out && { skillsOut: skills.length > 0 ? "some" : "all" }),
+    leftOut,
   };
 }
+
+/** The names of the skills in a bot's `folder` that it works without while it asks first. */
+export const unusedSkills = async (
+  folder: string,
+  env: Readonly<Record<string, string>>,
+): Promise<readonly string[]> => (await heldFolder(folder, env)).leftOut ?? [];
 
 /** The name in the bot's folder of a skill that Claude Code calls `name`, given as `skills` say. */
 export function folderSkillName(name: unknown, skills: readonly GivenSkill[]): unknown {

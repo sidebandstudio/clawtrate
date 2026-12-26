@@ -133,7 +133,20 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   // `signed=1`: a build that can install updates itself, in any state.
   const supportsRestart =
     kind === "ready" || kind === "offered" || kind === "inspecting" || params.get("signed") === "1";
+  // `place=hidden`: macOS runs this copy from its hidden place; `place=finder`: and only the person
+  // can move it to Applications; `place=arrived`: the person did, while it was open.
+  const place = params.get("place");
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
+    if (place === "hidden" || place === "finder" || place === "arrived")
+      return {
+        kind: "unavailable-in-this-build",
+        reason:
+          place === "hidden"
+            ? "mac-translocated"
+            : place === "finder"
+              ? "mac-translocated-finder"
+              : "mac-in-applications",
+      };
     if (kind === "inspection-failed" && state.kind === "verified")
       return {
         kind: "unavailable-in-this-build",
@@ -297,6 +310,9 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
       publish({ idleInstall: on });
       return reply("accepted");
     },
+    // The copy goes on until the app is gone; `move=ends`: nothing moved.
+    moveToApplications: () =>
+      params.get("move") === "ends" ? Promise.resolve() : new Promise(() => {}),
     download: async (id) => {
       if (snapshot.pendingTrack) return reply("busy");
       if (snapshot.state.kind !== "offered" || snapshot.state.offerId !== id) return reply("stale");

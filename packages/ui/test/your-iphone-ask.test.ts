@@ -211,7 +211,7 @@ describe("#4124: a phone's code on this Mac's background bots", () => {
       phoneCodes: true,
       tunnel: { on: true, available: true },
       lan: { on: false, listening: false },
-      backgroundEngine: { state: "open", launcher: true, app: "on" },
+      backgroundEngine: { state: "open", app: "on" },
     });
     await press(1);
     const made = async (link: string) => {
@@ -245,7 +245,7 @@ describe("#5146: a phone's code that another program's port stops", () => {
     scopes: ["read", "operate", "manage"],
     phoneCodes: true,
     lan: { on: true, listening: false },
-    backgroundEngine: { state: "open", launcher: true, app: "on" },
+    backgroundEngine: { state: "open", app: "on" },
   };
   /** The phone's row on This Mac's page, opened anew. */
   const opened = async () => {
@@ -279,7 +279,7 @@ describe("#5146: a phone's code that another program's port stops", () => {
     await answered(taken);
     expect(textOf(row())).toContain(SENTENCE);
 
-    for (const other of [{ kind: "failed" }, { kind: "no-key", why: "gone" }] as const) {
+    for (const other of [{ kind: "failed" }, { kind: "no-mark", why: "unconfirmable" }] as const) {
       await pressed(labels()[0]!);
       await answered(taken);
       await pressed("Try again");

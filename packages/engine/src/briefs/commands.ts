@@ -6,6 +6,7 @@
 import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
+import { googleReadOnly } from "../connections/google-models.ts";
 import { usableTimeZone } from "../situation.ts";
 import {
   chatsOf,
@@ -458,10 +459,12 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     const service = chats.some((id) => holdsService(state, id));
     const others = othersRead(state, chats);
     if ((service || others !== undefined) && usedAccount(state, turnId)) return NOTHING;
+    const googleFrom = googleReadOnly(state, [...chats, ...given.routines]);
     const payload = {
       turnId,
       checkInId,
       ...(checkInId === null ? { timeZone } : {}),
+      ...(googleFrom.length > 0 && { googleFrom }),
       sources,
       read,
       ...(service && { readService: true }),

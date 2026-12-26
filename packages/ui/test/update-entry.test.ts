@@ -58,9 +58,17 @@ describe("F-524: the update button", () => {
       ["Installs on quit", "updates", "plain", "Installs on quit: Clawtrate 1.1.0. Open Updates"],
       ["Update unconfirmed", "updates", "warn", "Update unconfirmed. Open Updates"],
       ["Couldn't install", "updates", "warn", "Couldn't install. Open Updates"],
-      ["Couldn't check", "updates", "warn", "Couldn't check. Open Updates"],
+      ["Couldn't check", "updates", "plain", "Couldn't check. Open Updates"],
       ["Download failed", "updates", "warn", "Download failed. Open Updates"],
     ]);
+  });
+
+  it("#5519: a failed check is grey with its triangle, as it looks again by itself; a failed download stays a warning", () => {
+    expect(at({ kind: "failed", stage: "check", reason: "unreachable" })).toMatchObject({
+      tone: "plain",
+      icon: "warn",
+    });
+    expect(at({ kind: "failed", stage: "download", reason: "hash-mismatch" })?.tone).toBe("warn");
   });
 
   it("shows nothing while the update has nothing to say", () => {
@@ -91,6 +99,17 @@ describe("F-524: the update button", () => {
         { install: { kind: "unavailable-in-this-build", reason: "build-not-signed" } },
       ),
     ).toMatchObject({ press: "updates", name: "Update available: Clawtrate 1.1.0. Open Updates" });
+  });
+
+  it("#5730: an offer opens its panel where Clawtrate can move first, and Updates where only the person can", () => {
+    const from = (reason: "mac-translocated" | "mac-translocated-finder" | "mac-in-applications") =>
+      at(
+        { kind: "offered", releaseDate: "x", ...offer },
+        { install: { kind: "unavailable-in-this-build", reason } },
+      )?.press;
+    expect(from("mac-translocated")).toBe("panel");
+    expect(from("mac-in-applications")).toBe("panel");
+    expect(from("mac-translocated-finder")).toBe("updates");
   });
 });
 

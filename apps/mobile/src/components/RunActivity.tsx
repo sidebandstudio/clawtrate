@@ -16,7 +16,7 @@ import { copy } from "./ActionCard.tsx";
 import { ChevronIcon } from "./icons.tsx";
 import { HOLD_MS, type MessageEnv } from "./MessageActions.tsx";
 import { useInFront, useReduceMotion } from "./motion.ts";
-import { StatusLine } from "./StatusLine.tsx";
+import { lineSaid, StatusLine } from "./StatusLine.tsx";
 import { Txt } from "./ui.tsx";
 
 const DISCLOSE = { duration: 140, easing: Easing.out(Easing.quad) };
@@ -77,7 +77,9 @@ export function RunActivity({
   const toggle = () => onToggle(taskKey, id, !open);
 
   if (line && !hasDetails) return <StatusLine line={line} bot={bot} onScreen={onScreen} />;
-  const label = line ? statusLineName({ name: line.name }, { ...line, phrase: text }, false) : text;
+  const label = line
+    ? statusLineName({ name: line.name }, { ...line, phrase: lineSaid({ ...line, text }) }, false)
+    : text;
   const summary = (
     <Txt testID="run-line-text" size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
       {finished?.head ?? text}

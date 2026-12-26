@@ -11,7 +11,7 @@
     - button "Total tokens 9.14M" [pressed]
     - button "API equivalent $10.57 Not a bill · Prices cover 75% of tokens"
     - button "Cached input 5.66M"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - button "Codex" [disabled]
   - slider "Inspect daily total tokens. Use the arrow keys.": "29"
   - text: Daily · Oct 18 – Nov 16

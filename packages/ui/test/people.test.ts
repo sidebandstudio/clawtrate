@@ -817,13 +817,13 @@ it("#3617: this Mac is named as elsewhere in the app, and by its network name on
   await open(listed([OWNER, SAM]), {
     ...{ personCode: made("sam"), cancelPersonCode: { kind: "done" } },
   });
-  // This Mac's background engine: the app is no owner of it, and only Terminal makes its key again.
+  // This Mac's background engine: the app is no owner of it, and makes its key again all the same.
   await set({
     connection: {
       ...state.connection,
       gatewayName: "Studio.local",
       scopes: ["read", "operate", "manage"],
-      backgroundEngine: { state: "open", app: "on", launcher: true } as never,
+      backgroundEngine: { state: "open", app: "on" } as never,
     },
   });
   await press("Add a device for Sam");
@@ -831,8 +831,9 @@ it("#3617: this Mac is named as elsewhere in the app, and by its network name on
   answers.personCode = { kind: "no-key", why: "gone" };
   await press("Cancel code");
   await press("Add a device for Sam");
-  expect(text()).toContain("This Mac lost the key your devices check.");
-  expect(text()).toContain("pair --new-key");
+  expect(text()).toContain("This computer lost the key your devices check.");
+  expect(buttons()).toContain("Make a new key");
+  expect(text()).not.toContain("clawtrate-engine");
   await press("Close");
   await set({ connection: { ...state.connection, status: "reconnecting" } });
   expect(text()).not.toContain("Studio");

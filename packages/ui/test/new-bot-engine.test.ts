@@ -9,6 +9,7 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   type ConnectionState,
+  type EngineAgent,
   type GatewayAccount,
 } from "@clawtrate/core";
 import type * as React from "react";
@@ -107,13 +108,23 @@ const bridgeOf = (state: ClawtrateState) =>
     subscribe: () => () => {},
   }) as unknown as ClawtrateBridge;
 
+/** The computer's row of an OpenCode as old as its account says, which the engine can update. */
+const oldRow = (programNeeds: "runs" | "asks") =>
+  ({ agent: "opencode", state: "ready", programNeeds, canUpdate: true }) as EngineAgent;
+
 /** The dialog as drawn first: New bot on its Runs on step with `chosen`, or first-bot setup. */
 function draw(
   {
     engine,
     first = false,
     chosen = null,
-  }: { engine: boolean; first?: boolean; chosen?: string | null },
+    permissions,
+  }: {
+    engine: boolean;
+    first?: boolean;
+    chosen?: string | null;
+    permissions?: "ask" | "full" | undefined;
+  },
   list: GatewayAccount[] = [CODEX, CLAUDE, WORK],
   more: {
     accounts?: Partial<AccountsState>;
@@ -122,6 +133,7 @@ function draw(
     botHomes?: BotHome[];
     botHomeId?: string;
     canSetUp?: boolean;
+    engineAgents?: EngineAgent[];
   } = {},
 ) {
   // First setup keeps the person's choice for the gateway it was made on.
@@ -142,12 +154,13 @@ function draw(
         account: chosen,
         model: chosen ? "default" : null,
         effort: null,
+        ...(permissions && { permissions }),
       },
       step: "account",
     });
   const accounts = accountsOf(list, more.accounts);
   const connection = connectionOf(engine, more.connection);
-  const { botHomes, botHomeId } = more;
+  const { botHomes, botHomeId, engineAgents } = more;
   const state = {
     ...initialState,
     accounts,
@@ -155,6 +168,7 @@ function draw(
     ...(more.homes && { botHomeId: more.homes[0]!.id, botHomes: more.homes }),
     ...(botHomes && { botHomes }),
     ...(botHomeId && { botHomeId }),
+    ...(engineAgents && { engineAgents }),
   };
   return renderToStaticMarkup(
     createElement(BridgeProvider, {
@@ -294,6 +308,108 @@ describe("New bot on the engine", () => {
         expect(html).not.toContain(">Set up<");
       }
       expect(radios(draw({ engine: true, first: true }, [open], models))[0]?.checked).toBe(true);
+    });
+  });
+
+  it("#5467: an OpenCode no bot runs on yet can't be chosen, and the line under Create says why", () => {
+    const list = [
+      CODEX,
+      account("opencode:opencode", {
+        ...{ title: "OpenCode", detail: "Through OpenCode on this Mac.", status: "unknown" },
+        programUntried: 2,
+      }),
+    ];
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    expect(radios(draw({ engine: true }, list, models))).toContainEqual({
+      ...{ name: "OpenCode, Version 2 doesn't work yet", checked: false, disabled: true },
+    });
+    const held = draw({ engine: true, chosen: "opencode:opencode" }, list, models);
+    expect(createLine(held)).toBe("OpenCode 2 can't run this bot yet.");
+    expect(create(held)).toContain("disabled");
+  });
+
+  describe("with an OpenCode too old", () => {
+    const old = (programNeeds: "runs" | "asks") =>
+      account("opencode:opencode", {
+        title: "OpenCode",
+        detail: "Through OpenCode on this Mac.",
+        status: "ok",
+        programNeeds,
+      });
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const ASKS = "Update OpenCode on this Mac to use Ask before changes.";
+
+    it("#5467: for any bot, it can't be chosen, and the line under Create says why", () => {
+      const list = [CODEX, old("runs")];
+      expect(radios(draw({ engine: true }, list, models))).toContainEqual({
+        ...{ name: "OpenCode, Needs an update", checked: false, disabled: true },
+      });
+      const held = draw({ engine: true, chosen: "opencode:opencode" }, list, models);
+      expect(createLine(held)).toBe(
+        "OpenCode on this Mac needs an update, so it can't run this bot.",
+      );
+      expect(create(held)).toContain("disabled");
+    });
+
+    it("#5467: for one that asks, it can be chosen, and Create waits while the bot is to ask", () => {
+      const on = (permissions?: "ask" | "full", list = [old("asks")]) =>
+        draw({ engine: true, chosen: "opencode:opencode", permissions }, list, models);
+      for (const permissions of [undefined, "ask"] as const) {
+        const html = on(permissions);
+        expect(html).toContain(ASKS);
+        expect(create(html)).toContain("disabled");
+      }
+      const full = on("full");
+      expect(full).not.toContain(ASKS);
+      expect(create(full)).not.toContain("disabled");
+      const { programNeeds: _needs, ...current } = old("asks");
+      expect(create(on(undefined, [current]))).not.toContain("disabled");
+      // The first bot asks, and has no choice for it here.
+      const first = draw({ engine: true, first: true }, [old("asks")], models);
+      expect(createLine(first)).toBe(ASKS);
+      expect(create(first)).toContain("disabled");
+    });
+
+    it("#5658: too old for any bot, it has Update under its row with nothing chosen, once for all its plans", () => {
+      const named = { ...old("runs"), id: "opencode:work", label: "Work", title: "Work" };
+      for (const first of [false, true]) {
+        const html = draw({ engine: true, first }, [CODEX, old("runs"), named], {
+          ...models,
+          engineAgents: [oldRow("runs")],
+        });
+        expect(html.split('data-testid="agent-update"')).toHaveLength(2);
+        const [before, after] = html.split('data-testid="agent-update"') as [string, string];
+        expect(before.lastIndexOf('data-value="opencode:opencode"')).toBeGreaterThan(0);
+        expect(before).not.toContain('data-value="opencode:work"');
+        expect(after).toContain('data-value="opencode:work"');
+      }
+    });
+
+    it("#5658: Update stands once under each of those lines, and only there", () => {
+      const updates = (
+        needs: "runs" | "asks",
+        dialog: { first?: boolean; permissions?: "ask" | "full" } = {},
+      ) => {
+        const on = { engine: true, ...(!dialog.first && { chosen: "opencode:opencode" }) };
+        const more = { ...models, engineAgents: [oldRow(needs)] };
+        const html = draw({ ...on, ...dialog }, [old(needs)], more);
+        return html.split('data-testid="agent-update"').length - 1;
+      };
+      expect(updates("runs")).toBe(1);
+      expect(updates("asks")).toBe(1);
+      expect(updates("asks", { permissions: "full" })).toBe(0);
+      expect(updates("asks", { first: true })).toBe(1);
+    });
+
+    it("#5658: one that left nothing that starts has Try again and the person's command there", () => {
+      for (const needs of ["runs", "asks"] as const) {
+        const broke = { updateBroke: true as const, updateCommand: "a command" };
+        const engineAgents = [{ ...oldRow(needs), ...broke }];
+        const on = { engine: true, chosen: "opencode:opencode" };
+        const html = draw(on, [old(needs)], { ...models, engineAgents });
+        for (const each of ["now it doesn", "Try again", "Other ways", "Run this command in"])
+          expect(html).toContain(each);
+      }
     });
   });
 

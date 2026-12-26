@@ -21,9 +21,15 @@ import {
   type BotTeamRoute,
   type ShellBotTeam,
 } from "../wire/frames.ts";
+import { NOT_IN_TEAM } from "../connections/google-models.ts";
 import { isClosedTo } from "./bot.ts";
 import { sameName, whyNotReady } from "./record.ts";
-import { botTeamProposed, botTeamReceipt, proposalUnfit } from "./team-proposal.ts";
+import {
+  botTeamProposed,
+  botTeamReceipt,
+  proposalUnfit,
+  receiptProjector,
+} from "./team-proposal.ts";
 
 /** How long a removed team is kept, so Undo can put it back. */
 export const BOT_TEAM_KEEP_MS = 60 * 60 * 1000;
@@ -267,6 +273,8 @@ export const BOT_TEAM_DECIDERS: Record<string, Decider> = {
       const { id: _id, revision: _revision, ...now } = before;
       if (isDeepStrictEqual(settings, now)) return { refused: BOT_TEAM_PROPOSE_SAME };
     }
+    // Every bot can read a saved team, whatever it runs on.
+    if (state.googleReadIn(task.id).length > 0) return { refused: NOT_IN_TEAM };
     return { events: [botTeamProposed(state, task, settings, before, newId)], effects: [] };
   },
 
@@ -331,18 +339,7 @@ export const BOT_TEAM_PROJECTORS: Record<string, Projector> = {
       String(event.payload.teamId),
     );
   },
-  /** A save's receipt on its proposal's line: written once, never over another. */
-  "botTeam.proposal.receipt"(db, event) {
-    db.prepare(
-      `UPDATE messages SET line_json = json_set(line_json, '$.receipt', json(?))
-       WHERE id = ? AND json_extract(line_json, '$.receipt') IS NULL`,
-    ).run(JSON.stringify(event.payload.receipt), String(event.payload.messageId));
-    db.prepare("UPDATE tasks SET updated_at = ?, last_sequence = ? WHERE id = ?").run(
-      event.occurredAt,
-      event.sequence,
-      event.taskId,
-    );
-  },
+  "botTeam.proposal.receipt": receiptProjector,
   "botTeam.restored"(db, event) {
     db.prepare("UPDATE bot_teams SET removed_at = NULL WHERE id = ?").run(
       String(event.payload.teamId),

@@ -786,12 +786,10 @@ test("F-003 F-104 F-287 reopens a paired computer's sealed chat offline under it
         );
       } else {
         const foot = view.getByRole("button", {
-          name: new RegExp(
-            `^${escaped(computer)}, connecting to ${escaped(computer)}\\. Last synced `,
-          ),
+          name: new RegExp(`^${escaped(computer)}, connecting\\. Last synced `),
         });
         await expect(foot, `${label}: connecting, on the paired computer's button`).toContainText(
-          `Connecting to ${computer}…`,
+          "Connecting…",
           { timeout: MS.visible },
         );
         await expect(foot, `${label}: when it last synced`).toHaveAttribute(

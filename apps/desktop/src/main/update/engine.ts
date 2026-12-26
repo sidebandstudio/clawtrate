@@ -46,6 +46,8 @@ import {
   namesWindowsFields,
   readWindowsFeed,
   signatureAddress,
+  signedFeedAddress,
+  splitSignedFeed,
 } from "./windows-feed.ts";
 
 export {
@@ -153,9 +155,10 @@ export interface UpdateEngineOptions {
   readonly arch: string;
   /**
    * The keys a signed Windows feed is checked against (windows-feed.ts). When given, a check
-   * also reads the feed's signature and takes the feed only when one of them signed its exact
-   * bytes and it names this product, this platform and that one file. On Windows its requests
-   * then trust the system's certificate store as well (`trust`).
+   * also reads the feed's signature, from one file with the feed where the server has that, and
+   * takes the feed only when one of them signed its exact bytes and it names this product, this
+   * platform and that one file. On Windows its requests then trust the system's certificate store
+   * as well (`trust`).
    */
   readonly signedFeedKeys?: readonly string[];
   readonly onState?: (state: UpdateState) => void;
@@ -319,52 +322,25 @@ export class UpdateEngine {
       );
     }
     this.report({ kind: "checking" });
-    const { maxFeedBytes, feedTimeoutMs, idleTimeoutMs } = this.limits;
-    const transfer = (this.transfer = new Transfer(
-      feedTimeoutMs,
-      Math.min(idleTimeoutMs, feedTimeoutMs),
-    ));
+    const { maxFeedBytes } = this.limits;
+    const keys = this.options.signedFeedKeys;
     let body: Buffer;
+    let signature: Buffer = Buffer.alloc(0);
     try {
-      const response = await open(
-        address.url,
-        transfer,
-        maxFeedBytes,
-        this.userAgent,
-        undefined,
-        this.trust,
-      );
-      body = await readAll(response, transfer, maxFeedBytes);
+      const beside = keys && signedFeedAddress(address.url);
+      const both = beside && (await this.readIfThere(beside, MAX_SIGNATURE_BYTES + maxFeedBytes));
+      if (both) ({ feed: body, signature } = splitSignedFeed(both));
+      else {
+        body = await this.readSmall(address.url, maxFeedBytes);
+        if (keys)
+          signature = await this.readSmall(signatureAddress(address.url), MAX_SIGNATURE_BYTES);
+      }
     } catch (error) {
       return this.report(failure("check", error));
-    } finally {
-      transfer.done();
     }
     let text = body.toString("utf8");
-    const keys = this.options.signedFeedKeys;
     if (keys) {
-      // The signature is read before anything in the feed is believed.
-      const signed = (this.transfer = new Transfer(
-        feedTimeoutMs,
-        Math.min(idleTimeoutMs, feedTimeoutMs),
-      ));
-      let signature: Buffer;
-      try {
-        const url = signatureAddress(address.url);
-        const response = await open(
-          url,
-          signed,
-          MAX_SIGNATURE_BYTES,
-          this.userAgent,
-          undefined,
-          this.trust,
-        );
-        signature = await readAll(response, signed, MAX_SIGNATURE_BYTES);
-      } catch (error) {
-        return this.report(failure("check", error));
-      } finally {
-        signed.done();
-      }
+      // The signature is checked before anything in the feed is believed.
       const windows = readWindowsFeed(body, signature, keys);
       if (!windows.ok) return this.report({ kind: "failed", stage: "check", cause: windows.cause });
       text = windows.text;
@@ -394,6 +370,31 @@ export class UpdateEngine {
     }
     this.found = { version, releaseDate, file };
     return this.report({ kind: "available", version: formatVersion(version), releaseDate });
+  }
+
+  /** A small file of the feed's, whole and within its own deadlines. */
+  private async readSmall(url: URL, limit: number): Promise<Buffer> {
+    const { feedTimeoutMs, idleTimeoutMs } = this.limits;
+    const transfer = (this.transfer = new Transfer(
+      feedTimeoutMs,
+      Math.min(idleTimeoutMs, feedTimeoutMs),
+    ));
+    try {
+      const response = await open(url, transfer, limit, this.userAgent, undefined, this.trust);
+      return await readAll(response, transfer, limit);
+    } finally {
+      transfer.done();
+    }
+  }
+
+  /** The same, or undefined when the server says it has no such file. */
+  private async readIfThere(url: URL, limit: number): Promise<Buffer | undefined> {
+    try {
+      return await this.readSmall(url, limit);
+    } catch (error) {
+      if (error instanceof FetchRefused && error.status === 404) return undefined;
+      throw error;
+    }
   }
 
   private async runDownload(): Promise<UpdateState> {

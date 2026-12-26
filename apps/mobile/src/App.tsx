@@ -62,6 +62,7 @@ import { BotTasks } from "./screens/BotTasks.tsx";
 import { Routines } from "./screens/Routines.tsx";
 import { HISTORY_BACK } from "./presentation/routines.ts";
 import { Chat, NoChat } from "./screens/Chat.tsx";
+import type { SetUpBot } from "./components/BotProposal.tsx";
 import { ConversationList } from "./screens/ConversationList.tsx";
 import {
   EngineConnection,
@@ -365,7 +366,12 @@ function Screens({
   const openSettings = (atMark: boolean) => {
     setSettingsAtMark(atMark);
     if (settingsOnStack) nav.dispatch(StackActions.push("settings"));
-    else setSettingsOpen(true);
+    else {
+      // Settings covers the screens without leaving them, so the field under it would keep the
+      // keyboard over Settings. A push takes the field off screen, and its keyboard with it.
+      Keyboard.dismiss();
+      setSettingsOpen(true);
+    }
   };
   const [mismatch, setMismatch] = useState<ConnectionError | null>(null);
   // What this phone has read, by gateway: the gateway's unread marks need write to change.
@@ -876,6 +882,11 @@ function Screens({
       },
     );
   };
+  // On this machine alone: the card is on its engine.
+  const setUpBot: SetUpBot = (suggested) => {
+    botDraft.suggest(suggested);
+    nav.dispatch(StackActions.push("newBot"));
+  };
   const addMachine = setupCodes
     ? () => {
         setAdding(true);
@@ -1056,6 +1067,7 @@ function Screens({
           onRules={() => openProfile(bot.id, undefined, route, true)}
           onNewChat={() => newForBot(bot.id)}
           onOwnMark={() => openSettings(true)}
+          onSetUpBot={setUpBot}
           setupAsk={setupAsks.forTask(task, state)}
           sidebar={split ? { hidden: listHidden, toggle: toggleList } : undefined}
           onInfo={
@@ -1096,12 +1108,12 @@ function Screens({
       </StackBack>
     </VerticalBarScope>
   );
-  // Settings over the folded Duo covers Home's stack: the vertical bar is Settings' alone.
-  const homeBar = !split && !settingsInline;
   // Folded and on iPhone, pushed pages show the system's navigation bar; the open Duo's panes don't.
+  // Settings over the folded Duo covers the whole stack: the vertical bar is Settings' alone.
+  const stackBar = !split && !settingsInline;
   const barOptions = (props: Parameters<typeof paneOptions>[0]): NativeStackNavigationOptions => ({
     ...paneOptions(props),
-    headerShown: !split,
+    headerShown: stackBar,
   });
   // The titles the system's Back shows from the page above.
   const taskTitle = ({ route }: { route: { params: TaskRoute | NewRoute } }) => {
@@ -1312,6 +1324,7 @@ function Screens({
                         covered={!front}
                         onNewChat={() => newForBot(listed.id)}
                         onOwnMark={() => openSettings(true)}
+                        onSetUpBot={setUpBot}
                       />
                     )
                   );
@@ -1375,13 +1388,13 @@ function Screens({
           }}
         >
           <Stack.Navigator screenOptions={NO_HEADER} initialRouteName={split ? "none" : "home"}>
-            <Stack.Screen name="home" options={{ title: "Home", headerShown: homeBar }}>
+            <Stack.Screen name="home" options={{ title: "Home", headerShown: stackBar }}>
               {({ navigation }) => screen((focused) => showHome(false, focused), navigation, true)}
             </Stack.Screen>
             <Stack.Screen name="none">
               {({ navigation }) => screen(() => <NoChat />, navigation)}
             </Stack.Screen>
-            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: homeBar }}>
+            <Stack.Screen name="all" options={{ title: "All tasks", headerShown: stackBar }}>
               {({ navigation }) =>
                 screen(
                   (focused) => (split ? <NoChat /> : showHome(true, focused)),
@@ -1392,7 +1405,7 @@ function Screens({
             </Stack.Screen>
             <Stack.Screen
               name="search"
-              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: !split }}
+              options={{ title: SEARCH_SCREEN_WORDS.search, headerShown: stackBar }}
             >
               {({ navigation }) =>
                 screen(
@@ -1422,7 +1435,7 @@ function Screens({
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="bot" options={{ headerShown: !split }}>
+            <Stack.Screen name="bot" options={{ headerShown: stackBar }}>
               {({ navigation, route }) => {
                 const listed = state.bots.find((each) => each.id === route.params.botId);
                 return screen(
@@ -1449,7 +1462,7 @@ function Screens({
               options={(props) => ({
                 ...paneOptions(props),
                 ...taskTitle(props),
-                headerShown: !split && !!routeTask(state, props.route.params),
+                headerShown: stackBar && !!routeTask(state, props.route.params),
               })}
             >
               {({ navigation, route }) => {
@@ -1488,7 +1501,7 @@ function Screens({
               options={(props) => ({
                 ...paneOptions(props),
                 ...taskTitle(props),
-                headerShown: !split,
+                headerShown: stackBar,
               })}
             >
               {({ navigation, route }) => {
@@ -1714,7 +1727,11 @@ function Screens({
                 )
               }
             </Stack.Screen>
-            <Stack.Screen name="newBot" options={FULL_SCREEN}>
+            <Stack.Screen
+              name="newBot"
+              options={FULL_SCREEN}
+              listeners={{ beforeRemove: botDraft.leave }}
+            >
               {({ navigation }) =>
                 screen(
                   () => (

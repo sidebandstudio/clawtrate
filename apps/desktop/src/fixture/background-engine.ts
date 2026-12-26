@@ -2,10 +2,12 @@
 // Mac, and tells the window what it found there. `background` names it: a state (`starting`,
 // `no-answer`, `stopped-both`, `stopped-launcher`, `stopped-service`, `stopped-neither`, `held`,
 // `too-old`, `too-old-by-hand` where the app can't update it, `too-new`, `gone`), its update as it
-// goes on (`updating`, `update-waits`) or didn't go through (`update-failed`), the app on its bots while they load (`loading`) or with them read
-// (`ready`), or an open one
-// with an offer (`device-removed`, `computer-removed`, `opened-without`, `unfinished`,
-// `session-unreadable`, `sharing-off`, `no-secure-storage`, `let-in`), with sharing off too (`…-sharing-off`),
+// goes on (`updating`, `update-waits`) or didn't go through (`update-failed`), one held closed after an
+// update that has no way back from here (`held-by-hand`) or whose data couldn't be copied
+// (`held-no-copy`), and its way back as it goes on (`going-back`) or failed (`back-failed`), the app on its bots
+// while they load (`loading`) or with them read (`ready`), or an open one with an offer
+// (`device-removed`, `computer-removed`, `opened-without`, `unfinished`, `session-unreadable`,
+// `sharing-off`, `no-secure-storage`, `let-in`), with sharing off too (`…-sharing-off`),
 // or with none (`bare`), waiting for a yes there (`waiting`), or that wait ended (`declined`,
 // `expired`, `closed`), or none could start (`nobody`). The app is on its bots, or beside an engine of its own with `-beside`.
 // Two are only beside: `both-beside`, a bot on each side, and `own-empty-beside`, the app's own engine
@@ -99,11 +101,18 @@ export function backgroundEngineOf(background: string): BackgroundEngine | null 
   if (name === "update-waits") return { ...old, update: { state: "waiting" } };
   if (name === "update-failed") return { ...old, update: { state: "failed", why: "no-feed" } };
   if (state === "too-new") return { state, version: "1.6.0", app };
-  if (state === "held") return { state, version: "1.5.0", why: "failing", app };
+  const held = { state: "held", version: "1.5.0", why: "failing", app } as const;
+  const goesBack = { ...held, launcher: true, back: "1.4.0" } as const;
+  if (state === "held") return goesBack;
+  if (name === "held-by-hand") return held;
+  if (name === "held-no-copy") return { ...goesBack, why: "no-copy" };
+  if (name === "going-back") return { ...goesBack, update: { state: "running", back: true } };
+  if (name === "back-failed")
+    return { ...goesBack, update: { state: "failed", back: true, why: "rolled-back" } };
   if (state) return { state, app };
   const open = { state: "open", version: "1.5.0", sharing: true, app } as const;
   if (name === "loading" || name === "ready" || name === "bare") return open;
-  if (!beside && name in PHONES_OUT) return { ...open, launcher: true };
+  if (!beside && name in PHONES_OUT) return open;
   if (beside && (name === "both" || name === "own-empty")) return open;
   if (name === "waiting") return { ...open, join: PICTURE_WAIT_HERE };
   const ended = (["declined", "expired", "closed", "nobody"] as const).find(

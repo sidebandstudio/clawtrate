@@ -27,7 +27,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { AgentSession, OpenSessionInput, ProgramLaunch } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
-import { findAcpProgram } from "../../src/acp/launch.ts";
+import { findAcpProgram, type AcpAgent } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
 import { spawnCodex } from "../../src/codex/transport.ts";
 import { programStarter } from "../../src/name.ts";
@@ -198,6 +198,7 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   let root = "";
   let base: OpenSessionInput;
   let adapter: AcpAdapter;
+  let adapterFor: (agent: AcpAgent) => AcpAdapter;
   const open: AgentSession[] = [];
   let from = 0;
   /** The profile's own settings, as a person's could be. */
@@ -261,30 +262,36 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
       env[`XDG_${name.toUpperCase()}_HOME`] = join(root, name);
     // Loopback only; nothing under /Users read; writes only in the profile.
     const policy = `(version 1)(allow default)(deny network*)(allow network-outbound (remote ip "localhost:*"))(allow network-bind (local ip "localhost:*"))(allow network-inbound (local ip "localhost:*"))(deny file-read* (subpath "/Users"))(deny file-write*)(allow file-write* (subpath "${root}") (literal "/dev/null"))`;
-    adapter = new AcpAdapter({
-      agent: OPENCODE,
-      version: "0.0.0-test",
-      programPath: PROGRAM!,
-      start: (launch) => {
-        launches.push(launch);
-        return spawnCodex(
-          {
-            ...launch,
-            command: "/usr/bin/sandbox-exec",
-            args: ["-p", policy, launch.command, ...launch.args],
-          },
-          ((command: string, args: string[], options: SpawnOptions) => {
-            const child = spawn(command, args, options);
-            const running = () => child.exitCode === null && child.signalCode === null;
-            last = { child, running };
-            return child;
-          }) as typeof spawn,
-        );
-      },
-      // A look's runs of the program, in the same sandbox.
-      startProgram: programStarter(((command: string, args: string[], options: SpawnOptions) =>
-        spawn("/usr/bin/sandbox-exec", ["-p", policy, command, ...args], options)) as typeof spawn),
-    });
+    adapterFor = (agent) =>
+      new AcpAdapter({
+        agent,
+        version: "0.0.0-test",
+        programPath: PROGRAM!,
+        start: (launch) => {
+          launches.push(launch);
+          return spawnCodex(
+            {
+              ...launch,
+              command: "/usr/bin/sandbox-exec",
+              args: ["-p", policy, launch.command, ...launch.args],
+            },
+            ((command: string, args: string[], options: SpawnOptions) => {
+              const child = spawn(command, args, options);
+              const running = () => child.exitCode === null && child.signalCode === null;
+              last = { child, running };
+              return child;
+            }) as typeof spawn,
+          );
+        },
+        // A look's runs of the program, in the same sandbox.
+        startProgram: programStarter(((command: string, args: string[], options: SpawnOptions) =>
+          spawn(
+            "/usr/bin/sandbox-exec",
+            ["-p", policy, command, ...args],
+            options,
+          )) as typeof spawn),
+      });
+    adapter = adapterFor(OPENCODE);
     base = {
       cwd: join(root, "work"),
       instructions: "You are Pip, a scripted test bot.",
@@ -307,8 +314,11 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
     from = providers.requests.length;
   });
 
-  const start = async (input: Partial<OpenSessionInput> = {}) => {
-    const session = await adapter.openSession({ ...base, ...input });
+  const start = async (input: Partial<OpenSessionInput> = {}, agent: AcpAgent = OPENCODE) => {
+    const session = await (agent === OPENCODE ? adapter : adapterFor(agent)).openSession({
+      ...base,
+      ...input,
+    });
     open.push(session);
     return { session, heard: new Heard(session) };
   };
@@ -412,7 +422,13 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
 
   it("compacts the conversation on the chosen model", async () => {
     providers.replies.push({ say: ["First."] });
-    const { session, heard } = await start();
+    const { session, heard } = await start(
+      {},
+      {
+        ...OPENCODE,
+        ownCommands: { asWritten: "to run /compact" },
+      },
+    );
     await session.startTurn({ turnId: "t1", text: words("Something to compact"), files: [] });
     await heard.ended("t1");
     // Only what /compact asks for counts: the first turn's requests are left behind.
@@ -488,11 +504,13 @@ describe.skipIf(!ENABLED)("real OpenCode, scripted model, no account", () => {
   }, 60_000);
 
   // OpenCode 1.19.6 answers a conversation it does not have with a plain internal error, not the
-  // protocol's "not found": the adapter cannot tell it is gone, so the open fails and says why.
-  it("fails to open a conversation it does not have, in its own words", async () => {
-    await expect(start({ resumeSessionId: "ses_missing00000000000000000" })).rejects.toThrow(
-      "Internal error",
-    );
+  // protocol's "not found": the adapter asks for it over the port, and is told there is none.
+  it("#5829: begins a new conversation in place of one it does not have", async () => {
+    const missing = "ses_missing00000000000000000";
+    const { session, heard } = await start({ resumeSessionId: missing });
+    expect(heard.events[0]).toMatchObject({ status: "ready", conversationGone: true });
+    expect(heard.events[0]).not.toMatchObject({ agentSessionId: missing });
+    await session.close();
   }, 60_000);
 
   it("stops a turn, and its late words never land in the next turn", async () => {

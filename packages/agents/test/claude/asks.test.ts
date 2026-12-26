@@ -618,7 +618,6 @@ describe("the hook before each tool is used, when asking", () => {
       hookInput(at, "Bash", { command: "git status" }, { agent_id: "a1" }),
       hookInput(at, "Artifact", { file_path: join(at, "page.html") }),
       hookInput(at, "EnterWorktree", { name: "plan" }),
-      hookInput(at, "Agent", { prompt: "Plan", isolation: "remote" }),
       hookInput(at, "Agent", { prompt: "Plan", name: "planner" }),
       // Its own file can give it a folder and a branch of its own, one named as a built-in's too.
       hookInput(at, "Agent", { prompt: "Plan", subagent_type: "Explore" }),
@@ -783,7 +782,8 @@ describe("the hook before each tool is used, when asking", () => {
         const card = stand.events.at(-1) as RequestEvent;
         expect(card.action, tool).toEqual({
           ...action,
-          ...(asks === ordinary.asks && { exact: true }),
+          // A helper in a working copy of its own has a card each time.
+          ...(asks === ordinary.asks && tool !== "Agent" && { exact: true }),
         });
         asks.answer(card.id, { optionId: "decline" });
         await asked;
@@ -989,7 +989,6 @@ describe("the hook before each tool is used, when asking", () => {
     const { asks } = keptToFolder(at);
     const starts = [
       { ...HELP, isolation: "worktree" },
-      { ...HELP, isolation: "remote" },
       { ...HELP, name: "planner" },
       { ...HELP, mode: "bypassPermissions" },
       { ...HELP, cwd: "/" },
@@ -1307,6 +1306,11 @@ describe("the hook before each tool is used, when asking", () => {
         isOwnSkill: async () => true,
         hold: async () => true,
         holds: async () => true,
+        worktrees: async () => true,
+        needsNewer: async () => false,
+        answeredElsewhere: async () => false,
+        startsAnother: async () => false,
+        theirs: async () => ({}),
       };
       const engine = { name: "clawtrate", ...(own && { asks: { tools: [], own } }) };
       const asks = new Asks(
@@ -1365,6 +1369,35 @@ describe("the hook before each tool is used, when asking", () => {
       expect(await shown(0, "claude.ai Mail")).toBe("mcp__claude_ai_Mail");
       expect(await shown(1, " my-docs ")).toBe("mcp__my-docs");
       expect(await shown(2, "mail__send")).toBe("mcp__mail_send");
+    });
+
+    it("#5080: says on its card what it reads from which service, or that it lists what one offers", async () => {
+      const { asks, events } = bot(folder(), "plain");
+      let n = 0;
+      // Whatever Claude Code itself calls the tool.
+      const given = { title: "ReadMcpResourceTool", displayName: "Read MCP resource" };
+      const says = async (tool: string, input: Record<string, unknown>) =>
+        ((await decided(asks, events, n++, tool, input, given)) as RequestEvent).prompt;
+      const [list, events_, folderOf, read] = TOOLS as [string, string, string, string];
+      const one = { server: "shelf", uri: "note://one" };
+      expect(await says(read, one)).toBe("Read from shelf: note://one");
+      expect(await says(folderOf, one)).toBe("Read from shelf: note://one");
+      expect(await says(list, { server: "shelf" })).toBe("List what shelf offers");
+      // The service as its card's headline names it.
+      expect(await says(list, { server: "claude.ai Mail" })).toBe(
+        "List what claude_ai_Mail offers",
+      );
+      // Nothing from the service breaks the line or hides in it, and a long address shows its end.
+      expect(await says(read, { server: "sh\nelf", uri: " note://a\n\u202eb\u0007\tc " })).toBe(
+        "Read from sh_elf: note://a b c",
+      );
+      const long = await says(read, { ...one, uri: `note://${"a".repeat(5000)}/end` });
+      expect(long).toMatch(/^Read from shelf: note:\/\/a+…a+\/end$/u);
+      expect(long.length).toBeLessThan(1100);
+      // With nothing to say of the address, and for events, Claude Code's own words stand.
+      expect(await says(read, { ...one, uri: " \n" })).toBe("ReadMcpResourceTool");
+      expect(await says(read, { server: "shelf" })).toBe("ReadMcpResourceTool");
+      expect(await says(events_, one)).toBe("ReadMcpResourceTool");
     });
 
     it.each(["plain", "set-up"] as const)(

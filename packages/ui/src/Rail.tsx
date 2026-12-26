@@ -260,6 +260,25 @@ function presenceDot(
     : connectionDot(connection, stage);
 }
 
+/** How long something that goes on by itself lasts before Settings' list says so. */
+const NEWS_AFTER_MS = 2000;
+
+/**
+ * Whether the computer's state is worth saying where it otherwise isn't shown: at once when the
+ * person has to do something (`asks`), else once it has lasted, so a dropped second shows nothing.
+ * Said, it stays until all is `well`.
+ */
+function useNews(well: boolean, asks: boolean): boolean {
+  const [said, setSaid] = useState(asks);
+  if (well ? said : asks && !said) setSaid(!well);
+  useEffect(() => {
+    if (well || said) return;
+    const timer = setTimeout(() => setSaid(true), NEWS_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, [well, said]);
+  return said && !well;
+}
+
 function RunTime({ start }: { start: number }) {
   const read = () => runDuration(start, railClock.second());
   const duration = useSyncExternalStore(railClock.seconds, read, read);
@@ -1391,6 +1410,13 @@ export const Rail = memo(function Rail({
     saved && connection.status === "connected"
       ? "busy"
       : presenceDot(connection, wait.stage, catchingUp, updating);
+  // Under Settings' list the computer shows only while its state says something: its gear leads
+  // where the person already is.
+  const news = useNews(
+    engineAt?.state === "Running" && dot === "connected",
+    dot !== "connected" && dot !== "busy",
+  );
+  const footQuiet = settings && engineAt !== null && !news;
   const onScreenKey = routinesOpen ? null : (selection.task?.key ?? null);
   const manual = roster.prefs.sort === "manual";
   const sortLabel = SORT_ORDERS.find((order) => order.id === roster.prefs.sort)!.label;
@@ -3802,7 +3828,7 @@ export const Rail = memo(function Rail({
           </button>
         </div>
       )}
-      <div className="rail-footer">
+      <div className="rail-footer" data-quiet={footQuiet || undefined}>
         <button
           type="button"
           className="gateway-pill"
