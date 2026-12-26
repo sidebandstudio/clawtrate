@@ -38,6 +38,7 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
+  isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
   type ActionCall,
@@ -51,6 +52,13 @@ import {
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
+import {
+  liveRead,
+  recordedRunEffort,
+  recordRunEffort,
+  runEffortKey,
+  useRunEffortsVersion,
+} from "../../../../packages/ui/src/task-model.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -250,7 +258,7 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { answerTarget, questionKey } from "../question-drafts.ts";
+import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
 import { QUOTE_WORDS, quoteJump } from "../reply-quotes.ts";
@@ -336,7 +344,6 @@ function redactRow(
       problems: redact(row.problems),
       text: redact(row.text),
       model: row.model && redact(row.model),
-      ...(row.effort ? { effort: redact(row.effort) } : {}),
     };
   return { ...row, text: redact(row.text) };
 }
@@ -600,8 +607,8 @@ function RowView({
   onEventDisclosureChange?: DisclosureChange;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
-  /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
-  ending?: { env: EndingEnv; effort: string | null };
+  /** What a run's ending acts in, and the effort each run asked for (`RunEnd.tsx`). */
+  ending?: { env: EndingEnv; effort: (runId: string) => string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: {
     view: MessagedView | null;
@@ -733,7 +740,7 @@ function RowView({
     case "turn-error":
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
-      return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
+      return <RunRecord row={row} effort={ending?.effort(row.runId) ?? null} />;
     case "memory-receipt":
       return <MemoryReceipt row={row} taskKey={taskKey} />;
     case "bot": {
@@ -1251,6 +1258,17 @@ export function Chat({
     () =>
       elsewhere(opened, gatewayStamp(state.connection)) ? [] : changesHere(receipts, task, opened),
   );
+  // Each turn's effort, recorded once when this app first sees it under way, from a row read on the
+  // live connection, as on the Mac: a turn it never saw running, as after a restart, has none.
+  const effortsRead = liveRead(state.discovery.tasksRead, state.connection);
+  const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+  useEffect(() => {
+    if (!effortsRead) return;
+    for (const run of transcript?.runs ?? [])
+      if (isActive(run.state))
+        recordRunEffort(runEffortKey(where, effortsRead, run.id), task.effort ?? null);
+  });
+  const effortsRecorded = useRunEffortsVersion();
   // "task" or "bot": opened at that Model page.
   const [info, setInfo] = useState<boolean | "task" | "bot">(false);
   const menuGateway = gatewayStamp(state.connection);
@@ -1264,6 +1282,19 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
+  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
+  // way first, so the engine never sees it unfollowed.
+  const { work } = runtime;
+  useEffect(() => {
+    if (!work || !taskOpen || !obscured) return;
+    work.follow(task.key, true);
+    work.unfollow(task.key);
+    return () => {
+      work.follow(task.key);
+      work.unfollow(task.key, true);
+    };
+  }, [work, taskOpen, obscured, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -1380,6 +1411,22 @@ export function Chat({
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  // Words written before the question go as a message until the box is empty once (#5923).
+  const asMessage =
+    draft === null && answerMode && !extras && !filesAttached && separateFor !== answerMode.card.id
+      ? answerMode.card
+      : null;
+  const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
+  // Words set aside for an answer come back once the box answers nothing and is empty: the
+  // question was answered or closed, Clear was pressed, or the box turned to a message. Not
+  // before the chat is read, as after a relaunch: its question may still be open.
+  const aside = useSyncExternalStore(drafts.subscribe, () =>
+    drafts.get(draftKey) ? "" : drafts.aside(draftKey),
+  );
+  const backNow = answering || !ready ? "" : aside;
+  useEffect(() => {
+    if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
+  }, [backNow, drafts, draftKey]);
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
@@ -1401,14 +1448,24 @@ export function Chat({
   );
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
+    // Words typed for a secret go as nothing else until the box is empty (#5923).
+    if (secret && !(active && drafts.questionId(draftKey) === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
+    const words = drafts.get(draftKey);
+    // The box's message waits aside while it answers, and comes back in front of a message.
+    const parks =
+      active &&
+      words !== "" &&
+      drafts.questionId(draftKey) === null &&
+      drafts.separateFor(draftKey) !== id;
+    const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
-      drafts.get(draftKey),
+      parks ? "" : active ? words : [aside, words].filter(Boolean).join("\n"),
       undefined,
       undefined,
-      active ? id : { separateFor: id },
+      active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
     );
     if (active) setFocusAt((count) => count + 1);
   };
@@ -2118,7 +2175,12 @@ export function Chat({
     openedEvent,
     following,
     closedEvent,
-    hold: setHolding,
+    // The list also follows its end by itself, and turning `maintainScrollAtEnd` off doesn't stop
+    // that: still following, it would go to the end as the hold ends, when a card closes.
+    hold: (held) => {
+      if (held) scroller.current?.cancelScroll();
+      setHolding(held);
+    },
     keep: (key, held) => keepRow.current(key, held),
   });
 
@@ -2173,9 +2235,15 @@ export function Chat({
   });
   const [onModel] = useState(() => () => changeModel.current());
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
-  const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
+  const [endingEnv] = useState(() =>
+    createLast<{ env: EndingEnv; effort: (runId: string) => string | null }>(),
+  );
+  const shownOn = gatewayStamp(state.connection);
   const ending = endingEnv(
-    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    [
+      ...[task.key, task.sessionId, bot.id, bot.name, opened, !onOpenTask],
+      ...[effortsRecorded, shownOn.gatewayId, shownOn.target],
+    ],
     () => ({
       env: {
         taskKey: task.key,
@@ -2185,7 +2253,10 @@ export function Chat({
         onModel,
         onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
       },
-      effort: task.effort ? redactExcerpt(task.effort) : null,
+      effort: (runId) => {
+        const effort = recordedRunEffort(runEffortKey(where, shownOn, runId));
+        return effort ? redactExcerpt(effort) : null;
+      },
     }),
   );
 
@@ -2197,7 +2268,7 @@ export function Chat({
     const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
-        <Empty title={W.waitingTitle} body={W.waitingBody} />
+        <Empty title={machine ? `Waiting for ${machine}` : W.waitingTitle} body={W.waitingBody} />
         {last && (
           <RowView
             row={redactRow({ kind: "running", id: "running", ...last }, redact)}
@@ -2419,7 +2490,7 @@ export function Chat({
             [
               bot,
               expanded(row.id),
-              runUnfolds(row, ending?.effort ?? null),
+              runUnfolds(row, row.finished && ending.effort(row.finished.runId)),
               !obscured && (row.running ? lineOnScreen : onScreen.has(key)),
               // Only a finished run's line is held, so a running one isn't drawn again for it.
               row.finished && actions.env?.drawn,
@@ -2431,7 +2502,7 @@ export function Chat({
                 line={row.running}
                 finished={row.finished}
                 text={row.text}
-                hasDetails={runUnfolds(row, ending?.effort ?? null)}
+                hasDetails={runUnfolds(row, row.finished && ending.effort(row.finished.runId))}
                 bot={bot}
                 open={expanded(row.id)}
                 onScreen={!obscured && (row.running ? lineOnScreen : onScreen.has(key))}
@@ -2970,12 +3041,15 @@ export function Chat({
                 held.newBelow = true;
                 setAtEnd(false);
               }
-              // Closing can leave the reader at the end without a scroll event to say so.
+              // Closing can leave the reader at the end without a scroll event to say so. As on a
+              // scroll, the margin only keeps an end already followed, so a card closing near the
+              // end leaves the chat where it is.
+              const left = height - (scrollY.current + visibleHeight());
               if (
                 closedEvent.current &&
                 openedEvent.current === null &&
                 unseenAt === null &&
-                height - (scrollY.current + visibleHeight()) <= NEAR_END
+                (left < 1 || (atEnd && left <= NEAR_END))
               ) {
                 following.current = true;
                 setAtEnd(true);
@@ -3100,6 +3174,7 @@ export function Chat({
               draft={task.key}
               answersHere={here}
               answer={answering}
+              asMessage={asMessage}
               onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
               autoFocus={autoFocus}
               replyToId={actions.replying?.messageId ?? null}
@@ -3107,7 +3182,31 @@ export function Chat({
               focusAt={focusAt}
               outside={outside}
               replyPreview={
-                previewId ? (
+                previewId && secret && !answering ? (
+                  <View
+                    testID="secret-closed"
+                    style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
+                  >
+                    <View
+                      accessible
+                      accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
+                      style={{ flex: 1 }}
+                    >
+                      <Txt size={S["text-sm"]} weight="medium">
+                        {CLOSED_SECRET.title}
+                      </Txt>
+                      <Txt size={S["text-sm"]} color="text-muted">
+                        {CLOSED_SECRET.text}
+                      </Txt>
+                    </View>
+                    <Button
+                      testID="secret-clear"
+                      small
+                      label="Clear"
+                      onPress={() => drafts.set(draftKey, "")}
+                    />
+                  </View>
+                ) : previewId ? (
                   <ReplyBar
                     answer={
                       // The card shows the question: the bar only says what Send answers.
@@ -3115,10 +3214,10 @@ export function Chat({
                         ? { title: redact(`Answering ${bot.name}`) }
                         : { title: "Unsent answer", text: "This question is unavailable." }
                     }
-                    disabled={sendingAnswer}
+                    disabled={sendingAnswer || secret}
                     onClear={() => switchAnswer(previewId, false)}
                   />
-                ) : answerMode && !extras && !filesAttached ? (
+                ) : asMessage ? null : answerMode && !extras && !filesAttached ? (
                   <Button
                     testID="answer-resume"
                     style={{ minHeight: TOUCH.taskRow }}

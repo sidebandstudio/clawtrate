@@ -224,6 +224,29 @@ export function docxFiles({
   return files.map((file) => ({ ...file, deflate: file.deflate ?? deflate }));
 }
 
+/** Only the PNG header through its dimensions. No pixel data is needed to check the limit. */
+export function pngHeader(width: number, height: number) {
+  const bytes = new Uint8Array(24);
+  bytes.set([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+export function trailContactsDocx() {
+  return zip(
+    docxFiles({
+      body:
+        para(run("Trail contacts"), "Heading1") +
+        para('<w:hyperlink r:id="crew">' + run("Trail crew") + "</w:hyperlink>") +
+        para(picture("rPic1", "Trail map", 120, 120) + run("Map updates go to the crew.")),
+      rels: [["crew", `${REL_TYPE}/hyperlink`, "mailto:crew@trails.example", true]],
+      media: { "map.png": pngHeader(10_000, 10_001) },
+    }),
+  );
+}
+
 /** A report: a title, headings, marks, a link, lists, a table, a picture, a page break, a note. */
 export function reportDocx(picturePng: Uint8Array, deflate?: (bytes: Uint8Array) => Uint8Array) {
   const body = [

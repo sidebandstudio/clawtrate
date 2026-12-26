@@ -26,6 +26,7 @@ import type { SectionView } from "../bots/AccountsSection.tsx";
 import { changersLine } from "../bots/changed-words.ts";
 import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { addLinkWords } from "../link-words.ts";
+import { useLastVerified, useMachineChange } from "../machine-change.ts";
 import { chatBotId } from "../selection.ts";
 import { BackTo, SettingsPage } from "../settings/parts.tsx";
 import {
@@ -60,7 +61,15 @@ import {
   type Missing,
   type TaskFailed,
 } from "./task-words.ts";
-import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
+import {
+  ABILITY_WORDS,
+  ACCESS_WORDS,
+  accountState,
+  allowedFor,
+  changeFailed,
+  holds,
+  sendOf,
+} from "./words.ts";
 import "./connections.css";
 import "./connect.css";
 
@@ -92,6 +101,8 @@ type Over =
   | null;
 /** An account Remove all didn't take from a bot, or got no answer about, and what is said of it. */
 type NotRemoved = { botId: string; accountId: string; text: string };
+/** The choice of a bot that is gone, until the person makes another: no bot has this id. */
+const GONE = "";
 /** Where an action was asked, and so where what it answered shows: an account, or a bot there. */
 type Scope = { accountId: string; botId?: string };
 
@@ -191,9 +202,11 @@ export function useConnectionsSection({
         accounts.find((each) => each.state === "connected" && each.confirmed) ??
         accounts[0])
       : undefined;
-  // The bot chosen stays while the page is open, whatever changes.
+  // The bot chosen stays while the page is open, whatever changes. Once it's gone (`GONE`) no other
+  // takes its place under a switch, nor a later one of its id: the person chooses. With no bot yet
+  // (null), the first to come is the one.
   const [botId, setBotId] = useState<string | null>(null);
-  const bot = bots.find((each) => each.id === botId) ?? bots[0];
+  const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -346,6 +359,33 @@ export function useConnectionsSection({
     if (shown && (now === null || now === document.body))
       document.querySelector<HTMLElement>("#b-section-title")?.focus();
   }, [botGone, shown]);
+
+  // On an account's page the first bot to come is the one chosen where there was none, and a choice
+  // whose bot is gone is let go. That is said once, as soon as the page shows it with nothing over
+  // it: a card over the page keeps what is said behind it from being heard.
+  const first = bots[0]?.id;
+  const permits = shown && account !== undefined && !accountState(account, offer);
+  const goneSaid = useRef(true);
+  useEffect(() => {
+    if (account === undefined) return;
+    if (botId === null) {
+      if (first !== undefined) setBotId(first);
+    } else if (botId !== GONE) {
+      if (bot) return;
+      goneSaid.current = false;
+      setBotId(GONE);
+    } else if (permits && over === null && !goneSaid.current) {
+      goneSaid.current = true;
+      announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
+    }
+  }, [account, botId, bot, first, permits, over, announce]);
+  // Another engine has its own accounts and bots: its list, with nothing chosen on the one before.
+  useMachineChange(useLastVerified(state.connection), () => {
+    setPage({ page: "list" });
+    setOver(null);
+    setBotId(null);
+    setByBotOwn(null);
+  });
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
   useEffect(() => {

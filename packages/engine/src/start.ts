@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { endWork } from "./chat/chat.ts";
 import { limitedInput } from "./chat/limited.ts";
 import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
@@ -18,7 +19,7 @@ import {
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
-import { diskNames, linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -35,6 +36,7 @@ import {
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
+  BOT_WORK_POOLS,
   botCallers,
   botEffectHandlers,
   botReaders,
@@ -1249,7 +1251,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           sweep: () => sweepUnused(held, files),
         }),
         skills: {
-          link: (botId) => linkBotSkills(botsRoot, botId),
+          link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal),
+          ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
@@ -1275,6 +1278,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       } catch {
         log?.(ANEW_LEFT_LINE);
       }
+      if (!options.chat?.work) endWork(opened.db, clock.now());
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {
@@ -1298,14 +1302,14 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         },
         now: clock.now,
         wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-        pools: namer.pools,
+        pools: { ...namer.pools, ...BOT_WORK_POOLS },
       });
       // The check-ins that come due from now on.
       const scheduledFrom = clock.now();
       scheduler = createCheckInScheduler({
         record,
         clock,
-        recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         ...(machines && {
@@ -1338,10 +1342,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           db: opened.db,
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
-          works: (agent) => {
-            const can = agents.get(agent)?.capabilities();
-            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
-          },
+          ...(chat.work && {
+            works: (agent) => {
+              const can = agents.get(agent)?.capabilities();
+              return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
+            },
+          }),
           uploads: uploads!,
           bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.

@@ -36,7 +36,9 @@ function guidePage(page: number): string {
   const section = SECTIONS[(page - 1) % SECTIONS.length]!;
   const text: string[] = [
     `BT /F2 11 Tf 72 740 Td (Lake and Ridge Loops: a field guide) Tj ET`,
+    ...(page === 1 ? ["/Link << /MCID 0 >> BDC"] : []),
     `BT /F2 20 Tf 72 700 Td (${page}. ${section}) Tj ET`,
+    ...(page === 1 ? ["EMC"] : []),
   ];
   for (let line = 0; line < 22; line += 1) {
     const words = LINES[(page + line) % LINES.length]!;
@@ -62,8 +64,13 @@ export function fieldGuidePdf(): string {
   for (let page = 1; page <= GUIDE_PAGES; page += 1) {
     const id = objects.length + 1;
     const body = guidePage(page);
+    // The first heading is a marked link to the next page. Only its words should be selectable.
+    const link =
+      page === 1
+        ? ` /Annots [<< /Type /Annot /Subtype /Link /Rect [72 695 290 720] /Dest [${id + 2} 0 R /Fit] >>]`
+        : "";
     objects.push(
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${id + 1} 0 R >>`,
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> /Contents ${id + 1} 0 R${link} >>`,
       `<< /Length ${body.length} >>\nstream\n${body}\nendstream`,
     );
     kids.push(`${id} 0 R`);

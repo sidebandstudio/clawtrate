@@ -1,10 +1,27 @@
 // The unit run's own temporary folder (#866): what counts as left behind, what the failure
 // says, and which earlier runs' folders a new run removes.
-import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
-import { describe, expect, it } from "vitest";
-import setup, { leftBehind, leftMessage, passed, pruneRuns } from "./run-temp.ts";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import setup, {
+  leftBehind,
+  leftMessage,
+  type Machine,
+  passed,
+  pruneRuns,
+  whyOnDisk,
+} from "./run-temp.ts";
 import { tempDir } from "./temp-dir.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -30,7 +47,112 @@ const project = (files: Array<[state: string, passed: number]>, filter?: RegExp,
     },
   }) as unknown as Project;
 
+const GB = 2 ** 30;
+/** A Linux machine whose memory disk has room, but for what `but` says. */
+const machine = (but: Partial<Machine> = {}): Machine => ({
+  platform: "linux",
+  chosen: undefined,
+  disk: { type: 0x01021994, free: 6 * GB },
+  memory: 12 * GB,
+  ...but,
+});
+
+/** Sets up and ends one run with `disk` in place of the memory disk; `parent` is the system's folder. */
+function oneRun(parent: string, disk: string, facts: Machine) {
+  const said = vi.spyOn(console, "warn").mockImplementation(() => {});
+  for (const name of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(name, parent);
+  try {
+    const teardown = setup(project([["failed", 0]], undefined, 1), disk, () => facts);
+    const root = process.env.TMPDIR!;
+    const during = readdirSync(dirname(root));
+    teardown();
+    return { root, during, said: said.mock.calls.map(([line]) => String(line)) };
+  } finally {
+    said.mockRestore();
+    vi.unstubAllEnvs();
+  }
+}
+
 describe("the unit run's temporary folder", () => {
+  it("#5608: is in memory on Linux when there is room, and says so and how much was held", () => {
+    const parent = tempDir("clawtrate-run-temp-");
+    const disk = tempDir("clawtrate-run-temp-memory-");
+    const { root, during, said } = oneRun(parent, disk, machine());
+    expect(dirname(root)).toBe(disk);
+    expect(during).toEqual([basename(root)]);
+    expect(said).toEqual([
+      `The run's temporary folder is in memory: ${root} (6144 MB free)`,
+      expect.stringMatching(/ held at most \d+ MB during the run$/),
+    ]);
+    // The program that tried the disk is gone too, and nothing was made in the system's folder.
+    expect(readdirSync(disk)).toEqual([]);
+    expect(readdirSync(parent)).toEqual([]);
+  });
+
+  it("#5608: is on disk where memory can't hold it, and says why in the same line", () => {
+    const parent = tempDir("clawtrate-run-temp-");
+    const disk = tempDir("clawtrate-run-temp-memory-");
+    const { root, said } = oneRun(parent, disk, machine({ memory: GB }));
+    expect(dirname(root)).toBe(parent);
+    expect(said).toEqual([
+      `The run's temporary folder is on disk: ${root} (only 1024 MB of memory is free)`,
+    ]);
+    // The room is there, but no folder can be made.
+    const missing = oneRun(parent, join(disk, "gone"), machine());
+    expect(dirname(missing.root)).toBe(parent);
+    expect(missing.said).toEqual([expect.stringMatching(/^The run's .* is on disk: .*ENOENT/)]);
+    expect(readdirSync(parent)).toEqual([]);
+
+    expect(whyOnDisk(machine())).toBeUndefined();
+    expect(whyOnDisk(machine({ platform: "darwin" }))).toMatch(/^only Linux/);
+    expect(whyOnDisk(machine({ chosen: "/state/tmp" }))).toBe("the environment names it");
+    expect(whyOnDisk(machine({ disk: undefined }))).toMatch(/is not a memory disk$/);
+    expect(whyOnDisk(machine({ disk: { type: 0xef53, free: 6 * GB } }))).toMatch(/memory disk$/);
+    // What a container gets when nobody asks for more.
+    expect(whyOnDisk(machine({ disk: { type: 0x01021994, free: 64 * 2 ** 20 } }))).toMatch(
+      /has only 64 MB free$/,
+    );
+  });
+
+  it("#5608: makes room first, by removing the folder a run killed two hours ago left in memory", () => {
+    const disk = tempDir("clawtrate-run-temp-memory-");
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
+    const left = join(disk, `ctu-${gone}-old000`);
+    mkdirSync(left);
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    utimesSync(left, old, old);
+    oneRun(tempDir("clawtrate-run-temp-"), disk, machine({ memory: 0 }));
+    expect(readdirSync(disk)).toEqual([]);
+  });
+
+  // Only Linux keeps the folder in memory; the shell that removes it is any system's but Windows'.
+  it.skipIf(process.platform === "win32")(
+    "#5608: goes when its run is killed, also what a test locked in it",
+    async () => {
+      const root = join(tempDir("clawtrate-run-temp-"), "ctu");
+      mkdirSync(join(root, "locked", "inside"), { recursive: true });
+      chmodSync(join(root, "locked"), 0o000);
+      const module = pathToFileURL(join(ROOT, "test", "run-temp.ts")).href;
+      const run = spawn(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `const { removeWhenGone } = await import(${JSON.stringify(module)});
+           removeWhenGone(${JSON.stringify(root)});
+           console.log("ready");
+           setInterval(() => {}, 1000);`,
+        ],
+        { stdio: ["ignore", "pipe", "inherit"] },
+      );
+      onTestFinished(() => void run.kill("SIGKILL"));
+      await once(run.stdout, "data");
+      expect(existsSync(root)).toBe(true);
+      run.kill("SIGKILL");
+      await expect.poll(() => existsSync(root), { timeout: 10_000 }).toBe(false);
+    },
+  );
+
   it("judges a run whose tests all passed, but not one a name filter kept a file out of", () => {
     expect(passed(project([["passed", 3]]))).toBe(true);
     // A file skipped on this platform still counts: its author can move what it makes.

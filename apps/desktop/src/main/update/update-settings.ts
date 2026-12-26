@@ -23,6 +23,7 @@ export const UPDATE_SETTINGS = ["update_channel"] as const;
  * browser tests load this file, and must not reach the whole updater.
  */
 interface Updates {
+  readonly checkingWindowsInstallation?: boolean;
   get(): DesktopUpdateSnapshot;
   check(track: UpdateTrack | null, revision: number): Promise<DesktopUpdateReply>;
   download(offerId: string): Promise<DesktopUpdateReply>;
@@ -43,6 +44,15 @@ export function updateSettings(
   updates: Updates,
 ): AppSettingsPart & Required<Pick<AppSettingsPart, "update">> {
   const now = () => channel(updates.get().selectedTrack);
+  const windowsCheck = (): AppUpdateAnswer | undefined => {
+    if (updates.checkingWindowsInstallation) return { state: "busy" };
+    const { install } = updates.get();
+    if (
+      install.kind === "unavailable-in-this-build" &&
+      install.reason === "windows-registration-failed"
+    )
+      return { state: "failed" };
+  };
   return {
     settings: UPDATE_SETTINGS,
     async ask(ask): Promise<AppSettingAnswer> {
@@ -69,12 +79,16 @@ export function updateSettings(
         : answer;
     },
     async update(act): Promise<AppSettingAnswer> {
+      const pending = windowsCheck();
+      if (pending) return { update: pending };
       const before = standing(updates.get());
       // A check would drop a downloaded update, and the one offered is there to download.
       if (before && (before.state !== "offered" || act === "download"))
         return { update: await downloaded(updates, before, act) };
       const { selectedTrack, revision } = updates.get();
       const { outcome } = await updates.check(selectedTrack, revision);
+      const checked = windowsCheck();
+      if (checked) return { update: checked };
       const at = updates.get();
       const found = standing(at);
       if (found) return { update: await downloaded(updates, found, act) };
@@ -127,7 +141,7 @@ async function downloaded(
   const { state, install } = at;
   if (act !== "download" || state.kind !== "offered" || downloadBlocked(install)) return found;
   const run = updates.download(state.offerId).then(({ outcome }) => outcome);
-  // A refusal comes at once; a download that began is still going.
+  // A refusal comes at once. An accepted download may still be clearing an older file.
   const refused = await Promise.race([
     run,
     new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined))),

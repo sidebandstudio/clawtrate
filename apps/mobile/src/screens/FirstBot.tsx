@@ -43,7 +43,7 @@ export function FirstBot({
   first: NonNullable<FirstBotFlow["first"]>;
   active: boolean;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const navBar = useNavBar();
   const { send, redact } = useRuntime();
   const { connection } = state;
@@ -139,7 +139,6 @@ export function FirstBot({
               onChangeText={(name) => patch({ name })}
               placeholder="Name"
               placeholderTextColor={c["text-faint"]}
-              keyboardAppearance={scheme}
               editable={!working}
               maxLength={40}
               selectTextOnFocus
