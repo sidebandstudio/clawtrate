@@ -1328,30 +1328,46 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
       ? { shown: actions.map((each) => each.id), folded: [] as string[] }
       : foldHead(actions, width);
   const folded = actions.filter((each) => fold.folded.includes(each.id));
-  const entries = folded.flatMap(({ id, entries }) => entries.map((entry) => ({ id, entry })));
+  const entries = folded.flatMap(({ id, entries }) =>
+    entries.map((entry, part) => ({ id, part, entry })),
+  );
+  // Menu reuses its rows by position. Keep the action as other rows move in or out above it.
+  const [item, setItem] = useState<{ id: string; part: number; index: number } | null>(null);
+  const next = item
+    ? entries.findIndex(({ id, part }) => id === item.id && part === item.part)
+    : -1;
   if (open && entries.length === 0) setOpen(null);
 
   // When a resize removes the focused control, follow its action into the row or back to More.
-  const leaving = useRef<{ group: HTMLElement; head: Element; id: string } | null>(null);
+  const leaving = useRef<{ group: HTMLElement; head: Element; id: string; part: number } | null>(
+    null,
+  );
   const follow = (action?: string) => (group: HTMLSpanElement | null) => {
     if (!group) return;
     return () => {
       const at = document.activeElement;
       const head = group.parentElement;
       if (!at || !head || !group.contains(at)) return;
-      const index = [...group.querySelectorAll('[role="menuitem"]')].indexOf(at);
-      const id = action ?? entries[index]?.id ?? entries[0]?.id;
-      if (id) leaving.current = { group, head, id };
+      const id = action ?? item?.id ?? entries[0]?.id;
+      if (id) leaving.current = { group, head, id, part: action ? 0 : (item?.part ?? 0) };
     };
   };
   useLayoutEffect(() => {
     const was = leaving.current;
     leaving.current = null;
-    if (!was || was.group.isConnected || document.activeElement !== document.body) return;
-    const inline = was.head.querySelector<HTMLElement>(
-      `[data-head-action="${was.id}"] button:enabled`,
+    if (!was) return;
+    if (was.group.isConnected) {
+      // More is still there, but the chosen item now has its own button.
+      if (open?.parentElement !== was.group || !item || next >= 0) return;
+      if (!was.group.contains(document.activeElement)) return;
+      setOpen(null);
+    } else if (document.activeElement !== document.body) return;
+    const inline = was.head.querySelectorAll<HTMLButtonElement>(
+      `[data-head-action="${was.id}"] button`,
     );
-    (inline ?? was.head.querySelector<HTMLElement>(".reader-more > button"))?.focus();
+    const button = inline[was.part];
+    if (button && !button.disabled) button.focus();
+    else was.head.querySelector<HTMLElement>(".reader-more > button")?.focus();
   });
 
   const choose = (entry: MenuEntry) =>
@@ -1380,7 +1396,15 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
           </span>
         ))}
       {entries.length > 0 && (
-        <span className="reader-more" ref={follow()}>
+        <span
+          className="reader-more"
+          ref={follow()}
+          onFocus={({ currentTarget, target }) => {
+            const index = [...currentTarget.querySelectorAll('[role="menuitem"]')].indexOf(target);
+            const row = entries[index];
+            setItem(row ? { id: row.id, part: row.part, index } : null);
+          }}
+        >
           <button
             type="button"
             className="icon-button"
@@ -1399,6 +1423,7 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
               // Once that row has scrolled away under the held head, under the button.
               const under = row ? row.getBoundingClientRect().bottom - start + 4 : null;
               setMenuTop(under !== null && under > from.offsetHeight ? under : null);
+              setItem(null);
               setOpen((now) => (now ? null : from));
             }}
           >
@@ -1409,6 +1434,7 @@ export function HeadActions({ actions, width }: { actions: HeadItem[]; width: nu
               label="More actions"
               className="reader-more-menu"
               {...(menuTop === null ? {} : { style: { top: menuTop } })}
+              {...(next >= 0 && next !== item?.index ? { focusAt: next } : {})}
               entries={entries.map(({ entry }) => choose(entry))}
               trigger={open}
               onClose={(refocus) => {
