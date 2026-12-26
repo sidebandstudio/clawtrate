@@ -7,6 +7,7 @@ import {
   GIVE_UP_MS,
   initialState,
   QUIET_RETRY_MS,
+  removalLimitWords,
   removalStop,
   type ConnectionError,
   type BotHome,
@@ -2812,6 +2813,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       }
       return { kind: "not-let-in", ended };
     }
+    const full = removalLimitWords(failed);
+    if (full)
+      return { kind: "failed", name: shownName(machine), reason: `${full.title} ${full.line}` };
     if (!given.sent) return NOT_REACHED;
     const reason = machine.mismatch?.message;
     if (reason !== undefined) return { kind: "failed", name: shownName(machine), reason };

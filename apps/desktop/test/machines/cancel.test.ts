@@ -771,3 +771,22 @@ it("#6058: a pairing reserves the last slot before a yes and returns it when nob
   expect(store.cancelled.full).toBe(false);
   expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
 });
+
+it("#6058: a full list names a waiting computer and leaves a pasted SSH code unused", async () => {
+  const store = await unsaved(100);
+  const made = await pc({}, { store });
+  const { runtime, run, fake, box } = made;
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  const { code } = (await box.owner.call("device.code.create", { host: null })) as { code: string };
+  const address = new URL(box.owner.state.connection.gatewayUrl!).host;
+  const link = engineLink(address, code, undefined, box.owner.engineKey!);
+  expect(await runtime.connect(link, "window-one")).toEqual({
+    kind: "failed",
+    name: "box",
+    reason:
+      "Clawtrate can't add a computer right now. It still has to remove devices from connections you cancelled, and it can't save that list on this computer. Connect to Study again so Clawtrate can finish removing them, then try again.",
+  });
+  expect(fake.dials).toEqual([]);
+  expect(await box.devices()).toEqual([]);
+  expect(await takes(made, code)).toBe(true);
+});
