@@ -22,7 +22,7 @@ import {
   type NotificationResponse,
 } from "expo-notifications";
 import * as SecureStore from "expo-secure-store";
-import { Linking, type ViewProps } from "react-native";
+import { Linking, Settings, type ViewProps } from "react-native";
 import { devEngineHint, type DevEngineHint, type SimulatorCheck } from "./dev-engine.ts";
 import { createEngineSessions, type EngineSessions } from "./engine-session.ts";
 import { createSocketFactory, type PinnedSockets, type WebSocketConstructor } from "./socket.ts";
@@ -193,18 +193,23 @@ const iosTaps: Taps = {
 /** Each file opened in the app: the one that launched it, to the first listener only, then each. */
 export type Opened = (listener: (file: PickedFile) => void) => () => void;
 
+/** Where the scene keeps each file opened in the app (`config/with-opened-files.mjs`). */
+const OPENED_FILE = "clawtrate.openedFile";
+
 let launchFileTaken = false;
 const iosOpened: Opened = (listener) => {
-  // The app declares no URL scheme: iOS opens it only with a copy of a file (app.json).
-  const take = (url: string | null | undefined) => {
-    if (url?.startsWith("file:")) listener(openedFile(url));
+  // The app handles no links: of what iOS opens it with, only a copy of a file is its own (app.json).
+  const take = (url: unknown) => {
+    if (typeof url !== "string" || !url.startsWith("file:")) return;
+    // Taken, so the next launch doesn't open it again. A null never reaches iOS: the new
+    // architecture drops it on the way, so the key is emptied instead.
+    Settings.set({ [OPENED_FILE]: "" });
+    listener(openedFile(url));
   };
+  // One that launched the app came before anything listened: only the scene kept it.
   if (!launchFileTaken) {
     launchFileTaken = true;
-    // shortcut: on an iOS 27.3 release build this answers null for a file that launched the app,
-    // though UIKit hands the scene its URL, so only a file opened while the app runs reaches Import
-    // (#6036); fix where the scene's launch URL is lost before React Native reads it.
-    void Linking.getInitialURL().then(take, () => {});
+    take(Settings.get(OPENED_FILE));
   }
   const subscription = Linking.addEventListener("url", ({ url }) => take(url));
   return () => subscription.remove();

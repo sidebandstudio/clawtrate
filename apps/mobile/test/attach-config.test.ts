@@ -2,9 +2,10 @@
 // iOS app, "Files a person sends"): the camera alone, in plain words, and the reason the file
 // picker reads a file's date. The pickers themselves are checked in attachments.test.ts.
 
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 
 describe("the app's configuration for files", () => {
   it("#3718: storing pairing credentials does not add a Face ID prompt", () => {
@@ -56,6 +57,43 @@ describe("the app's configuration for files", () => {
       LSHandlerRank: "Owner",
       LSItemContentTypes: ["dev.clawtrate.bot"],
     });
+  });
+
+  it("#6036: the scene keeps a file that launches the app, which comes before JavaScript listens", async () => {
+    const app = JSON.parse(readFileSync(join(import.meta.dirname, "../app.json"), "utf8"));
+    expect(app.expo.plugins).toContain("./config/with-opened-files.mjs");
+    type Mod = (config: object) => Promise<unknown>;
+    const PLUGIN = "../config/with-opened-files.mjs";
+    const { default: withOpenedFiles, OPENED_FILE } = (await import(PLUGIN)) as {
+      default: (config: object) => { mods: { ios: { dangerous: Mod } } };
+      OPENED_FILE: string;
+    };
+    const projectRoot = tempDir("opened-files-");
+    const sources = join(projectRoot, "ios", "Clawtrate");
+    mkdirSync(sources, { recursive: true });
+    writeFileSync(join(sources, "AppDelegate.swift"), "");
+    // Expo's template, as `expo prebuild` writes it.
+    const template =
+      "internal import Expo\n\n@objc(SceneDelegate)\nclass SceneDelegate: ExpoAppSceneDelegate {\n  // Extension point for config plugins.\n}\n";
+    const scene = join(sources, "SceneDelegate.swift");
+    writeFileSync(scene, template);
+    const prebuild = () =>
+      withOpenedFiles({ name: "Clawtrate", slug: "clawtrate" }).mods.ios.dangerous({
+        name: "Clawtrate",
+        slug: "clawtrate",
+        modRequest: { projectRoot, platform: "ios", introspect: false },
+        modResults: {},
+      });
+    await prebuild();
+    // Run again, as a second prebuild does: still one override.
+    await prebuild();
+    const written = readFileSync(scene, "utf8");
+    expect(written.match(/openURLContexts URLContexts/g)).toHaveLength(1);
+    expect(written).toContain(
+      `UserDefaults.standard.set(file.absoluteString, forKey: "${OPENED_FILE}")`,
+    );
+    expect(written).toContain("super.scene(scene, openURLContexts: URLContexts)");
+    expect(written).toContain("  // Extension point for config plugins.\n}\n");
   });
 
   it("F-284: asks only for the camera, in plain words, and gives the reason the file picker reads a file's date", () => {

@@ -54,6 +54,7 @@
     },
     "plugins": [
       "./config/with-switcher-privacy.mjs",
+      "./config/with-opened-files.mjs",
       "./config/with-briefs.mjs",
       ["expo-secure-store", { "faceIDPermission": false }],
       "expo-notifications",
