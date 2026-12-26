@@ -131,8 +131,7 @@ function filesIn(dir: string) {
         if (found !== null) {
           const { info, sha256, homeId } = found.head;
           const bytes = readFileSync(path).subarray(found.from);
-          if (sha256)
-            return { info, content: bytes.toString("base64"), ...(homeId && { homeId }) };
+          if (sha256) return { info, content: bytes.toString("base64"), ...(homeId && { homeId }) };
         }
       } catch {
         // Not to be read: gone.

@@ -3,7 +3,7 @@
 // and one with no scope let their files go as the composer leaves, as before.
 //
 // A file added here is held by the host, and in the desktop app written to this device's disk too
-// (#6052): never by this page, which knows its id. One the engine keeps with the draft (a message
+// (#6134): never by this page, which knows its id. One the engine keeps with the draft (a message
 // taken back or refused, #4791) needs only the engine's id. Of both, the id and what the file is
 // are kept in the browser's storage beside the draft's words, and outlive the window. A file that
 // the disk doesn't have goes with it.
@@ -253,8 +253,7 @@ function sweepFiles(bridge: Host): void {
       const name = store.key(at) ?? "";
       attachmentIds.push(...idsIn(name, store.getItem(name) ?? ""));
     }
-  } catch {
-  }
+  } catch {}
   if (attachmentIds.length <= MAX_SWEPT_ATTACHMENTS)
     void bridge.invoke({ type: "sweepAttachments", attachmentIds }).catch(() => {});
 }

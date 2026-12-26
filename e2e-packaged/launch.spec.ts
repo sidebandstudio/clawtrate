@@ -1192,7 +1192,7 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
   expect(running(second), "the second process's engine, still running").toEqual([]);
 });
 
-test("#6052: files added to a message are there after a quit and after a forced end, and go with it", async () => {
+test("#6134: files added to a message are there after a quit and after a forced end, and go with it", async () => {
   test.skip(!WINDOWS, "a copy on macOS seals its data under a Keychain that is gone as it ends");
   test.setTimeout(240_000);
   const dir = realpathSync.native(
