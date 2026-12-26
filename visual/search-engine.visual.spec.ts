@@ -240,7 +240,43 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   test.describe(`The engine's search palette at ${size.name}`, () => {
     test.use(contextFor(size));
 
-    for (const theme of THEMES)
+    for (const theme of THEMES) {
+      test(`#1903: only full-screen Search explains the empty pane before typing and after clearing in ${theme}`, async ({
+        page,
+      }) => {
+        await openFixture(page, `scene=main&${OTTO_DISK}&search=on&routines=on`, theme);
+        await onEngine(page);
+        await page.keyboard.press("ControlOrMeta+K");
+        const palette = page.getByTestId("search-palette");
+        const field = palette.getByRole("combobox", { name: "Search" });
+        const hint = palette.getByText("Results appear here as you type.", { exact: true });
+        const idle = async () => {
+          await expect(field).toBeFocused();
+          await expect(field).toHaveAttribute("aria-expanded", "false");
+          await expect(field).toHaveAttribute(
+            "placeholder",
+            "Search bots, tasks, messages, files, links and settings",
+          );
+          await expect(palette.getByRole("status")).toBeEmpty();
+          await expect(hint).toBeVisible({ visible: !!size.phone });
+        };
+        await idle();
+        await settle(page);
+        await pictureOnly(page).toHaveScreenshot(`search-engine-idle-${theme}-${size.name}.png`);
+        if (size.phone) {
+          const head = (await palette.locator(".s-head").boundingBox())!;
+          const box = (await hint.boundingBox())!;
+          expect(box.x + box.width / 2).toBeCloseTo(size.width / 2, 0);
+          expect(box.y + box.height / 2).toBeCloseTo((head.y + head.height + size.height) / 2, 0);
+        }
+        await field.fill("router");
+        await expect(hint).toBeHidden();
+        await expect(palette.getByRole("option").first()).toBeVisible();
+        await expect(palette.getByRole("status")).not.toBeEmpty();
+        await field.clear();
+        await idle();
+      });
+
       test(`#1903: the no-results message sits in the centre of the results pane in ${theme}`, async ({
         page,
       }) => {
@@ -267,6 +303,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect.soft(Math.abs(offset.x)).toBeLessThan(2);
         expect.soft(Math.abs(offset.y)).toBeLessThan(2);
       });
+    }
 
     for (const scene of SCENES) {
       test(`F-033: the palette on the engine, ${scene.name}`, async ({ page }) => {

@@ -112,7 +112,8 @@
 .s-palette:focus-within .s-head {
   box-shadow: inset 0 -2px 0 var(--accent-line);
 }
-.s-cancel {
+.s-cancel,
+.s-idle {
   display: none;
 }
 
@@ -436,6 +437,12 @@
   }
   .s-cancel {
     display: inline-flex;
+  }
+  .s-idle {
+    display: block;
+    margin: auto;
+    padding: 8px 16px;
+    text-align: center;
   }
   .s-foot {
     display: none;

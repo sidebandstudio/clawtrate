@@ -2242,7 +2242,7 @@ export function SearchPalette({
             {choosing && !themesFirst ? "Back" : "Cancel"}
           </button>
         </div>
-        {(choosing || query !== "") && (
+        {choosing || query !== "" ? (
           <div
             className="s-body"
             ref={listRef}
@@ -2314,6 +2314,8 @@ export function SearchPalette({
             </div>
             {!noneAbove && statusLines}
           </div>
+        ) : (
+          where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
           ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}
