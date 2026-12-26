@@ -60,7 +60,7 @@ const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 /**
  * How long a downloaded file's check may take, and its one more read-back at Restart. On Windows
  * each read-back is a PowerShell run that compiles a C# helper. The check, with two of them,
- * usually ends within 1.5 s on a hosted runner, but sometimes stays at verifying past 5 s (#577).
+ * usually ends within 2 s on a hosted runner. The slowest one measured took 12 s (#577).
  */
 const checkWait = 30_000;
 
@@ -420,7 +420,11 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   await expect(stable).toBeChecked();
   await page.getByRole("button", { name: "Check for updates" }).click();
   await page.getByRole("button", { name: "Download", exact: true }).click();
-  await expect(line).toHaveText("The downloaded file doesn't match the update source.");
+  // Each new download makes its protected folders first, as the one above did.
+  await expect(line).toHaveText(
+    "The downloaded file doesn't match the update source.",
+    longWait(folderWait),
+  );
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const key = fileKeyFor(process.platform, process.arch)!;
   const files = manifest.files as Record<string, { size: number; sha512: string; url: string }>;
@@ -441,7 +445,10 @@ test("F-231: checks only the chosen feed and downloads matching bytes on request
   ]);
 
   await download.click();
-  await expect(line).toHaveText("The downloaded file doesn't match the update source.");
+  await expect(line).toHaveText(
+    "The downloaded file doesn't match the update source.",
+    longWait(folderWait),
+  );
   await expect(page.getByRole("button", { name: "Restart to Update", exact: true })).toHaveCount(0);
   const reading = await page.evaluate(() =>
     (window as unknown as ProbeWindow).clawtrateHost.desktopUpdates.get(),
