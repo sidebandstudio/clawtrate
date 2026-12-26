@@ -36,7 +36,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
-import type { Bot, FoundBot, NewBot } from "./index.ts";
+import type { Bot, FoundBot, NewBot, PathFacts } from "./index.ts";
 import {
   clearUnfinishedCreate,
   copyBot,
@@ -73,6 +73,7 @@ import {
 } from "./index.ts";
 import { worksElsewhere } from "./bot.ts";
 import { asMessage, BotError, inTurns } from "./files.ts";
+import { afterFolderRequests } from "./hold-windows.ts";
 import { SKILL_NOTHING_TO_UNDO, undoLearned, type LearnedSkill } from "./learned.ts";
 import { keepChanges, lookOutside } from "./changes.ts";
 import { isKeptAlwaysFile, keptAlways, removeKeptAlways } from "./kept-always.ts";
@@ -830,10 +831,7 @@ function refusalOf(error: unknown): { refused: string; kind?: RefusalKind } {
   return { refused: error.code === "changed" ? "stale" : sentence(error.message) };
 }
 
-/**
- * Why a second `bot.workspace` or `bot.workspace.search` of one connection is refused while its
- * first still reads.
- */
+/** Why a second folder listing or search on the same connection has to try again. */
 export const STILL_READING = "Another folder is still being read.";
 /** Why a search's query is refused. */
 const NOT_A_QUERY = `a search is one line of 1 to ${WORKSPACE_SEARCH_QUERY_MAX_CHARS} characters`;
@@ -901,6 +899,12 @@ export function folderFile(
   return read({ ...payload, botId }) as { value: FolderFilePiece } | { refused: string };
 }
 
+/** Check the task and bot only once the helper can take the read, on a live connection. */
+const fileReader =
+  (read: (payload: Payload, caller?: Caller) => ReturnType<DirectRequest>): DirectCall =>
+  (payload, signal, caller) =>
+    afterFolderRequests(() => (signal.aborted ? { refused: BAD_READ } : read(payload, caller)));
+
 /** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
 const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
 
@@ -919,6 +923,7 @@ export function botReaders(options: {
   preview?: TurnRunner["preview"];
   /** `unusedSkills` of a bot's folder; without it no skill is said to be unused. */
   unusedSkills?: (folder: string) => Promise<readonly string[]>;
+  folderReads?: Map<AbortSignal, Promise<unknown>>;
 }): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
   /** The looks for unused skills under way, by bot. */
@@ -939,8 +944,8 @@ export function botReaders(options: {
     }));
     return { value: { commands: sourced, at } };
   };
-  /** The connections, by their signal, with a folder being read. */
-  const reading = new WeakSet<AbortSignal>();
+  /** One folder read per connection, including a read finishing after its socket closed. */
+  const reading = options.folderReads ?? new Map<AbortSignal, Promise<unknown>>();
   /** What the folder's page asks for, checked before anything is read. */
   const folderPage = aboutReadyBot(record, (botId, payload) => {
     const { path = "", after = null } = payload;
@@ -1132,9 +1137,10 @@ export function botReaders(options: {
         mark: string | null;
         limit: number;
       };
-      reading.add(signal);
       try {
-        const { entries, next } = await listBotFolder(botsRoot, botId, path, mark, limit);
+        const page = listBotFolder(botsRoot, botId, path, mark, limit);
+        reading.set(signal, page);
+        const { entries, next } = await page;
         const after = next === null ? null : Buffer.from(next).toString("base64url");
         return { value: { entries, next: after } };
       } catch (error) {
@@ -1165,19 +1171,21 @@ export function botReaders(options: {
         query: string;
         limit: number;
       };
-      reading.add(signal);
       try {
-        return { value: await searchBotFolder(botsRoot, botId, query, limit) };
+        const search = searchBotFolder(botsRoot, botId, query, limit, { signal });
+        reading.set(signal, search);
+        return { value: await search };
       } catch (error) {
         return refusalOf(error);
       } finally {
         reading.delete(signal);
       }
     },
-    "bot.workspace.file": (payload: Payload, _signal?: AbortSignal, caller?: Caller) =>
+    "bot.workspace.file": fileReader((payload, caller) =>
       typeof payload.botId === "string"
         ? folderFile(record, botsRoot, payload.botId, payload, caller)
         : { refused: BAD_READ },
+    ),
     // With a team, null to everyone but the original owner: the page then says as it does wherever
     // it can't be told that there may be some.
     "bot.kept-always": aboutReadyBot(record, (botId, _payload, caller) =>
@@ -1282,6 +1290,8 @@ export function botCallers(options: {
   skillMoved?: (botId: string, name: string) => void;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
+  /** Where the engine puts no link: a skill of the bot's own comes back there. */
+  const noLinkAt = (botId: string) => () => shared?.waiting(botId) ?? [];
   const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
@@ -1391,7 +1401,7 @@ export function botCallers(options: {
         description: payloadText(payload, "description"),
         text: payloadText(payload, "text"),
       };
-      addSkill(botsRoot, botId, skill, reported, originOf(payload));
+      addSkill(botsRoot, botId, skill, reported, originOf(payload), noLinkAt(botId));
       const id = `bot-file-written:${randomUUID()}`;
       const written = { botId, skill: skill.name };
       record.commit({ id, kind: "bot.file.written", payload: written, at: Date.now() });
@@ -1473,7 +1483,7 @@ export function botCallers(options: {
         const archived = payloadText(payload, "archived");
         const name =
           shared?.restore(botId, archived, Date.now(), caller?.from) ??
-          restoreSkill(botsRoot, botId, archived);
+          restoreSkill(botsRoot, botId, archived, noLinkAt(botId));
         options.skillMoved?.(botId, name);
         const id = `bot-file-written:${randomUUID()}`;
         const written = { botId, skill: name };
@@ -1574,10 +1584,10 @@ const valueOf = <T>(
 export function taskFileReaders(options: {
   record: EngineRecord;
   botsRoot: string;
-}): Record<string, DirectRequest> {
+}): Record<string, DirectCall> {
   const { record, botsRoot } = options;
   return {
-    "task.files"(payload) {
+    "task.files": fileReader((payload) => {
       const { taskId, after = null, limit = TASK_FILES_PAGE } = payload;
       if (typeof taskId !== "string") return { refused: BAD_READ };
       if (after !== null && !Number.isSafeInteger(after)) return { refused: BAD_READ };
@@ -1597,16 +1607,24 @@ export function taskFileReaders(options: {
       if ("refused" in page) return page;
       // Each row inside is walked as a file read walks it: one reached through a link is outside.
       const inside = page.rows.filter((row) => row.outside === 0).map((row) => String(row.path));
-      const facts = isReady(record, page.botId)
+      const facts: PathFacts[] = isReady(record, page.botId)
         ? botPathFacts(botsRoot, page.botId, inside)
         : inside.map(() => ({ size: null, linked: false }));
+      // Keep the original cursor even on a page with no checked files. A missing file loses its
+      // pin, so never turn a failed check into a missing file or give its name to the caller.
+      let unchecked = 0;
       const factsOf = new Map(inside.map((path, index) => [path, facts[index]]));
-      const files = page.rows.map((row): TaskChangedFile => {
+      const files: TaskChangedFile[] = [];
+      for (const row of page.rows) {
         const fact = row.outside === 1 ? undefined : factsOf.get(String(row.path));
+        if (fact?.unsure) {
+          unchecked++;
+          continue;
+        }
         const outside = fact === undefined || fact.linked;
         const path = outside ? (String(row.path).split("/").at(-1) as string) : String(row.path);
         const size = outside ? null : fact.size;
-        return {
+        files.push({
           path,
           name: shownName(path),
           outside,
@@ -1616,11 +1634,18 @@ export function taskFileReaders(options: {
           ...(row.works_on != null && { worksOn: String(row.works_on) }),
           present: size !== null,
           size,
-        };
-      });
-      return { value: { files, next: page.next, complete: page.complete } };
-    },
-    "task.files.file"(payload: Payload, _signal?: AbortSignal, caller?: Caller) {
+        });
+      }
+      return {
+        value: {
+          files,
+          next: page.next,
+          complete: page.complete,
+          ...(unchecked > 0 && { unchecked }),
+        },
+      };
+    }),
+    "task.files.file": fileReader((payload, caller) => {
       const { taskId, path } = payload;
       if (typeof taskId !== "string" || typeof path !== "string") return { refused: BAD_READ };
       const found = valueOf<{ botId: string; listed: boolean }>(
@@ -1629,6 +1654,6 @@ export function taskFileReaders(options: {
       if ("refused" in found) return found;
       if (!found.listed) return { refused: "That file is not one the task changed." };
       return folderFile(record, botsRoot, found.botId, payload, caller);
-    },
+    }),
   };
 }

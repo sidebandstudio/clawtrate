@@ -4,7 +4,9 @@
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
   SSH_CHECK_OPTIONS,
+  SSH_KEYS_OPTIONS,
   SSH_QUIET_OPTIONS,
+  SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
   SSH_STREAM_OPTIONS,
   type CallOptions,
@@ -250,6 +252,35 @@ describe("programs on Windows", () => {
     installFake(join(own, "ssh.exe"));
     expect(await transport.run("box", "true", call)).toMatchObject({ code: 0 });
     expect(programs(fake)).toEqual(["ssh", "ssh"]);
+  });
+
+  it("#5657: `ssh` in no place says so, on Windows alone", async () => {
+    const fake = fakes(["ssh-keygen"], true);
+    const none = { code: null, stdout: "", stderr: "", timedOut: false, cut: false };
+    const { transport } = setUp({}, { fake });
+    expect(await transport.resolve("box", call)).toEqual({ ...none, missing: true });
+    expect(await transport.run("box", "true", call)).toEqual({ ...none, missing: true });
+    for (const platform of ["darwin", "linux"] as const) {
+      const other = machineTransport({
+        env: { ...fake.env(), PATH: fake.dir },
+        home: fake.home,
+        platform,
+      });
+      expect(await other.resolve("box", call), platform).toEqual(none);
+    }
+  });
+
+  it("#5657: asks `ssh` what became of each key, with every other option as ever, on Windows alone", async () => {
+    const { fake, transport } = setUp({ ssh: { stderr: "debug1: x\r\n", code: 255 } });
+    const said = await transport.triedKeys!("box", "true", call);
+    expect(said).toMatchObject({ code: 255, stderr: "debug1: x\r\n" });
+    const args = [
+      ...[...SSH_KEYS_OPTIONS, ...SSH_SAFE_OPTIONS, ...SSH_QUIET_OPTIONS, ...SSH_RUN_OPTIONS],
+      ...["--", "box", "true"],
+    ];
+    expect(fake.calls()).toEqual([{ program: "ssh", args, input: "" }]);
+    for (const platform of ["darwin", "linux"] as const)
+      expect(machineTransport({ env: {}, home: fake.home, platform }).triedKeys).toBeUndefined();
   });
 
   it("#2195: end whole at a time limit or an abort, by Windows' own taskkill, and by their handle where it fails", async () => {

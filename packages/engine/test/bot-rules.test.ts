@@ -566,6 +566,7 @@ describe("#5080: Ask first for running commands and going online", () => {
     expect(await update({ add: ["shell", "web"] })).toMatchObject({ ok: true });
     const bot = await shownBot(peer, botId, (each) => each.askFirst !== undefined);
     expect(bot).toMatchObject({ askFirst: ["shell", "web"], canAsk: { connected: true } });
+    expect(bot.askStatus).toEqual({ shell: "bypassable", web: "bypassable" });
     const taskId = made(await command(peer, "task.create", { botId, title: "Repo" }));
     await command(peer, "message.send", { taskId, text: "Check the repo" });
     expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
@@ -576,6 +577,31 @@ describe("#5080: Ask first for running commands and going online", () => {
     expect(await update({ remove: ["shell"] })).toMatchObject({ ok: true });
     const left = await shownBot(peer, botId, (each) => (each.askFirst as string[]).length === 1);
     expect(left.askFirst).toEqual(["web"]);
+  });
+
+  it("#4320: how well what a bot asks about first holds isn't known until its program is looked at, and the shell says it once a run did", async () => {
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done."] }]] });
+    const MESSAGE = "mcp__clawtrate__message_bot";
+    let looked = false;
+    vi.spyOn(agent, "capabilities").mockImplementation(() => ({
+      canSteer: true,
+      canResumeAfterRestart: true,
+      permissionModes: ["full-access", "ask"],
+      hasSpeedOption: false,
+      askFirst: true,
+      asksShellAndWeb: true,
+      asksEveryTime: looked ? true : "unknown",
+    }));
+    const { peer, botId } = await engineWith("claude", agent, () => void (looked = true));
+    const askFirst = ["shell", MESSAGE];
+    expect(await command(peer, "bot.update", { botId, askFirst })).toMatchObject({ ok: true });
+    const status = async () =>
+      (await shownBot(peer, botId, (each) => each.askFirst !== undefined)).askStatus;
+    expect(await status()).toEqual({ shell: "unknown", [MESSAGE]: "bypassable" });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Repo" }));
+    await command(peer, "message.send", { taskId, text: "Check the repo" });
+    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect(await status()).toEqual({ shell: "bypassable", [MESSAGE]: "bypassable" });
   });
 
   it("#5080: a bot on Codex can't be set to ask before running commands, going online or using a connected tool, and the engine says why", async () => {

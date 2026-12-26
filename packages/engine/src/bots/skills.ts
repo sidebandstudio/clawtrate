@@ -139,7 +139,7 @@ const otherPlace = (place: readonly string[]): readonly string[] =>
 const NO_FILE_INDEX = 0xffff_ffff_ffff_ffffn;
 
 /** On Windows, whether the ids are ones a volume gives when it keeps none: 0, or all ones. */
-const unkept = (entry: SeenId): boolean =>
+export const unkept = (entry: SeenId): boolean =>
   process.platform === "win32" &&
   (entry.dev === 0n || entry.ino === 0n || entry.ino === NO_FILE_INDEX);
 
@@ -533,13 +533,15 @@ async function makePlanned(
  * answered whole. `given` stands in for some of the system's calls. On Windows it waits for what
  * makes the junctions, which `signal` stops; elsewhere it answers once its calls are done. It works
  * in the folder first seen at `folder`, which must be the one `seen` when given; when there is none
- * such, each place is answered whole.
+ * such, each place is answered whole. `noLinkAt` are the paths, `/` between their parts, where no link
+ * goes: a skill the bot had there comes back to them.
  */
 export function linkSkills(
   folder: string,
   given: Partial<SkillCalls> = {},
   signal?: AbortSignal,
   seen?: SeenId,
+  noLinkAt: readonly string[] = [],
 ): LeftSkill[] | Promise<LeftSkill[]> {
   const calls: SkillCalls = { ...SYSTEM_CALLS, ...given };
   const top = topAt(folder);
@@ -549,6 +551,7 @@ export function linkSkills(
   const mine = skillsIn(top, ["skills"], calls);
   const own = mine.skills;
   const ownFolded = new Set(own.map(folded));
+  const waiting = new Set(noLinkAt.map(folded));
   const left: LeftSkill[] = [];
   // Each place read once: the agent's own skills there, each unreadable entry said.
   const found = new Map(SKILL_PLACES.map((place) => [place, skillsIn(top, place, calls, left)]));
@@ -573,6 +576,9 @@ export function linkSkills(
     // The agent's own skill folders in this place are not linked over.
     for (const name of here.skills) {
       if (!ownFolded.has(folded(name))) wanted.delete(name);
+    }
+    for (const name of [...wanted.keys()]) {
+      if (waiting.has(folded([...place, name].join("/")))) wanted.delete(name);
     }
     try {
       if (process.platform !== "win32") linkPlace(top, place, wanted, calls, left);

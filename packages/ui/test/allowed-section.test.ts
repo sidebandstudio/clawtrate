@@ -18,7 +18,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { AllowedSection } from "../src/bots/AllowedSection.tsx";
 import { BotRules } from "../src/bots/BotRules.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { keptRuleRow } from "../src/bots/rule-words.ts";
+import { askOffer, keptRuleRow } from "../src/bots/rule-words.ts";
 import { listDay } from "../src/format.ts";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -368,6 +368,67 @@ describe("#4315: Settings › Allowed without asking", () => {
     );
     expect(rules("kiro")).not.toContain("asks again");
     expect(rules(undefined)).toContain("Remove one and Otto asks again.");
+  });
+
+  it("#4320: Rules marks each Ask first row as the engine says it holds: Enforced, Bypassable with what makes it hold, or Not known yet", () => {
+    const list = ["mcp__clawtrate__message_bot", "mcp__mail__send"];
+    /** The words of each Ask first row for a bot of whose list the engine says `status`. */
+    const rows = (status?: string) => {
+      const all = {
+        tools: ["message_bot"],
+        on: { claude: ["own", "connected", "shell", "web"] },
+      };
+      const otto = bot("otto", "Otto", {
+        askFirst: list,
+        canAsk: { connected: true },
+        ...(status && { askStatus: Object.fromEntries(list.map((each) => [each, status])) }),
+      });
+      const page = renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: { getState: () => initialState } as unknown as ClawtrateBridge,
+          children: createElement(BotRules, {
+            bot: otto,
+            name: "Otto",
+            agent: "claude",
+            decides: undefined,
+            admin: true,
+            changed: { rules: null, allowed: null },
+            save: async () => {},
+            ask: {
+              offer: askOffer(otto, "claude", all)!,
+              t3Code: false,
+              save: async () => {},
+              look: async () => {},
+            },
+            remove: async () => {},
+            onBack: () => {},
+          }),
+        }),
+      );
+      const [, asked = ""] = page.split('data-testid="bot-ask-first-tools"');
+      return asked
+        .slice(0, asked.indexOf("</ul>"))
+        .split("<li")
+        .slice(1)
+        .map((row) => ({
+          tone: /data-tone="(\w+)"/u.exec(row)?.[1],
+          said: [...row.matchAll(/>([^<>]+)</gu)].map(([, text]) => text),
+        }));
+    };
+    const both = (tone: string | undefined, ...words: string[]) => [
+      { tone, said: ["Message another bot", "Starts a task with that bot.", ...words, "Remove"] },
+      { tone, said: ["Use mail to send", ...words, "Remove"] },
+    ];
+    expect(rows("enforced")).toEqual(both("ok", "Enforced"));
+    expect(rows("bypassable")).toEqual(
+      both(
+        "warn",
+        "Bypassable",
+        "Holds once Otto has Only these files and asks before running programs.",
+      ),
+    );
+    expect(rows("unknown")).toEqual(both(undefined, "Not known yet"));
+    expect(rows()).toEqual(both(undefined, "Not known yet"));
   });
 
   it("#5080: what Claude Code kept isn't said to count or not on such an agent", async () => {

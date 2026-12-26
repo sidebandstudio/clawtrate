@@ -6,11 +6,14 @@ import {
   type AgentAdapter,
   type AgentCapabilities,
   ASK_FIRST_TOOLS,
+  type BotRules,
+  RULES_ENFORCED,
+  ruleStatuses,
   ScriptedAgent,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { canAsk } from "../src/bots/can-ask.ts";
+import { askStatus, canAsk } from "../src/bots/can-ask.ts";
 import { botUpdate } from "../src/bots/record.ts";
 import { notGivenTo } from "../src/tools/server.ts";
 import type * as Frames from "../src/wire/frames.ts";
@@ -245,6 +248,137 @@ describe("#4320: what a bot can be asked about first", () => {
     };
     expect(await rowTo(SECRET)).toHaveProperty("canAsk");
     expect(await rowTo(device)).not.toHaveProperty("canAsk");
+  });
+
+  describe("how well what is on the list holds", () => {
+    const MAIL = "mcp__mail__send";
+    const OWN = own("message_bot");
+    const ALL = [OWN, MAIL, "web", "shell"];
+    const ONLY_NOTES = { deny: [], writeOnly: ["notes.md"] };
+    const claude: Says = { ...SAYS.claude, asksEveryTime: true };
+    /** Each status of a bot with `askFirst`, whose program here says `says`. */
+    const held = (askFirst: string[], rules: BotRules | null, says?: Says, agent = "claude") =>
+      askStatus({ here: () => says, there: () => undefined })()({
+        id: "bot-1",
+        agent,
+        rules,
+        askFirst,
+      });
+    const each = (list: string[], status: string) =>
+      Object.fromEntries(list.map((one) => [one, status]));
+
+    it("#4320: is enforced once the bot's files are limited and programs are off or asked about too, for Clawtrate's own tools as for the rest", () => {
+      expect(held(ALL, ONLY_NOTES, claude)).toEqual(each(ALL, "enforced"));
+      const off = { deny: ["shell"], writeOnly: [] };
+      expect(held([OWN, MAIL, "web"], off, claude)).toEqual(each([OWN, MAIL, "web"], "enforced"));
+      expect(held(["shell"], ONLY_NOTES, claude)).toEqual({ shell: "enforced" });
+    });
+
+    it("#4320: is bypassable while the bot may change any file or run programs unasked, and always on Codex and OpenCode", () => {
+      expect(held(ALL, null, claude)).toEqual(each(ALL, "bypassable"));
+      expect(held([OWN, MAIL], { deny: ["shell"] }, claude)).toEqual(
+        each([OWN, MAIL], "bypassable"),
+      );
+      expect(held([OWN, MAIL, "web"], ONLY_NOTES, claude)).toEqual(
+        each([OWN, MAIL, "web"], "bypassable"),
+      );
+      const strict = { deny: ["shell"], writeOnly: [] };
+      for (const agent of ["codex", "opencode"])
+        expect(held([OWN], strict, SAYS[agent] ?? {}, agent)).toEqual({ [OWN]: "bypassable" });
+    });
+
+    it("#4320: is what a rule turning the same tool off would be, with programs off", () => {
+      for (const agent of ["claude", "codex"])
+        for (const more of [{}, { writeOnly: ["notes.md"] }]) {
+          const denied = { deny: ["shell", OWN], ...more };
+          const asked = held([OWN], { deny: ["shell"], ...more }, SAYS[agent], agent);
+          expect(asked).toEqual({
+            [OWN]: ruleStatuses(denied, RULES_ENFORCED[agent]!).deny[OWN],
+          });
+        }
+    });
+
+    it("#4320: isn't enforced on a program that can't ask, or one too old to", () => {
+      expect(held([MAIL, "web", "shell"], ONLY_NOTES, SAYS.codex, "codex")).toEqual(
+        each([MAIL, "web", "shell"], "not-enforced"),
+      );
+      const old = { ...claude, asksEveryTime: "needs-update" } as const;
+      // With programs not asked about, what the engine itself asks about can be got around.
+      expect(held(ALL, ONLY_NOTES, old)).toEqual({
+        ...each(ALL, "not-enforced"),
+        [OWN]: "bypassable",
+      });
+      expect(held([OWN], null, {}, "kiro")).toEqual({ [OWN]: "not-enforced" });
+    });
+
+    it("#4320: isn't known while the program hasn't been looked at, and Clawtrate's own tools are then only where it hangs on that", () => {
+      for (const says of [
+        undefined,
+        SAYS.claude,
+        { ...claude, asksEveryTime: "unknown" },
+      ] as const) {
+        expect(held(ALL, ONLY_NOTES, says)).toEqual(each(ALL, "unknown"));
+        expect(held(ALL, null, says)).toEqual({ ...each(ALL, "unknown"), [OWN]: "bypassable" });
+        expect(held([OWN], { deny: ["shell"], writeOnly: [] }, says)).toEqual({
+          [OWN]: "enforced",
+        });
+      }
+    });
+
+    it("#4320: goes by the computer the bot works on, and isn't known while that isn't connected", () => {
+      const there = (says: Says | undefined) =>
+        askStatus({ here: () => claude, there: () => says })()({
+          id: "bot-1",
+          agent: "claude",
+          worksOn: "far",
+          rules: ONLY_NOTES,
+          askFirst: [MAIL, "shell"],
+        });
+      expect(there(claude)).toEqual({ [MAIL]: "enforced", shell: "enforced" });
+      expect(there(undefined)).toEqual({ [MAIL]: "unknown", shell: "unknown" });
+      // An engine there from before a bot could ask, and one from before programs and the web.
+      expect(there({})).toEqual({ [MAIL]: "not-enforced", shell: "not-enforced" });
+      expect(there({ askFirst: true, asksEveryTime: true })).toEqual({
+        [MAIL]: "bypassable",
+        shell: "not-enforced",
+      });
+    });
+
+    it("#4320: leaves out what the rules turn off, and says nothing for a bot with none on its list", () => {
+      expect(held([MAIL, "web"], { deny: ["mcp__mail"] }, claude)).toEqual({ web: "bypassable" });
+      expect(held([], null, claude)).toBeUndefined();
+    });
+
+    it("#4320: is in each row of the shell, a Member's too, and is sent again once the program is looked at", async () => {
+      let says: Says = { ...claude, asksEveryTime: "needs-update" };
+      const path = recordPath();
+      const record = testRecord(path);
+      const db = new DatabaseSync(path);
+      onTestFinished(() => db.close());
+      db.prepare("UPDATE bots SET agent = 'claude', ask_first_json = ?").run(
+        JSON.stringify([MAIL]),
+      );
+      addPerson(db, "sam");
+      const device = addDevice(record, db, "sam", ["read", "operate"]);
+      const { port } = await serve(record, {
+        askStatus: askStatus({ here: () => says, there: () => undefined }),
+        canAskEveryTime: () => says.asksEveryTime as boolean | "needs-update",
+        async canAskEveryTimeNow() {
+          await Promise.resolve();
+          says = claude;
+          return true;
+        },
+      });
+      const me = await owner(port);
+      me.send({ t: "follow", stream: "shell" });
+      expect((await rowOf(me)).askStatus).toEqual({ [MAIL]: "not-enforced" });
+      expect((await rowOf(me)).askStatus).toEqual({ [MAIL]: "bypassable" });
+      const sam = await connect(port);
+      sam.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: device });
+      expect(await sam.next()).toMatchObject({ t: "welcome" });
+      sam.send({ t: "follow", stream: "shell" });
+      expect((await rowOf(sam)).askStatus).toEqual({ [MAIL]: "bypassable" });
+    });
   });
 
   it("#4320: an engine whose Claude Code is too old to ask before a connected tool says so of its bot", async () => {

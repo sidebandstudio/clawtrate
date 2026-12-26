@@ -23,7 +23,7 @@ export {
 } from "./commands.ts";
 export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
-export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
+export { isFileInside, pathFacts, type PathFacts, steadyPathFacts, walkedFolder } from "./paths.ts";
 export {
   LOADED_BELOW,
   LOADED_FILES,

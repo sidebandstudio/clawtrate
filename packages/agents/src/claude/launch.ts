@@ -426,8 +426,12 @@ const askRules = (askFirst: readonly string[]): string[] =>
     pattern === "shell" ? [...SHELL_TOOLS] : pattern === "web" ? [] : [pattern],
   );
 
-/** Whether the bot's rules refuse commands: its shell, or a tool that runs a skill's. */
-const refusesCommands = ({ rules }: OpenSessionInput): boolean =>
+/**
+ * Whether a skill's commands are refused: by the bot's rules, its shell or a tool that runs them, or
+ * while it asks before each command, as no card can be put where a skill loads.
+ */
+const refusesCommands = ({ rules, askFirst }: OpenSessionInput): boolean =>
+  askFirst?.includes("shell") === true ||
   rules?.deny.some((pattern) => ["shell", "Bash", "PowerShell"].includes(pattern)) === true;
 
 /** Whether how a session is started goes by the program's version (`skillCommands`). */

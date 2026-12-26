@@ -10,6 +10,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -20,6 +21,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import type * as Junctions from "../src/bots/junctions.ts";
 import { createBot, linkBotSkills, readBotFile, removeBot, restoreBot } from "../src/bots/index.ts";
 import { learnedSkills, readSkills } from "../src/bots/learned.ts";
 import { NO_REMOVED_SKILL, skillBackTaken } from "../src/bots/skill-edits.ts";
@@ -35,6 +37,9 @@ import {
   LIBRARY_COPY_UNWRITABLE,
   LIBRARY_PLACE_MAX_MS,
   LIBRARY_COPY_TAKEN,
+  libraryCopyBlocked,
+  libraryOwnUnchecked,
+  libraryOwnWaits,
   type OwnSkill,
 } from "../src/library/copies.ts";
 import { forgetLibraryBot, libraryLeftKey, libraryOwnKey } from "../src/library/forget.ts";
@@ -46,6 +51,7 @@ import {
   libraryOwnSkill,
   type SkillStanding,
 } from "../src/library/library.ts";
+import type * as SharedLink from "../src/library/shared-link.ts";
 import {
   LIBRARY_COPY_GONE,
   LIBRARY_KEEP_MS,
@@ -62,15 +68,48 @@ const disk = vi.hoisted(() => ({
   before: undefined as ((what: string, path: string, to?: string) => void) | undefined,
   /** Called once a rename is done, so before the record says so. */
   renamed: undefined as (() => void) | undefined,
+  /** Called before each check of a link that stands where one of the bot's own did. */
+  looking: undefined as ((path: string) => void) | undefined,
+  /** A link that can't be read, and an entry whose volume gives it these ids. */
+  unread: undefined as string | undefined,
+  ids: undefined as { path: string; dev?: bigint; ino?: bigint } | undefined,
+  /** A folder that can't be listed, or one whose entries can't be looked at. */
+  shut: undefined as { path: string; what: "readdirSync" | "lstatSync" } | undefined,
+  /** The folder in which each call that goes through a link is kept, and those calls. */
+  through: undefined as { root: string; calls: string[] } | undefined,
 }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof fs>();
   const watched = (what: "renameSync" | "rmSync" | "mkdirSync" | "openSync" | "unlinkSync") =>
     ((...args: [string, string]) => {
+      for (const path of what === "renameSync" ? args : [args[0]]) reaching(what, path);
       disk.before?.(what, String(args[0]), String(args[1]));
       const done = (real[what] as (...args: unknown[]) => unknown)(...args);
       if (what === "renameSync") disk.renamed?.();
       return done;
+    }) as never;
+  /** Whether the path in `root`, or a folder on its way, is a link: these calls go through it. */
+  const isLinked = (root: string, path: string): boolean =>
+    path.startsWith(`${root}/`) &&
+    (real.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true ||
+      isLinked(root, join(path, "..")));
+  /** These calls take a link itself, so only one on the way to it counts. */
+  const reaching = (what: string, path: string) => {
+    const { through } = disk;
+    if (through && isLinked(through.root, join(String(path), "..")))
+      through.calls.push(`${what} ${path}`);
+  };
+  const refusing = (what: string, path: string) => {
+    if (what === disk.shut?.what && path === disk.shut.path)
+      throw Object.assign(new Error("Not allowed."), { code: "EACCES" });
+  };
+  const following = (what: "statSync" | "existsSync" | "readdirSync") =>
+    ((...args: [string]) => {
+      refusing(what, String(args[0]));
+      const { through } = disk;
+      if (through && isLinked(through.root, String(args[0])))
+        through.calls.push(`${what} ${args[0]}`);
+      return (real[what] as (...args: unknown[]) => unknown)(...args);
     }) as never;
   return {
     ...real,
@@ -79,8 +118,50 @@ vi.mock("node:fs", async (original) => {
     mkdirSync: watched("mkdirSync"),
     openSync: watched("openSync"),
     unlinkSync: watched("unlinkSync"),
+    // As on Windows, where a junction is a folder to this call.
+    rmdirSync: ((path: string) => {
+      disk.before?.("rmdirSync", String(path));
+      if (real.lstatSync(path).isSymbolicLink()) real.unlinkSync(path);
+      else real.rmdirSync(path);
+    }) as never,
+    statSync: following("statSync"),
+    existsSync: following("existsSync"),
+    readdirSync: following("readdirSync"),
+    readlinkSync: ((path: string) => {
+      reaching("readlinkSync", path);
+      if (path === disk.unread) throw new Error("Not now.");
+      return real.readlinkSync(path);
+    }) as never,
+    lstatSync: ((path: string, how?: { bigint?: boolean }) => {
+      reaching("lstatSync", path);
+      refusing("lstatSync", join(path, ".."));
+      const entry = real.lstatSync(path, how as never);
+      if (path === disk.ids?.path && how?.bigint) Object.assign(entry, disk.ids);
+      return entry;
+    }) as never,
   };
 });
+
+vi.mock("../src/library/shared-link.ts", async (original) => {
+  const real = await original<typeof SharedLink>();
+  const linkTo: typeof real.linkTo = (path, to) => {
+    disk.looking?.(path);
+    return real.linkTo(path, to);
+  };
+  return { ...real, linkTo };
+});
+
+/** Windows PowerShell makes the junctions there: here each is a link to the same whole path. */
+vi.mock("../src/bots/junctions.ts", async (original) => ({
+  ...(await original<typeof Junctions>()),
+  makeJunctions: (async (bot, _id, places) =>
+    places.map(({ parts, links }) => {
+      for (const { from, name } of links) {
+        symlinkSync(join(bot, from.replace("\\", "/"), name), join(bot, ...parts, name));
+      }
+      return { made: links.map(({ name }) => name), taken: [], stopped: false };
+    })) satisfies typeof Junctions.makeJunctions,
+}));
 
 const DAY = 24 * 60 * 60 * 1000;
 const main = (text: string, name = "tide") =>
@@ -171,6 +252,18 @@ function open(home: string) {
     on: (skillId: string) =>
       valueOf<{ on: string[] }>(library.readers["library.skill"]!({ skillId }) as Answer).on,
   };
+}
+
+/** A junction to `target` at `path`, in place of the link there, as Windows reads one: the whole path. */
+function junction(target: string, path: string) {
+  rmSync(path, { force: true });
+  symlinkSync(target, path, "junction");
+}
+/** A skill in a folder that isn't the bot's. */
+function otherSkill() {
+  const folder = tempDir("other-skill-");
+  writeFileSync(join(folder, "SKILL.md"), "Other.\n");
+  return folder;
 }
 
 /** Two bots, and `tide` shared from `bot-1`'s own skill, with a script, and switched on for `bot-2`. */
@@ -1330,7 +1423,7 @@ describe("a bot's own skill of a shared one's name", () => {
       vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
       onTestFinished(() => void vi.unstubAllGlobals());
       await at.library.copies.place("bot-2", "undo", false);
-      expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+      expect(at.why(at.tide.id)).toBe(libraryOwnWaits("skills/tide"));
       expect(at.archived()).toEqual(archived);
       expect(lstatSync(link).ino).toBe(before);
       expect(readlinkSync(link)).toBe(target);
@@ -1353,13 +1446,10 @@ describe("a bot's own skill of a shared one's name", () => {
       const at = await withOwn(".agents/skills/tide");
       at.give();
       await at.run();
-      const target = join(at.folder(), "skills/tide");
+      const target = otherSkill();
       const link = join(at.folder(), ".agents/skills/tide");
-      for (const place of PLACES) {
-        const path = join(at.folder(), place, "tide");
-        rmSync(path);
-        symlinkSync(target, path, "junction");
-      }
+      junction(join(at.folder(), "skills/tide"), join(at.folder(), PLACES[0]!, "tide"));
+      junction(target, link);
       const before = lstatSync(link).ino;
       const archived = at.archived();
       expect(Object.values(archived)).toEqual([MINE]);
@@ -1369,7 +1459,7 @@ describe("a bot's own skill of a shared one's name", () => {
       onTestFinished(() => void vi.unstubAllGlobals());
       if (when !== "directly") {
         await next.library.copies.place("bot-2", "undo", false);
-        expect(next.why(at.tide.id)).toBe(skillBackTaken("tide"));
+        expect(next.why(at.tide.id)).toBe(libraryOwnWaits(".agents/skills/tide"));
         expect(next.skills()).toEqual(copy("One."));
         expect(next.archived()).toEqual(archived);
       }
@@ -1377,10 +1467,11 @@ describe("a bot's own skill of a shared one's name", () => {
       else valueOf(next.call("library.delete", { skillId: at.tide.id }));
       await next.library.copies.place("bot-2", "remove", false);
       expect(next.skills()).toEqual({});
-      expect(next.why(at.tide.id)).toBe(skillBackTaken("tide"));
+      expect(next.why(at.tide.id)).toBe(libraryOwnWaits(".agents/skills/tide"));
       expect(next.archived()).toEqual(archived);
       expect(lstatSync(link).ino).toBe(before);
       expect(readlinkSync(link)).toBe(target);
+      expect(tree(target)).toEqual({ "SKILL.md": "Other.\n" });
       rmSync(link);
       await next.library.copies.place("bot-2", "restore", false);
       expect(next.why(at.tide.id)).toBeUndefined();
@@ -1459,22 +1550,751 @@ describe("a bot's own skill of a shared one's name", () => {
     await at.run();
     const archived = at.archived();
     expect(Object.values(archived).sort()).toEqual([MINE, "The other.\n"]);
-    const target = join(at.folder(), "skills/tide");
-    for (const place of PLACES) {
-      const path = join(at.folder(), place, "tide");
-      rmSync(path);
-      symlinkSync(target, path, "junction");
-    }
+    const target = otherSkill();
+    junction(join(at.folder(), "skills/tide"), join(at.folder(), PLACES[0]!, "tide"));
+    junction(target, link);
     const before = lstatSync(link).ino;
     at.undo();
     vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
     onTestFinished(() => void vi.unstubAllGlobals());
     await at.library.copies.place("bot-2", "undo", false);
-    expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+    expect(at.why(at.tide.id)).toBe(libraryOwnWaits(".agents/skills/tide"));
     expect(at.archived()).toEqual(archived);
     expect(at.skills()).toEqual(copy("One."));
     expect(lstatSync(link).ino).toBe(before);
     expect(readlinkSync(link)).toBe(target);
+  });
+
+  const ACTIONS = ["Undo", "Off", "Delete"] as const;
+  /** Which check of a link comes right before it goes: a rename builds a copy between two of them. */
+  const lastLook = (action: string): number => (action === "Rename" ? 3 : 2);
+  /** The bot's own skill in each of `places`, aside for the shared one, with a junction to it in both. */
+  const aside = async (...places: string[]) => {
+    const at = await withOwn(`${places[0]}/tide`);
+    at.put(`${places[0]}/tide/notes/moon.md`, "Full.\n");
+    for (const place of places.slice(1)) {
+      rmSync(join(at.folder(), place, "tide")); // The engine's link.
+      at.put(`${place}/tide/SKILL.md`, "The other.\n");
+    }
+    at.give();
+    await at.run();
+    return { ...at, ...linked(at) };
+  };
+  const linked = (
+    at: Pick<ReturnType<typeof setUp>, "folder" | "call" | "library" | "tide" | "off" | "rename">,
+  ) => {
+    const shared = join(at.folder(), "skills/tide");
+    const paths = PLACES.map((place) => join(at.folder(), place, "tide"));
+    for (const path of paths) junction(shared, path);
+    return {
+      shared,
+      paths,
+      own: (place: string) => tree(join(at.folder(), place, "tide")),
+      /** The bot's next run on Windows, after `action` if one is given. */
+      next: async (action?: (typeof ACTIONS)[number] | "Rename", system = "win32") => {
+        const skillId = at.tide.id;
+        if (action === "Undo") valueOf(at.call("library.undo", { skillId, botId: "bot-2" }));
+        else if (action === "Off") at.off();
+        else if (action === "Rename") at.rename("tides");
+        else if (action === "Delete") valueOf(at.call("library.delete", { skillId }));
+        vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
+        try {
+          await at.library.copies.place("bot-2", `after ${action}`, false);
+        } finally {
+          vi.unstubAllGlobals();
+        }
+      },
+    };
+  };
+  const OWN = { "SKILL.md": MINE, "notes/moon.md": "Full.\n" };
+
+  it.each(ACTIONS.flatMap((action) => PLACES.map((place) => [action, place] as const)))(
+    "#2112: Windows %s takes the junction to the shared copy away and brings the bot's own skill back to %s",
+    async (action, place) => {
+      const at = await aside(place);
+      const other = at.paths[PLACES.indexOf(place) === 0 ? 1 : 0]!;
+      const before = lstatSync(other).ino;
+      for (const what of [action, undefined]) {
+        await at.next(what);
+        expect(at.why(at.tide.id)).toBeUndefined();
+        expect(at.own(place)).toEqual(OWN);
+        expect(at.archived()).toEqual({});
+        expect(at.skills()).toEqual({});
+        // The same junction where none of its own stood stays.
+        expect(lstatSync(other).ino).toBe(before);
+        expect(readlinkSync(other)).toBe(at.shared);
+      }
+    },
+  );
+
+  it.each(ACTIONS)(
+    "#2112: Windows %s brings two of the bot's own back, each to its place",
+    async (action) => {
+      const at = await aside(...PLACES);
+      await at.next(action);
+      expect(at.why(at.tide.id)).toBeUndefined();
+      expect(PLACES.map(at.own)).toEqual([OWN, { "SKILL.md": "The other.\n" }]);
+      expect(at.archived()).toEqual({});
+    },
+  );
+
+  it("#2112: Windows Undo moves neither original and takes no junction away when only the second place is blocked", async () => {
+    for (const first of ["free", "a junction to the shared copy"]) {
+      const at = await aside(...PLACES);
+      const target = otherSkill();
+      junction(target, at.paths[1]!);
+      if (first === "free") rmSync(at.paths[0]!);
+      const seen = () => at.paths.map((path) => lstatSync(path, { throwIfNoEntry: false })?.ino);
+      const [before, archived] = [seen(), at.archived()];
+      await at.next("Undo");
+      expect(at.why(at.tide.id), first).toBe(libraryOwnWaits(".agents/skills/tide"));
+      expect(at.archived(), first).toEqual(archived);
+      expect(at.skills(), first).toEqual(copy("One."));
+      expect(seen(), first).toEqual(before);
+      expect(tree(target), first).toEqual({ "SKILL.md": "Other.\n" });
+    }
+  });
+
+  it.each([
+    ["Off", 0],
+    ["Off", 1],
+    ["Delete", 0],
+    ["Delete", 1],
+    ["Rename", 0],
+    ["Rename", 1],
+  ] as const)(
+    "#2112: Windows %s brings an original back to its free place while the other place (%i) is blocked",
+    async (action, blocked) => {
+      for (const how of ["blocked", "blocked before the last check"]) {
+        const at = await aside(...PLACES);
+        const path = at.paths[blocked]!;
+        const target = otherSkill();
+        let looks = 0;
+        onTestFinished(() => void (disk.looking = undefined));
+        if (how === "blocked") junction(target, path);
+        else {
+          disk.looking = (looked) => {
+            if (looked === path && ++looks === lastLook(action)) junction(target, path);
+          };
+        }
+        await at.next(action);
+        disk.looking = undefined;
+        const texts = [OWN, { "SKILL.md": "The other.\n" }];
+        expect(at.why(at.tide.id), how).toBe(libraryOwnWaits(`${PLACES[blocked]}/tide`));
+        expect(at.own(PLACES[1 - blocked]!), how).toEqual(texts[1 - blocked]);
+        expect(readlinkSync(path), how).toBe(target);
+        expect(Object.values(at.archived()), how).toEqual(Object.values(texts[blocked]!));
+        expect(at.skills(), how).toEqual(action === "Rename" ? copy("One.", "tides") : {});
+        rmSync(path);
+        await at.next();
+        expect(at.why(at.tide.id), how).toBeUndefined();
+        expect(PLACES.map(at.own), how).toEqual(texts);
+        expect(at.archived(), how).toEqual({});
+        expect(tree(target), how).toEqual({ "SKILL.md": "Other.\n" });
+      }
+    },
+  );
+
+  it.each(["free", "blocked"])(
+    "#2112: after a rename on Windows the bot has the shared skill under its new name, with later edits, and its own under the old one, with that place %s",
+    async (place) => {
+      for (const own of PLACES) {
+        const at = await aside(own);
+        const path = join(at.folder(), own, "tide");
+        const other = at.paths.find((each) => each !== path)!;
+        const target = otherSkill();
+        if (place === "blocked") junction(target, path);
+        await at.next("Rename");
+        const said = place === "blocked" ? libraryOwnWaits(`${own}/tide`) : undefined;
+        expect(at.why(at.tide.id), own).toBe(said);
+        expect(at.skills(), own).toEqual(copy("One.", "tides"));
+        if (place === "blocked") expect(readlinkSync(path), own).toBe(target);
+        else expect(at.own(own), own).toEqual(OWN);
+        expect(readlinkSync(other), own).toBe(at.shared);
+        const [skillId, versionId] = [at.tide.id, at.tide.version];
+        const text = main("Two.", "tides");
+        const edited = valueOf(at.call("library.edit", { skillId, versionId, text }));
+        await at.next();
+        expect(at.row(skillId), own).toMatchObject({ version_id: edited.versionId });
+        expect(at.skills(), own).toEqual(copy("Two.", "tides"));
+        if (place === "blocked") rmSync(path);
+        await at.next();
+        expect(at.why(skillId), own).toBeUndefined();
+        expect(at.own(own), own).toEqual(OWN);
+        expect(at.archived(), own).toEqual({});
+      }
+    },
+  );
+
+  it("#2112: a rename on Windows leaves the junction where the copy of the old name stays: one the bot changed, or while the new name is taken", async () => {
+    for (const what of ["changed", "taken"]) {
+      const at = await aside(PLACES[0]!);
+      if (what === "changed") at.put("skills/tide/SKILL.md", "Edited.\n");
+      else at.put("skills/tides/SKILL.md", "Another.\n");
+      const before = at.skills();
+      await at.next("Rename");
+      expect(at.why(at.tide.id), what).toBe(
+        what === "taken" ? LIBRARY_COPY_TAKEN : libraryOwnWaits(".claude/skills/tide"),
+      );
+      expect(at.skills(), what).toEqual(before);
+      expect(readlinkSync(at.paths[0]!), what).toBe(at.shared);
+      expect(Object.values(at.archived()), what).toEqual(Object.values(OWN));
+    }
+  });
+
+  it.each(["a run", "a skill added", "a skill put back"])(
+    "#2112: %s puts no link on Windows where an original still waits to go back, and the next run brings it back",
+    async (how) => {
+      const at = await aside(...PLACES);
+      at.put("skills/reef/SKILL.md", main("Reefs.", "reef"));
+      const { archived } = valueOf(at.fromApp("bot.skill.remove", { name: "reef" }));
+      onTestFinished(() => void (disk.before = undefined));
+      disk.before = (what, _path, to) => {
+        if (what === "renameSync" && to === at.paths[1]) throw new Error("Held open.");
+      };
+      await at.next("Off");
+      disk.before = undefined;
+      expect(at.why(at.tide.id)).toBe(LIBRARY_COPY_UNWRITABLE);
+      expect(at.own(PLACES[0]!)).toEqual(OWN);
+      const added = { name: "reef", description: "Reads reefs.", text: "Reefs." };
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      if (how === "a run") {
+        at.put("skills/reef/SKILL.md", main("Reefs.", "reef"));
+        const waiting = () => at.library.copies.waiting("bot-2");
+        await linkBotSkills(join(at.home, "bots"), "bot-2", {}, undefined, waiting);
+      } else if (how === "a skill added") valueOf(at.fromApp("bot.skill.add", added));
+      else valueOf(at.fromApp("bot.skill.undo", { archived }));
+      const linked = () => PLACES.map((place) => readdirSync(join(at.folder(), place)).sort());
+      await vi.waitFor(() => expect(linked()).toEqual([["reef", "tide"], ["reef"]]));
+      vi.unstubAllGlobals();
+      await at.next();
+      expect(at.why(at.tide.id)).toBeUndefined();
+      expect(PLACES.map(at.own)).toEqual([OWN, { "SKILL.md": "The other.\n" }]);
+      expect(at.library.copies.waiting("bot-2")).toEqual([]);
+    },
+  );
+
+  it.each([".claude", ".claude/skills"])(
+    "#2112: a junction at %s itself stops no Off, Delete or rename on Windows, nothing goes through it, and nothing there is said to be in the way",
+    async (link) => {
+      for (const action of [...ACTIONS, "Rename"] as const) {
+        const at = await aside(...PLACES);
+        const target = tempDir("other-place-");
+        mkdirSync(join(target, link === ".claude" ? "skills" : "."), { recursive: true });
+        const theirs = join(target, link === ".claude" ? "skills/tide" : "tide");
+        junction(at.shared, theirs);
+        const kept = at.archived();
+        renameSync(join(at.folder(), link), join(at.home, "moved"));
+        junction(target, join(at.folder(), link));
+        await at.next(action);
+        expect(at.why(at.tide.id), action).toBe(libraryOwnUnchecked(link));
+        expect(readlinkSync(theirs), action).toBe(at.shared);
+        if (action === "Undo") {
+          expect(at.skills()).toEqual(copy("One."));
+          expect(at.archived()).toEqual(kept);
+        } else {
+          expect(at.skills(), action).toEqual(action === "Rename" ? copy("One.", "tides") : {});
+          expect(at.own(PLACES[1]!), action).toEqual({ "SKILL.md": "The other.\n" });
+          expect(Object.values(at.archived()), action).toEqual(Object.values(OWN));
+        }
+        // The next run tries again, as it says.
+        rmSync(join(at.folder(), link));
+        await at.next();
+        expect(at.why(at.tide.id), action).toBeUndefined();
+        expect(PLACES.map(at.own), action).toEqual([OWN, { "SKILL.md": "The other.\n" }]);
+        expect(at.archived(), action).toEqual({});
+      }
+    },
+  );
+
+  it.each(["readdirSync", "lstatSync"] as const)(
+    "#2112: where a folder can't be opened on Windows (%s), nothing in it is said to be in the way, and the next run tries again",
+    async (what) => {
+      onTestFinished(() => void (disk.shut = undefined));
+      for (const place of PLACES) {
+        for (const action of ACTIONS) {
+          const at = await aside(place);
+          const kept = at.archived();
+          const path = join(at.folder(), place);
+          disk.shut = { path, what };
+          await at.next(action);
+          disk.shut = undefined;
+          expect(at.why(at.tide.id), action).toBe(libraryOwnUnchecked(place));
+          expect(at.archived(), action).toEqual(kept);
+          expect(at.skills(), action).toEqual(action === "Undo" ? copy("One.") : {});
+          expect(readlinkSync(join(path, "tide")), action).toBe(at.shared);
+          if (action !== "Undo") rmSync(join(path, "tide"));
+          await at.next();
+          expect(at.why(at.tide.id), action).toBeUndefined();
+          expect(at.own(place), action).toEqual(OWN);
+        }
+      }
+    },
+  );
+
+  it("#2112: when the place changes right before the junction goes, Windows says what is known of it then", async () => {
+    onTestFinished(() => void (disk.looking = undefined));
+    for (const action of ACTIONS) {
+      for (const what of ["a link", "nothing"]) {
+        const at = await aside(PLACES[0]!);
+        const [path, kept] = [at.paths[0]!, at.archived()];
+        const place = join(at.folder(), PLACES[0]!);
+        let looks = 0;
+        disk.looking = (looked) => {
+          if (looked !== path || ++looks !== 2) return;
+          if (what === "nothing") return rmSync(path);
+          renameSync(place, join(at.home, "moved"));
+          junction(tempDir("other-place-"), place);
+        };
+        await at.next(action);
+        disk.looking = undefined;
+        expect(looks).toBe(2);
+        if (what === "a link") {
+          expect(at.why(at.tide.id), action).toBe(libraryOwnUnchecked(PLACES[0]!));
+          expect(at.archived(), action).toEqual(kept);
+          expect(tree(place), action).toEqual({});
+          rmSync(place);
+        } else if (action === "Undo") {
+          expect(at.why(at.tide.id)).toBe(LIBRARY_COPY_CHANGING);
+          expect(at.skills()).toEqual(copy("One."));
+        }
+        await at.next();
+        expect(at.why(at.tide.id), `${action}, ${what}`).toBeUndefined();
+        expect(at.own(PLACES[0]!), `${action}, ${what}`).toEqual(OWN);
+      }
+    }
+  });
+
+  it.each(
+    ["win32", "linux"].flatMap((system) =>
+      ([...ACTIONS, "Rename"] as const).flatMap((action) =>
+        PLACES.map((place) => [system, action, place] as const),
+      ),
+    ),
+  )(
+    "#2112: on %s, %s brings the bot's other original back though the one in %s is held open, and the next run brings that one",
+    async (system, action, place) => {
+      onTestFinished(() => void (disk.before = undefined));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const at = await aside(...PLACES);
+      const [held, free] = place === PLACES[0] ? [0, 1] : [1, 0];
+      const texts = [OWN, { "SKILL.md": "The other.\n" }];
+      // A junction with a whole path is no link of the engine's there.
+      if (system === "linux") for (const path of at.paths) rmSync(path);
+      disk.before = (what, _path, to) => {
+        if (what === "renameSync" && to === at.paths[held]) throw new Error("Held open.");
+      };
+      await at.next(action, system);
+      disk.before = undefined;
+      const skills = action === "Rename" ? copy("One.", "tides") : {};
+      expect(at.why(at.tide.id)).toBe(LIBRARY_COPY_UNWRITABLE);
+      expect(at.skills()).toEqual(skills);
+      expect(at.own(PLACES[free]!)).toEqual(texts[free]);
+      expect(Object.values(at.archived())).toEqual(Object.values(texts[held]!));
+      // The record says so too: that one alone still waits.
+      const { value } = at.db
+        .prepare("SELECT value FROM meta WHERE key = ?")
+        .get(libraryOwnKey("bot-2")) as { value: string };
+      const { entries } = JSON.parse(value)[at.tide.id] as { entries: { at: string }[] };
+      expect(entries.map((entry) => entry.at)).toEqual([`${place}/tide`]);
+      // The engine's links, as the run goes on.
+      vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
+      const waiting = () => at.library.copies.waiting("bot-2");
+      await linkBotSkills(join(at.home, "bots"), "bot-2", {}, undefined, waiting);
+      vi.unstubAllGlobals();
+      if (system === "win32") expect(existsSync(at.paths[held]!)).toBe(false);
+      await at.next(undefined, system);
+      expect(at.why(at.tide.id)).toBeUndefined();
+      expect(PLACES.map(at.own)).toEqual(texts);
+      expect(at.paths.map((path) => lstatSync(path).isDirectory())).toEqual([true, true]);
+      expect(at.archived()).toEqual({});
+      expect(at.skills()).toEqual(skills);
+    },
+  );
+
+  it.each(["win32", "linux"])(
+    "#2112: when the copy the bot changed can't go back, its older original doesn't take that place (%s)",
+    async (system) => {
+      onTestFinished(() => void (disk.before = undefined));
+      const at = await withOwn();
+      at.give();
+      await at.run();
+      at.put("skills/tide/SKILL.md", main("Edited."));
+      at.give();
+      await at.run();
+      expect(Object.values(at.archived()).sort()).toEqual(
+        [MINE, main("Edited."), "runs:echo tide\n"].sort(),
+      );
+      // Under another name, the shared one keeps neither of them aside.
+      at.rename("tides");
+      at.undo();
+      const { next } = linked(at);
+      for (const place of PLACES) rmSync(join(at.folder(), place, "tide"));
+      const kept = at.archived();
+      const tried: string[] = [];
+      const own = join(at.folder(), "skills/tide");
+      disk.before = (what, from, to) => {
+        if (what !== "renameSync" || to !== own || !from.includes("/archive/")) return;
+        tried.push(readFileSync(join(from, "SKILL.md"), "utf8"));
+        if (tried.length === 1) throw new Error("Held open.");
+      };
+      await next(undefined, system);
+      disk.before = undefined;
+      expect(tried).toEqual([main("Edited.")]);
+      expect(at.archived()).toEqual(kept);
+      expect(existsSync(own)).toBe(false);
+      await next(undefined, system);
+      expect(readFileSync(join(own, "SKILL.md"), "utf8")).toBe(main("Edited."));
+      expect(Object.values(at.archived())).toEqual([MINE]);
+    },
+  );
+
+  it("#2112: of an original whose place is taken and one that can't be moved, the first is told, whichever comes first", async () => {
+    onTestFinished(() => void (disk.before = undefined));
+    for (const action of ["Off", "Delete", "Rename"] as const) {
+      for (const [held, taken] of [
+        [0, 1],
+        [1, 0],
+      ] as const) {
+        const at = await aside(...PLACES);
+        junction(otherSkill(), at.paths[taken]!);
+        const kept = at.archived();
+        disk.before = (what, _path, to) => {
+          if (what === "renameSync" && to === at.paths[held]) throw new Error("Held open.");
+        };
+        await at.next(action);
+        disk.before = undefined;
+        expect(at.why(at.tide.id), action).toBe(libraryOwnWaits(`${PLACES[taken]}/tide`));
+        expect(at.archived(), action).toEqual(kept);
+        rmSync(at.paths[taken]!);
+        await at.next();
+        expect(at.why(at.tide.id), action).toBeUndefined();
+        expect(PLACES.map(at.own), action).toEqual([OWN, { "SKILL.md": "The other.\n" }]);
+      }
+    }
+  });
+
+  it("#2112: Windows says what to delete when something else is where the copy of a skill that is off was", async () => {
+    const at = setUp();
+    await at.run();
+    const path = join(at.folder(), "skills/tide");
+    rmSync(path, { recursive: true });
+    writeFileSync(path, "Newer.\n");
+    await linked(at).next("Off");
+    expect(at.why(at.tide.id)).toBe(libraryCopyBlocked("skills/tide"));
+    expect(readFileSync(path, "utf8")).toBe("Newer.\n");
+    rmSync(path);
+    await linked(at).next();
+    expect(at.why(at.tide.id)).toBeUndefined();
+    expect(at.row(at.tide.id)).toBeUndefined();
+  });
+
+  it.each(["a junction to the other agent's folder", "a junction elsewhere", "a file", "a folder"])(
+    "#2112: Windows leaves %s where the bot's own skill stood, and that one waits in the archive",
+    async (what) => {
+      for (const action of ACTIONS) {
+        const at = await aside(PLACES[1]!);
+        const [other, path] = at.paths as [string, string];
+        const target = what === "a junction elsewhere" ? otherSkill() : other;
+        // The other agent's leads on to the shared copy, so its folder is the very same.
+        if (what.startsWith("a junction")) junction(target, path);
+        else {
+          rmSync(path);
+          if (what === "a folder") mkdirSync(path);
+          writeFileSync(what === "a folder" ? join(path, "SKILL.md") : path, "Newer.\n");
+        }
+        const [before, archived] = [lstatSync(path).ino, at.archived()];
+        await at.next(action);
+        expect(at.why(at.tide.id), action).toBe(libraryOwnWaits(".agents/skills/tide"));
+        expect(at.archived(), action).toEqual(archived);
+        expect(at.skills(), action).toEqual(action === "Undo" ? copy("One.") : {});
+        expect(lstatSync(path).ino, action).toBe(before);
+        if (what === "a file") expect(readFileSync(path, "utf8"), action).toBe("Newer.\n");
+        else if (what === "a folder")
+          expect(tree(path), action).toEqual({ "SKILL.md": "Newer.\n" });
+        else expect(readlinkSync(path), action).toBe(target);
+        if (what === "a junction elsewhere") {
+          expect(tree(target), action).toEqual({ "SKILL.md": "Other.\n" });
+        }
+      }
+    },
+  );
+
+  it("#2112: Windows never looks through a link where the bot's own skill stood, only at the link", async () => {
+    onTestFinished(() => void (disk.through = disk.looking = undefined));
+    for (const action of [...ACTIONS, "Rename"] as const) {
+      for (const what of ["the shared copy", "elsewhere", "elsewhere before the last check"]) {
+        const at = await aside(PLACES[0]!);
+        const path = at.paths[0]!;
+        const target = otherSkill();
+        if (what === "elsewhere") junction(target, path);
+        let looks = 0;
+        disk.looking = (looked) => {
+          if (looked !== path) return;
+          looks += 1;
+          if (looks === lastLook(action) && what === "elsewhere before the last check")
+            junction(target, path);
+        };
+        disk.through = { root: at.folder(), calls: [] };
+        await at.next(action);
+        const { calls } = disk.through;
+        disk.through = disk.looking = undefined;
+        expect(calls, `${action}, ${what}`).toEqual([]);
+        // One that says it leads elsewhere is told by that alone.
+        expect(looks, `${action}, ${what}`).toBe(what === "elsewhere" ? 0 : lastLook(action));
+        expect(at.why(at.tide.id) === undefined, what).toBe(what === "the shared copy");
+      }
+    }
+  });
+
+  it.each(["win32", "linux"])(
+    "#2112: after a rename that was cut short, nothing looks through a link at the shared skill's old name (%s)",
+    async (system) => {
+      onTestFinished(() => void (disk.through = undefined));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const at = setUp();
+      await at.run();
+      at.rename("tides");
+      let cut = 0;
+      for (const home of await stopsOf(at)) {
+        const next = open(home);
+        const old = join(next.folder(), "skills/tide");
+        // The new name is there, and the old one is out of its place.
+        if (existsSync(old) || !existsSync(join(next.folder(), "skills/tides"))) continue;
+        cut += 1;
+        const target = otherSkill();
+        junction(target, old);
+        vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
+        disk.through = { root: next.folder(), calls: [] };
+        await next.library.copies.place("bot-2", "next", false);
+        const { calls } = disk.through;
+        disk.through = undefined;
+        vi.unstubAllGlobals();
+        expect(calls).toEqual([]);
+        expect(next.why(at.tide.id)).toBeUndefined();
+        expect(next.skills()).toEqual({ ...copy("One.", "tides"), tide: "link" });
+        expect(readlinkSync(old)).toBe(target);
+        expect(tree(target)).toEqual({ "SKILL.md": "Other.\n" });
+        // The engine's own links to the old name go with it; on Windows they stay.
+        if (system === "win32") continue;
+        for (const place of PLACES) expect(tree(join(next.folder(), place))).toEqual({});
+      }
+      expect(cut).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(
+    ["win32", "linux"].flatMap((system) => [
+      [system, "archive"],
+      [system, "archive/skills"],
+    ]),
+  )(
+    "#2112: on %s nothing looks through a link at %s, and the bot's own skill there isn't forgotten",
+    async (system, link) => {
+      onTestFinished(() => void (disk.through = undefined));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      for (const action of [...ACTIONS, "Rename"] as const) {
+        const at = await aside(PLACES[0]!);
+        const [archive, kept, target] = [
+          join(at.folder(), link),
+          join(at.home, "kept"),
+          tempDir("other-archive-"),
+        ];
+        const archived = at.archived();
+        for (const path of at.paths) rmSync(path);
+        mkdirSync(join(target, "skills"));
+        renameSync(archive, kept);
+        junction(target, archive);
+        disk.through = { root: at.folder(), calls: [] };
+        await at.next(action, system);
+        // A newer one of that name, which an original that waits keeps out of its own place.
+        // On Windows an Undo does nothing by halves.
+        const whole = system === "win32" && action === "Undo";
+        if (whole) expect(at.skills()).toEqual(copy("One."));
+        else at.put("skills/tide/SKILL.md", main("Newer."));
+        vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
+        const waiting = () => at.library.copies.waiting("bot-2");
+        await linkBotSkills(join(at.home, "bots"), "bot-2", {}, undefined, waiting);
+        vi.unstubAllGlobals();
+        const { calls } = disk.through;
+        disk.through = undefined;
+        expect(calls, action).toEqual([]);
+        expect(at.why(at.tide.id), action).toBeDefined();
+        expect(tree(target), action).toEqual({});
+        expect(existsSync(at.paths[1]!), action).toBe(true);
+        if (system === "win32") expect(existsSync(at.paths[0]!), action).toBe(false);
+        // With the archive back, so is the skill.
+        rmSync(archive);
+        renameSync(kept, archive);
+        expect(at.archived(), action).toEqual(archived);
+        if (!whole) rmSync(at.shared, { recursive: true });
+        for (const path of at.paths) rmSync(path, { force: true });
+        await at.next(undefined, system);
+        expect(at.why(at.tide.id), action).toBeUndefined();
+        expect(at.own(PLACES[0]!), action).toEqual(OWN);
+        expect(at.archived(), action).toEqual({});
+      }
+    },
+  );
+
+  it("#2112: a removed skill isn't looked for through a link at the archive, and comes back as the bot had it once that is gone", async () => {
+    onTestFinished(() => void (disk.through = undefined));
+    for (const link of ["archive", "archive/skills"]) {
+      const at = setUp();
+      await at.run();
+      at.put("skills/tide/SKILL.md", main("Edited."));
+      const { archived } = valueOf(at.fromApp("bot.skill.remove", { name: "tide" }));
+      const [archive, kept] = [join(at.folder(), link), join(at.home, "kept")];
+      renameSync(archive, kept);
+      junction(tempDir("other-archive-"), archive);
+      disk.through = { root: at.folder(), calls: [] };
+      const answer = at.fromApp("bot.skill.undo", { archived });
+      const { calls } = disk.through;
+      disk.through = undefined;
+      expect(calls, link).toEqual([]);
+      expect(answer, link).toHaveProperty("refused");
+      expect(at.on(at.tide.id), link).toEqual(["bot-1"]);
+      expect(at.skills(), link).toEqual({});
+      rmSync(archive);
+      renameSync(kept, archive);
+      valueOf(at.fromApp("bot.skill.undo", { archived }));
+      expect(at.skills(), link).toEqual(copy("Edited."));
+    }
+  });
+
+  it("#2112: Windows leaves a junction when the volume keeps no id for it or for the shared copy", async () => {
+    onTestFinished(() => void (disk.ids = undefined));
+    for (const ids of [{ dev: 0n }, { ino: 0n }, { ino: 0xffff_ffff_ffff_ffffn }]) {
+      for (const which of ["the junction", "the shared copy"]) {
+        const at = await aside(PLACES[0]!);
+        const path = at.paths[0]!;
+        disk.ids = { path: which === "the junction" ? path : at.shared, ...ids };
+        const archived = at.archived();
+        await at.next("Undo");
+        disk.ids = undefined;
+        expect(at.why(at.tide.id), which).toBe(libraryOwnWaits(".claude/skills/tide"));
+        expect(at.archived(), which).toEqual(archived);
+        expect(at.skills(), which).toEqual(copy("One."));
+        expect(readlinkSync(path), which).toBe(at.shared);
+        await at.next();
+        expect(at.own(PLACES[0]!), which).toEqual(OWN);
+      }
+    }
+  });
+
+  it.each(["changed", "led to another folder", "unreadable", "held open"])(
+    "#2112: Windows leaves a junction that is %s after the first check, and the bot's own skill in the archive",
+    async (what) => {
+      onTestFinished(() => void (disk.before = disk.looking = disk.unread = undefined));
+      for (const action of ACTIONS) {
+        const at = await aside(PLACES[0]!);
+        const path = at.paths[0]!;
+        const target = otherSkill();
+        const moved = join(at.home, "moved");
+        const archived = at.archived();
+        let [looks, before] = [0, lstatSync(path).ino];
+        disk.looking = (looked) => {
+          if (looked !== path || ++looks !== 2) return;
+          if (what === "changed") {
+            junction(target, path);
+            before = lstatSync(path).ino;
+          } else if (what === "led to another folder") {
+            renameSync(at.shared, moved);
+            cpSync(moved, at.shared, { recursive: true });
+          } else if (what === "unreadable") disk.unread = path;
+        };
+        disk.before = (call, removed) => {
+          if (what === "held open" && call === "rmdirSync" && removed === path)
+            throw new Error("Held open.");
+        };
+        await at.next(action);
+        disk.before = disk.looking = disk.unread = undefined;
+        expect(looks, action).toBe(2);
+        expect(at.why(at.tide.id), action).toBe(libraryOwnWaits(".claude/skills/tide"));
+        expect(at.archived(), action).toEqual(archived);
+        expect(at.skills(), action).toEqual(action === "Undo" ? copy("One.") : {});
+        expect(lstatSync(path).ino, action).toBe(before);
+        expect(readlinkSync(path), action).toBe(what === "changed" ? target : at.shared);
+        expect(tree(target), action).toEqual({ "SKILL.md": "Other.\n" });
+        if (what === "led to another folder") {
+          expect(Object.keys(tree(moved)).sort(), action).toEqual(["SKILL.md", "scripts/read.sh"]);
+        }
+        if (action !== "Undo" || what === "changed") continue;
+        await at.next();
+        expect(at.why(at.tide.id)).toBeUndefined();
+        expect(at.own(PLACES[0]!)).toEqual(OWN);
+        expect(at.archived()).toEqual({});
+      }
+    },
+  );
+
+  it.each(ACTIONS)(
+    "#2112: after Windows %s, an original that can't go back stays in the archive, and the next run brings it back once",
+    async (action) => {
+      const at = await aside(PLACES[0]!);
+      const archived = at.archived();
+      onTestFinished(() => void (disk.before = undefined));
+      disk.before = (what, _path, to) => {
+        if (what === "renameSync" && to === at.paths[0]) throw new Error("Held open.");
+      };
+      await at.next(action);
+      disk.before = undefined;
+      expect(at.why(at.tide.id)).toBe(LIBRARY_COPY_UNWRITABLE);
+      expect(at.archived()).toEqual(archived);
+      expect(lstatSync(at.paths[0]!, { throwIfNoEntry: false })).toBeUndefined();
+      for (const _ of [1, 2]) {
+        await at.next();
+        expect(at.why(at.tide.id)).toBeUndefined();
+        expect(at.own(PLACES[0]!)).toEqual(OWN);
+        expect(at.archived()).toEqual({});
+      }
+    },
+  );
+
+  it("#2112: Windows Undo that leaves the skill on brings the bot's own back where the shared copy makes room, and waits where it stays", async () => {
+    const place = PLACES[1]!;
+    for (const had of ["nothing", "a changed copy", "the shared copy"]) {
+      const at = setUp();
+      if (had !== "nothing") {
+        await at.run();
+        rmSync(join(at.folder(), place, "tide")); // The engine's link.
+      }
+      if (had === "a changed copy") at.put("skills/tide/SKILL.md", "Edited.\n");
+      at.put(`${place}/tide/SKILL.md`, MINE);
+      const ask = { skillId: at.tide.id, botId: "bot-2", on: true, archiveOwn: true };
+      valueOf(at.call("library.switch", ask));
+      await at.run();
+      expect(at.skills(), had).toEqual(copy("One."));
+      const { next, own, paths, shared } = linked(at);
+      await next("Undo");
+      if (had === "the shared copy") {
+        expect(at.why(at.tide.id), had).toBe(libraryOwnWaits(".agents/skills/tide"));
+        expect(at.skills(), had).toEqual(copy("One."));
+        expect(Object.values(at.archived()), had).toEqual([MINE]);
+        expect(readlinkSync(paths[1]!), had).toBe(shared);
+        continue;
+      }
+      expect(own(place), had).toEqual({ "SKILL.md": MINE });
+      expect(at.archived(), had).toEqual({});
+      expect(at.skills()["tide/SKILL.md"], had).toBe(had === "nothing" ? undefined : "Edited.\n");
+    }
+  });
+
+  it("#2112: Windows leaves the junction to a shared copy the bot changed, which goes to the archive beside the bot's own", async () => {
+    for (const action of ACTIONS) {
+      const at = await aside(PLACES[1]!);
+      at.put("skills/tide/SKILL.md", "Edited.\n");
+      await at.next(action);
+      expect(at.why(at.tide.id), action).toBe(libraryOwnWaits(".agents/skills/tide"));
+      expect(readlinkSync(at.paths[1]!), action).toBe(at.shared);
+      const kept = Object.values(at.archived());
+      expect(kept, action).toContain(MINE);
+      expect(kept.includes("Edited.\n"), action).toBe(action !== "Undo");
+      expect(at.skills()["tide/SKILL.md"], action).toBe(
+        action === "Undo" ? "Edited.\n" : undefined,
+      );
+    }
   });
 
   it("#4321: two folders of the name that stood side by side both go back to where they were", async () => {
@@ -1517,7 +2337,7 @@ describe("a bot's own skill of a shared one's name", () => {
         else {
           expect([main(0), main(1)]).toEqual([MINE, "Newer.\n"]);
           expect(Object.values(at.archived())).toEqual(["The other.\n"]);
-          expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+          expect(at.why(at.tide.id)).toBe(libraryOwnWaits(".agents/skills/tide"));
         }
       }
       if (again === 0) continue;
@@ -1540,7 +2360,7 @@ describe("a bot's own skill of a shared one's name", () => {
     await at.run();
     expect(at.skills()).toEqual({});
     expect(Object.values(at.archived())).toEqual([MINE]);
-    expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+    expect(at.why(at.tide.id)).toBe(libraryOwnWaits(".claude/skills/tide"));
     expect(readFileSync(join(newer, "SKILL.md"), "utf8")).toBe("Newer.\n");
     rmSync(newer, { recursive: true });
     await at.run();
@@ -1685,7 +2505,7 @@ describe("a bot's own skill of a shared one's name", () => {
           await at.run();
           expect(at.skills(), how).toEqual({ ...boat, "tide/SKILL.md": MINE });
           expect(Object.values(at.archived()).sort(), how).toEqual(Object.values(changed).sort());
-          expect(at.why(at.tide.id), how).toBe(skillBackTaken("tide"));
+          expect(at.why(at.tide.id), how).toBe(libraryOwnWaits("skills/tide"));
         }
         rmSync(join(at.folder(), "skills/tide"), { recursive: true });
       }
@@ -1718,7 +2538,7 @@ describe("a bot's own skill of a shared one's name", () => {
       await at.run();
       expect(at.skills()).toEqual(changed);
       expect(Object.values(at.archived())).toEqual(["Boats.\n"]);
-      expect(at.why(at.tide.id)).toBe(skillBackTaken("boat"));
+      expect(at.why(at.tide.id)).toBe(libraryOwnWaits(".claude/skills/boat"));
     }
     rmSync(newer, { recursive: true });
     await at.run();
