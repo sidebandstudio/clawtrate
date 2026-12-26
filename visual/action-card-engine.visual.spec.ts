@@ -359,6 +359,38 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(card).toContainText("ListMcpResourcesTool");
     });
 
+    test("#1903: a failed service tool has a readable summary and keeps its error in Readable and Raw", async ({
+      page,
+    }) => {
+      const held = record(true);
+      const detail = "x_search needs a sign-in.";
+      held.items = [
+        {
+          ...held.items[0]!,
+          kind: "tool_call",
+          status: "failed",
+          title: "sample: x_search",
+          service: { name: "sample", tool: "x_search" },
+          detail,
+        },
+      ];
+      await onTurn(page, held);
+      await openRunActions(page);
+      const card = transcript(page).getByTestId("tool-call");
+      const row = card.locator("summary");
+      await expect(row.locator(".action-detail")).toHaveText("x search needs a sign-in.");
+      await expect(row).toHaveAccessibleName(
+        "Couldn't use sample: x search, x search needs a sign-in., failed",
+      );
+      await picture(card, `service-error-dark-${size.name}.png`);
+      await row.click();
+      const panel = card.getByRole("tabpanel");
+      await expect(panel).toContainText(detail);
+      await card.getByRole("tab", { name: "Raw" }).click();
+      await expect(panel).toContainText("sample: x_search");
+      await expect(panel).toContainText(detail);
+    });
+
     test("#3617: a command someone else has to allow offers no Allow and says who can", async ({
       page,
     }) => {
