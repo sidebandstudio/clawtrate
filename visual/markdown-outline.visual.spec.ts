@@ -12,7 +12,15 @@ import {
   OUTLINE_REPORT,
 } from "../apps/desktop/src/fixture/bot-outline.ts";
 import { foldHead } from "../packages/ui/src/work/head-fold.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -135,6 +143,35 @@ for (const size of [WIDE, PHONE]) {
       ).toBeFocused();
       await still(page);
       await expect(page).toHaveScreenshot(`outline-open-dark-${size.name}.png`);
+    });
+
+    test("#1500: the last heading and the one before it reach the top without extending ordinary scrolling", async ({
+      page,
+    }) => {
+      await open(page);
+      await show(page, "garden-plan.md", "markdown");
+      await still(page);
+      const pane = page.locator(".work-sections");
+      const height = await pane.evaluate((element) => element.scrollHeight);
+      await openList(page);
+      await items(page).last().click();
+      await expect(heading(page, OUTLINE_LONG_HEADING)).toBeFocused();
+      await still(page);
+      await pictureOnly(page).toHaveScreenshot(`outline-last-dark-${size.name}.png`);
+      expect(Math.abs((await belowRow(page, OUTLINE_LONG_HEADING)) - 8)).toBeLessThanOrEqual(1);
+      await openList(page);
+      await expect(items(page).last()).toHaveAttribute("aria-current", "location");
+      await items(page).filter({ hasText: "Costs" }).click();
+      await still(page);
+      expect(Math.abs((await belowRow(page, "Costs")) - 8)).toBeLessThanOrEqual(1);
+
+      // Scroll back up and down by hand. The report should end at its own foot again.
+      await pane.evaluate((element) => element.scrollTo(0, 0));
+      await still(page);
+      await pane.evaluate((element) => element.scrollTo(0, element.scrollHeight));
+      await still(page);
+      expect(await pane.evaluate((element) => element.scrollHeight)).toBe(height);
+      await expect(heading(page, OUTLINE_LONG_HEADING)).toBeInViewport();
     });
 
     test("F-632: the report after a jump matches its baseline", async ({ page }) => {
@@ -454,6 +491,53 @@ test.describe("markdown outline behaviour", () => {
     permissions: ["clipboard-read", "clipboard-write"],
   });
 
+  async function compareNote(page: Page) {
+    const compare = reader(page).getByTestId("reader-compare");
+    if (await compare.isVisible()) await compare.click();
+    else {
+      await reader(page).getByTestId("reader-more").click();
+      await page.getByRole("menuitem", { name: "Compare with…" }).click();
+    }
+    await reader(page)
+      .getByRole("button", { name: /watering-note\.md/ })
+      .click();
+    await expect(reader(page).getByTestId("compare-lines")).toBeVisible();
+  }
+
+  for (const view of ["the report", "Compare"]) {
+    test(`#1500: shrinking the window in ${view} after a jump to the last heading keeps the end in view`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: WIDE.width, height: 1100 });
+      await open(page);
+      await show(page, "garden-plan.md", "markdown");
+      await openList(page);
+      await items(page).last().click();
+      await expect(heading(page, OUTLINE_LONG_HEADING)).toBeFocused();
+      await still(page);
+      if (view === "Compare") await compareNote(page);
+      await page.setViewportSize({ width: WIDE.width, height: 560 });
+      if (view === "Compare") await reader(page).getByTestId("compare-close").click();
+      await still(page);
+      await page.locator(".work-sections").evaluate((pane) => pane.scrollTo(0, pane.scrollHeight));
+      await still(page);
+      await expect(reader(page).getByText(/^The last walk round/)).toBeInViewport();
+    });
+  }
+
+  test("#1500: closing Compare restores the last heading under the title row", async ({ page }) => {
+    await open(page);
+    await show(page, "garden-plan.md", "markdown");
+    await openList(page);
+    await items(page).last().click();
+    await still(page);
+    expect(Math.abs((await belowRow(page, OUTLINE_LONG_HEADING)) - 8)).toBeLessThanOrEqual(1);
+    await compareNote(page);
+    await reader(page).getByTestId("compare-close").click();
+    await still(page);
+    expect(Math.abs((await belowRow(page, OUTLINE_LONG_HEADING)) - 8)).toBeLessThanOrEqual(1);
+  });
+
   for (const view of ["docked", "with Outline open", "in the whole window"]) {
     test(`#1601: Back focuses the Library after reading a chat file ${view}`, async ({ page }) => {
       await open(page);
@@ -596,8 +680,7 @@ test.describe("markdown outline behaviour", () => {
   test("F-632: choosing a heading closes the list, scrolls it to the top of the reader at once and focuses it", async ({
     page,
   }) => {
-    // The pane at 392 px, as one dragged narrow: the report is long enough there for any heading
-    // to reach the top.
+    // The pane at 392 px, as one dragged narrow.
     await page.addInitScript(() => localStorage.setItem("clawtrate.readingWidth", "392"));
     await open(page);
     await show(page, "garden-plan.md", "markdown");

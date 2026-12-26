@@ -123,6 +123,35 @@ export function useOutline({
     );
     setFound(outline ? { outline, elements } : null);
   }, [on, drawn, bodyRef]);
+
+  // A jump near the end can need room below the report. Give it back once the reader
+  // scrolls above that space, so scrolling down by hand still ends at the last paragraph.
+  const paneHeight = useRef(0);
+  useLayoutEffect(() => {
+    const report = found?.elements[0]?.closest<HTMLElement>("[data-markdown]");
+    if (!report) return;
+    const scroller = scrollerOf(report);
+    const release = () => {
+      if (!report.style.marginBottom) return;
+      const bottom = scroller.getBoundingClientRect().bottom;
+      if (scroller.scrollTop === 0 || report.getBoundingClientRect().bottom >= bottom)
+        report.style.marginBottom = "";
+    };
+    // A shorter pane can scroll past the last paragraph with the old space in place.
+    const resize = new ResizeObserver(() => {
+      if (scroller.clientHeight < paneHeight.current) report.style.marginBottom = "";
+      paneHeight.current = scroller.clientHeight;
+    });
+    resize.observe(scroller);
+    scroller.addEventListener("scrollend", release);
+    return () => {
+      resize.disconnect();
+      scroller.removeEventListener("scrollend", release);
+      // Compare hides this same report and restores its scroll position before Outline returns.
+      if (!report.closest(".reader-body[hidden]")) report.style.marginBottom = "";
+    };
+  }, [found]);
+
   const start = useCallback(() => {
     if (!open) toggleRef.current();
   }, [open]);
@@ -362,8 +391,16 @@ function OutlineControl({
     const now = placed();
     const heading = now?.listed[index];
     if (!now || !heading) return;
+    const headingTop = heading.getBoundingClientRect().top;
+    const top = now.scroller.scrollTop + headingTop - now.top;
+    const report = heading.closest<HTMLElement>("[data-markdown]");
+    if (report) {
+      const room = now.scroller.getBoundingClientRect().bottom - now.top;
+      const remaining = report.getBoundingClientRect().bottom - headingTop;
+      report.style.marginBottom = room > remaining ? `${room - remaining}px` : "";
+    }
     now.scroller.scrollTo({
-      top: now.scroller.scrollTop + heading.getBoundingClientRect().top - now.top,
+      top,
       behavior: reducedMotion() ? "instant" : "smooth",
     });
     // Reading, and a screen reader, go on from the heading.
