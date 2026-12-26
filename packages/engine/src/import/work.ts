@@ -2,7 +2,8 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { basename, sep } from "node:path";
+import { lstatSync } from "node:fs";
+import { basename, join, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
   chosenHomeKind,
@@ -23,7 +24,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
+import { BotError, hashText, isNewPlainName, PLAIN_NAME, seeFolder } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -31,6 +32,7 @@ import {
   readBotFileBytes,
   SKILL_MAX_BYTES,
   writeBotFile,
+  type OwnFolder,
 } from "../bots/index.ts";
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
@@ -38,7 +40,7 @@ import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule
 import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
-import { isReady, recheckFolder, type DirectRequest } from "../bots/work.ts";
+import { recheckFolder, type DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
@@ -538,6 +540,51 @@ function entriesOf(
 /** Thrown at a safe point once a stop has been asked for. */
 class Stopped extends Error {}
 
+/** Why a bot gets nothing more: no folder is at its path, another is, or it can't be told whose it is. */
+type FolderDoubt = "missing" | "replaced" | "unconfirmed";
+
+/** Thrown before a write when the bot's folder is in doubt. */
+class FolderInDoubt extends Error {
+  readonly why: FolderDoubt;
+  /** Whether this import wrote in the bot's own folder before. */
+  readonly written: boolean;
+  constructor(why: FolderDoubt, written: boolean) {
+    super(why);
+    this.why = why;
+    this.written = written;
+  }
+}
+
+/**
+ * The bot's folder as it is when it is taken, for one import's writes. `confirm` throws unless that
+ * very folder is still at the bot's path and still says it is the bot's.
+ */
+type Held = OwnFolder & { written: boolean; confirm(): void };
+
+function holdFolder(record: EngineRecord, botsRoot: string, botId: string): Held {
+  const path = join(botsRoot, botId);
+  const isThere = () => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+  let seen: OwnFolder["seen"] | undefined;
+  try {
+    seen = seeFolder(path)?.whole;
+  } catch {
+    // Something other than a folder is at its path: `confirm` says so.
+  }
+  const createdAt = record.view((state) => state.bot(botId))?.createdAt ?? 0;
+  const confirm = () => {
+    const row = record.view((state) => state.bot(botId));
+    // Removed, or being removed: what is written to it is refused by itself.
+    if (row === undefined || (row.status !== "ready" && row.failure !== "missing")) return;
+    if (!isThere()) throw new FolderInDoubt("missing", held.written);
+    const is = seen === undefined ? "missing" : folderIdentity(botsRoot, row, botId, seen);
+    // One the engine holds missing gets nothing until its own check shows the folder is back.
+    if (is === "own" && row.failure !== "missing") return;
+    throw new FolderInDoubt(is === "unverified" ? "unconfirmed" : "replaced", held.written);
+  };
+  const held = { seen: seen ?? { dev: 0n, ino: 0n }, createdAt, written: false, confirm };
+  return held;
+}
+
 /** The worker's handler for `import.run`. */
 export function importEffectHandlers(options: {
   record: EngineRecord;
@@ -645,11 +692,34 @@ export function importEffectHandlers(options: {
         return { bytes: Buffer.from(read).toString("base64") };
       };
 
+      /** Confirms the bot's folder; in doubt, `keep` first records what was written to it before. */
+      const confirmOr = (folder: Held, keep: () => void): void => {
+        try {
+          folder.confirm();
+        } catch (error) {
+          keep();
+          throw error;
+        }
+      };
+
       /** The bot's files, under this project's names: new ones copied, untouched ones updated. */
-      const copyFiles = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+      const copyFiles = async (
+        bot: OpenClawBot,
+        botId: string,
+        result: ImportedBot,
+        folder: Held,
+      ) => {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const hashes: Record<string, string> = {};
+        const keep = () => {
+          if (Object.keys(hashes).length === 0) return;
+          commit("import.files", `files:${botId}:${hash(JSON.stringify(hashes))}`, {
+            botId,
+            files: hashes,
+          });
+        };
+        const confirm = () => confirmOr(folder, keep);
         for (const file of bot.files) {
           const left = (code: string) => leave(result, code, inHome(file.path));
           if (file.size > BOT_FILE_MAX_BYTES) {
@@ -662,8 +732,9 @@ export function importEffectHandlers(options: {
             continue;
           }
           try {
-            here = readBotFileBytes(botsRoot, botId, file.name);
+            here = readBotFileBytes(botsRoot, botId, file.name, folder);
           } catch (error) {
+            confirm();
             left(error instanceof BotError && error.code === "invalid" ? "fileNames" : "filesKept");
             continue;
           }
@@ -701,10 +772,12 @@ export function importEffectHandlers(options: {
           // The same as copied last time, once those lines are out: nothing to write.
           if (before !== undefined && hashText(kept) === before) continue;
           try {
-            writeBotFile(botsRoot, botId, file.name, kept, here.hash);
+            writeBotFile(botsRoot, botId, file.name, kept, here.hash, undefined, folder);
+            folder.written = true;
             // The engine's own work, no change from outside: the next look starts again.
             record.keepLastLook(botId, null);
           } catch (error) {
+            confirm();
             left(
               error instanceof BotError && error.code === "changed"
                 ? "filesKept"
@@ -715,12 +788,7 @@ export function importEffectHandlers(options: {
           hashes[file.name] = hashText(kept);
           add(came, before === undefined ? "files" : "filesUpdated");
         }
-        if (Object.keys(hashes).length > 0) {
-          commit("import.files", `files:${botId}:${hash(JSON.stringify(hashes))}`, {
-            botId,
-            files: hashes,
-          });
-        }
+        keep();
       };
 
       /**
@@ -728,11 +796,24 @@ export function importEffectHandlers(options: {
        * key (`keyKindOf`), or that can't be checked for one, stays behind, named, and the skill comes
        * without it; when that is its `SKILL.md`, none of the skill comes.
        */
-      const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
+      const copySkills = async (
+        bot: OpenClawBot,
+        botId: string,
+        result: ImportedBot,
+        folder: Held,
+      ) => {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
+        const keep = () => {
+          if (Object.keys(added).length === 0) return;
+          commit("import.files", `skills:${botId}:${hash(JSON.stringify(added))}`, {
+            botId,
+            files: added,
+          });
+        };
+        const confirm = () => confirmOr(folder, keep);
         for (const skill of bot.skills) {
           if (stopAsked()) break;
           const name = skillName(skill);
@@ -776,9 +857,11 @@ export function importEffectHandlers(options: {
               continue;
             }
             try {
-              addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read);
+              if (addSkillFile(botsRoot, botId, ["skills", name, ...file.parts], read, folder))
+                folder.written = true;
             } catch (error) {
               if (!(error instanceof BotError)) throw error;
+              confirm();
               left("skillFilesUnwritten", file.path);
               whole = false;
             }
@@ -792,12 +875,7 @@ export function importEffectHandlers(options: {
           added[`skills/${name}`] = "skill";
           add(came, "skills");
         }
-        if (Object.keys(added).length > 0) {
-          commit("import.files", `skills:${botId}:${hash(JSON.stringify(added))}`, {
-            botId,
-            files: added,
-          });
-        }
+        keep();
       };
 
       /**
@@ -812,10 +890,12 @@ export function importEffectHandlers(options: {
         result: ImportedBot,
         product: Product,
         main: boolean,
+        folder: Held,
       ) => {
         const { came } = result;
         // A chat is named by its title, else by the key it is kept under.
         const named = chat.title?.trim() || chat.key;
+        folder.confirm();
         const task = commit("import.task", `task:${hash(source)}`, {
           botId,
           source,
@@ -847,6 +927,7 @@ export function importEffectHandlers(options: {
         let bytes = 0;
         /** Writes the page; `ends`, for the last page of a main chat read to its end, its line. */
         const flush = (ends?: Payload) => {
+          folder.confirm();
           const entries = page;
           page = [];
           bytes = 0;
@@ -910,6 +991,7 @@ export function importEffectHandlers(options: {
         made: ReturnType<typeof schedulesOf>["made"],
         botId: string,
         result: ImportedBot,
+        folder: Held,
       ) => {
         for (const { source, checkIn } of made) {
           if (record.view((state) => state.checkInSourceRemoved(source))) {
@@ -917,6 +999,7 @@ export function importEffectHandlers(options: {
             continue;
           }
           const payload = { botId, ...checkIn, target: "new-task", source };
+          folder.confirm();
           const created = commit("checkin.create", `schedule:${hash(source)}`, payload);
           if (created.receipt.status === "refused") leave(result, "schedulesRefused", checkIn.name);
           else if (created.events.length > 0) add(result.came, "schedules");
@@ -957,29 +1040,25 @@ export function importEffectHandlers(options: {
         await settled(botId);
         // Given even when it is not ready, so a bot this run made can still be undone.
         result.botId = botId;
-        // The folder at its path is checked as it is now: files are copied only into the bot's own.
+        // The folder at its path is looked at as it is now. Each write after is done in that one or
+        // not at all, and it is confirmed before each routine, chat and page is recorded.
         await recheckFolder(record, botsRoot, botId, new AbortController().signal);
         const row = record.view((state) => state.bot(botId as string));
-        // One this run made has the folder it was just given.
-        if (
-          row === undefined ||
-          !isReady(record, botId) ||
-          (result.made !== true && folderIdentity(botsRoot, row) !== "own")
-        ) {
-          const status = row?.status === "ready" ? "missing" : (row?.status ?? "missing");
-          return gone(`bot${upper(status)}`);
-        }
+        if (row === undefined || (row.status !== "ready" && row.failure !== "missing"))
+          return gone(`bot${upper(row?.status ?? "removed")}`);
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
         if (!offered(botId)) return gone("botNotOffered");
-        await copyFiles(bot, botId, result);
-        await copySkills(bot, botId, result);
-        copySchedules(schedules.made, botId, result);
+        const folder = holdFolder(record, botsRoot, botId);
+        folder.confirm();
+        await copyFiles(bot, botId, result, folder);
+        await copySkills(bot, botId, result, folder);
+        copySchedules(schedules.made, botId, result, folder);
         // An OpenClaw bot's main chat has the key OpenClaw stores "main" under; Hermes has none.
         const mainKey = product === "openclaw" ? storeKey(bot.id, "main") : undefined;
         for (const chat of bot.chats) {
           checkStop();
           const main = mainKey !== undefined && storeKey(bot.id, chat.key) === mainKey;
-          await copyChat(chat, chatSource(source, chat), botId, result, product, main);
+          await copyChat(chat, chatSource(source, chat), botId, result, product, main, folder);
           progress.chats.done += 1;
           report();
         }
@@ -1011,9 +1090,15 @@ export function importEffectHandlers(options: {
           try {
             await copyBot(bot, source, result, schedules, found.product);
           } catch (error) {
-            // A bot that cannot be made or written is counted, and the import goes on.
-            if (!(error instanceof BotError)) throw error;
-            leave(result, "botsFailed", bot.name);
+            if (error instanceof FolderInDoubt) {
+              // It keeps what came before that; `bot…` says that nothing did.
+              const some = error.written || result.made || Object.keys(result.came).length > 0;
+              leave(result, `${some ? "folder" : "bot"}${upper(error.why)}`, bot.name);
+            } else {
+              // A bot that cannot be made or written is counted, and the import goes on.
+              if (!(error instanceof BotError)) throw error;
+              leave(result, "botsFailed", bot.name);
+            }
           } finally {
             // What the reader left behind, once its chats have been read: what `summarize` counts.
             const owner = (agent: string | undefined) => (agent ?? home.defaultBot) === bot.id;

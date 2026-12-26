@@ -2003,20 +2003,20 @@ describe("bringing bots over again after Undo", () => {
   }
 
   it.each([
-    ["found missing", "own", true],
-    ["found missing", "another bot's", false],
-    ["found missing", "an empty", false],
-    ["found missing", "no", false],
-    ["found missing while a change waited", "own", true],
-    ["found missing while a change waited", "another bot's", false],
-    ["found missing while a change waited", "an empty", false],
-    ["not looked at since", "own", true],
-    ["not looked at since", "another bot's", false],
-    ["not looked at since", "an empty", false],
-    ["not looked at since", "no", false],
+    ["found missing", "own", null],
+    ["found missing", "another bot's", "botReplaced"],
+    ["found missing", "an empty", "botUnconfirmed"],
+    ["found missing", "no", "botMissing"],
+    ["found missing while a change waited", "own", null],
+    ["found missing while a change waited", "another bot's", "botReplaced"],
+    ["found missing while a change waited", "an empty", "botUnconfirmed"],
+    ["not looked at since", "own", null],
+    ["not looked at since", "another bot's", "botReplaced"],
+    ["not looked at since", "an empty", "botUnconfirmed"],
+    ["not looked at since", "no", "botMissing"],
   ])(
-    "#2112: bringing over again into a bot %s, with %s folder at its path (copies: %s)",
-    async (state, there, gets) => {
+    "#2112: bringing over again into a bot %s, with %s folder at its path (left as: %s)",
+    async (state, there, left) => {
       const made = makeHome();
       const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
       const botId = (await importAll(e)).bots[0]?.botId as string;
@@ -2046,15 +2046,15 @@ describe("bringing bots over again after Undo", () => {
       // The other bot comes over whichever folder is there.
       expect(row.bots[1]?.left).not.toHaveProperty("botMissing");
       const failure = e.record.view((view) => view.bot(botId))?.failure;
-      if (gets) {
+      if (left === null) {
         expect(row.bots[0]?.came).toMatchObject({ files: 1, filesUpdated: 1 });
         expect(readFileSync(join(folder, "SOUL.md"), "utf8")).toBe("# Changed since\n");
         expect(failure).toBeNull();
       } else {
         expect(existsSync(folder) && treeHash(folder)).toEqual(before);
         expect(row.bots[0]?.came).toEqual({});
-        const { botFailed = 0, botMissing = 0 } = row.bots[0]?.left ?? {};
-        expect(botFailed + botMissing).toBe(1);
+        expect(row.bots[0]?.left).toMatchObject({ [left]: 1 });
+        expect(row.bots[0]?.items).toContainEqual({ code: left, where: "Pebble" });
         // An empty folder may be the bot's own with its settings lost, so the bot stays ready.
         const unsure = state === "not looked at since" && there === "an empty";
         expect(failure).toBe(unsure ? null : "missing");
@@ -3409,6 +3409,31 @@ describe("a bot's main chat", () => {
     release();
     return running;
   }
+
+  it("#2112: a bot whose folder is swapped between two pages of a chat gets no more of it until its own is back", async () => {
+    const { e, mainOfBot, after } = await twoPages();
+    let folder = "";
+    after(1, () => {
+      const main = mainOfBot();
+      folder = join(e.botsRoot, e.record.view((state) => state.task(main)?.botId) as string);
+      renameSync(folder, `${e.home}-away`);
+      mkdirSync(folder);
+    });
+    const first = await importAll(e);
+    expect(first.status).toBe("done");
+    // Made by this run, so it is given with what came, and Undo can remove it.
+    expect(first.bots[0]).toMatchObject({ made: true, left: { folderReplaced: 1 } });
+    const written = e.record.snapshot(mainOfBot()).messages.length;
+    expect(first.bots[0]?.came.messages).toBe(written);
+    expect(written).toBeLessThan(all);
+    expect(readdirSync(folder)).toEqual([]);
+
+    rmdirSync(folder);
+    renameSync(`${e.home}-away`, folder);
+    await importAll(e);
+    expect(linesAt(e, mainOfBot())).toEqual([all]);
+    expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
+  });
 
   it("cuts a main chat short when its database stays mid-write part way, waiting once, and finishes it on the next import", async () => {
     const { made, e, mainOfBot } = await twoPages();
