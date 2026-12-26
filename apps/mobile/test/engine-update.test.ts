@@ -69,6 +69,15 @@ describe("#3737: iPhone update words name the computer and Clawtrate", () => {
   });
 });
 
+describe("#5920: on iPhone, an update on offer", () => {
+  it("says it usually takes about a minute, and longer with a long chat history", () => {
+    const on = { computer: "Garden Mac", working: [], connected: true };
+    expect(updateView({ phase: "available", current: "1.0.0", newest: "1.2.0" }, on)?.line).toBe(
+      "This usually takes about a minute. With a long chat history it can take longer.",
+    );
+  });
+});
+
 describe("#5144: on iPhone, an update that was cut off", () => {
   it("says it was cut off and offers Try again, while a file that couldn't change keeps its sentence", () => {
     const on = { computer: "Garden Mac", working: [], connected: true };
