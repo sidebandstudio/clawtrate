@@ -16,6 +16,7 @@ import {
 } from "./items.ts";
 import type { KeptItem } from "./rows.ts";
 import {
+  folderIdentity,
   MEMORY_ARCHIVE_FILE,
   PROFILE_FILE,
   readBotFile,
@@ -31,6 +32,7 @@ import {
   FILE_HELD,
   FILE_MAY_BE_HELD,
   hashText,
+  idAt,
   PLAIN_NAME,
   readFile,
   walk,
@@ -67,6 +69,49 @@ export interface MemoryPlace {
   readonly cantNote?: (taskId: string) => string | undefined;
   /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
   saving?(file: string, scope: MemoryScope, save: () => void): void;
+}
+
+/** An app save can wait for a file. Only its synchronous call sees this check. */
+export type SaveCheck = (
+  place: MemoryPlace,
+  botId: string,
+  possible?: (key: string) => boolean,
+) => (key: string) => void;
+const saveChecks = new WeakMap<EngineRecord, SaveCheck>();
+
+export function withSaveCheck<T>(record: EngineRecord, check: SaveCheck, call: () => T): T {
+  const previous = saveChecks.get(record);
+  saveChecks.set(record, check);
+  try {
+    return call();
+  } finally {
+    if (previous) saveChecks.set(record, previous);
+    else saveChecks.delete(record);
+  }
+}
+
+/** A later attempt needs both the original bot record and the same, still identifiable folder. */
+export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () => boolean {
+  const row = record.view((state) => state.bot(id));
+  const folderAt = () => {
+    try {
+      return idAt(join(botsRoot, id));
+    } catch {
+      return undefined;
+    }
+  };
+  const folder = folderAt();
+  if (!row || !folder?.isDirectory()) return () => false;
+  const { createdAt, botSequence } = row;
+  return () => {
+    const now = record.view((state) => state.bot(id));
+    return (
+      now?.botSequence === botSequence &&
+      now.createdAt === createdAt &&
+      folderAt()?.birthtimeNs === folder.birthtimeNs &&
+      folderIdentity(botsRoot, { id, createdAt }, id, folder) === "own"
+    );
+  };
 }
 
 /** Why a device that isn't the owner's can't change the person's profile. */
@@ -1438,6 +1483,7 @@ export function addItem(
   if (scope === "task" && (taskId === undefined || !own(taskId))) {
     throw new BotError("not-found", "that conversation is gone");
   }
+  saveChecks.get(place.record)?.(place, botId)(keyOf(botId, fileFor(scope, taskId ?? "")));
   const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
   remember(place, botId, taskId ?? "", scope, text, source, at);
 }
@@ -1455,6 +1501,11 @@ export function changeItem(
   files = filesOf(place, botId),
 ): void {
   const line = text === null ? null : itemText(text);
+  // A lock may prevent even reading the item. Until it can be identified, keep later
+  // writes to its possible files in order. Reading a candidate alone never waits on a save.
+  const reserve = saveChecks.get(place.record)?.(place, botId, (key) =>
+    files.some((file) => keyOf(botId, file) === key),
+  );
   for (const file of files) {
     const key = keyOf(botId, file);
     let found = false;
@@ -1468,6 +1519,7 @@ export function changeItem(
           const item = memoryItems(content).find((each) => itemId(key, each.text) === id);
           found = item !== undefined;
           if (item === undefined) return undefined;
+          reserve?.(key);
           const next = changeMemoryItem(content, item, line);
           const now = memoryItems(next).find((each) => each.start === item.start)?.text;
           // A person can change a link and then put it back. Each edit supersedes the bot's
@@ -1568,6 +1620,7 @@ export function writtenByPerson<T>(
   write: () => T,
 ): T {
   const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
+  saveChecks.get(place.record)?.(place, botId)(file ? keyOf(botId, file) : `bot/${botId}/${path}`);
   if (file === undefined) return write();
   heldNotes(place, file);
   try {
