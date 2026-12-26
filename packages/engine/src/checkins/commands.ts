@@ -352,7 +352,7 @@ function run(
     taskId = null;
   } else if (check?.prepared && skipEmpty && state.emptyBrief(checkIn, check.at)) {
     status = "skipped-empty";
-    reason = "No updates.";
+    reason = "nothing new.";
     taskId = null;
   } else {
     // A bot's own check-in is its words, never the person's.

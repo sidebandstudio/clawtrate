@@ -806,11 +806,11 @@ export function RepeatCard({
               aria-describedby={`${ids}-skip`}
               onClick={() => set({ skipEmpty: !choice.skipEmpty })}
             >
-              Skip empty briefs
+              Skip when nothing's new
             </button>
             <p className="rrepeat-label" id={`${ids}-skip`}>
               {eligible
-                ? "Clawtrate still runs the first brief and any it can't check."
+                ? "The first brief always comes. So does any brief Clawtrate can't check first."
                 : "Clawtrate can't check every source here, so each brief still runs."}
             </p>
           </div>
@@ -1177,7 +1177,7 @@ function RepeatHere({
     if (!choice) return null;
     const schedule = changesFrom(routine, choice, now).schedule !== undefined;
     if ((routine.deliver?.skipEmpty ?? false) !== choice.skipEmpty)
-      return "It's on, but the choice to skip empty briefs wasn't saved.";
+      return "It's on, but the choice to skip when nothing's new wasn't saved.";
     const phone = (routine.deliver?.phone ?? false) !== choice.phone;
     return schedule && phone
       ? NOT_SAVED.both

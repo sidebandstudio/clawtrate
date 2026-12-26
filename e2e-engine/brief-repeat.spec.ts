@@ -58,7 +58,7 @@ test("#3604: a brief asked for in a chat is repeated there: one brief routine th
   expect(paused.routines[0]!.enabled).toBe(false);
 });
 
-test("#5962: Skip empty briefs starts off, survives phone and schedule edits and can be turned off", async ({
+test("#5962: Skip when nothing's new starts off, survives phone and schedule edits and can be turned off", async ({
   page,
 }) => {
   const edits: unknown[] = [];
@@ -82,8 +82,11 @@ test("#5962: Skip empty briefs starts off, survives phone and schedule edits and
   await repeat.getByRole("button", { name: "Repeat this brief" }).click();
   const card = repeat.getByTestId("repeat-card");
   await expect(card.getByText("This chat", { exact: true })).toBeVisible();
-  const skip = card.getByRole("button", { name: "Skip empty briefs" });
+  const skip = card.getByRole("button", { name: "Skip when nothing's new" });
   await expect(skip).toBeVisible();
+  await expect(skip).toHaveAccessibleDescription(
+    "The first brief always comes. So does any brief Clawtrate can't check first.",
+  );
   await expect(skip).toHaveAttribute("aria-pressed", "false");
   await skip.click();
   await card.getByRole("button", { name: "Turn on" }).click();

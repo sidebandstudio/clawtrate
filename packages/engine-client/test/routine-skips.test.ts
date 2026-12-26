@@ -53,7 +53,7 @@ describe("#3537: why a run was skipped", () => {
 
   it("#5962: an empty brief keeps its chat and the skipped run carries only the recorded reason", () => {
     const status = "skipped-empty";
-    const reason = "No updates.";
+    const reason = "nothing new.";
     const brief = routineOf({
       ...checkIn,
       taskId: "chat",
