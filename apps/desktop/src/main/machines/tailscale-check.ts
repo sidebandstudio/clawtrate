@@ -14,9 +14,10 @@ const CHECK_LINK = /^#?[ \t]*To authenticate, visit:[ \t]*(\S+)[ \t]*$/m;
 export function tailscaleCheck(stderr: string): string | null {
   const at = stderr.lastIndexOf(CHECK_ASKED);
   if (at === -1) return null;
-  const rest = stderr.slice(at + CHECK_ASKED.length).replace(/^[ \t]*\r?\n/, "");
+  // Windows' `ssh` writes a carriage return more before each line's end.
+  const rest = stderr.slice(at + CHECK_ASKED.length).replace(/^[ \t]*\r*\n/, "");
   // Only a whole line: a link cut between two reads is not read until its line ends.
-  const line = /^([^\r\n]*)\r?\n/.exec(rest)?.[1];
+  const line = /^([^\r\n]*)\r*\n/.exec(rest)?.[1];
   const link = line === undefined ? undefined : CHECK_LINK.exec(line)?.[1];
   return link !== undefined && isTailscaleCheckLink(link) ? link : null;
 }

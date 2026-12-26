@@ -319,6 +319,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
+  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
+    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
@@ -348,6 +350,10 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
   "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
+  "apps/desktop/src/main/machines/transport.ts:dialledForward>args":
+    "static, what each `ssh` of one forward is started with",
+  "apps/desktop/src/main/machines/stream-forward.ts:streamForward>running":
+    "one entry for each `ssh` that runs, removed when it exits; `close` ends them all",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
@@ -380,6 +386,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
   "apps/desktop/src/host/machines.ts:STARTS_NEXT":
     "static, the four failures Connect again answers by starting Clawtrate there first",
+  "apps/desktop/src/host/machines.ts:withMachines>dials":
+    "weak, one way in per client, gone with that client",
   "apps/desktop/src/host/machines.ts:withMachines>machines":
     "one per machine the person added and kept; a removal or Forget takes its entry out",
   "apps/desktop/src/host/machines.ts:withMachines>places":

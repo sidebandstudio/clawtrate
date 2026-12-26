@@ -1,4 +1,4 @@
-import { chatLength, type ChatDelivery } from "@clawtrate/core";
+import { CHAT_GOT_MS, chatLength, type ChatDelivery } from "@clawtrate/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EVENTS_A_DAY, EVENTS_A_MINUTE } from "../src/installation-room.ts";
 import { createDiscord, DISCORD_TIMEOUT_MS } from "../src/discord.ts";
@@ -13,6 +13,11 @@ const HOUR = 60 * MINUTE;
 let world: World;
 beforeEach(async () => void (world = await createWorld()));
 afterEach(() => world.close());
+const later = async (ms: number) => {
+  world.pass(ms);
+  await world.host.tick();
+  await world.host.settled();
+};
 
 /** "Open Clawtrate", under a line that says a bot waits there. */
 const OPENS = [
@@ -597,7 +602,7 @@ describe("a message from Slack", () => {
 });
 
 describe("a visible sign", () => {
-  it("#4187: an engine that is away is said at once, and nothing shows that it works", async () => {
+  it("#4187: a message to an engine that is away has its sign at once, and is said not to run after two minutes", async () => {
     const engine = await world.engine();
     await world.link(engine);
     engine.socket.close();
@@ -605,9 +610,13 @@ describe("a visible sign", () => {
     const began = performance.now();
     await world.post(world.event(world.direct("anyone there?")));
     await world.host.settled();
-    expect(texts("chat.postMessage")).toEqual([LINES.unreachable("Otto")]);
+    const signs = () => world.slack.of("agents.sessions.setStatus").map(({ body }) => body.status);
+    expect(signs()).toEqual(["processing"]);
     expect(world.slack.calls.at(-1)!.at - began).toBeLessThan(2_500);
-    expect(world.slack.of("agents.sessions.setStatus")).toEqual([]);
+    expect(texts("chat.postMessage")).toEqual([]);
+    await later(2 * MINUTE);
+    expect(texts("chat.postMessage")).toEqual([LINES.unreachable("Otto")]);
+    expect(signs()).toEqual(["processing", "active"]);
   });
 
   it("#4187: a message too long for a bot is told so, and doesn't reach it", async () => {
@@ -662,9 +671,10 @@ describe("a visible sign", () => {
     await world.post(world.event(world.direct("hello?")));
     const { eventId } = await engine.seen("event");
     await world.host.settled();
-    const line = world.slack.of("chat.postMessage").at(-1)!;
-    expect(line.body.text).toBe(LINES.unreachable("Otto"));
-    expect(line.at - began).toBeLessThan(2_500);
+    const [sign] = world.slack.of("agents.sessions.setStatus");
+    expect(sign!.at - began).toBeLessThan(2_500);
+    await later(2 * MINUTE + CHAT_GOT_MS);
+    expect(texts("chat.postMessage")).toEqual([LINES.unreachable("Otto")]);
     // The working line was there meanwhile, and is gone.
     expect(world.slack.of("agents.sessions.setStatus").map((call) => call.body.status)).toEqual([
       "processing",
@@ -674,11 +684,10 @@ describe("a visible sign", () => {
     expect(await engine.seen("late")).toMatchObject({ linkId, eventId });
   });
 
-  it("#4187: an engine cut off in the middle is said in time, and the message isn't handed over again", async () => {
+  it("#5721: an engine cut off in the middle is handed the message again, and only once more", async () => {
     const own = engineKey();
     const engine = await world.engine({ got: () => null }, own);
     await world.link(engine);
-    const began = performance.now();
     const message = world.event(world.direct("are you still there?"));
     await world.post(message);
     await engine.seen("event");
@@ -686,14 +695,14 @@ describe("a visible sign", () => {
     await engine.closed;
     const again = await world.engine({}, own);
     await world.host.settled();
-    const line = world.slack.of("chat.postMessage").at(-1)!;
-    expect(line.body.text).toBe(LINES.unreachable("Otto"));
-    expect(line.at - began).toBeLessThan(2_500);
     await world.post(message);
     await world.post(world.event(world.direct("and now?")));
-    expect(await again.seen("event")).toMatchObject({ text: "and now?" });
     await world.host.settled();
-    expect(again.deliveries).toHaveLength(1);
+    expect(again.deliveries).toMatchObject([
+      { text: "are you still there?" },
+      { text: "and now?" },
+    ]);
+    expect(texts("chat.postMessage")).toEqual([]);
   });
 
   it("#4187: messages that come out of order each keep their own thread and time", async () => {
@@ -1005,7 +1014,7 @@ describe("a removal", () => {
 
 describe("the word that a sign-in is over", () => {
   /** Slack is asked again and again, until nothing is left to ask about. */
-  const later = async () => {
+  const hourLater = async () => {
     for (let i = 0; i < 12; i += 1) {
       world.pass(15 * 60_000);
       await world.host.tick();
@@ -1026,12 +1035,12 @@ describe("the word that a sign-in is over", () => {
       expect(await engine.call({ kind: "end", linkId })).toMatchObject({
         value: { revoking: true },
       });
-      await later();
+      await hourLater();
       expect(world.host.everything()).not.toContain("sign-in");
       expect(world.host.everything()).toContain('"key":"tell:');
       expect(engine.frames.filter(({ t }) => t === word)).toEqual([]);
       world.host.lost.clear();
-      await later();
+      await hourLater();
       expect(await engine.seen(word)).toMatchObject({ service: "slack", workspaceId: TEAM });
       expect(world.host.everything()).not.toContain('"key":"tell:');
       expect(engine.frames.filter(({ t }) => t === word)).toHaveLength(1);
@@ -1044,7 +1053,7 @@ describe("the word that a sign-in is over", () => {
     await world.restart(8);
     const engine = await world.engine({}, own);
     expect(await engine.call({ kind: "end", linkId })).toMatchObject({ value: { revoking: true } });
-    await later();
+    await hourLater();
     expect(await engine.seen("unrevoked")).toMatchObject({ service: "slack", workspaceId: TEAM });
     expect(engine.frames.filter(({ t }) => t === "revoked")).toEqual([]);
     expect(world.slack.of("auth.revoke")).toEqual([]);

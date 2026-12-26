@@ -9,6 +9,7 @@ import {
   type ServiceLinkPlace,
   type ServiceLinksState,
 } from "@clawtrate/core";
+import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { clockTime, daysAgo, listDay } from "../format.ts";
 
 export const SERVICE_NAMES: Record<ChatServiceName, string> = {
@@ -37,7 +38,7 @@ export const SERVICE_WORDS = {
     discord: "Ask a bot in another Discord channel.",
   },
   transit:
-    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
   add: (service: ChatServiceName) => `Add to ${SERVICE_NAMES[service]}`,
   more: (service: ChatServiceName) => `Manage ${SERVICE_NAMES[service]}`,
   workspace: "Slack workspace",
@@ -87,7 +88,7 @@ export const SERVICE_WORDS = {
   /** What Slack will ask, and what the switch means: in the question, and behind the "i". */
   readMeans: (bot: string, place: string) => [
     `Slack will ask to let Clawtrate view the messages in every public channel it was added to, and the names of public channels. ${bot} reads only ${place}: its last messages, and only when you ask something that needs them.`,
-    "Messages pass through Clawtrate's server on their way to your computer. It doesn't keep or log them.",
+    "Messages pass through Clawtrate's server on their way to your computer. It doesn't save or log them.",
   ],
   /** Behind the "i" alone, after those. */
   readMore: (bot: string, place: string) =>
@@ -227,12 +228,11 @@ export const SERVICE_WORDS = {
   unlinked: "Unlinked. Linking again starts over.",
   adminTitle: ADMIN,
   adminLine: "No link was made. Once they approve it, press Add to Slack again.",
-  noBots: "Your bots run on Codex. Not available here yet.",
+  noBots: (agents: string) => `Your bots run on ${agents}. Not available here yet.`,
   noBotsNow: "None of your bots can be linked right now.",
-  cannot: {
-    codex: "Runs on Codex. Not available here yet.",
-    other: "Not available right now.",
-  },
+  /** Under a bot's name: the agent it runs on, unless something else keeps it from being linked. */
+  cannot: (agent: string | undefined) =>
+    agent === undefined ? "Not available right now." : `Runs on ${agent}. Not available here yet.`,
   pickLabel: (service: ChatServiceName) => `Which bot answers in ${SERVICE_NAMES[service]}`,
   answersNow: "answers now",
   canUse: (bot: string) => `${bot} can answer from its own files.`,
@@ -306,8 +306,9 @@ export function whereWords(links: readonly ServiceLink[], now = Date.now()): str
 export function noBotsLine(state: ServiceLinksState, bots: readonly { id: string }[]) {
   const why = bots.map((bot) => state.cannotLink.find((each) => each.botId === bot.id)?.why);
   if (why.some((each) => each === undefined)) return null;
-  return why.length > 0 && why.every((each) => each === "codex")
-    ? SERVICE_WORDS.noBots
+  const agents = [...new Set(why.map((each) => ENGINE_AGENT_NAMES[each!]))];
+  return agents.length > 0 && agents.every((each) => each !== undefined)
+    ? SERVICE_WORDS.noBots(new Intl.ListFormat("en").format(agents))
     : SERVICE_WORDS.noBotsNow;
 }
 

@@ -16,6 +16,7 @@ import {
   CALLS_KEPT,
   CLOSED,
   FRAMES_A_DAY,
+  HOLD_MS,
   IDLE_FRAMES_A_DAY,
   MAX_LATE,
   SIGN_IN_MS,
@@ -365,7 +366,10 @@ describe("a question its person read won't run", () => {
     signed();
     const result = room.deliver(delivery as ChatDelivery);
     await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
-    expect(await result).toBe("silent");
+    // A question waits for its computer first.
+    expect(await result).toBe("text" in delivery ? "held" : "silent");
+    await vi.advanceTimersByTimeAsync(HOLD_MS);
+    await room.wake();
     return [...values];
   };
 
@@ -488,7 +492,8 @@ describe("a question its person read won't run", () => {
     const { room, signed } = createRoom([link], {});
     const { frames } = signed();
     void room.deliver(question as unknown as ChatDelivery);
-    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS);
+    await vi.advanceTimersByTimeAsync(CHAT_GOT_MS + HOLD_MS);
+    await room.wake();
     const late = { linkId: "link-1", eventId: "e1" };
     expect(frames).toMatchObject([{ t: "event" }, { t: "late", ...late }]);
 

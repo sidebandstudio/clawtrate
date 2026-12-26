@@ -1008,6 +1008,12 @@ export type OutgoingMessage = {
    */
   onItsWay?: true;
   /**
+   * With `onItsWay`: its connection ended before its answer came. It is `waiting` for the next one,
+   * then goes `again` by itself under its own id once its task was read, or comes back to the
+   * composer. Cancel gives it back to the composer it came from.
+   */
+  carried?: "waiting" | "again";
+  /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
    */

@@ -5,7 +5,7 @@
 import type { DesktopUpdateSnapshot, UpdateTrack } from "@clawtrate/core";
 import { cutEnd } from "@clawtrate/core/web-address";
 import { atStart } from "./format.ts";
-import { downloadBlocked, restartCapability } from "./update-restart.ts";
+import { downloadBlocked, misplacedLines, restartCapability } from "./update-restart.ts";
 import { showUpdateFooter } from "./Updates.tsx";
 
 export type UpdateEntry = {
@@ -125,7 +125,7 @@ export function updateEntry(
         "download",
         "plain",
         state.version,
-        downloadBlocked(s.install) ? "updates" : "panel",
+        downloadBlocked(s.install) && !misplacedLines(s.install)?.button ? "updates" : "panel",
       );
     case "downloading": {
       if (state.received >= state.expected)

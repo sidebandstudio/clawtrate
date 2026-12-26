@@ -2,7 +2,7 @@
 // over a real engine in this process whose frames to the phone the test holds and lets go
 // (fixtures/engine-chat.ts): the bubble at once, replaced by the engine's message with no second
 // copy; a refusal gives the words, files and links back ahead of a newer draft; a lost answer gives
-// nothing back and sends nothing again, and a new task's says where to look; a steer, a queued
+// nothing back, and the message is in its chat once, a new task's too; a steer, a queued
 // send and a held one in their places; and a closed task's row back when it opens again. A task
 // with no messages opens on its empty chat before its record comes, and one touched in its bot's
 // list opens on its messages, read as the row was touched. The "Sending" line is in
@@ -195,20 +195,12 @@ const order = (renderer: ReactTestRenderer) =>
 const sendIds = (chat: EngineChat) =>
   chat.me.sockets.flatMap(({ sent }) => sent.filter((frame) => frame.kind === "message.send"));
 
-/**
- * The answer to the command waiting now is lost, and so is its retry's under the same id after
- * the client reconnects: the send ends unanswered, with the client reconnecting again.
- */
-async function bothAnswersLost(chat: EngineChat, of: (frame: Frame) => boolean = isResult) {
-  const cut = async () => {
-    await settle(() => chat.held.waiting().some(of));
-    chat.held.drop();
-    chat.me.sockets.at(-1)!.socket.terminate();
-    await settle(() => chat.me.client.state.connection.status === "reconnecting");
-  };
-  await cut();
-  await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
-  await cut();
+/** The answer to the command waiting now is lost, with the client reconnecting. */
+async function answerLost(chat: EngineChat) {
+  await settle(() => chat.held.waiting().some(isResult));
+  chat.held.drop();
+  chat.me.sockets.at(-1)!.socket.terminate();
+  await settle(() => chat.me.client.state.connection.status === "reconnecting");
 }
 
 /** After a lost answer: the client reconnects with nothing held, and the task loads again. */
@@ -350,25 +342,22 @@ describe("your message on its way to the engine", () => {
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
-  it("whose answer is lost, keeps its row with no caption, gives nothing back and sends nothing again", async () => {
+  it("whose answer is lost, keeps its row while it waits for the connection, and is in the chat once, with nothing given back", async () => {
     const { chat, renderer, runtime, transcript, draft, send } = await drawn([[]]);
     chat.held.hold(answersAndEvents);
     await send(NEXT);
-    await bothAnswersLost(chat);
-    await settle(() => transcript().outbox[0]?.unanswered === true);
-    // Offline, it doesn't wait for the connection: it went.
-    expect(all(renderer, "outgoing-waiting")).toHaveLength(1);
-    expect(all(renderer, "outgoing-caption")).toHaveLength(0);
+    await answerLost(chat);
+    await settle(() => transcript().outbox[0]?.carried === "waiting");
+    expect(all(renderer, "outgoing")).toHaveLength(1);
+    expect(textOf(one(renderer, "outgoing-caption"))).toBe("Sends when reconnected");
     expect(runtime.drafts.get(draft())).toBe("");
-    const sent = sendIds(chat);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]!.id).toBe(sent[0]!.id);
 
     await reconnected(chat);
     await settle(() => transcript().outbox.length === 0 && shown(renderer, NEXT) === 1);
     expect(one(renderer, "composer-field").props.value).toBe("");
     expect(all(renderer, "composer-notice")).toHaveLength(0);
-    expect(chat.me.sockets[2]!.sent.some((frame) => frame.kind === "message.send")).toBe(false);
+    // The engine had taken it: it is found in the chat, and not sent again.
+    expect(sendIds(chat)).toHaveLength(1);
   });
 
   it.each([
@@ -451,19 +440,17 @@ describe("your message on its way to the engine", () => {
     expect(all(renderer, "outgoing")).toHaveLength(0);
   });
 
-  it.each([
-    ["the new task", "Check the new task before sending again."],
-    ["Otto's tasks", "Check Otto's tasks before sending again."],
-  ] as const)(
-    "F-282: Start as new task whose answer is lost says to check %s, gives nothing back and sends nothing again",
-    async (where, reason) => {
+  it.each(["with a message of its own", "made with its message"] as const)(
+    "F-282: Start as new task whose answer is lost starts one task, %s, with nothing given back and no notice",
+    async (how) => {
       const { chat, renderer, runtime, draft } = await drawn([[]]);
-      const made = where === "the new task";
-      // Made first, only the message's answers are lost; with a link, one task.create's are.
-      if (!made) await act(async () => runtime.drafts.set(draft(), "", null, [chat.key]));
+      const alone = how === "with a message of its own";
+      const before = chat.me.client.state.tasksByBot[chat.botId]!.length;
+      // Made first, only the message's answer is lost; with a link, the one task.create's is.
+      if (!alone) await act(async () => runtime.drafts.set(draft(), "", null, [chat.key]));
       const ids = () => new Set(sendIds(chat).map((frame) => frame.id));
       chat.held.hold((frame) =>
-        made
+        alone
           ? isEvents(frame) || (isResult(frame) && ids().has(frame.id as string))
           : isResult(frame),
       );
@@ -471,19 +458,26 @@ describe("your message on its way to the engine", () => {
       await act(async () => one(renderer, "send").props.onLongPress({ nativeEvent: {} }));
       const sheet = native.sheets.at(-1)!;
       await act(async () => sheet.choose(sheet.options.options.indexOf(SEND_MENU_WORDS.newTask)));
-      await bothAnswersLost(chat);
-      // Ended while the connection is down: said once the composer is back.
+      await answerLost(chat);
       await reconnected(chat);
-      await settle(() => all(renderer, "composer-notice").length === 1);
-      const notice = one(renderer, "composer-notice");
-      expect(textOf(notice)).toBe(`Couldn't confirm your message was sent.${reason}`);
-      expect(all(renderer, "stop-notice-retry")).toHaveLength(0);
+      const tasks = () => chat.me.client.state.tasksByBot[chat.botId]!;
+      await settle(() => tasks().length === before + 1);
+      const first = () =>
+        chat.me.sockets.flatMap(({ sent }) =>
+          sent.filter(
+            (frame) =>
+              frame.kind === (alone ? "message.send" : "task.create") &&
+              (frame.payload as { text?: string }).text?.includes(NEXT),
+          ),
+        );
+      // With no chat to look in, the task.create goes again under its id: the engine runs it once.
+      await settle(() => first().length === (alone ? 1 : 2));
+      expect(new Set(first().map((frame) => frame.id)).size).toBe(1);
+      await act(async () => void (await chat.me.client.idle()));
+      expect(tasks()).toHaveLength(before + 1);
+      expect(all(renderer, "composer-notice")).toHaveLength(0);
       expect(one(renderer, "composer-field").props.value).toBe("");
       expect(runtime.drafts.taskKeys(draft())).toEqual([]);
-      const creates = chat.me.sockets[2]!.sent.filter(
-        (frame) => frame.kind === "task.create" || frame.kind === "message.send",
-      );
-      expect(creates).toEqual([]);
     },
   );
 });

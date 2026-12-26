@@ -5,6 +5,7 @@ import {
   callFromStep,
   emptyActivity,
   newRun,
+  type ApprovalCard,
   type Run,
   type Step,
   type Task,
@@ -370,4 +371,129 @@ it("#5524: defers live step synthesis for collapsed completed runs until expande
   const expanded = withRunActivity(rows, t, false, readStep, undefined, () => true);
   expect(expanded.some((row) => row.kind === "action")).toBe(true);
   expect(reads).toBe(2);
+});
+
+/** A row of history in which run `runId` called `c1`, as two runs that number their calls alike. */
+const ranC1 = (id: string, runId: string, at: number) =>
+  said(
+    "assistant",
+    id,
+    [
+      {
+        kind: "tool-call",
+        callId: "c1",
+        name: "read",
+        argumentsText: JSON.stringify({ path: "c1.md" }, null, 2),
+        result: null,
+      },
+    ],
+    { timestamp: at, runId },
+  );
+
+it("#5781 #5802: two runs that reuse a call id each hold their own call, also while the other's waits for approval", () => {
+  const ask = (id: string, at: number) => said("user", id, "Read the notes", { timestamp: at });
+  const finished = (id: string, anchor: string, at: number): Run => ({
+    ...run,
+    id,
+    state: "completed",
+    anchorItemId: anchor,
+    reportedStartAt: at,
+    endedAt: at + 1_000,
+    steps: [done("c1", at + 200, at + 500)],
+  });
+  const t = transcript({
+    items: [
+      ask("row-0:0", 1_000),
+      ranC1("row-1:1", "run-a", 1_800),
+      ask("row-2:2", 3_000),
+      ranC1("row-3:3", "run-b", 3_800),
+    ],
+    runs: [finished("run-a", "row-0:0", 1_000), finished("run-b", "row-2:2", 3_000)],
+  });
+  const held = (state: Transcript, runId: string) =>
+    project(state, true).flatMap((row) =>
+      row.kind === "activity" && row.id === runId
+        ? row.details.flatMap((each) =>
+            each.kind === "action" ? each.calls.map((call) => call.runId) : [],
+          )
+        : [],
+    );
+  expect(held(t, "run-a")).toEqual(["run-a"]);
+  expect(held(t, "run-b")).toEqual(["run-b"]);
+  const waiting = {
+    status: "pending",
+    runId: "run-b",
+    toolCallId: "c1",
+    stepId: "tool:c1",
+    runEnded: false,
+  } as ApprovalCard;
+  expect(held({ ...t, approvals: [waiting] }, "run-a")).toEqual(["run-a"]);
+});
+
+it("#5781 #5802: a call history holds without its run's step is known by its message's run", () => {
+  const t = transcript({
+    items: [ranC1("row-1:1", "run-a", 1_000), ranC1("row-3:3", "run-b", 2_000)],
+  });
+  expect(
+    chatRows(TASK, t, "Otto", 3_000, LINK).flatMap((row) =>
+      row.kind === "action" ? row.calls.map((call) => call.runId) : [],
+    ),
+  ).toEqual(["run-a", "run-b"]);
+});
+
+it("#5781 #5802: one run's question past its wait leaves another run's call on the same id in that run's line", () => {
+  const asked = {
+    questions: [{ id: "route", question: "Which route?", options: ["Lake loop", "Ridge"] }],
+    timeoutSeconds: 30,
+  };
+  const items = [
+    said("user", "row-0:0", "Plan Saturday", { timestamp: 1_000 }),
+    said(
+      "assistant",
+      "row-1:1",
+      [
+        {
+          kind: "tool-call",
+          callId: "c1",
+          name: "ask_user",
+          argumentsText: JSON.stringify(asked),
+          result: null,
+        },
+      ],
+      { timestamp: 1_500, runId: "run-a" },
+    ),
+    said("user", "row-2:2", "Read the notes", { timestamp: 40_000 }),
+  ];
+  const t = transcript({
+    items,
+    runs: [
+      {
+        ...run,
+        id: "run-a",
+        state: "completed",
+        anchorItemId: "row-0:0",
+        reportedStartAt: 1_000,
+        endedAt: 35_000,
+        steps: [
+          call("c1", 1_500, "ask_user", {
+            args: asked,
+            status: "done",
+            endedAt: 31_500,
+            result: stepText("No answer"),
+            details: { status: "no_answer" },
+          }),
+        ],
+      },
+      { ...run, id: "run-b", anchorItemId: "row-2:2", steps: [done("c1", 40_500, 41_000)] },
+    ],
+  });
+  const rows = project(t, true);
+  expect(rows.map((row) => row.kind)).toContain("late-question");
+  expect(
+    rows.flatMap((row) =>
+      row.kind === "action" && row.activityId === "run-b"
+        ? row.calls.map((each) => [each.id, each.runId])
+        : [],
+    ),
+  ).toEqual([["c1", "run-b"]]);
 });

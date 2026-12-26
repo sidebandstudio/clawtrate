@@ -83,6 +83,7 @@
     "listProfileItems",
     "listSharedSkills",
     "listUnclaimedRoutines",
+    "listUnusedSkills",
     "listWorkspace",
     "lookT3Code",
     "otherComputerCancel",
@@ -316,6 +317,7 @@
       "spokenReplies.names"
     ],
     "person": [
+      "appUpdates.moveToApplications",
       "appUpdates.restart",
       "appUpdates.setBackgroundDownload",
       "appUpdates.setIdleInstall",

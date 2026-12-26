@@ -91,6 +91,40 @@ it.each([
   },
 );
 
+it("#5730: a signed Mac build that runs from macOS's hidden place downloads nothing by itself", async () => {
+  vi.stubGlobal("__CLAWTRATE_SIGNED_MAC__", true);
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const dir = tempDir();
+  try {
+    const service = await startDesktopUpdates({
+      version: "1.0.0",
+      packaged: true,
+      platform: "darwin",
+      arch: "arm64",
+      changed() {},
+      store: { get: async () => null, set: async () => {} },
+      downloadDir: join(dir.path, "updates"),
+      misplaced: "mac-translocated",
+    });
+    expect(service.get().install).toEqual({
+      kind: "unavailable-in-this-build",
+      reason: "mac-translocated",
+    });
+    expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
+    // The person moved it to Applications while it was open.
+    const before = service.get();
+    service.misplaced("mac-in-applications");
+    expect(service.get()).toMatchObject({
+      revision: before.revision + 1,
+      state: before.state,
+      install: { kind: "unavailable-in-this-build", reason: "mac-in-applications" },
+    });
+    service.shutdown();
+  } finally {
+    dir.remove();
+  }
+});
+
 it.each([
   { tracks: [] },
   { tracks: ["stable"] },

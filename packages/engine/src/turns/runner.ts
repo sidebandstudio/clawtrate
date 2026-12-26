@@ -191,6 +191,9 @@ export const STOP_CONFIRM_MS = 30_000;
 
 export const carriedOnLine = (agent: string): string =>
   `Continued on ${agentNames[agent] ?? agent} with the conversation so far.`;
+/** The same for a chat brought over that began anew (`import/anew.ts`), `bot` being its bot's name. */
+export const begunAnewLine = (bot: string): string =>
+  `${bot} starts a new conversation here. It knows what you wrote, and can read the rest of this chat when you ask.`;
 /**
  * A failed turn's line when its conversation is too long for its agent and the turn did not go on
  * by itself: whether the task's next message can carry on from what was said, or a new task has to.
@@ -934,6 +937,8 @@ interface Held {
    * turn left none to go on with, or was brought over, and the line there says it.
    */
   readonly noLine: boolean;
+  /** It is the first since its chat began anew (`begunAnewLine`). */
+  readonly anew: boolean;
   /** It was opened to go on with a conversation from before. */
   readonly resumed: boolean;
   /** It goes on with a conversation that began new and was never handed it: it is given as a note. */
@@ -1653,7 +1658,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     (turn.before !== undefined && turn.before.ran !== (held.ran?.() ?? 0)) ||
     record.view((state) => state.didAnything(turn.id));
 
-  /** Whether the turn left `held`, whose conversation is too long, to go on in a new one. */
+  /** Whether the turn left `held`, whose conversation can't go on, to go on in a new one. */
   const goesOnAfresh = (turn: Running, held: Held): boolean => {
     const done = commitAs(turn.taskId, afreshId(turn.id), "turn.afresh", { turnId: turn.id });
     const event = done?.committed === true ? done.events[0] : undefined;
@@ -1696,6 +1701,19 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!did && !isNew && turn.before?.command !== true && goesOnAfresh(turn, held)) return;
     finish(turn, "failed", failure, tooLongLine(held.agent, did || !isNew));
   };
+
+  /**
+   * Whether the turn goes on by itself in a new conversation, handed the one so far, as its agent
+   * said it doesn't have it any more: when one that got too long would (`tooLong`), and only then.
+   */
+  const goneGoesOn = (turn: Running, held: Held, failure: Failure | undefined): boolean =>
+    failure?.kind === "other" &&
+    failure.conversationGone === true &&
+    !didAnything(turn, held, failure) &&
+    turn.before?.held === true &&
+    turn.before.command !== true &&
+    !wentAfresh(turn.id) &&
+    goesOnAfresh(turn, held);
 
   /** Retire the program as soon as its task takes over, without tying up a worker for the reply. */
   const handedOff = (turn: Running): void => {
@@ -2242,7 +2260,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     held.carriedTo = undefined;
     commitAs(taskId, lineId(taskId, id), "turn.line", {
       taskId,
-      text: carriedOnLine(held.agent),
+      text: held.anew ? begunAnewLine(botName(held.botId)) : carriedOnLine(held.agent),
     });
   };
 
@@ -2547,6 +2565,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (event.outcome === "failed" && isTooLong(event.failure)) {
           return tooLong(turn, held, event.failure);
         }
+        if (event.outcome === "failed" && goneGoesOn(turn, held, event.failure)) return;
         const old = event.outcome === "failed" ? tooOldFor(event.failure) : undefined;
         if (old !== undefined) {
           const name = agentNames[held.agent] ?? held.agent;
@@ -2766,6 +2785,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         record.view((state) => state.workOf(before.id)) === undefined) ||
       (earlier.some(({ line }) => line?.kind === "fresh-start") &&
         !earlier.some((each) => each.role === "person" && !each.broughtOver));
+    const from = record.view((state) => state.anewFrom(task.id));
+    const anew =
+      from !== undefined && !messages.some(({ role, ordinal }) => role === "bot" && ordinal > from);
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
     const outdated = outdatings.get(task.botId) ?? 0;
@@ -2855,6 +2877,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           history,
           carries: history !== undefined,
           noLine,
+          anew,
           resumed: resume !== null,
           resumedOwing: isOwed === "history",
           tookHistory: owesLine,
@@ -2925,19 +2948,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const run = async (turn: Running): Promise<void> => {
-    const { task: queuedTask, messages, turns } = record.snapshot(turn.taskId);
-    const attempt = record.view((state) => state.attempt(turn.id));
+    const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
+      queuedTask: state.task(turn.taskId),
+      messages: state.messages(turn.taskId),
+      waiting: state.turn(turn.id),
+      attempt: state.attempt(turn.id),
+    }));
     // A turn a restart put back while it ran goes again from its begin, once (`turns/recovery.ts`).
-    const resuming = turns.some(
-      (each) =>
-        each.id === turn.id &&
-        each.status === "running" &&
-        attempt?.phase === "queued" &&
-        attempt.recoveredAt !== null,
-    );
-    const queued = turns.find(
-      (each) => each.id === turn.id && (each.status === "queued" || resuming),
-    );
+    const resuming =
+      waiting?.status === "running" && attempt?.phase === "queued" && attempt.recoveredAt !== null;
+    const queued = waiting?.status === "queued" || resuming ? waiting : undefined;
     const message = messages.find((each) => each.id === queued?.messageId);
     // Stopped or cancelled while it waited.
     if (queuedTask === undefined || message === undefined) return;

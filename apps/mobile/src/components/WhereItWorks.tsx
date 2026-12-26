@@ -5,7 +5,7 @@
 // opens the same sheet for the machine it works on. A bot back from a machine with none chosen here
 // says so in its chats, with Choose…. The iPhone is never one of these machines: Works on lists
 // only what the engine says works for it.
-import { gatewayStamp, type Bot, type ClawtrateState } from "@clawtrate/core";
+import { gatewayStamp, withModelsOf, type Bot, type ClawtrateState } from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
@@ -44,6 +44,7 @@ import {
   moveSheet,
   WORKS_ON_WORDS as W,
 } from "../../../../packages/ui/src/bots/works-on-words.ts";
+import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
 import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useRuntime } from "../runtime.ts";
@@ -60,8 +61,9 @@ const HOME = "";
 /**
  * Works on and Runs on, as a section of the profile's form: once a machine works for this engine,
  * and only to a connection that manages it. Where the engine doesn't say its bots can work on one
- * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back, and
- * shows nothing for a bot at home. Its move sheet goes outside the form's host: a modal in
+ * (`botsElsewhere`), it lists only the machine this bot is set to work on, for the way back. With no
+ * machine, Runs on alone is `runsOn`, the Model group's first row as on the Mac, while another
+ * subscription here can be chosen. Its move sheet goes outside the form's host: a modal in
  * a row of the form opens only while that row is drawn, and the row under Runs on can be past the
  * screen's edge.
  */
@@ -106,8 +108,8 @@ export function useWhereItWorks(
       onClose={() => setMoving(undefined)}
     />
   );
-  if (state.connection.engine !== true || !state.connection.canManage || machines.length === 0)
-    return { section: null, sheet };
+  if (state.connection.engine !== true || !state.connection.canManage)
+    return { section: null, runsOn: null, sheet };
   // A person kept from the engine's computer moves no bot: where it works and on what is said.
   const runs = runsComputer(state.connection);
   const shown = (
@@ -137,6 +139,31 @@ export function useWhereItWorks(
       )}
     </HStack>
   );
+  const runsOnShown = runs ? (
+    <UIButton
+      testID="profile-runs-on"
+      onPress={() => setMoving(bot.worksOn ?? null)}
+      modifiers={[
+        accessibilityLabel(redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", "))),
+      ]}
+    >
+      {runsOnRow}
+    </UIButton>
+  ) : (
+    runsOnRow
+  );
+  if (machines.length === 0) {
+    const { choices, current } = moveSheet({
+      bot,
+      to: bot.worksOn ?? null,
+      machines,
+      accounts: state.accounts,
+      connection: state.connection,
+      picked: undefined,
+    });
+    const another = choices.some((each) => each.account !== current);
+    return { section: null, runsOn: another ? runsOnShown : null, sheet };
+  }
   const choose = (id: string) => {
     setTries((n) => n + 1);
     if (id === (bot.worksOn ?? HOME)) return;
@@ -187,21 +214,7 @@ export function useWhereItWorks(
             shown
           )}
         </HStack>
-        {runs ? (
-          <UIButton
-            testID="profile-runs-on"
-            onPress={() => setMoving(bot.worksOn ?? null)}
-            modifiers={[
-              accessibilityLabel(
-                redact([RUNS_ON_WORDS.row, runsOn, line].filter(Boolean).join(", ")),
-              ),
-            ]}
-          >
-            {runsOnRow}
-          </UIButton>
-        ) : (
-          runsOnRow
-        )}
+        {runsOnShown}
         {moved?.botId === bot.id && (
           <Words color="text-muted" testID="moved-note">
             {redact(W.movedNote(bot.name, moved.machine))}
@@ -209,6 +222,7 @@ export function useWhereItWorks(
         )}
       </Section>
     ),
+    runsOn: null,
     sheet,
   };
 }
@@ -250,25 +264,45 @@ export function MoveSheet({
   const { chosen } = sheet;
   const choice = sheet.choices.find((each) => each.account === chosen);
   const canMove = sheet.canMove && !busy;
-  const provider = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const provider = binding?.provider;
   const askOn = state.connection.askFirst?.on;
   // Said before Move: the bot doesn't run where it can't ask first.
   const cantAsk = (agent: string) =>
     askOn && agent !== provider ? moveLine(shown, agent, askOn, shown.name) : null;
   const yesTo = useYesToChange();
   const move = async (withoutAsking?: string) => {
-    if (!canMove || chosen === null) return;
+    if (!canMove || choice === undefined) return;
     setBusy(true);
     setError(null);
+    const yes = withoutAsking === undefined ? {} : { withoutAsking };
+    // Another subscription on this computer is the Mac's Runs on (`RunsOnSheet`), which the engine
+    // takes before it has looked at that sign-in; a move between computers is judged on what the
+    // engine found signed in there.
+    const offered = withModelsOf(state.accounts, choice.account);
+    const only = shown.google?.choice !== undefined;
+    const keeps =
+      binding !== undefined &&
+      choice.agent === binding.provider &&
+      !(only && offered.models.some((each) => each.id === binding.model && each.noGoogle));
     try {
-      await send({
-        type: "moveBot",
-        botId: bot.id,
-        worksOn: to,
-        account: chosen,
-        ...(withoutAsking === undefined ? {} : { withoutAsking }),
-        stamp,
-      });
+      await send(
+        to === null && sheet.same
+          ? {
+              type: "changeBotAccount",
+              botId: bot.id,
+              account: choice.account,
+              provider: choice.agent,
+              model:
+                (keeps ? binding.model : null) ??
+                firstModel(offered, choice.agent, false, only) ??
+                "",
+              effort: keeps ? binding.effort : null,
+              ...yes,
+              stamp,
+            }
+          : { type: "moveBot", botId: bot.id, worksOn: to, account: choice.account, ...yes, stamp },
+      );
       onMoved?.(sheet.name);
       onClose();
     } catch (failure) {

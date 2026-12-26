@@ -48,6 +48,7 @@ import {
 import { rawContentOf, type RawEnv } from "../../../../packages/ui/src/actions/raw-content.ts";
 import { asRunning } from "../../../../packages/ui/src/live.ts";
 import {
+  actionKey,
   readView,
   useView,
   viewKeys,
@@ -235,7 +236,7 @@ export function useActionCards(
       next.delete(key);
       return next;
     });
-  const read = (step: Step, key: string): Asked => {
+  const read = (step: Step, key: string, runId: string): Asked => {
     // Asked once while its answer hasn't come.
     const asked = awaited.current.get(key);
     if (asked) return asked;
@@ -271,7 +272,7 @@ export function useActionCards(
         return next();
       }
       flight.current.count += 1;
-      void send({ type: "readStepRaw", key: taskKey, stepId: step.id })
+      void send({ type: "readStepRaw", key: taskKey, stepId: step.id, runId })
         .then(
           (answer) => answered(readOf(answer, step.correction)),
           (error: unknown) => {
@@ -303,7 +304,7 @@ export function useActionCards(
             if (!here || !found || found.step.raw) return;
             const waiting = wanting.current.get(found.key) ?? new Set<RawPanel>();
             wanting.current.set(found.key, waiting.add(panel));
-            if (taskOpen) panel.asked = read(found.step, found.key);
+            if (taskOpen) panel.asked = read(found.step, found.key, found.runId);
             else early.current.set(JSON.stringify([stepId, runId ?? null]), [panel, stepId, runId]);
           },
           release: (panel) => {
@@ -527,7 +528,7 @@ export function ActionCard({
   const { c } = useTheme();
   const { taskKey, ctx } = cards;
   const calls = row.calls;
-  const first = calls[0]!.id;
+  const first = actionKey(calls[0]!);
   const single = calls.length === 1;
   const read = (key: string) => readView(taskKey, key);
   const [cardOpen, setCardOpen] = useView<boolean>(taskKey, viewKeys.call(first), false);
@@ -544,7 +545,7 @@ export function ActionCard({
   // Which fold each member is in, once drawn, and how the fold opened, inherited or chosen: the
   // part after a split opens as this one was. The ids as JSON, whatever characters they hold. A
   // card on its own is in no fold: a fold it starts later opens as the card was left.
-  const members = JSON.stringify(calls.map((call) => call.id));
+  const members = JSON.stringify(calls.map(actionKey));
   useEffect(() => {
     if (single) {
       if (typeof readView(taskKey, viewKeys.member(first)) === "string")
@@ -562,9 +563,9 @@ export function ActionCard({
     (single ? setCardOpen : setFoldOpen)(!open);
   };
 
-  const [forgot] = useView<boolean>(taskKey, forgotKey(first), false);
+  const [forgot] = useView<boolean>(taskKey, forgotKey(calls[0]!), false);
   // A call that ended at once still reads as running for a moment; a fold's line says what is so.
-  const quick = single && cards.quick?.has(first) === true;
+  const quick = single && cards.quick?.has(calls[0]!.id) === true;
   const line = cardLine(quick ? [asRunning(calls[0]!)] : calls, ctx, single && forgot);
   const result = single
     ? resultToCopy(
@@ -707,8 +708,8 @@ function FoldRow({
   onDisclosureChange: (open: boolean) => void;
 }) {
   const { c } = useTheme();
-  const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(call.id), false);
-  const [forgot] = useView<boolean>(cards.taskKey, forgotKey(call.id), false);
+  const [open, setOpen] = useView<boolean>(cards.taskKey, viewKeys.call(actionKey(call)), false);
+  const [forgot] = useView<boolean>(cards.taskKey, forgotKey(call), false);
   const line = callLine(cards.quick?.has(call.id) ? asRunning(call) : call, cards.ctx, forgot);
   const choices = commandChoice(line);
   const heldAt = useRef<number | null>(null);
@@ -772,7 +773,7 @@ function ForgetMemory({
   stamp: GatewayStamp;
 }) {
   const { send, redactExcerpt } = useRuntime();
-  const [forgot, setForgot] = useView<boolean>(taskKey, forgotKey(call.id), false);
+  const [forgot, setForgot] = useView<boolean>(taskKey, forgotKey(call), false);
   const [item, setItem] = useState<MemoryEntry | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -877,7 +878,11 @@ function ActionDetail({
   const { c } = useTheme();
   const { redact } = useRuntime();
   const on = useMachine();
-  const [view, setView] = useView<string>(cards.taskKey, viewKeys.view(call.id), "readable");
+  const [view, setView] = useView<string>(
+    cards.taskKey,
+    viewKeys.view(actionKey(call)),
+    "readable",
+  );
   // This panel, while it stays open: what it asked for by itself is asked once.
   const [panel] = useState<RawPanel>(() => ({ asked: null }));
   const raw = rawContentOf(call, {
@@ -952,13 +957,13 @@ function ActionDetail({
       {view === "raw" ? (
         <RawPanel
           taskKey={cards.taskKey}
-          viewKey={viewKeys.call(call.id)}
+          viewKey={viewKeys.call(actionKey(call))}
           raw={rawShown(raw.content, redact, on)}
         />
       ) : (
         <ReadablePanel
           taskKey={cards.taskKey}
-          viewKey={viewKeys.call(call.id)}
+          viewKey={viewKeys.call(actionKey(call))}
           view={readableShown(call, cards.ctx, cutByGateway(call, cards.stepOf(call)?.step))}
         />
       )}

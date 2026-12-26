@@ -200,6 +200,15 @@ export interface StateView
   mainTask(botId: string): Task | undefined;
   messages(taskId: string): Message[];
   /**
+   * The task's messages from here on: in one holding a conversation brought over, only what came
+   * after the last line saying so.
+   */
+  ownMessages(taskId: string): Message[];
+  /** How many of `ownMessages` the person wrote but for `except`, counted up to `most`. */
+  ownAsked(taskId: string, except: string, most: number): number;
+  /** Whether a message of the task came from Slack or Discord. */
+  heardIn(taskId: string): boolean;
+  /**
    * Only the first turn's own words, or a retry's of it, in answer to a message from sourceTaskId;
    * for a person's message handed from it, with no file's caption.
    */
@@ -366,9 +375,12 @@ export interface StateView
   >;
   /**
    * The product a chat was brought over from, and whether its bot goes on from what came over: it
-   * does but where a line says it starts fresh. Undefined for any other task.
+   * does where the person is known to have written in it, but for a line that says otherwise.
+   * Undefined for any other task.
    */
   broughtFrom(taskId: string): { product: "openclaw" | "hermes"; goesOn: boolean } | undefined;
+  /** The place of the last message before the new conversation a chat brought over began (`import/anew.ts`). */
+  anewFrom(taskId: string): number | undefined;
   /** The people of `peopleIn` whose words there were said with less than `manage`, a Member's. */
   membersIn(taskId: string): (string | null)[];
   /**
@@ -421,6 +433,8 @@ export interface StateView
   turnsAt(taskId: string, at: number): Turn[];
   /** The message's own turn: never a retry of it, which is kept apart from the message's actions. */
   turnOfMessage(messageId: string): Turn | undefined;
+  /** Whether a message of the task was sent for another machine. */
+  sentElsewhere(taskId: string): boolean;
   /** The task's latest turn, of any status, a retry included. */
   lastTurn(taskId: string): Turn | undefined;
   /** A failed turn's retry, if a person asked for one. */

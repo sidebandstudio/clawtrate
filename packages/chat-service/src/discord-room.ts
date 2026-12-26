@@ -33,16 +33,18 @@ import {
   cardId,
   endedLine,
   InstallationRoom,
+  isOver,
   outcome,
   pressOf,
+  SAID,
   type Hold,
   type Link,
   type Sign,
 } from "./installation-room.ts";
 import { isBefore, Mentions } from "./listener/mentions.ts";
-import type { Heard } from "./listener/protocol.ts";
+import type { Deleted, Heard } from "./listener/protocol.ts";
 import { DAY, KEEP_MS, MINUTE, minuteLimit } from "./room.ts";
-import type { FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
+import type { Delivered, FileSource, InstallationPort, Parts, RoomHost } from "./room.ts";
 import { record, stableId, type CallAnswer } from "./slack.ts";
 import { failedLine, LINES, waitingLine } from "./words.ts";
 
@@ -102,6 +104,12 @@ export class DiscordRoom extends InstallationRoom {
   }
   override async discordHeard(message: Heard, full: boolean): Promise<void> {
     if (this.id === `discord:${message.user}`) this.#mentions.heard(message, full);
+  }
+  override async discordDeleted(message: Deleted): Promise<void> {
+    if (this.id !== `discord:${message.user}`) return;
+    const link = this.#mentions.linkOf(message);
+    // Not taken when this fails, so the listener sends it again.
+    if (link) await this.parts.engine(link.engineId).takeBack(link.linkId, { eventId: message.id });
   }
   protected override async leave(): Promise<null> {
     this.host.background(this.#mentions.tidy());
@@ -274,9 +282,14 @@ export class DiscordRoom extends InstallationRoom {
 
   async #deliver(link: Link, token: string, delivery: ChatDelivery): Promise<void> {
     const result = await this.hand(link.engineId, delivery);
-    if (result === "running") return;
+    // Of one that waits for its computer the engine's room tells more (`held`).
+    if (result === "running" || result === "held") return;
     if (result === "not-linked") this.drop(link);
     if (result === "duplicate" && delivery.kind !== "press") return;
+    if (result === "ended" || result === "taken-back")
+      return this.turn(`${link.linkId} ${delivery.threadId}`, () =>
+        this.showHeld(link, { threadId: delivery.threadId, reply: token }, result),
+      );
     // Whatever the engine says to a stop, what ran there has stopped.
     if (delivery.kind === "stop") {
       if (result !== "away" && result !== "silent") return;
@@ -284,19 +297,8 @@ export class DiscordRoom extends InstallationRoom {
       // Nobody is there to end the working line.
       await this.turn(`${link.linkId} ${threadId}`, () => this.#mentions.done(link, threadId));
     }
-    const line = {
-      waiting: LINES.waiting,
-      refused: LINES.refused,
-      full: LINES.busy,
-      gone: LINES.gone,
-      "not-linked": LINES.gone,
-      away: LINES.unreachable,
-      silent: LINES.unreachable,
-      duplicate: LINES.settled,
-      spent: LINES.today,
-    }[result];
     if (result === "waiting") return void (await this.#showWaiting(link, token));
-    await this.#toThem(link, token, "line", line(link.face.name));
+    await this.#toThem(link, token, "line", SAID[result](link.face.name));
   }
   /** What waits is answered in Clawtrate alone, so the line comes with the way there. */
   #showWaiting(link: Link, token: string, why?: unknown): Promise<CallAnswer> {
@@ -307,15 +309,32 @@ export class DiscordRoom extends InstallationRoom {
 
   protected async showAway(link: Link, { reply, threadId }: Sign): Promise<void> {
     if (reply === undefined) return this.#mentions.away(link, threadId);
-    await this.#toThem(link, reply, "line", LINES.awayAlone(link.face.name));
+    await this.#toThem(link, reply, "line", LINES.away(link.face.name));
+  }
+  protected async showHeld(link: Link, { reply, threadId }: Sign, now: Delivered): Promise<void> {
+    if (reply === undefined) return this.#mentions.held(link, threadId, now);
+    const bot = link.face.name;
+    const stands = this.#first(reply);
+    if (now === "waiting") return void (await this.#showWaiting(link, reply));
+    if (now === "running") {
+      // Discord shows by itself that it works, until a line took the place of that.
+      if (stands?.shows === "line") await this.#toThem(link, reply, "line", LINES.working(bot));
+      return;
+    }
+    if (isOver(now)) {
+      if (!stands || stands.shows === "post") return;
+      this.#stands(reply, { at: stands.at, shows: "post" });
+      return void (await this.#answer("remove", reply));
+    }
+    await this.#toThem(link, reply, "line", now === "held" ? LINES.held(bot) : SAID[now](bot));
   }
   /** What stands in a thread or a direct conversation goes with `leave`. */
-  protected override unlinked(link: Link, signs: Sign[]): void {
+  protected override unlinked(link: Link, signs: Sign[], replaced = false): void {
     for (const { reply, threadId } of signs)
       if (reply !== undefined)
         this.host.background(
           this.turn(`${link.linkId} ${threadId}`, () =>
-            this.#toThem(link, reply, "line", LINES.unlinked()),
+            this.#toThem(link, reply, "line", replaced ? LINES.pressEnded() : LINES.unlinked()),
           ),
         );
   }

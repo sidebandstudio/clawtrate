@@ -346,6 +346,13 @@ export class DesktopUpdateService {
     }
   }
 
+  /** Why nothing installs where this copy runs from, once that has changed (#5730). */
+  misplaced(reason: UpdateInstallRefusal): void {
+    if (this.closed || !this.options.installer) return;
+    this.options.installer.unavailable = reason;
+    this.publish(this.snapshot.state);
+  }
+
   /** The installer's record of why an inspection failed, for that refusal only. */
   private failureFor(reason: string): { failure?: UpdateInspectionFailure } {
     const failure = reason === "inspection-failed" && this.options.installer?.inspectionFailure;

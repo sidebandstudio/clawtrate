@@ -10,9 +10,15 @@ import type { UpdateInstallRefusal } from "@clawtrate/core";
 declare const __CLAWTRATE_SIGNED_MAC__: boolean | undefined;
 declare const __CLAWTRATE_SIGNED_WINDOWS__: boolean | undefined;
 
-function buildInstaller(platform: string, arch: string, packaged: boolean): UpdateInstaller {
+function buildInstaller(
+  platform: string,
+  arch: string,
+  packaged: boolean,
+  misplaced?: UpdateInstallRefusal,
+): UpdateInstaller {
   let unavailable: UpdateInstallRefusal = "no-installer-path";
-  if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
+  if (misplaced) unavailable = misplaced;
+  else if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
     if (packaged && typeof __CLAWTRATE_SIGNED_MAC__ !== "undefined" && __CLAWTRATE_SIGNED_MAC__)
       return macInstaller(arch);
     unavailable = "build-not-signed";
@@ -51,7 +57,10 @@ export function startDesktopUpdates(
   options: Omit<
     UpdateServiceOptions,
     "feeds" | "releaseDate" | "commit" | "loopbackHttpForTests" | "installer"
-  >,
+  > & {
+    /** Why nothing installs where this copy runs from, whatever the build. */
+    misplaced?: UpdateInstallRefusal;
+  },
 ) {
   const { version, packaged, platform, arch, downloadDir, store, changed } = options;
   const { quitAfterLaunch, asksPassword } = options;
@@ -65,7 +74,7 @@ export function startDesktopUpdates(
     changed,
     ...(quitAfterLaunch && { quitAfterLaunch }),
     ...(asksPassword && { asksPassword }),
-    installer: buildInstaller(platform, arch, packaged),
+    installer: buildInstaller(platform, arch, packaged, options.misplaced),
     // Every Windows build takes only a feed signed with the release keys (windows-feed.ts).
     ...(platform === "win32" && { signedFeedKeys: UPDATE_KEYS }),
     feeds: { stable: BUILD_FEED_ADDRESS, nightly: BUILD_NIGHTLY_FEED_ADDRESS },

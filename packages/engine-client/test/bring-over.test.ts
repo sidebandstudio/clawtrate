@@ -164,13 +164,11 @@ describe("bringing bots over through the client", () => {
       return shown?.status === "ready" && shown.items.length > 0 && shown.items;
     });
     const line = items.at(-1)!;
+    // Nothing in this home says who wrote there, so its bot doesn't go on from it by itself.
     expect(line).toMatchObject({
       role: "system",
       blocks: [],
-      engineLine: {
-        ...{ kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
-        goesOn: true,
-      },
+      engineLine: { kind: "fresh-start", product: "openclaw", at: expect.any(Number) },
     });
     // Nor is it a search result.
     const found = await me.apply({ type: "searchMessages", query: "brought over", botId: null });

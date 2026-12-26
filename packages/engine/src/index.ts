@@ -117,6 +117,7 @@ export {
 export {
   createTurnRunner,
   FAILURE_TEXT_MAX_CHARS,
+  begunAnewLine,
   carriedOnLine,
   FRESH_CONVERSATION_LINE,
   MODEL_REFUSED_LINE,

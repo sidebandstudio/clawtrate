@@ -255,3 +255,43 @@ it("#4187: a change is told of once, also over a cut and a restart of the engine
     new Set([JSON.stringify(CHANGED)]),
   );
 });
+
+it.each([
+  ["a message", 2],
+  // Each line there stays, and nothing took the place of this one.
+  ["an Ask at Slack", 1],
+] as const)(
+  "#5721: %s that waits for its person and is handed over again says so after that",
+  async (what, times) => {
+    const f = await linked(CARD);
+    const waits = () =>
+      f.service.sends.filter(({ what }) => what.as === "status" && what.status === "waiting");
+    const more = what === "a message" ? {} : ({ kind: "ask", own: true, question: "" } as const);
+    const eventId = f.service.deliver(f.linkId, more);
+    await soon(() => expect(waits()).toHaveLength(1));
+    f.service.deliver(f.linkId, { ...more, eventId });
+    await soon(() =>
+      expect(f.service.gots.map(({ result }) => result)).toEqual(["running", "duplicate"]),
+    );
+    if (times === 2) await soon(() => expect(waits()).toHaveLength(2));
+    await f.answered();
+    expect(waits()).toHaveLength(times);
+  },
+);
+
+it.each([true, false])(
+  "#5721: a message from before the switch changed never runs, also after a restart (turned on: %s)",
+  async (on) => {
+    const f = await linked([say("It is on.")], { on: !on });
+    const sentAt = f.engine.clock.now() - 1;
+    await f.engine.call("use", { linkId: f.linkId, on });
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("changed");
+    const { home } = f.engine;
+    await f.engine.close();
+    const again = await chatEngine(f.service, { home, answer: () => [say("It is on.")] });
+    await soon(() => expect(again.links()?.reachable).toBe(true));
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("changed");
+    const now = again.clock.now() + 1;
+    expect(await f.service.got(f.service.deliver(f.linkId, { sentAt: now }))).toBe("running");
+  },
+);

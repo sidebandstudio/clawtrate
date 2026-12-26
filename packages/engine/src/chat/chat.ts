@@ -24,14 +24,14 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { localPerson } from "../connections/record.ts";
 import type { EngineRecord } from "../record.ts";
-import { ENGINE_ID, readMeta, transaction } from "../schema.ts";
+import { ENGINE_ID, readMeta, transaction, writeMeta } from "../schema.ts";
 import type { ServerClock } from "../server.ts";
 import { stateView } from "../state.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import { whyTaskNotRunnable } from "../turns/commands.ts";
 import { accountsClosedIn, type From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
-import type { ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
+import type { BotAgent, ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
@@ -194,9 +194,10 @@ export type ChatOutcome = "posted" | "failed" | "uncertain" | "ended" | "expired
 export type ChatReceived =
   /**
    * `full`: too many are open or came lately. Nothing is kept, so it can come again later. `gone`:
-   * there is no such link here.
+   * there is no such link here. `changed`: it is from before the link was made or last changed.
+   * `waiting`, with no `seq`: it came before, and still waits for Start.
    */
-  | { result: "refused" | "duplicate" | "full" | "gone" }
+  | { result: "refused" | "changed" | "duplicate" | "waiting" | "full" | "gone" }
   /** `waiting`: it came late, and waits for Start. */
   | { result: "running" | "waiting"; seq: number };
 
@@ -356,6 +357,9 @@ const linked = (link: ChatLink, place: ChatPlace): boolean =>
 const chatIn = ({ service, audience }: ChatPlace, threadId: string | null): string =>
   service === "discord" && audience === "private" ? "" : (threadId ?? "");
 
+/** Where the record keeps when a link's switch for real work last changed. */
+const usedAt = (linkId: string): string => `chat_use_at:${linkId}`;
+
 /** Who sees the reply to a message, or undefined when its place isn't one the link hears. */
 function heardAs(link: ChatLink, message: ChatMessage): ChatLink["audience"] | undefined {
   if (!linked(link, { ...message, audience: link.audience })) return undefined;
@@ -466,6 +470,16 @@ export class Chat {
   linkable(botId: string): boolean {
     const bot = this.#state.bot(botId);
     return bot?.status === "ready" && bot.worksOn === null && this.#options.onlyAnswers(bot.agent);
+  }
+
+  /**
+   * Why no place can be linked to the bot: the id of its agent, when that can't be held to only
+   * answering, or `other`. Undefined when one can.
+   */
+  notLinkable(botId: string): BotAgent | "other" | undefined {
+    const bot = this.#state.bot(botId);
+    if (bot !== undefined && !this.#options.onlyAnswers(bot.agent)) return bot.agent;
+    return this.linkable(botId) ? undefined : "other";
   }
 
   /** Whether the person may have a link now: the original owner, or an Owner of the team. */
@@ -595,6 +609,7 @@ export class Chat {
     this.#endChanged(linkId, "AND message_id IN (SELECT id FROM messages WHERE work IS NOT NULL)");
     transaction(this.#db, () => {
       this.#db.prepare("UPDATE chat_links SET work = work + 1 WHERE id = ?").run(linkId);
+      writeMeta(this.#db, usedAt(linkId), this.#options.clock.now());
       this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
     });
     this.sweep();
@@ -780,8 +795,8 @@ export class Chat {
 
   /**
    * Takes a message once, into its thread's task, or a new one when that has none. What isn't the
-   * link's own, is too long, or can't be proved to be from after it was linked, is refused with
-   * nothing kept. A late one, or one of no exact time, waits for Start.
+   * link's own, is too long, or can't be proved to be from after it was linked or last changed,
+   * leaves nothing. A late one, or one of no exact time, waits for Start.
    */
   receive(message: ChatMessage): ChatReceived {
     if (!this.#on()) return { result: "refused" };
@@ -809,7 +824,6 @@ export class Chat {
       Buffer.byteLength(message.text) > TEXT_MAX_BYTES ||
       provedAt === undefined ||
       !Number.isSafeInteger(provedAt) ||
-      provedAt < link.linkedAt ||
       provedAt <= now - EVENTS_KEPT_MS ||
       // A clock this far ahead proves nothing.
       provedAt > now + LATE_MS ||
@@ -819,9 +833,15 @@ export class Chat {
       return { result: "refused" };
     // Whatever link it names: a place and a thread in it can each have one.
     const had = db
-      .prepare("SELECT 1 FROM chat_events WHERE workspace_id = ? AND event_id = ?")
+      .prepare("SELECT seq, state FROM chat_events WHERE workspace_id = ? AND event_id = ?")
       .get(link.workspaceId, message.eventId);
-    if (had !== undefined) return { result: "duplicate" };
+    if (had !== undefined) {
+      const starts = had.state !== "waiting" || this.#filesOf(Number(had.seq))?.begun === true;
+      return { result: starts ? "duplicate" : "waiting" };
+    }
+    // One that waited for this engine was asked under the old setting, or of another bot.
+    if (provedAt < Math.max(link.linkedAt, Number(readMeta(db, usedAt(link.id)) ?? 0)))
+      return { result: "changed" };
     const open = db
       .prepare(
         `SELECT count(*) AS persons, count(*) FILTER (WHERE l.id = ?) AS links

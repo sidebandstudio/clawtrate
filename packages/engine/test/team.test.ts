@@ -2288,6 +2288,7 @@ describe("#3617: what each role may ask for", () => {
       "help.check",
       "task.files",
       "bot.commands",
+      "bot.skills.unused",
       "skills.inventory",
       "bot.skill",
       "library.skills",

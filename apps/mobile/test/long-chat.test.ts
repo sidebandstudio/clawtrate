@@ -728,7 +728,7 @@ describe("#55: a long chat while a reply streams", () => {
       }));
       await sleep(20);
     });
-    expect(native.drew).toEqual(["messaged call:m2"]);
+    expect(native.drew).toEqual(['messaged call:["run-0","m2"]']);
     expect(
       all(renderer, "messaged-toggle").map((node) => node.props.accessibilityLabel as string),
       // No bots are listed here: each is named by its id, as on the desktop.

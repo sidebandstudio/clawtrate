@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Writable } from "node:stream";
-import type { AgentAdapter } from "@clawtrate/agents";
+import { type AgentAdapter, unusedSkills } from "@clawtrate/agents";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "./connections/accounts.ts";
 import { grantSet } from "./connections/record.ts";
 import { retryEffectHandlers } from "./turns/retry.ts";
@@ -83,6 +83,7 @@ import {
   retireGatewayGuides,
   type ImportFrom,
 } from "./import/work.ts";
+import { ANEW_LEFT_LINE } from "./import/anew.ts";
 import { WRITERS_LEFT_LINE } from "./import/writers.ts";
 import { engineKey } from "./lan/key.ts";
 import { createLan, LAN_NOT_AVAILABLE, type Lan, type LanSetUp } from "./lan/lan.ts";
@@ -1041,6 +1042,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           botsRoot,
           profile,
           preview: async (taskId, title, profile) => runner?.preview(taskId, title, profile),
+          unusedSkills: (folder) => unusedSkills(folder, env),
         }),
         ...taskFileReaders({ record, botsRoot }),
         ...library.readers,
@@ -1266,6 +1268,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         computerName: names.own,
       });
       const turns = runner;
+      // Nothing it meets stops a start: what it left, the next one tries again.
+      try {
+        record.beginAnew();
+      } catch {
+        log?.(ANEW_LEFT_LINE);
+      }
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {

@@ -439,8 +439,8 @@ export interface ShellServiceLinks {
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
   links: ServiceLink[];
-  /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
+  cannotLink: { botId: string; why: BotAgent | "other" }[];
   linking: ServiceLinking | null;
   /**
    * What waits for the person this shell is for, or is going out for them, with no word of it:
@@ -1172,8 +1172,8 @@ export interface DeletedBots {
 
 /**
  * `fresh-start`: what is above it in the task was brought over by an import from `product`. `at` is
- * when the import wrote it. `goesOn`: the bot goes on from it, given the last of it; else something
- * was said in the task here before, and it can read what came over.
+ * when the import wrote it. `goesOn`: the bot goes on from it, given the last of what the person is
+ * known to have written there, with its answers; else it can read what came over.
  */
 export type TaskLine =
   | {

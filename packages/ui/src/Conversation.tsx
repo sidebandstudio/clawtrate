@@ -2083,7 +2083,7 @@ export function buildLive(
     if (!message || placed.has(id) || resent.messages.has(id)) return;
     if (!outgoingBubbles(transcript).includes(message)) return;
     placed.add(id);
-    signature.push(`${id}:${message.status}`);
+    signature.push(`${id}:${message.status}:${message.carried ?? ""}`);
     foot.push(
       <OutgoingBubble
         key={`out-${id}`}
