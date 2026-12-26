@@ -332,6 +332,53 @@ it("#2880: a late Allow, an idle preview and a stale frame expire without restar
   stale.checkEnd("Clawtrate couldn't get a fresh picture of this PC.");
 });
 
+it.each([99, 100])(
+  "#2880: Allow at 29.9 seconds leaves the original deadline for a picture %i ms later",
+  async (delay) => {
+    const f = fixture();
+    f.inspect.mockImplementationOnce(() => {
+      vi.advanceTimersByTime(10);
+      return ready;
+    });
+    const first = f.shot();
+    vi.advanceTimersByTime(29_890);
+    f.question().allow.press();
+    vi.advanceTimersByTime(delay);
+    const bytes = f.send();
+    if (delay === 99) {
+      expect(await first).toEqual(picture);
+      vi.advanceTimersByTime(1);
+      expect(f.panel().kind).toBe("live");
+      f.host.close();
+    } else {
+      expect(await first).toEqual(failed);
+      expect(bytes).toEqual(new Uint8Array(3));
+      f.checkEnd("The screen request expired.");
+    }
+  },
+);
+
+it.each([1199, 1200])(
+  "#2880: a picture must still be fresh after the preview takes %i ms to appear",
+  async (delay) => {
+    const f = fixture();
+    const first = f.allow();
+    f.show.mockImplementationOnce(() => {
+      vi.advanceTimersByTime(delay);
+      return true;
+    });
+    const bytes = f.send();
+    if (delay === 1199) {
+      expect(await first).toEqual(picture);
+      f.host.close();
+    } else {
+      expect(await first).toEqual(failed);
+      expect(bytes).toEqual(new Uint8Array(3));
+      f.checkEnd("Clawtrate couldn't get a fresh picture of this PC.");
+    }
+  },
+);
+
 it("#2880: without visible Stop, verified recipients or a working screen the host fails closed", async () => {
   for (const missing of [{ bot: "" }, { program: " " }, { service: "" }]) {
     const f = fixture(missing);

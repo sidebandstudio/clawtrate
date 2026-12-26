@@ -1,7 +1,7 @@
 import { FRAME_MS, type ComputerHost, type ComputerResult } from "@clawtrate/engine/computer";
 
 // Match the desktop port's action timeout and the Mac viewer's idle limit.
-const ASK_MS = 30_000;
+const ACTION_MS = 30_000;
 const IDLE_MS = 4000;
 
 export type WindowsDesktop = {
@@ -74,6 +74,7 @@ type Run = {
 const failed = { status: "failed" } as const;
 const uncertain = "Clawtrate couldn't verify the session on this PC.";
 const expired = "The time to view this PC ran out.";
+const stale = "Clawtrate couldn't get a fresh picture of this PC.";
 const lost = "Clawtrate couldn't keep the preview and Stop visible.";
 const stopped = "Computer use stopped.";
 
@@ -119,9 +120,9 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
     ended(reason);
   }
 
-  function limit(ms: number, reason: string) {
+  function limit(at: number, reason: string) {
     clearTimeout(timer);
-    deadline = Math.min(until, performance.now() + ms);
+    deadline = Math.min(until, at);
     timeout = deadline === until ? expired : reason;
     timer = setTimeout(() => end(timeout), Math.ceil(deadline - performance.now()));
   }
@@ -170,7 +171,7 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
         return true;
       phase = "paused";
       clear();
-      limit(Infinity, expired);
+      limit(until, expired);
       const resume = () => {
         if (phase === "paused" && resume === currentResume) start();
       };
@@ -208,16 +209,20 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
             height < 1 ||
             Math.max(width, height) > 1440
           )
-            return end("Clawtrate couldn't get a fresh picture of this PC.");
+            return end(stale);
           preview?.fill(0);
           preview = png;
           live();
           if (stream !== current || !safe(inspect())) return;
-          limit(IDLE_MS, lost);
-          if (answer) {
-            const bytes = Buffer.from(png.buffer, png.byteOffset, png.byteLength);
-            answer({ status: "picture", png: bytes.toString("base64"), width, height });
-          }
+          const image = answer
+            ? Buffer.from(png.buffer, png.byteOffset, png.byteLength).toString("base64")
+            : undefined;
+          // Showing the preview and encoding a picture can outlast either deadline.
+          const now = performance.now();
+          if (now >= deadline) return end(timeout);
+          if (now - requested >= FRAME_MS) return end(stale);
+          if (image !== undefined) answer!({ status: "picture", png: image, width, height });
+          limit(now + IDLE_MS, lost);
         } finally {
           if (preview !== png) png.fill(0);
         }
@@ -237,15 +242,18 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
     currentResume = undefined;
     phase = "live";
     if (!safe(inspect())) return;
-    limit(IDLE_MS, lost);
+    // Allow starts the preview but the first picture still belongs to the original call.
+    const idle = performance.now() + IDLE_MS;
+    if (idle < deadline) limit(idle, lost);
     const current = (stream = new AbortController());
     live();
     if (stream === current) void frames(current);
   }
 
-  function ask() {
+  function ask(started: number) {
     phase = "ask";
-    limit(ASK_MS, "The screen request expired.");
+    limit(started + ACTION_MS, "The screen request expired.");
+    if (performance.now() >= deadline) return end(timeout);
     present({
       kind: "ask",
       title: `${bot} wants to see this PC`,
@@ -279,7 +287,7 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
   else {
     closed.addEventListener("abort", exit, { signal });
     disconnected.addEventListener("abort", disconnect, { signal });
-    limit(Infinity, expired);
+    limit(until, expired);
     try {
       screen.watch(signal, safe);
     } catch {
@@ -290,6 +298,7 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
   return {
     close: stop.press,
     async perform(action, cancel): Promise<ComputerResult> {
+      const started = performance.now();
       if (cancel.aborted || signal.aborted || !safe(inspect()) || phase === "paused") return failed;
       if (action.action === "check") return { status: "ready" };
       if (action.action !== "screenshot" || pending) return failed;
@@ -300,7 +309,7 @@ export function windowsScreen(screen: WindowsScreen, window: LocalWindow, run: R
           resolve(result);
         };
         cancel.addEventListener("abort", stop.press, { once: true });
-        if (phase === "idle") ask();
+        if (phase === "idle") ask(started);
       });
     },
   };
