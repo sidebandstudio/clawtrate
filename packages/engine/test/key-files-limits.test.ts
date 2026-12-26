@@ -4,7 +4,7 @@
 import { Worker } from "node:worker_threads";
 import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { keyKindOf } from "../src/key-files/index.ts";
+import { keyKindOf, workTogether } from "../src/key-files/index.ts";
 import { keyBlock, madeUp, tarOf, zipOf, zipOfOne } from "./key-files-made-up.ts";
 
 const MB = 1024 * 1024;
@@ -105,6 +105,31 @@ describe("the key check ends on every file", () => {
     expect(await kind("a.yaml", lines)).toBe("unreadable");
   });
 
+  it("#2112: files kept together share a minute of work, and one that comes after it can't be checked", async () => {
+    const lines = "a: b\n".repeat(200);
+    const check = (left = workTogether()) => keyKindOf(["a.yaml"], Buffer.from(lines), left);
+    // A clock on which a file takes a few seconds.
+    const now = performance.now.bind(performance);
+    let ahead = 0;
+    performance.now = () => now() + (ahead += 5);
+    onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
+    const from = ahead;
+    expect(await check()).toBeUndefined();
+    const each = ahead - from;
+    expect(each).toBeLessThan(10_000);
+    const skill = workTogether();
+    const says: unknown[] = [];
+    while (says.at(-1) !== "unreadable" && says.length < 100) says.push(await check(skill));
+    expect(says.slice(0, -1).every((kind) => kind === undefined)).toBe(true);
+    expect(ahead - from - each).toBeGreaterThan(60_000);
+    expect(says.length).toBeLessThan(100);
+    // Nothing more is looked at for it, and another skill has a minute of its own.
+    const spent = ahead;
+    expect(await check(skill)).toBe("unreadable");
+    expect(ahead).toBe(spent);
+    expect(await check()).toBeUndefined();
+  });
+
   it("#2112: other work goes on while a large file is checked", async () => {
     let turns = 0;
     let done = false;
@@ -137,7 +162,7 @@ describe("the key check ends on every file", () => {
       () => Buffer.from(json(Array(95_000).fill("--api-key=abcdefgh"))),
     ],
     ["a file that is no text", "a.bin.gz", () => gzipSync(oneLine("ab\0", 24 * MB))],
-    ["a guide among sign-ins", "secrets/a.md", () => oneLine("a, b `c` ", 4 * MB)],
+    ["a guide", "a.md", () => oneLine("a, b `c` ", 4 * MB)],
   ])(
     "#2112: other work goes on while %s is checked, all of it one line",
     async (_what, name, make) => {
