@@ -84,6 +84,7 @@ import {
   schedulePreview,
   WEEK_DAYS,
   whenWords,
+  withKind,
   type Draft,
 } from "../../../../packages/ui/src/routines/draft.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -695,7 +696,7 @@ export function RoutineEditor({
             testID="routine-when"
             label="When"
             selection={draft.when}
-            onSelectionChange={(kind) => set({ when: kind })}
+            onSelectionChange={(kind) => setDraft((each) => withKind(each, kind))}
             modifiers={off}
           >
             {SCHEDULE_KINDS.map(([kind, label]) => (
@@ -704,6 +705,21 @@ export function RoutineEditor({
               </Text>
             ))}
           </Picker>
+          {draft.when === "weekly" && (
+            <Picker
+              testID="routine-day"
+              label="Day"
+              selection={draft.days[0] ?? 1}
+              onSelectionChange={(day) => set({ days: [day] })}
+              modifiers={off}
+            >
+              {WEEK_DAYS.map(([day, label]) => (
+                <Text key={day} testID={`routine-day-${day}`} modifiers={[tag(day)]}>
+                  {label}
+                </Text>
+              ))}
+            </Picker>
+          )}
           {draft.when === "days" &&
             WEEK_DAYS.map(([day, label]) => {
               const selected = draft.days.includes(day);

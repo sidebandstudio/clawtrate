@@ -292,6 +292,27 @@ it("F-189 F-195: creates a routine on iPhone with plain-language schedule and en
   expect(onRoutine).toHaveBeenCalledWith(created.id, pip.id);
 });
 
+it("#5956: a weekly routine chooses its day with the system's picker, and saves that day", async () => {
+  send.mockImplementation(async (command) =>
+    command.type === "createRoutine" ? { status: "saved", routine: makeRoutine() } : EMPTY_RUNS,
+  );
+  await render(fixture({ admin: true, routines: [] }), null);
+  await press("new-routine");
+  await pick("routine-bot-picker", pip.id);
+  await typeText("routine-name", "Weekly review");
+  await typeText("routine-instruction", "Review the week.");
+  await pick("routine-when", "weekly");
+  expect(byId("routine-day").props.label).toBe("Day");
+  expect(byId("routine-day").props.selection).toBe(1);
+  await pick("routine-day", 3);
+  expect(byId("routine-day").props.selection).toBe(3);
+  await press("routine-editor-save");
+  const [created] = send.mock.calls.filter(([c]) => c.type === "createRoutine");
+  expect(created![0]).toMatchObject({
+    input: { schedule: { kind: "cron", expr: expect.stringMatching(/ \* \* 3$/u) } },
+  });
+});
+
 it("F-189: edits an existing routine from its detail screen and sends original and edited fields", async () => {
   const updated = makeRoutine({
     name: "Morning summary",

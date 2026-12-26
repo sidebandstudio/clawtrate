@@ -94,6 +94,27 @@ describe("routines on the engine", () => {
     expect(new Set(runs.map((each) => each.sessionKey)).size).toBe(2);
   });
 
+  it("#5956: a routine's run names the turn it started, which its run in the chat goes by", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await me.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    await me.apply({ type: "runRoutineNow", id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const [ran] = (await me.apply({ type: "readRoutineRuns", id, offset: 0 })).runs;
+    const key = ran!.sessionKey!;
+    await me.apply({ type: "openSession", key });
+    const run = await until(me.client, (state) => state.transcripts[key]?.runs[0]);
+    expect(ran!.turnId).toBe(run.id);
+  });
+
   it("makes, lists, reads, changes, pauses, runs and removes a routine", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["All", " watered."] }]]);
     const me = await peer(address);
