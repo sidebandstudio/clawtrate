@@ -21,7 +21,7 @@ vi.mock("node:fs", async (original) => {
   return { ...real, lstatSync };
 });
 
-it("a teammate can open a bot's file whose Windows id is close to that of its kept answers", () => {
+it("#5997: a teammate can open a bot's file whose Windows id is close to that of its kept answers", () => {
   const bot = join(tempDir("kept-always-numbers-"), "bot");
   mkdirSync(join(bot, ".claude"), { recursive: true });
   const kept = ".claude/settings.local.json";

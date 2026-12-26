@@ -26,7 +26,7 @@ vi.mock("node:fs", async (original) => {
 /** The id NTFS gives the file in record `record`, used for the `use`th time. */
 const ntfsId = (use: bigint, record: bigint): bigint => (use << 48n) | record;
 
-it("a bot's own file is not taken for its settings when Windows gives the two close ids", () => {
+it("#5997: a bot's own file is not taken for its settings when Windows gives the two close ids", () => {
   const bot = join(tempDir("file-numbers-"), "bot");
   mkdirSync(join(bot, ".claude"), { recursive: true });
   const settings = join(bot, ".claude", "settings.json");

@@ -11,7 +11,7 @@ const ROUNDS = 80;
 const FILES = 48;
 
 describe.runIf(process.platform === "win32")("file ids on a Windows disk", () => {
-  it("a bot's own file is not taken for its settings, however close their ids are", () => {
+  it("#5997: a bot's own file is not taken for its settings, however close their ids are", () => {
     const root = tempDir("file-ids-");
     let made: { path: string; id: bigint }[] = [];
     let pair: typeof made | undefined;
