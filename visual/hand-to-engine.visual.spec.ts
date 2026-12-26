@@ -419,9 +419,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
     test("#4324: a run of Marlow's that failed says so in the card", async ({ page }) => {
       await onOtto(page, "failed");
       await openCard(page);
-      await expect(card(page)).toContainText(
-        "Marlow received it, and its run for this message then failed.",
-      );
+      await expect(card(page)).toContainText("Marlow's run for this message failed.");
       await shot(page, `hand-to-failed-dark-${size.name}.png`);
     });
 

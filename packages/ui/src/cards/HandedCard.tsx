@@ -46,7 +46,7 @@ export const HANDED_WORDS = {
   you: "You",
   sent: "sent",
   replied: "replied",
-  failed: (bot: string) => `${bot} received it, and its run for this message then failed.`,
+  failed: (bot: string) => `${bot}'s run for this message failed.`,
   stopped: (bot: string) => `${bot}'s run for this message was stopped before it replied.`,
   noReply: (bot: string) => `${bot}'s run finished without a reply.`,
   open: (bot: string) => `Open in ${bot}`,
