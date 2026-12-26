@@ -15,7 +15,9 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 describe("two skills whose names differ only in capitals", () => {
   it("#2112: where the disk ignores capitals the first comes over whole and the other is counted", async () => {
     const got = await bringTwoSkills(disk.folders);
-    expect(got).toMatchObject(oneOfTwo(got.skill));
+    const one = oneOfTwo(got.skill);
+    expect(got).toMatchObject(one);
+    expect(got.files).toEqual(one.files);
   });
 
   it.runIf(process.platform === "linux")(
