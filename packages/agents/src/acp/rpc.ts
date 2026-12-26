@@ -124,6 +124,11 @@ export class AcpRpc {
     this.#send({ jsonrpc: "2.0", id, error: { code, message } });
   }
 
+  /** Whether a request of ours still waits for its answer. */
+  get waiting(): boolean {
+    return this.#pending.size > 0;
+  }
+
   /** Stops listening; requests still waiting fail. */
   detach(): void {
     for (const unsubscribe of this.#unsubscribe) unsubscribe();

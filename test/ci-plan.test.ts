@@ -235,6 +235,15 @@ describe("the plan", () => {
       expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
   });
 
+  it("#1903: a change to the words of Updates runs the update tests on both systems", () => {
+    for (const file of ["packages/ui/src/Updates.tsx", "packages/ui/src/update-restart.ts"])
+      for (const event of ["pull_request", "merge_group", "push"])
+        expect(plan({ event, files: [file] }).plan, `${file} on ${event}`).toMatchObject({
+          macos: true,
+          windows: true,
+        });
+  });
+
   it("#309: a change to the update helper or its guard's test runs the guard on Windows", () => {
     for (const file of [
       "apps/desktop/src/main/windows-install.ts",
@@ -1159,12 +1168,14 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      // The older records' check reads its record by path, and Kiro's starts its stand-in so.
+      // The older records' check reads its record by path, and Kiro's and
+      // OpenCode's start their stand-ins so.
       windows: [
         ...tests("windows"),
         ...tracked(":(glob)**/*.windows.test.ts"),
         "packages/engine/test/fixtures/waited-handoff-74.json",
         "packages/agents/test/acp/fake-kiro.mjs",
+        "packages/agents/test/acp/fake-opencode.mjs",
         ...updates,
         ...app,
       ],

@@ -2242,8 +2242,14 @@ export function SearchPalette({
             {choosing && !themesFirst ? "Back" : "Cancel"}
           </button>
         </div>
-        {(choosing || query !== "") && (
-          <div className="s-body" ref={listRef}>
+        {choosing || query !== "" ? (
+          <div
+            className="s-body"
+            ref={listRef}
+            data-empty={
+              (!choosing && !pending && drawn.length === 0 && status.length === 1) || undefined
+            }
+          >
             {/* With nothing found the lines come first, above an action that searches further. */}
             {noneAbove && statusLines}
             <div id="s-results" role="listbox" aria-label="Results">
@@ -2308,6 +2314,8 @@ export function SearchPalette({
             </div>
             {!noneAbove && statusLines}
           </div>
+        ) : (
+          where !== undefined && <p className="s-status s-idle">Results appear here as you type.</p>
         )}
         <p className="s-foot">
           ↑↓ Move · ↵ {choosing ? "Choose" : "Open"} · Esc{" "}

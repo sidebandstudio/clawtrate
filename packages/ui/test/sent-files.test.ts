@@ -120,11 +120,12 @@ const view = (shown: SentPictureShown) =>
 const decode = (html: string) => html.replaceAll("&#x27;", "'");
 
 describe("F-557: each state of a picture you sent", () => {
-  it("F-557: loading is a quiet placeholder of the picture's place, with no line to read", () => {
+  it("F-557 #1903: a sent picture shows its loading state and names the file for screen readers", () => {
     const html = view({ status: "loading" });
     expect(html).toContain('data-state="loading"');
     expect(html).toContain('aria-busy="true"');
-    expect(html).toContain('class="visually-hidden">Loading Your picture: shot.png<');
+    expect(html).toContain('aria-label="Loading your picture: shot.png"');
+    expect(html).toContain(">Loading the picture…</figcaption>");
     for (const line of Object.values(SENT_PICTURE_LINES)) expect(decode(html)).not.toContain(line);
     expect(html).not.toContain("shot.png</span><span");
     expect(html).not.toContain("<button");
