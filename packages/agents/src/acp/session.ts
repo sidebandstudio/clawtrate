@@ -6,7 +6,7 @@
 // written or prompted. Nothing is resent, and no new conversation is started in its place.
 //
 // A turn's events come only from updates that arrive while its prompt is in flight: a replay of
-// the conversation while it loads, and anything said after a turn ended, belong to no turn and
+// the conversation while it loads, and anything said after its answer, belong to no turn and
 // are dropped. Stop sends `session/cancel` and the turn ends when the agent answers its prompt,
 // so its last updates land in the stopped turn and a next prompt is not sent before.
 
@@ -154,6 +154,8 @@ interface Turn {
   readonly lookingUp: Set<string>;
   /** Its prompt was sent: updates from now on are its own. */
   dispatched: boolean;
+  /** Its prompt was answered: what the program sends from now on is no part of it. */
+  answered: boolean;
   /** `session/cancel` was sent. */
   stopping: boolean;
   /** Stop was asked before its prompt was sent: nothing more is written or sent for it. */
@@ -174,6 +176,7 @@ const newTurn = (id: string, question?: QuestionChunk): Turn => {
     updates: new TurnUpdates(id, question),
     lookingUp: new Set(),
     dispatched: false,
+    answered: false,
     stopping: false,
     stopWanted: false,
     heard: 0,
@@ -686,7 +689,9 @@ export class AcpSession implements AgentSession {
     if (readsWords(this.#agent) && !plain)
       prompt[0] = { ...first!, text: `${WORDS_LEAD}${first!.text}` };
     turn.dispatched = true;
-    this.#rpc.request<unknown>("session/prompt", { sessionId: this.#sessionId, prompt }).then(
+    const params = { sessionId: this.#sessionId, prompt };
+    const answered = () => void (turn.answered = true);
+    this.#rpc.request<unknown>("session/prompt", params, answered).then(
       async (answer) => {
         const ending = this.#ending(answer);
         // An older OpenCode ends the turn of a conversation it doesn't have like any other.
@@ -1235,6 +1240,17 @@ export class AcpSession implements AgentSession {
     // Nothing said outside a prompt belongs to a turn: a late update after one ended, and what the
     // agent replays while it loads a conversation (no turn exists until it is loaded), are dropped.
     if (!turn?.dispatched) return;
+    // Nor does what stands behind the answer in the same read, but for what the conversation has
+    // cost so far. A cost that comes later is in the next turn's.
+    //
+    // Once the next prompt is out, late words and steps join its turn: an update doesn't say which
+    // prompt it is of. A message's id would tell some apart, but it is optional, and a program that
+    // used one twice would lose a whole reply. The protocol has all of it sent before the answer.
+    if (turn.answered) {
+      if (update.sessionUpdate === "usage_update")
+        for (const event of turn.updates.apply(update)) this.#emit(event);
+      return;
+    }
     if (this.#rulesInForce !== undefined && this.#settings.mode?.current !== this.#input.mode) {
       const message = `${this.#agent.name} stopped following the rules for Ask before changes, so this run ended. Send your message again.`;
       return this.#close({ failure: { kind: "other", rulesLeft: true, message } });
@@ -1258,7 +1274,11 @@ export class AcpSession implements AgentSession {
     else return this.#rpc.respondError(id, ACP_ERRORS.methodNotFound, `${method} is not supported`);
     const turn = this.#turn;
     const sessionId = isRecord(params) ? params.sessionId : undefined;
-    if (!turn?.dispatched || (sessionId !== undefined && sessionId !== this.#sessionId)) {
+    if (
+      !turn?.dispatched ||
+      turn.answered ||
+      (sessionId !== undefined && sessionId !== this.#sessionId)
+    ) {
       // Nobody can answer it outside the running turn: declined at once, and said.
       this.#rpc.respond(id, ask.cancelled);
       const text = `${this.#agent.name} asked something outside a turn: "${ask.parts[0]!.prompt}". It was declined.`;

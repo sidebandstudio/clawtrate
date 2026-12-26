@@ -55,7 +55,10 @@ export class AcpRpc {
   readonly #program: string;
   readonly #transport: AgentTransport;
   readonly #clock: Clock;
-  readonly #pending = new Map<RpcId, { resolve(value: unknown): void; reject(e: Error): void }>();
+  readonly #pending = new Map<
+    RpcId,
+    { resolve(value: unknown): void; reject(e: Error): void; answered?: () => void }
+  >();
   readonly #unsubscribe: (() => void)[];
   /** The agent's requests not answered yet: each is answered once. */
   readonly #asked = new Set<RpcId>();
@@ -84,12 +87,20 @@ export class AcpRpc {
     ];
   }
 
-  /** Fails with an `AcpNoAnswerError` when the agent does not answer within the method's deadline. */
-  request<Result>(method: string, params: unknown): Promise<Result> {
+  /**
+   * Fails with an `AcpNoAnswerError` when the agent does not answer within the method's deadline.
+   * `answered` is called as its answer is read, before the next frame of the same read; the promise
+   * is heard only after all of them.
+   */
+  request<Result>(method: string, params: unknown, answered?: () => void): Promise<Result> {
     if (this.#ended) return Promise.reject(this.#ended);
     const id = this.#nextId++;
     const answer = new Promise<Result>((resolve, reject) => {
-      this.#pending.set(id, { resolve: resolve as (value: unknown) => void, reject });
+      this.#pending.set(id, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        ...(answered && { answered }),
+      });
     });
     try {
       this.#transport.send({ jsonrpc: "2.0", id, method, params });
@@ -170,6 +181,7 @@ export class AcpRpc {
     const waiting = this.#pending.get(id);
     if (!waiting) return;
     this.#pending.delete(id);
+    waiting.answered?.();
     if (error === undefined) return waiting.resolve(result);
     const { code, message, data } = (error ?? {}) as Record<string, unknown>;
     waiting.reject(
