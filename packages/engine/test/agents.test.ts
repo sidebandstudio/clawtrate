@@ -54,6 +54,7 @@ import {
   type InstallerResponse,
 } from "../src/agents/install.ts";
 import {
+  WINDOWS_INSTALLERS,
   holderCode,
   installerSum,
   INTERNET_ZONE,
@@ -73,6 +74,7 @@ import {
   type SetUpEnd,
 } from "../src/agents/setup.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
+import { installAgent } from "../src/tools/install-agent.ts";
 import { runEngine } from "../src/bin.ts";
 import {
   FOLLOW_LOOK_MS,
@@ -3799,6 +3801,51 @@ describe("an install on Windows", () => {
     expect(fetcher.asked).toEqual([]);
     expect(stand.launches).toEqual([]);
     expect(stand.icacls.launches).toEqual([]);
+  });
+
+  it("#2109: an old OpenCode is offered no update on Windows, and no way to install or update it or another starts anything there, also beside an install", async () => {
+    const windows = { find: async () => undefined, realpath: async (at: string) => at };
+    const agents = new Map<string, AgentAdapter>([
+      [
+        "opencode",
+        {
+          ...windowsAgent("codex", windows),
+          look: async () => ({ found: true, signedIn: true, needs: "runs", tooOld: "1.1.0" }),
+        },
+      ],
+      ["claude", { ...windowsAgent("claude", windows), look: async () => ({ found: false }) }],
+    ]);
+    const { work, stand, fetcher, call, entry } = windowsInstallWork({ agents });
+    await work.lookAll();
+    const refused = { value: { result: "failed", reason: "not-supported" } };
+    const asksAll = async () => {
+      for (const kind of ["agent.install", "agent.update"])
+        expect(await call(kind, { agent: "opencode" })).toEqual(refused);
+      expect(
+        await work.installUnlessStopped("opencode", new AbortController().signal, () => {}),
+      ).toEqual(refused);
+      // Nor does an update reach the installer of an agent that has one.
+      expect(await call("agent.update", { agent: "claude" })).toEqual(refused);
+    };
+    await asksAll();
+    const row = entry("opencode");
+    expect(row).toMatchObject({ programNeeds: "runs", canInstall: false, installing: false });
+    // Neither a button nor another way that the page would show.
+    expect(Object.keys(row).filter((name) => /update|homebrew/iu.test(name))).toEqual([]);
+    expect([fetcher.asked, stand.launches, stand.icacls.launches]).toEqual([[], [], []]);
+
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    await asksAll();
+    expect(stand.launches).toHaveLength(1);
+    expect(entry("claude")).toMatchObject({ installing: true });
+    expect(entry("claude")).not.toHaveProperty("updating");
+    stand.children[0]!.exit(0);
+    expect(await installing).toEqual({ value: { result: "failed", reason: "still-not-found" } });
+
+    // The PowerShell that may be given a policy is only ever started for these two makers.
+    expect(Object.keys(WINDOWS_INSTALLERS)).toEqual(["claude", "codex"]);
+    expect(installAgent.input.agent.safeParse("opencode").success).toBe(false);
   });
 
   it("#2109: gives Codex's installer its own address, the host it is served from, and its one variable", async () => {
