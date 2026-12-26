@@ -437,13 +437,15 @@ function missingFileNote(names: string[]): string {
 }
 
 /** What a file's own chip says when nothing is left of it to send. */
-const MISSING_CHIP = {
+export const MISSING_CHIP = {
   gone: "Wasn't kept. Add it again.",
   sent: "Already sent. Add it again to send it twice.",
 };
 
 /** Why a message waits for the files nothing is left of, by name; null when it has none. */
-function missingFilesReason(files: readonly Attached[]): string | null {
+export function missingFilesReason(
+  files: readonly Pick<Attached, "name" | "missing">[],
+): string | null {
   const named = (why: Attached["missing"]) =>
     files.flatMap((file) => (file.missing === why ? [file.name] : []));
   const [gone, sent] = [named("gone"), named("sent")];
@@ -518,6 +520,16 @@ export const whyCameBack = (became: Exclude<Became, { found: "sent" }>) =>
     : became.found === "not-sent" && became.reason !== undefined
       ? { title: COULDNT_SEND, reason: became.reason }
       : CAME_BACK[became.found];
+
+/** What is said over the reason of a message that didn't go. */
+export const refusedTitle = (error: unknown, newTask: boolean) =>
+  unsureSend(error)
+    ? UNCONFIRMED
+    : takenBackSend(error)
+      ? TAKEN_BACK
+      : newTask
+        ? "Couldn't start a new task."
+        : COULDNT_SEND;
 
 export type Notice = {
   id: string;
@@ -1329,10 +1341,10 @@ export function Composer({
       changeFiles((current) => [
         ...send.files
           .filter(({ info }) => !info || !current.some((file) => file.info?.id === info.id))
-          .map(({ info, name, mimeType, bytes }): Attached => {
+          .map(({ info, name, mimeType, bytes, missing = "gone" }): Attached => {
             if (info) return { ...attachedAs(info), onEngine: true };
             const lost = { id: randomId(), fileName: name, mimeType, sizeBytes: bytes };
-            return { ...attachedAs(lost), info: null, missing: "gone" };
+            return { ...attachedAs(lost), info: null, missing };
           }),
         ...current,
       ]);
@@ -1956,9 +1968,10 @@ export function Composer({
       const withIt = how === "new-task" ? null : (reading?.file ?? null);
       // Meant as a message, it doesn't come back as an answer.
       const queuedOn = how === "hold" ? null : view.queueQuestion;
-      const asKept = ({ name, mimeType, bytes, info, onEngine }: Attached) => ({
+      const asKept = ({ name, mimeType, bytes, info, onEngine, missing }: Attached) => ({
         ...{ name, mimeType, bytes },
-        info: onEngine ? info : null,
+        info: onEngine && !missing ? info : null,
+        ...(missing && { missing }),
       });
       const keptSend =
         engine && keepsFilesAway(gateway) && !secretNow.current && !isSecretDraft(draftKey)
@@ -2222,16 +2235,7 @@ export function Composer({
           (error instanceof Error ? error.message : String(error));
         const said = cut
           ? CAME_BACK.unsure
-          : {
-              title: unsureSend(error)
-                ? UNCONFIRMED
-                : takenBackSend(error)
-                  ? TAKEN_BACK
-                  : how === "new-task"
-                    ? "Couldn't start a new task."
-                    : COULDNT_SEND,
-              reason,
-            };
+          : { title: refusedTitle(error, how === "new-task"), reason };
         const inBox = putBack(said, back);
         send.settle(!inBox);
         if (!inBox) return;

@@ -117,6 +117,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(field(page)).toHaveValue(/^Also keep anything from this month\.\s+Typed since$/);
       await picture(page, `lost-send-back-dark-${size.name}.png`);
     });
+
+    test("#5864: one for another bot stands in the chat with why while other words are in the box, and goes in once it is empty", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=composer&${OTTO_DISK}&panel=closed`);
+      await onEngine(page);
+      await unanswered(page);
+      await field(page).fill("First");
+      await field(page).press("Enter");
+      await expect(field(page)).toHaveValue("");
+      await field(page).fill("Typed since");
+      // Beside the one on its way, as another window of the app leaves it.
+      await page.evaluate((text) => {
+        const start = "clawtrate.draft-sending.";
+        const first = Object.keys(localStorage).find((name) => name.startsWith(start))!;
+        const send = JSON.parse(localStorage.getItem(first)!) as object;
+        const name = first.replace(/[^|]*$/, "waits-1");
+        const waits = {
+          ...send,
+          ...{ id: "waits-1", at: 1, emptied: true, text },
+          handTo: { botId: "juniper", name: "Juniper", insert: "@Juniper" },
+          said: {
+            title: "Couldn't send this message.",
+            reason: "The connection was lost. Your message is back here.",
+          },
+        };
+        localStorage.setItem(name, JSON.stringify(waits));
+        window.dispatchEvent(new StorageEvent("storage", { key: name }));
+      }, TEXT);
+      const row = page.getByTestId("waiting-send");
+      await expect(row).toContainText("Goes to Juniper");
+      await expect(row).toContainText("The connection was lost. Your message is back here.");
+      for (const name of ["Copy", "Resend", "Delete"])
+        await expect(row.getByRole("button", { name })).toBeEnabled();
+      await expect(field(page)).toHaveValue("Typed since");
+      await picture(page, `lost-send-waiting-dark-${size.name}.png`);
+      await field(page).fill("");
+      await expect(row).toHaveCount(0);
+      await expect(field(page)).toHaveValue(TEXT);
+    });
   });
 }
 

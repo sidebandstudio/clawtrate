@@ -15,12 +15,14 @@ import type { HeldQuote } from "./quotes.ts";
 
 /** What became of one, as the host says it. */
 export type Became = BridgeResultFor<Extract<BridgeCommand, { type: "findSent" }>>;
-/** A file of it: with `info` the engine keeps it, else its bytes were in the app that ended. */
+/** A file of it: with `info` the engine keeps it, else nothing is left of it to send (`missing`). */
 export type KeptSendFile = {
   name: string;
   mimeType: string;
   bytes: number;
   info: AttachmentInfo | null;
+  /** Why, where its engine said so; else its bytes were in the app that ended. */
+  missing?: "gone" | "sent";
 };
 type Why = { title: string; reason: string | null };
 export type KeptSend = {
@@ -52,6 +54,23 @@ export const isKeptSend = (name: string): boolean => name.startsWith(START);
 const here = new Map<string, { key: string; dropped?: true }>();
 onDropped((which) => {
   for (const each of here.values()) if (which(each.key)) each.dropped = true;
+  changed();
+});
+/** How often what is kept changed in this window, for a screen that draws what waits. */
+let version = 0;
+const readers = new Set<() => void>();
+export const keptSendsVersion = () => version;
+export function onKeptSends(read: () => void): () => void {
+  readers.add(read);
+  return () => void readers.delete(read);
+}
+function changed() {
+  version += 1;
+  for (const read of [...readers]) read();
+}
+// Another window's change: all of the storage, or one of these.
+globalThis.addEventListener?.("storage", ({ key }) => {
+  if (key === null || isKeptSend(key)) changed();
 });
 /** Those to ask about once more, as they were asked for while this window did already. */
 const again = new Set<string>();
@@ -120,6 +139,7 @@ export function keepSend(key: string, send: KeptSend) {
 function put(name: string, send: KeptSend): boolean {
   try {
     storage().setItem(name, JSON.stringify(send));
+    changed();
     return true;
   } catch {
     return false;
@@ -129,6 +149,7 @@ function put(name: string, send: KeptSend): boolean {
 function remove(name: string): void {
   try {
     storage().removeItem(name);
+    changed();
   } catch {
     // Storage may be unavailable: then none is kept there.
   }
@@ -171,6 +192,52 @@ function keptFor(keys: readonly string[]): { name: string; send: KeptSend }[] {
   }
 }
 
+/** One that is back and waits for its box to be free, and the name it is kept under. */
+export type WaitingSend = { name: string; send: KeptSend & { said: Why } };
+/** Those of the drafts `keys`, in the order they were pressed. */
+export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
+  keptFor(keys).flatMap(({ name, send }) =>
+    send.said ? [{ name, send: { ...send, said: send.said } }] : [],
+  );
+/**
+ * Does `work` with one that waits, unless its box, another window or a press before has it. `forget`
+ * ends its keeping, and is false when it was gone already, as with its chat.
+ */
+export async function withWaiting(
+  name: string,
+  { id }: KeptSend,
+  work: (send: KeptSend, forget: () => boolean) => void | Promise<void>,
+): Promise<void> {
+  if (here.has(id)) return;
+  await alone(id, async () => {
+    const send = read(name);
+    const forget = () => {
+      const there = read(name) !== null;
+      remove(name);
+      return there;
+    };
+    if (send?.said) await work(send, forget);
+    // Gone in another window: it isn't drawn here any more.
+    else changed();
+  });
+  again.delete(id);
+}
+/** Does `work` with the one of the id `id` in no window but this, and only once here. */
+async function alone(id: string, work: () => void | Promise<void>): Promise<void> {
+  here.set(id, { key: "" });
+  try {
+    // Held by the window that sends it, or that asks already: that one gives it back.
+    const shared = locks();
+    if (shared)
+      await shared.request(lockOf(id), { ifAvailable: true }, (lock) =>
+        lock ? work() : undefined,
+      );
+    else await work();
+  } finally {
+    here.delete(id);
+  }
+}
+
 /**
  * What a page that ended left on its way for the drafts `keys`, and what waits there for a free box.
  * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
@@ -200,20 +267,8 @@ export async function recoverSends(
     if (here.has(send.id)) return void again.add(send.id);
     // Where windows can't see each other's locks, another may be sending one pressed since.
     if (!locks() && !send.said && send.at >= started && !left.has(send.id)) return;
-    here.set(send.id, { key: "" });
-    try {
-      // Held by the window that sends it, or that asks already: that one gives it back.
-      const shared = locks();
-      if (shared)
-        await shared.request(lockOf(send.id), { ifAvailable: true }, (lock) =>
-          lock ? over(name, send) : undefined,
-        );
-      else await over(name, send);
-    } catch {
-      // Not connected: asked again on the next connection.
-    } finally {
-      here.delete(send.id);
-    }
+    // Not connected: asked again on the next connection.
+    await alone(send.id, () => over(name, send)).catch(() => {});
     // That connection came before this answer, or its box was free meanwhile.
     const now = again.delete(send.id) ? read(name) : null;
     if (now !== null) await recover(name, now);

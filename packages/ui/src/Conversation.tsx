@@ -152,6 +152,7 @@ import {
   SHORT_WINDOW,
 } from "./Composer.tsx";
 import { endWhy, sayWhy } from "./draft-why.ts";
+import { useWaitingSends, WaitingSends } from "./WaitingSends.tsx";
 import { takeCardArrival, type CardArrival } from "./notify.ts";
 import {
   callsWithoutRow,
@@ -3082,6 +3083,9 @@ export function Conversation({
   const taskKey = task?.key ?? null;
   const whyKey = draftHome(`${draftScope ?? ""}|${taskKey ?? ""}`);
   const whyHere = useWhyBack(whyKey);
+  // The chat's own draft, and its stand-in's: what came back to either may wait for the box.
+  const draftKeys = [whyKey, ...(standIn === null ? [] : [`${draftScope ?? ""}|${standIn}`])];
+  const waitingSends = useWaitingSends(draftKeys);
   const addNotice = useCallback(
     ({ back, ...notice }: Omit<Notice, "id">) => {
       if (!taskKey) return;
@@ -3105,6 +3109,7 @@ export function Conversation({
   const hasLive =
     !!transcript &&
     (exchanges.length > 0 ||
+      waitingSends.length > 0 ||
       transcript.outbox.length > 0 ||
       transcript.runs.some((run) => run.state !== "queued" && run.state !== "cancelled"));
 
@@ -3347,6 +3352,18 @@ export function Conversation({
           <ServiceWaitsContext.Provider value={serviceWaits}>
             <ChatDocuments transcript={transcript}>{body}</ChatDocuments>
           </ServiceWaitsContext.Provider>
+          {connection.engine && (
+            <WaitingSends
+              waiting={waitingSends}
+              taskKey={task.key}
+              bot={bot}
+              keys={draftKeys}
+              box={!closed && !othersChat}
+              connected={interactive && online && held === null}
+              onAnnounce={onAnnounce}
+              onNotice={addNotice}
+            />
+          )}
           {folder && (
             <MissingFolder
               botId={bot.id}
