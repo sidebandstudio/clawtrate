@@ -103,7 +103,16 @@ import {
   type Reservation,
 } from "./install.ts";
 import { installLine, signedInBy, signInCommand } from "./installers.ts";
-import { copyOf, npmLaunch, UPDATES, type Copy, type CopyHost } from "./update.ts";
+import {
+  copyOf,
+  newestAt,
+  npmLaunch,
+  ownLaunch,
+  staysWithin,
+  UPDATES,
+  type Copy,
+  type CopyHost,
+} from "./update.ts";
 
 /** How long a look's checks have; a look cut short finds nothing and nothing acts on it. */
 export const LOOK_DEADLINE_MS = 20_000;
@@ -1206,6 +1215,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...(looking || seen.copy?.line === undefined ? {} : { updateCommand: seen.copy.line }),
         ...(!looking && seen.copy?.homebrewAhead === true && { homebrewAhead: true }),
         ...(looking || seen.copy?.updateTo === undefined ? {} : { updateTo: seen.copy.updateTo }),
+        ...(looking || seen.copy?.updateFrom === undefined
+          ? {}
+          : { updateFrom: seen.copy.updateFrom }),
         ...(waiting.has(agent) && { updateWaits: true }),
         ...(updates.has(agent) && { updating: true }),
         ...(broken.has(agent) && { updateBroke: true }),
@@ -1448,13 +1460,15 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           tooOld = undefined,
           untried = undefined,
         } = answer.found ? answer : {};
+        const isOld = needs === "runs" || needs === "asks";
+        const old = tooOld ?? (isOld ? (facts.version ?? undefined) : undefined);
         const copy =
-          isDefault && canInstallHere && tooOld !== undefined
-            ? await copyOf(target.agent, tooOld, copyHost())
+          isDefault && canInstallHere && old !== undefined
+            ? await copyOf(target.agent, old, copyHost())
             : undefined;
         const version = {
           ...(facts.version === null ? {} : { version: facts.version }),
-          ...(needs !== undefined && needs !== "version" && { needs }),
+          ...(isOld && { needs }),
           ...(copy !== undefined && { copy }),
           ...(untried !== undefined && { untried }),
         };
@@ -1706,6 +1720,20 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     return failed("cannot-start");
   };
 
+  /** Why `agent`'s script can't be run to update it: it would put a version there no bot was tried on. */
+  const goesTooFar = async (agent: BotAgent): Promise<Failed | undefined> => {
+    const newest = newestAt(agent);
+    if (newest === undefined) return undefined;
+    const after = (ms: number, fn: () => void) => clock.after(ms, fn);
+    try {
+      const { fetch } = setUp!;
+      const answer = await fetchInstaller(newest, after, fetch, undefined, closing.signal);
+      return staysWithin(agent, answer) ? undefined : failed("not-supported");
+    } catch {
+      return failed("download-failed");
+    }
+  };
+
   /** A fetched installer's start, checked: only the command built here goes through. */
   const scriptLaunch = ({ spec, lock, lockFile }: Start, script: string, scoped: boolean) => {
     const { home, lang = DEFAULT_LANG } = setUp!;
@@ -1847,8 +1875,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /**
-   * The update of `agent`'s program, too old for a bot here, to the version an install puts there:
-   * in place, the way its copy came (`copyOf`), and never beside it. It has an install's lock,
+   * The update of `agent`'s program, too old for a bot here, to a version every bot runs on: in
+   * place, the way its copy came (`copyOf`), and never beside it. It has an install's lock,
    * start record and time limit. The look first says what the copy is and that it is too old. While
    * a bot is at work on the program here, the update waits, and then looks again. The copy is read
    * again right before the start: one changed meanwhile is left alone. A bot that starts from then
@@ -1884,6 +1912,8 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     if (record.agentAtWork(agent)) return "at-work";
     const clear = await clearToStart(start, true);
     if ("result" in clear) return clear;
+    const tooFar = by === "script" ? await goesTooFar(agent) : undefined;
+    if (tooFar !== undefined) return tooFar;
     const script = by === "script" ? await fetchScript(start) : undefined;
     if (typeof script === "object") return script;
     const clean = (): void => {
@@ -1905,7 +1935,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
     const launch = (scoped: boolean): ProgramLaunch =>
       by === "script"
         ? scriptLaunch(start, script!, scoped)
-        : npmLaunch(start.lock, start.lockFile, by, home, lang, scoped);
+        : "npm" in by
+          ? npmLaunch(start.lock, start.lockFile, by, home, lang, scoped)
+          : ownLaunch(start.lock, start.lockFile, by, home, lang, scoped);
     const { promise: over, resolve: end } = Promise.withResolvers<void>();
     try {
       const began = (): void => {

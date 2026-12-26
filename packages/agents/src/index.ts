@@ -131,6 +131,8 @@ export {
   type CodexAccount,
 } from "./codex/account.ts";
 export { ClaudeAdapter, type ClaudeAdapterOptions } from "./claude/adapter.ts";
+export { ASKS_FIRST_FROM } from "./claude/version.ts";
+export { CODEX_ASKS_FROM } from "./codex/ask-plan.ts";
 export { AcpAdapter, type AcpAdapterOptions } from "./acp/adapter.ts";
 export { ASK_LABEL_MAX_CHARS, ASK_PROMPT_MAX_CHARS } from "./acp/asks.ts";
 export { OPENCODE } from "./acp/opencode.ts";

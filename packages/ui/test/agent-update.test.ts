@@ -106,6 +106,7 @@ async function drawn(
     sent,
     buttons: () => texts("button"),
     lines: () => texts("p"),
+    states: () => texts("span"),
     /** The blocks drawn with nothing in them. */
     empty: () =>
       tree.root.findAll(
@@ -271,6 +272,45 @@ describe("Update under the line of an old OpenCode", () => {
     expect(shown.commands()).toEqual([COMMAND]);
     await shown.press("Check again");
     expect(shown.sent).toEqual([{ type: "refreshAccounts", fresh: true }]);
+  });
+
+  it("#5741: where any later version will do, the person's own update says so", async () => {
+    const { updateTo: _updateTo, ...none } = unknown;
+    const claude = { ...none, agent: "claude" as const, updateFrom: "2.1.331" };
+    const line =
+      "Clawtrate can't update this copy of Claude Code. Update it to version 2.1.331 or later the way you installed it, then press Check again.";
+    expect((await drawn(claude, page(claude))).lines()).toContain(line);
+    const shown = await drawn(claude, createElement(AgentUpdate, { agent: "claude" }));
+    expect(shown.lines()).toEqual([line]);
+    expect(shown.buttons()).toEqual(["Check again"]);
+  });
+
+  it("#5741: an agent no bot runs on says so on the first-run page, whichever it is", async () => {
+    const { programNeeds: _needs, ...current } = old;
+    for (const [row, line, button] of [
+      [{ ...old, agent: "claude" }, "Update Claude Code on this Mac to use it.", "Update"],
+      [{ ...old, agent: "codex" }, "Update Codex on this Mac to use it.", "Update"],
+      [
+        { ...old, agent: "codex", programNeeds: "asks", updateBroke: true },
+        "Codex didn't update, and now it doesn't start.",
+        "Try again",
+      ],
+      [
+        { ...current, agent: "codex", programUntried: 1 },
+        "Codex 1 doesn't work with Clawtrate yet.",
+        "Check again",
+      ],
+    ] as [EngineAgent, string, string][]) {
+      const first = await drawn(row, page(row));
+      expect(first.lines(), line).toContain(line);
+      expect(first.buttons(), line).toContain(button);
+      expect(first.states(), line).not.toContain("Ready");
+    }
+    // Too old only for a bot that asks first, it keeps its own row there.
+    const asks = { ...old, agent: "claude", programNeeds: "asks" } as const;
+    const first = await drawn(asks, page(asks));
+    expect(first.states()).toContain("Ready");
+    expect(first.buttons()).not.toContain("Update");
   });
 
   it("#5658: a copy from Homebrew's own formula has a line that says why, and no command", async () => {

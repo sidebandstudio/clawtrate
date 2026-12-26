@@ -1,7 +1,8 @@
-// The update of an OpenCode that is too old for a bot: which copies the engine can update, the one
-// command each starts, how it waits for bots at work, and what says that it worked. No program is
-// ever started: the installer's start and npm's answers are stand-ins, the look's answers are the
-// test's, and every program is a file in a temporary folder that nothing runs.
+// The update of an agent that is too old for a bot, OpenCode most of all: which copies the engine
+// can update, the one command each starts, how it waits for bots at work, and what says that it
+// worked. No program is ever started: the installer's start and npm's answers are stand-ins, the
+// look's answers are the test's, and every program is a file in a temporary folder that nothing
+// runs.
 import {
   chmodSync,
   existsSync,
@@ -14,17 +15,25 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentAdapter, AgentLook, ProgramCall, ProgramLaunch } from "@clawtrate/agents";
+import {
+  ASKS_FIRST_FROM,
+  CODEX_ASKS_FROM,
+  type AgentAdapter,
+  type AgentLook,
+  type ProgramCall,
+  type ProgramLaunch,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   INSTALL_LOCKS,
   INSTALLERS,
   installLockFile,
+  installPath,
   LOCK_BUSY,
   startRecord,
 } from "../src/agents/install.ts";
-import { OPENCODE_LINES, OPENCODE_VERSION } from "../src/agents/installers.ts";
+import { installLine, OPENCODE_LINES, OPENCODE_VERSION } from "../src/agents/installers.ts";
 import {
   createAgentWork,
   INSTALL_LIMIT_MS,
@@ -72,10 +81,10 @@ function node(prefix: string): void {
   program(join(prefix, "lib/node_modules/npm/bin/npm-cli.js"));
   link("../lib/node_modules/npm/bin/npm-cli.js", join(prefix, "bin/npm"));
 }
-/** OpenCode as npm puts it in `prefix`. */
-function byNpm(prefix: string): string {
-  const file = program(join(prefix, "lib/node_modules/opencode-ai/bin/opencode"));
-  link("../lib/node_modules/opencode-ai/bin/opencode", join(prefix, "bin/opencode"));
+/** OpenCode, or `named` as `called`, as npm puts it in `prefix`. */
+function byNpm(prefix: string, named = "opencode-ai", called = "opencode"): string {
+  const file = program(join(prefix, `lib/node_modules/${named}/bin/${called}`));
+  link(`../lib/node_modules/${named}/bin/${called}`, join(prefix, `bin/${called}`));
   return file;
 }
 
@@ -104,21 +113,24 @@ function npmSays({ command, args, env }: ProgramCall, knows: "all" | "one" | "fi
   return `${names.map((name) => `${name}=${said.get(name)}`).join("\n")}\n`;
 }
 
-function computer(platform: "darwin" | "linux" = "darwin") {
+function computer(
+  platform: "darwin" | "linux" = "darwin",
+  agent: "opencode" | "claude" | "codex" = "opencode",
+) {
   const home = realpathSync(tempDir("person-"));
   const cwd = tempDir("engine-home-");
   const path = recordPath();
   const record = testRecord(path, { deciders: subscriptionDeciders({ engineHome: cwd }) });
-  /** The one bot, on `agent`, working on the computer `on`, or here. */
-  const botOn = (agent: string, on: string | null = null) => {
+  /** The one bot, on `kind`, working on the computer `on`, or here. */
+  const botOn = (kind: string, on: string | null = null) => {
     const db = new DatabaseSync(path);
     db.prepare(
       `UPDATE bots SET agent = ?1, subscription = ?1, works_on = ?2, model = 'some/model',
          model_subscription = ?1`,
-    ).run(agent, on);
+    ).run(kind, on);
     db.close();
   };
-  botOn("opencode");
+  botOn(agent);
   let sent = 0;
   /** Sends the bot a message in a new task: what its run is asked, and its end. */
   const bot = () => {
@@ -162,8 +174,10 @@ function computer(platform: "darwin" | "linux" = "darwin") {
   const meanwhile = { do: (): void => {} };
   const PATH = [join(home, "bin"), join(home, ".opencode/bin")];
   const env: Record<string, string> = { PATH: PATH.join(":") };
-  const openCode: AgentAdapter = {
-    kind: "opencode",
+  /** What the maker of Codex answers when it is asked for the newest version. */
+  const newest = { says: '{"tag_name":"rust-v0.180.0"}' };
+  const adapter: AgentAdapter = {
+    kind: agent,
     capabilities: () => ({
       canSteer: false,
       canResumeAfterRestart: true,
@@ -171,9 +185,12 @@ function computer(platform: "darwin" | "linux" = "darwin") {
       hasSpeedOption: false,
     }),
     openSession: () => Promise.reject(new Error("no session here")),
-    look: async () => {
+    look: async ({ readModels }) => {
       looks.made += 1;
-      return looks.next.shift() ?? looks.now;
+      const look = looks.next.shift() ?? looks.now;
+      // Claude Code's says its version there, and not in its answer.
+      if (agent === "claude") readModels?.({ version: "2.1.330", signedIn: true });
+      return look;
     },
   };
   const start = (launch: ProgramLaunch): SetUpChild => {
@@ -191,7 +208,7 @@ function computer(platform: "darwin" | "linux" = "darwin") {
   const engine = () =>
     createAgentWork({
       ...{ record, env, cwd, clock },
-      agents: new Map([["opencode", openCode]]),
+      agents: new Map([[agent, adapter]]),
       setUp: {
         ...{ start, platform, home },
         run: (call) => {
@@ -212,7 +229,9 @@ function computer(platform: "darwin" | "linux" = "darwin") {
           return {
             ...{ status: 200, location: null, close() {} },
             body: (async function* () {
-              yield SCRIPT;
+              yield url.pathname.endsWith("/channels/latest")
+                ? new TextEncoder().encode(newest.says)
+                : SCRIPT;
             })(),
           };
         },
@@ -220,16 +239,15 @@ function computer(platform: "darwin" | "linux" = "darwin") {
     });
   const work = engine();
   onTestFinished(() => work.close());
-  const call = (kind: string) =>
-    work.callers[kind]!({ agent: "opencode" }, new AbortController().signal);
-  const lockFile = installLockFile(INSTALL_LOCKS[platform]!, home, INSTALLERS.opencode!);
+  const call = (kind: string) => work.callers[kind]!({ agent }, new AbortController().signal);
+  const lockFile = installLockFile(INSTALL_LOCKS[platform]!, home, INSTALLERS[agent]!);
   return {
     ...{ home, env, work, clock, launches, children, fetched, looks, meanwhile, lockFile },
-    ...{ record, bot, botOn, npm, engine },
+    ...{ record, bot, botOn, npm, engine, newest },
     update: () => call("agent.update"),
     install: () => call("agent.install"),
     row: () => work.list()[0]!,
-    records: () => startRecord(dirname(lockFile), INSTALLERS.opencode!.starts).names(),
+    records: () => startRecord(dirname(lockFile), INSTALLERS[agent]!.starts).names(),
     attempts: () => {
       const root = join(cwd, "installs");
       return existsSync(root) ? readdirSync(root) : [];
@@ -922,4 +940,357 @@ describe("the update of an old OpenCode", () => {
     expect(here.row()).toMatchObject({ state: "not-found" });
     for (const gone of ["updateBroke", "programNeeds"]) expect(here.row()).not.toHaveProperty(gone);
   });
+});
+
+/** Claude Code or Codex as its maker's installer puts it in `home`. */
+function byMaker(home: string, agent: "claude" | "codex"): string {
+  const file = program(
+    join(
+      home,
+      agent === "claude"
+        ? ".local/share/claude/versions/2.1.330"
+        : ".codex/packages/standalone/releases/0.172.4/bin/codex",
+    ),
+  );
+  link(file, join(home, `.local/bin/${agent}`));
+  return file;
+}
+/** A copy Homebrew keeps under `at` in a folder of `here`, linked in its bin, from `tap`. */
+function byBrew(here: Here, at: string, agent: string, tap: string | null, receipt: string): void {
+  const file = program(join(here.home, "brew", at));
+  link(file, join(here.home, "brew/bin", agent));
+  const path = join(here.home, "brew", receipt, "INSTALL_RECEIPT.json");
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, JSON.stringify({ source: { tap } }));
+}
+/** An old one of `agent` on a computer of its own, found in `folder` of the person's home first. */
+function oldOf(agent: "claude" | "codex", folder = ".local/bin", platform?: "linux") {
+  const here = computer(platform, agent);
+  here.env.PATH = [join(here.home, folder), join(here.home, "node/bin")].join(":");
+  here.looks.now = agent === "claude" ? { ...usable, needs: "asks" } : old("0.172.4");
+  return here;
+}
+/** `folder` of the person's home comes first on the PATH. */
+const usePath = (here: Here, folder: string): void => {
+  here.env.PATH = `${join(here.home, folder)}:${here.env.PATH}`;
+};
+const THE_PACKAGE = { claude: "@anthropic-ai/claude-code", codex: "@openai/codex" } as const;
+const FROM = { claude: ASKS_FIRST_FROM, codex: CODEX_ASKS_FROM } as const;
+
+describe("the update of an old Claude Code or Codex", () => {
+  it("#5741: Claude Code from its own installer is updated by its own command, with nothing of a bot's", async () => {
+    const here = oldOf("claude");
+    byMaker(here.home, "claude");
+    Object.assign(here.env, { DISABLE_UPDATES: "0", ANTHROPIC_MODEL: "opus", FOO: "bar" });
+    await here.work.lookAll();
+    expect(here.row()).toMatchObject({ canUpdate: true, updateCommand: "claude update" });
+    const updating = here.update();
+    await until(() => expect(here.launches).toHaveLength(1));
+    expect(here.launches[0]).toEqual({
+      command: "/usr/bin/lockf",
+      args: ["-k", "-s", "-t", "0", here.lockFile, `${here.home}/.local/bin/claude`, "update"],
+      env: {
+        ...{ HOME: here.home, LANG: "en_US.UTF-8", DISABLE_UPDATES: "0" },
+        PATH: installPath(here.home),
+      },
+      cwd: dirname(here.lockFile),
+    });
+    expect([here.fetched, here.npm.asked]).toEqual([[], []]);
+    here.looks.now = usable;
+    here.children[0]!.exit(0);
+    expect(await updating).toEqual(updated);
+    expect(here.row()).not.toHaveProperty("programNeeds");
+  });
+
+  it("#5741: with updates of Claude Code turned off, only the person updates it, however it came", async () => {
+    for (const [value, off] of [
+      ["1", true],
+      ["true", true],
+      ["a value nobody knows", true],
+      ["0", false],
+      ["Off", false],
+      ["", false],
+    ] as const)
+      for (const npm of [false, true]) {
+        const here = oldOf("claude", npm ? "node/bin" : ".local/bin");
+        if (npm) {
+          node(join(here.home, "node"));
+          byNpm(join(here.home, "node"), THE_PACKAGE.claude, "claude");
+        } else byMaker(here.home, "claude");
+        here.env.DISABLE_UPDATES = value;
+        await here.work.lookAll();
+        const { canUpdate, updateCommand, updateFrom } = here.row();
+        expect([canUpdate, updateCommand === undefined, updateFrom]).toEqual(
+          off ? [undefined, true, FROM.claude] : [true, false, undefined],
+        );
+        if (off) expect(await here.update()).toEqual(failed("not-supported"));
+      }
+  });
+
+  it("#5741: Codex from its own installer is updated by that installer, once its newest version is known to be one tried here", async () => {
+    const here = oldOf("codex");
+    byMaker(here.home, "codex");
+    await here.work.lookAll();
+    expect(here.row()).toMatchObject({ canUpdate: true });
+    expect(here.row().updateCommand).toBe(installLine("codex", "darwin"));
+    const updating = here.update();
+    await until(() => expect(here.launches).toHaveLength(1));
+    const latest = "https://releases.openai.com/codex/channels/latest";
+    expect(here.fetched).toEqual([latest, INSTALLERS.codex!.url]);
+    const { args, env } = here.launches[0]!;
+    expect(args.slice(4, 6)).toEqual([here.lockFile, "/bin/bash"]);
+    expect(env).toMatchObject({ HOME: here.home, CODEX_NON_INTERACTIVE: "1" });
+    here.looks.now = usable;
+    here.children[0]!.exit(0);
+    expect(await updating).toEqual(updated);
+  });
+
+  it.each([
+    ['{"tag_name":"rust-v1.0.0"}', "not-supported"],
+    ['{"tag_name":"rust-v10.2.0"}', "not-supported"],
+    ['{"tag_name":"0.180.0"}', "not-supported"],
+    ["{}", "not-supported"],
+    ["<html>", "not-supported"],
+  ])("#5741: Codex's installer isn't run where its maker says %s", async (says, reason) => {
+    const here = oldOf("codex");
+    byMaker(here.home, "codex");
+    here.newest.says = says;
+    expect(await here.update()).toEqual(failed(reason));
+    expect(here.launches).toEqual([]);
+    expect(here.attempts()).toEqual([]);
+  });
+
+  it.each(["claude", "codex"] as const)(
+    "#5741: %s from npm is updated by npm to its newest within the number tried",
+    async (agent) => {
+      const here = oldOf(agent, "node/bin");
+      const prefix = join(here.home, "node");
+      node(prefix);
+      byNpm(prefix, THE_PACKAGE[agent], agent);
+      const named = agent === "claude" ? `${THE_PACKAGE.claude}@2` : `${THE_PACKAGE.codex}@0`;
+      // Only Claude Code's has a script that has to run.
+      const scripts = agent === "claude" ? [`--allow-scripts=${THE_PACKAGE.claude}`] : [];
+      await here.work.lookAll();
+      expect(here.row()).toMatchObject({
+        canUpdate: true,
+        updateCommand: ["npm install -g", ...scripts, named].join(" "),
+      });
+      const updating = here.update();
+      await until(() => expect(here.launches).toHaveLength(1));
+      expect(here.launches[0]!.args.slice(5)).toEqual([
+        ...[`${prefix}/bin/npm`, "install", "-g", "--prefix", prefix, ...scripts, named],
+      ]);
+      here.looks.now = usable;
+      here.children[0]!.exit(0);
+      expect(await updating).toEqual(updated);
+      expect(here.fetched).toEqual([]);
+    },
+  );
+
+  it("#5741: with npm's scripts off Claude Code is only the person's to update, and Codex, which has none, isn't", async () => {
+    for (const agent of ["claude", "codex"] as const) {
+      const here = oldOf(agent, "node/bin");
+      node(join(here.home, "node"));
+      byNpm(join(here.home, "node"), THE_PACKAGE[agent], agent);
+      npmrc(here.home, "ignore-scripts=true");
+      await here.work.lookAll();
+      const { canUpdate, updateFrom } = here.row();
+      expect([canUpdate, updateFrom]).toEqual(
+        agent === "claude" ? [undefined, FROM.claude] : [true, undefined],
+      );
+      expect(here.npm.asked).toHaveLength(agent === "claude" ? 2 : 0);
+    }
+  });
+
+  it.each<[string, "claude" | "codex", string, (here: Here) => void]>([
+    [
+      "Homebrew",
+      "claude",
+      "brew upgrade --cask claude-code",
+      (here) =>
+        byBrew(
+          here,
+          "Caskroom/claude-code/2.1.330/claude",
+          "claude",
+          "homebrew/cask",
+          "Caskroom/claude-code/.metadata",
+        ),
+    ],
+    [
+      "Homebrew's newest",
+      "claude",
+      "brew upgrade --cask claude-code@latest",
+      (here) =>
+        byBrew(
+          here,
+          "Caskroom/claude-code@latest/2.1.330/claude",
+          "claude",
+          "homebrew/cask",
+          "Caskroom/claude-code@latest/.metadata",
+        ),
+    ],
+    [
+      "Homebrew",
+      "codex",
+      "brew upgrade --cask codex",
+      (here) =>
+        byBrew(
+          here,
+          "Caskroom/codex/0.172.4/bin/codex",
+          "codex",
+          "homebrew/cask",
+          "Caskroom/codex/.metadata",
+        ),
+    ],
+    [
+      "pnpm",
+      "codex",
+      "pnpm add -g @openai/codex@0",
+      (here) => program(join(here.home, "brew/pnpm/codex")) && usePath(here, "brew/pnpm"),
+    ],
+    [
+      "bun",
+      "codex",
+      "bun install -g @openai/codex@0",
+      (here) => program(join(here.home, ".bun/bin/codex")) && usePath(here, ".bun/bin"),
+    ],
+    [
+      "bun",
+      "claude",
+      `bun remove -g @anthropic-ai/claude-code && ${installLine("claude", "darwin")}`,
+      (here) => program(join(here.home, ".bun/bin/claude")) && usePath(here, ".bun/bin"),
+    ],
+  ])("#5741: a copy from %s of %s has its command and no Update", async (_, agent, line, put) => {
+    const here = oldOf(agent, "brew/bin");
+    put(here);
+    await here.work.lookAll();
+    expect(here.row()).toMatchObject({ programNeeds: "asks", updateCommand: line });
+    expect(here.row()).not.toHaveProperty("canUpdate");
+    expect(await here.update()).toEqual(failed("not-supported"));
+    expect([here.launches, here.fetched]).toEqual([[], []]);
+  });
+
+  it.each<[string, "claude" | "codex", (here: Here) => void]>([
+    ["a launcher of the person's own", "claude", (h) => program(join(h.home, ".local/bin/claude"))],
+    [
+      "a link of the person's own to one version",
+      "claude",
+      (here) => {
+        link(byMaker(here.home, "claude"), join(here.home, "mine/claude"));
+        usePath(here, "mine");
+      },
+    ],
+    [
+      "a folder of versions that can't be written to",
+      "claude",
+      (here) => {
+        byMaker(here.home, "claude");
+        const folder = join(here.home, ".local/share/claude/versions");
+        chmodSync(folder, 0o555);
+        onTestFinished(() => chmodSync(folder, 0o755));
+      },
+    ],
+    [
+      "a folder of links that can't be written to",
+      "codex",
+      (here) => {
+        byMaker(here.home, "codex");
+        const folder = join(here.home, ".local/bin");
+        chmodSync(folder, 0o555);
+        onTestFinished(() => chmodSync(folder, 0o755));
+      },
+    ],
+    [
+      "another Homebrew tap",
+      "codex",
+      (here) => {
+        const at = "Caskroom/codex";
+        byBrew(here, `${at}/0.172.4/bin/codex`, "codex", "somebody/tap", `${at}/.metadata`);
+        usePath(here, "brew/bin");
+      },
+    ],
+    [
+      "Homebrew's former formula",
+      "codex",
+      (here) => {
+        const keg = "Cellar/codex/0.172.4";
+        byBrew(here, `${keg}/bin/codex`, "codex", "homebrew/core", keg);
+        usePath(here, "brew/bin");
+      },
+    ],
+  ])(
+    "#5741: %s of %s is only the person's to update, to a version or a later one",
+    async (_, agent, put) => {
+      const here = oldOf(agent);
+      put(here);
+      await here.work.lookAll();
+      expect(here.row()).toMatchObject({ programNeeds: "asks", updateFrom: FROM[agent] });
+      for (const none of ["canUpdate", "updateCommand", "updateTo", "homebrewAhead"])
+        expect(here.row()).not.toHaveProperty(none);
+      expect(await here.update()).toEqual(failed("not-supported"));
+      expect([here.launches, here.fetched]).toEqual([[], []]);
+    },
+  );
+
+  it("#5741: a newest version that no bot runs on says so in the words there are, and never that it worked", async () => {
+    for (const [after, says] of [
+      [old("0.172.9"), { programNeeds: "asks", canUpdate: true }],
+      [{ found: true, untried: 1 }, { programUntried: 1 }],
+      [{ found: true, couldNotLook: true }, { updateBroke: true }],
+    ] as [AgentLook, object][]) {
+      const here = oldOf("codex");
+      byMaker(here.home, "codex");
+      const updating = here.update();
+      await until(() => expect(here.launches).toHaveLength(1));
+      here.looks.now = after;
+      here.children[0]!.exit(0);
+      expect(await updating).toEqual(failed("installer-failed"));
+      expect(here.row()).toMatchObject(says);
+    }
+  });
+
+  it.each(["claude", "codex"] as const)(
+    "#5741: %s waits for a bot at work on it, and isn't looked at while it is updated, as OpenCode",
+    async (agent) => {
+      const here = oldOf(agent);
+      byMaker(here.home, agent);
+      const { receipt } = here.record.commit({
+        ...{ id: "add-work", kind: "subscription.add", at: 1 },
+        payload: { agent, name: "Work", home: tempDir("work-") },
+      });
+      expect(receipt.error).toBeNull();
+      const work = receipt.made[0] as string;
+      const look = (more: object) =>
+        here.work.callers["agents.look"]!({ fresh: true, ...more }, new AbortController().signal);
+      const says = { state: "ready", programNeeds: "asks", canUpdate: true };
+      await here.work.lookAll();
+      expect(here.row()).toMatchObject(says);
+      const bot = here.bot();
+      bot.begins();
+      const updating = here.update();
+      await until(() => expect(here.row()).toMatchObject({ updateWaits: true }));
+      expect([here.launches, here.fetched]).toEqual([[], []]);
+      // Its row stays as it is through a look.
+      const looking = look({});
+      expect(here.row()).toMatchObject({ ...says, updateWaits: true });
+      await looking;
+      bot.ends();
+      await until(() => expect(here.launches).toHaveLength(1));
+      const { made } = here.looks;
+      let goes = false;
+      void here.work.updated(agent, new AbortController().signal).then(() => (goes = true));
+      await look({});
+      expect(await look({ subscription: agent })).toMatchObject({ value: { state: "ready" } });
+      // One of the person's others on it wasn't looked at yet.
+      expect(await look({ subscription: work })).toMatchObject({ value: { state: "unchecked" } });
+      expect(here.row()).toMatchObject({ ...says, updating: true });
+      expect(here.row()).not.toHaveProperty("updateLosesChats");
+      expect([here.looks.made, goes]).toEqual([made, false]);
+      here.looks.now = usable;
+      here.children[0]!.exit(0);
+      expect(await updating).toEqual(updated);
+      await until(() => expect(goes).toBe(true));
+      expect(await look({ subscription: work })).toMatchObject({ value: { state: "ready" } });
+    },
+  );
 });

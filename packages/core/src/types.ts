@@ -1524,6 +1524,8 @@ export type EngineAgent = {
   homebrewAhead?: true;
   /** Only the person can update it, the way they installed it: the version it needs. */
   updateTo?: string;
+  /** The same, where any later one will do too. */
+  updateFrom?: string;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;

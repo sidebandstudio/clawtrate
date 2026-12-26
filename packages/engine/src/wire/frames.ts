@@ -3372,6 +3372,8 @@ export interface ShellAgent {
    * then.
    */
   updateTo?: string;
+  /** The same, where any later version within its first number will do too. */
+  updateFrom?: string;
   /** Update was pressed, and waits for the bots at work on the program here to finish. */
   updateWaits?: true;
   /** While that update runs, with `installing`, which an app from before this field goes by. */

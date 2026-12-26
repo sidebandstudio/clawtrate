@@ -254,7 +254,10 @@ describe("accounts' words on the engine", () => {
     expect(seen({ programNeeds: "asks", updateTo: "1.19.6" })).toMatchObject({
       updateTo: "1.19.6",
     });
-    const theirs = ["updateCommand", "homebrewAhead", "updateTo"];
+    expect(seen({ programNeeds: "asks", updateFrom: "2.1.331" })).toMatchObject({
+      updateFrom: "2.1.331",
+    });
+    const theirs = ["updateCommand", "homebrewAhead", "updateTo", "updateFrom"];
     for (const none of ["canUpdate", "updateWaits", "updating", "updateBroke", ...theirs])
       expect(seen({})).not.toHaveProperty(none);
   });
