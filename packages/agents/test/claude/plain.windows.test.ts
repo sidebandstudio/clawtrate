@@ -605,10 +605,7 @@ describe("what a bot that asks first works with", () => {
       SHARED,
       "A settings file in Otto's folder can't be read (.claude/settings.json). Fix or remove it, then try again.",
     ],
-    [
-      "unchecked",
-      "Otto's folder can't be checked right now. Try again, or turn off Ask before changes.",
-    ],
+    ["unchecked", "Otto's folder can't be checked right now. Try again."],
   ] as const)("#5080: says it in a sentence, %#", (given, words) => {
     expect(settingsRefusalText("Otto", given)).toBe(words);
   });
@@ -1186,8 +1183,7 @@ describe("a bot that asks before changes", () => {
     expect(failed).toMatchObject({
       name: "FolderSettingsError",
       refusal: "unchecked",
-      message:
-        "This bot's folder can't be checked right now. Try again, or turn off Ask before changes.",
+      message: "This bot's folder can't be checked right now. Try again.",
     });
   });
 
@@ -2125,6 +2121,20 @@ describe("a skill's commands for a bot with rules", () => {
     expect(e.opened[0]!.settings).toEqual({ fastMode: false, ...(off && { [SWITCH]: true }) });
     expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
   });
+
+  it.each([
+    ["2.1.337", true],
+    ["2.1.357", true],
+    ["2.1.358", false],
+  ])(
+    "#5080: are turned off for a bot in full access that asks before each command, on version %j: %s",
+    async (version, off) => {
+      const more = { permissionMode: "full-access", askFirst: ["shell"] } as const;
+      const e = await session({}, { version: () => version, more });
+      expect(SWITCH in (e.opened[0]!.settings as object)).toBe(off);
+      expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
+    },
+  );
 
   it("#5080: go by the version said at each session's start, never by one said before", async () => {
     const at = bot({});

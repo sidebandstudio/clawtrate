@@ -36,7 +36,7 @@ import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
-import { folderOf, shownFolder, taskFileKey } from "./files-format.ts";
+import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
@@ -44,7 +44,6 @@ import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,
   opens,
-  placeIn,
   placeOf,
   placeWords,
   rowOf,
@@ -66,6 +65,7 @@ import {
   entryName,
   isDocument,
   sentEntries,
+  sentPlace,
   sentRowKey,
   shownSent,
   type SentDocument,
@@ -401,7 +401,7 @@ export function FilesTab({
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
       ? level.request.list === "files"
-        ? placeIn(sent.rows, level.request.file)
+        ? sentPlace(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
   // The other text files handed over in this task, to compare the open one with (F-638).
@@ -885,21 +885,28 @@ function TaskLevel({
 }) {
   const { list, loading, error } = files;
   const all = list?.files ?? [];
+  const unchecked = list?.unchecked ?? 0;
+  const uncheckedNote = unchecked > 0 && (
+    <p className="files-note">{uncheckedSentence(unchecked)}</p>
+  );
   // A file being written that the list does not have yet shows at the top of Changed.
-  const writingNew: TaskFile[] = [...marks]
-    .filter(
-      ([path, mark]) =>
-        mark === "writing" && !all.some((file) => file.path === path && file.worksOn === undefined),
-    )
-    .map(([path]) => ({
-      path,
-      workspacePath: null,
-      name: path.split("/").pop() ?? path,
-      kind: "modified",
-      missing: false,
-      size: null,
-      updatedAt: null,
-    }));
+  const writingNew: TaskFile[] = unchecked
+    ? []
+    : [...marks]
+        .filter(
+          ([path, mark]) =>
+            mark === "writing" &&
+            !all.some((file) => file.path === path && file.worksOn === undefined),
+        )
+        .map(([path]) => ({
+          path,
+          workspacePath: null,
+          name: path.split("/").pop() ?? path,
+          kind: "modified",
+          missing: false,
+          size: null,
+          updatedAt: null,
+        }));
   const newest = (a: TaskFile, b: TaskFile) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
   // A task's file is searched by its path, as the row shows its folder; one sent in chat by name.
   const nameOf = (file: TaskFile) => file.name;
@@ -1093,11 +1100,23 @@ function TaskLevel({
   );
 
   const form = taskListForm(files);
+  // Until the task list arrives, only sent files and their pins are on screen.
+  const searchable = form === "list" ? total : entries.length;
+  const matches = form === "list" ? shown : sentRows.length + pinned.length;
+  const search = searchable > 0 && (
+    <LibrarySearch
+      key="search"
+      filter={filter}
+      onFilter={onFilter}
+      status={narrowed ? `${matches} of ${searchable} files` : null}
+    />
+  );
   if (form === "loading") {
     return (
       <>
         <Freshness checkedAt={null} checking online={online} onRefresh={files.refresh} />
-        {shown > 0 && (
+        {search}
+        {matches > 0 && (
           <div onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
@@ -1110,7 +1129,8 @@ function TaskLevel({
   if (form === "failed") {
     return (
       <>
-        {shown > 0 && (
+        {search}
+        {matches > 0 && (
           <div onKeyDown={onRowKeys} ref={listRef}>
             {sentGroup}
           </div>
@@ -1148,13 +1168,7 @@ function TaskLevel({
           </button>
         </div>
       )}
-      {total > 0 && (
-        <LibrarySearch
-          filter={filter}
-          onFilter={onFilter}
-          status={narrowed ? `${shown} of ${total} files` : null}
-        />
-      )}
+      {search}
       {total > 0 && shown === 0 && pinnedOnly && !filter.query.trim() ? (
         <div className="work-empty" data-testid="library-no-pins" ref={listRef}>
           <span className="empty-mark">
@@ -1176,7 +1190,7 @@ function TaskLevel({
             Show all files
           </button>
         </div>
-      ) : total === 0 ? (
+      ) : total === 0 && !unchecked ? (
         <div className="work-empty">
           <span className="empty-mark">
             <FileIcon />
@@ -1185,7 +1199,12 @@ function TaskLevel({
           <p>Files {bot} reads or writes in this task appear here.</p>
         </div>
       ) : (
-        <div onKeyDown={onRowKeys} aria-busy={loading || undefined} ref={listRef}>
+        <div
+          className={total === 0 ? "work-empty" : undefined}
+          onKeyDown={onRowKeys}
+          aria-busy={loading || undefined}
+          ref={listRef}
+        >
           {sentGroup}
           {changed.length > 0 && (
             <FileGroup
@@ -1216,11 +1235,13 @@ function TaskLevel({
               {list.incomplete
                 ? "More of this task's files didn't fit here."
                 : `${list.omitted} more of this task's files didn't fit here.`}{" "}
-              Search covers only the files listed above.
+              {total > 0 && "Search covers only the files listed above."}
             </p>
           )}
+          {uncheckedNote}
         </div>
       )}
+      {total > 0 && shown === 0 && uncheckedNote}
       {workspaceRow}
     </>
   );

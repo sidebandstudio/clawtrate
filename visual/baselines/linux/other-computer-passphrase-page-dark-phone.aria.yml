@@ -1,0 +1,18 @@
+- status
+- region "studio Your bots":
+  - button "Back to Computers": Computers
+  - heading "studio Your bots" [level=3]
+  - status:
+    - text: Your SSH key for studio needs its passphrase.
+    - button "About Your SSH key for studio needs its passphrase."
+    - text: Run the command below in PowerShell as an administrator. Then run
+    - code: ssh-add
+    - text: in a normal PowerShell window, type the passphrase and press Try again.
+  - code: Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent
+  - button "Copy command"
+  - status
+  - button "Try again"
+  - button "Details"
+  - button "Remove Clawtrate from studio…"
+  - status
+- status

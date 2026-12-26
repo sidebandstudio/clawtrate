@@ -411,12 +411,12 @@ async function holdFolderPicker(page: Page) {
       });
     host.clawtrateFixture.setState((state) => ({ ...state }));
   });
-  return () =>
-    page.evaluate(async () => {
-      (window as unknown as { pick: (path: string) => void }).pick("/Volumes/Backup/openclaw");
+  return (path = "/Volumes/Backup/openclaw") =>
+    page.evaluate(async (path) => {
+      (window as unknown as { pick: (path: string) => void }).pick(path);
       // Let the picker continuation run before counting requests that it could have sent.
       await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    }, path);
 }
 
 const chosenPaths = (page: Page) =>
@@ -935,7 +935,7 @@ for (const theme of ["dark", "light"] as const) {
         await opened.getByRole("button", { name: "Show every item" }).click();
         await expect(opened.getByRole("heading", { name: "Every item" })).toBeVisible();
         await expect(opened.getByRole("heading", { level: 3 })).toHaveText([
-          "Skill files for sign-ins and keys",
+          "Skill files that look like keys",
           "Pictures and files inside messages",
           "Links to files kept elsewhere",
           "Messages not read this time",
@@ -1299,6 +1299,20 @@ for (const theme of ["dark", "light"] as const) {
             "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
           );
           await picture(page, name("folder-refused"));
+        });
+
+        test("#2112: a folder chosen on Windows says it isn't available there yet, and the engine isn't asked", async ({
+          page,
+        }) => {
+          const opened = await sheet(page, theme, { folder: true });
+          const finish = await holdFolderPicker(page);
+          await opened.getByRole("button", { name: "Choose folder" }).click();
+          await finish("D:\\Bot Archive\\.openclaw");
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "Bringing bots over from a folder you choose isn't available on Windows yet.",
+          );
+          expect(await chosenPaths(page)).toEqual([]);
+          await picture(page, name("folder-windows"));
         });
 
         test("a chosen folder with no bots", async ({ page }) => {

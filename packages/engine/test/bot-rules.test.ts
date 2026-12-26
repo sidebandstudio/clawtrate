@@ -70,7 +70,7 @@ async function engineWith(
   kind: string,
   agent: ScriptedAgent,
   before: (input: OpenSessionInput) => void | Promise<void> = () => {},
-  others: string[] = [],
+  others: Record<string, AgentAdapter> = {},
 ) {
   const home = join(tempDir("engine-bot-rules-"), "home");
   const opened: OpenSessionInput[] = [];
@@ -86,7 +86,7 @@ async function engineWith(
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([kind, ...others].map((each) => [each, adapter])),
+    agents: new Map([[kind, adapter], ...Object.entries(others)]),
     env: {},
   });
   onTestFinished(() => engine.close());
@@ -308,7 +308,7 @@ describe("#3548: a bot's rules on the engine", () => {
     const tools = ["mcp__mail", "mcp__mail__read", "mcp__mail__send"];
     const report = { type: "tools" as const, tools, unheld: [] };
     const agent = new ScriptedAgent({ turns: [[report, { type: "say", pieces: ["Hi."] }]] });
-    const { peer, botId, opened } = await engineWith("codex", agent, undefined, ["claude"]);
+    const { peer, botId, opened } = await engineWith("codex", agent, undefined, { claude: agent });
     const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
     await command(peer, "message.send", { taskId, text: "Hello" });
     await ended(peer, taskId);
@@ -524,6 +524,8 @@ describe("#3548: a bot's rules on the engine", () => {
     const checking = Promise.withResolvers<void>();
     const checked = Promise.withResolvers<void>();
     const agent = new ScriptedAgent({ turns: [] });
+    // Only the first program refuses the rule. The requeued message goes to the new one.
+    const claude = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi."] }]] });
     const { peer, botId } = await engineWith(
       "codex",
       agent,
@@ -532,7 +534,7 @@ describe("#3548: a bot's rules on the engine", () => {
         await checked.promise;
         throw new RulesNotHeldError(notHeldLine("Codex", ["using docs"]), ["mcp__docs"]);
       },
-      ["claude"],
+      { claude },
     );
     await command(peer, "bot.update", { botId, rules: { deny: ["mcp__docs"] } });
     const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
@@ -542,7 +544,11 @@ describe("#3548: a bot's rules on the engine", () => {
       ok: true,
     });
     checked.resolve();
-    await ended(peer, taskId);
+    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect(agent.started).toHaveLength(0);
+    expect(claude.opened.map((input) => input.rules)).toEqual([{ deny: ["mcp__docs"] }]);
+    expect(claude.prompts).toHaveLength(1);
+    expect(claude.prompts[0]).toContain("Hello");
     const moved = await shownBot(peer, botId, (each) => each.agent === "claude");
     expect(moved.ruleStatus).toEqual({ deny: { mcp__docs: "bypassable" } });
     expect(moved.tools).toBeUndefined();
@@ -560,6 +566,7 @@ describe("#5080: Ask first for running commands and going online", () => {
     expect(await update({ add: ["shell", "web"] })).toMatchObject({ ok: true });
     const bot = await shownBot(peer, botId, (each) => each.askFirst !== undefined);
     expect(bot).toMatchObject({ askFirst: ["shell", "web"], canAsk: { connected: true } });
+    expect(bot.askStatus).toEqual({ shell: "bypassable", web: "bypassable" });
     const taskId = made(await command(peer, "task.create", { botId, title: "Repo" }));
     await command(peer, "message.send", { taskId, text: "Check the repo" });
     expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
@@ -570,6 +577,31 @@ describe("#5080: Ask first for running commands and going online", () => {
     expect(await update({ remove: ["shell"] })).toMatchObject({ ok: true });
     const left = await shownBot(peer, botId, (each) => (each.askFirst as string[]).length === 1);
     expect(left.askFirst).toEqual(["web"]);
+  });
+
+  it("#4320: how well what a bot asks about first holds isn't known until its program is looked at, and the shell says it once a run did", async () => {
+    const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done."] }]] });
+    const MESSAGE = "mcp__clawtrate__message_bot";
+    let looked = false;
+    vi.spyOn(agent, "capabilities").mockImplementation(() => ({
+      canSteer: true,
+      canResumeAfterRestart: true,
+      permissionModes: ["full-access", "ask"],
+      hasSpeedOption: false,
+      askFirst: true,
+      asksShellAndWeb: true,
+      asksEveryTime: looked ? true : "unknown",
+    }));
+    const { peer, botId } = await engineWith("claude", agent, () => void (looked = true));
+    const askFirst = ["shell", MESSAGE];
+    expect(await command(peer, "bot.update", { botId, askFirst })).toMatchObject({ ok: true });
+    const status = async () =>
+      (await shownBot(peer, botId, (each) => each.askFirst !== undefined)).askStatus;
+    expect(await status()).toEqual({ shell: "unknown", [MESSAGE]: "bypassable" });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Repo" }));
+    await command(peer, "message.send", { taskId, text: "Check the repo" });
+    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect(await status()).toEqual({ shell: "bypassable", [MESSAGE]: "bypassable" });
   });
 
   it("#5080: a bot on Codex can't be set to ask before running commands, going online or using a connected tool, and the engine says why", async () => {

@@ -7,7 +7,7 @@ import { type AddressInfo, connect, createServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 
-import { chat, until } from "./engine-box.ts";
+import { answering, chat, until } from "./engine-box.ts";
 import { added, pc } from "./stream-pc.ts";
 
 type Made = Awaited<ReturnType<typeof pc>>;
@@ -212,6 +212,53 @@ it("#5687: an earlier engine that asks to hear the code once more after a Cancel
   expect(heard).toEqual([expect.stringContaining(fake.codes[0]!)]);
 });
 
+it.each(systems)(
+  "#5687: a second dial still opening on %s as Cancel comes isn't told the code, though the first was",
+  async (_, streams) => {
+    const heard: string[] = [];
+    const opens = Promise.withResolvers<void>();
+    let asked = 0;
+    let gone = false;
+    const earlier = new WebSocketServer({
+      host: "127.0.0.1",
+      port: 0,
+      verifyClient: ({ req }, done) => {
+        if (++asked === 1) return done(true);
+        req.socket.once("close", () => (gone = true));
+        void opens.promise.then(() => done(true));
+      },
+    });
+    onTestFinished(() => void earlier.close());
+    await once(earlier, "listening");
+    earlier.on("connection", (socket) =>
+      socket.on("message", (data) => {
+        // Asks to hear the code once more, on a connection of its own.
+        if (heard.push(String(data)) === 1)
+          socket.send(JSON.stringify({ t: "refused", reason: "malformed" }));
+      }),
+    );
+    const { port: leadsTo } = earlier.address() as AddressInfo;
+    const { runtime, run, fake } = await pc({ streams, leadsTo, key: undefined });
+    // The way there takes a moment to close, so it isn't what ends the dial.
+    const closes = Promise.withResolvers<void>();
+    onTestFinished(() => closes.resolve());
+    const { forward } = fake.transport;
+    fake.transport.forward = async (...call) => {
+      const held = await forward(...call);
+      if (held.state !== "forwarded") return held;
+      return { ...held, close: () => closes.promise.then(held.close) };
+    };
+    const stop = new AbortController();
+    const over = run(() => runtime.addStaying("box", stop.signal));
+    await vi.waitFor(() => expect(asked).toBe(2));
+    stop.abort();
+    expect((await over).status).toBe("stopped");
+    opens.resolve();
+    await vi.waitFor(() => expect(gone || heard.length > 1).toBe(true));
+    expect(heard).toHaveLength(1);
+  },
+);
+
 it.each(["true", "look", "install", "service", "tunnel-on", "status", "forward", "pair"])(
   "#5687: an Add stopped at its `%s` asks that computer nothing more",
   async (at) => {
@@ -234,5 +281,44 @@ it.each(["true", "look", "install", "service", "tunnel-on", "status", "forward",
     expect(fake.calls.filter((call) => call !== "close")).toEqual(calls);
     expect(fake.codes).toEqual([]);
     expect(await box.devices()).toEqual([]);
+  },
+);
+
+it.each(systems)(
+  "#6008: a yes that crosses a Cancel on %s after the code's time is over leaves no device there",
+  async (_, streams) => {
+    const { box, runtime } = await pc(
+      { streams, pair: "door" },
+      {
+        boxed: {
+          waitForYes: "always",
+          administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair",
+          control: { platform: process.platform },
+        },
+      },
+    );
+    const tablet = await answering(box.owner, box.engine.port);
+    runtime.add("box");
+    await until(box.owner.store, (state) => state.joining?.requests.length === 1);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
+    vi.setSystemTime(Date.now() + 4.6 * 60_000);
+    // The yes is given before the app's own close gets there.
+    const { close } = WebSocket.prototype;
+    const says = vi.fn(() => tablet.says(true));
+    const closes = vi.spyOn(WebSocket.prototype, "close").mockImplementation(function (
+      this: WebSocket,
+      ...given
+    ) {
+      if (this.url !== "ws://engine/ws" || says.mock.calls.length > 0)
+        return close.apply(this, given);
+      void says().finally(() => close.apply(this, given));
+    });
+    onTestFinished(() => closes.mockRestore());
+    runtime.setup.cancel();
+    // What a quit waits for.
+    await runtime.close();
+    expect(says.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+    expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
   },
 );

@@ -204,6 +204,8 @@ export const BRING_WORDS = {
   folderMissing: "There's no folder at that path.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
+  /** On Windows, whatever the folder: trying again can't help. */
+  folderWindows: "Bringing bots over from a folder you choose isn't available on Windows yet.",
   /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
   folderInterrupted: "That folder wasn't checked because the connection changed. Choose it again.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",
@@ -235,8 +237,8 @@ export const LEFT_GROUPS: readonly {
   codes: string[];
 }[] = [
   {
-    title: "Skill files for sign-ins and keys",
-    line: "Never opened. Your bots use the agent signed in here.",
+    title: "Skill files that look like keys",
+    line: "Clawtrate leaves the ones it recognizes where they are.",
     codes: ["skillSecretFiles"],
   },
   {
@@ -254,6 +256,16 @@ export const LEFT_GROUPS: readonly {
     line: (product) =>
       `${PRODUCT_NAMES[product]} was writing while they were read. Bring over again to fetch them.`,
     codes: ["messagesNotReadYet", "chatsCutShort"],
+  },
+  {
+    title: "Skills with what looks like a key in SKILL.md",
+    line: "Take the key out of that file, then bring the skill over again.",
+    codes: ["skillsWithKey"],
+  },
+  {
+    title: "Skill files that couldn't be checked for keys",
+    line: "They are locked or packed in a way that can't be checked, or take too long to check. Copy the ones your bot needs by hand.",
+    codes: ["skillFilesUnchecked", "skillsUnchecked"],
   },
   {
     title: "Skills not finished copying",

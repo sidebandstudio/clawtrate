@@ -12,7 +12,6 @@ import {
   kindPhrase,
   lineOf,
   MAX_PLUGIN_DETAIL_CHARS,
-  recentActions,
   replyRow,
   retryPlan,
   selectMessageCards,
@@ -1443,10 +1442,12 @@ describe("the shell and the connection", () => {
       foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
     const says = {
       askFirst: ["mcp__mail__send"],
+      askStatus: { mcp__mail__send: "bypassable" as const },
       canAsk: { without: ["send_file"], connected: "needs-update" as const },
     };
     expect(folded(says)).toMatchObject(says);
-    for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+    for (const key of ["askFirst", "askStatus", "canAsk"])
+      expect(folded({})).not.toHaveProperty(key);
   });
 
   it("#5080: carries what a bot works without while it asks first, in the engine's words", () => {
@@ -2545,7 +2546,7 @@ describe("who wrote a message", () => {
     ]);
   });
 
-  it("F-125: names the bot as the bots list does, in its card and in a run's recent actions", () => {
+  it("F-125: names the bot as the bots list does, in its card", () => {
     const record = applyEvents(started, [
       sent("m1", "u1", 1, { fromBot: "pip" }),
       event("turn.began", { turnId: "u1", canSteer: false }),
@@ -2559,9 +2560,6 @@ describe("who wrote a message", () => {
     ]);
     const transcript = transcriptOf("t1", record, 5, undefined, [{ id: "pip", name: "Pip" }]);
     expect(transcript.interSession[0]?.senderLabel).toBe("Pip");
-    expect(recentActions(transcript, (step) => step.title).map((each) => each.trigger)).toEqual([
-      { kind: "bot", name: "Pip" },
-    ]);
   });
 
   it("F-437: names the task it came from only when the task says that bot started it", () => {

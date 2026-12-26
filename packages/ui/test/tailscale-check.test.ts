@@ -4,13 +4,14 @@ import {
   type ClawtrateBridge,
   type ClawtrateState,
   initialState,
+  type MachineCheck,
   type MachineState,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { TailscaleCheckProvider, THIS_WINDOW } from "../src/OtherComputer.tsx";
+import { TailscaleCheckProvider, THIS_WINDOW, useCheckLine } from "../src/OtherComputer.tsx";
 import { MACHINES_WORDS } from "../src/setup/machine-words.ts";
 
 type Node = {
@@ -35,6 +36,14 @@ const invoke = vi.fn();
 const send = vi.fn();
 let tree: ReturnType<typeof create>;
 
+/** A computer's page, which says its own check with the button that opens it or tries again. */
+let ownPage: string | null = null;
+function OwnLine() {
+  const entry = state.connection.machine?.list?.find((each) => each.id === ownPage);
+  const line = useCheckLine(state.connection, entry?.check ?? null);
+  return line && createElement("a", { onClick: line.press }, line.label);
+}
+
 const page = () =>
   createElement(BridgeProvider, {
     bridge: {
@@ -50,7 +59,7 @@ const page = () =>
     } as unknown as ClawtrateBridge,
     children: createElement(TailscaleCheckProvider, {
       connection: state.connection,
-      children: null,
+      children: createElement(OwnLine),
     }),
   });
 const show = (machine: MachineState) =>
@@ -96,6 +105,7 @@ beforeEach(async () => {
   };
   invoke.mockReset().mockResolvedValue({ state: "started" });
   send.mockReset();
+  ownPage = null;
   vi.stubGlobal("document", { activeElement: null });
   vi.stubGlobal("requestAnimationFrame", (work: () => void) => work());
   await act(() => {
@@ -156,4 +166,55 @@ it("#5651: connects a listed computer again once its session ended, else retries
     [{ type: "retry" }],
   ]);
   expect(invoke).toHaveBeenCalledOnce();
+});
+
+/** Mini, listed and not in use, whose Install again stopped at a check nobody approved. */
+const installEnded = (change: Partial<MachineState> = {}): MachineState => {
+  const kept = { name: "studio", current: true, revoked: false, removal: null };
+  const check = { name: "mini", id: "mini-id", target: "sam@mini.local", key: 2, state: "ended" };
+  return {
+    kept,
+    list: [
+      { ...kept, id: "studio-id", target: "studio" },
+      {
+        ...{ ...kept, id: "mini-id", target: "sam@mini.local", name: "mini", current: false },
+        ...{ revoked: true, check: check as MachineCheck },
+      },
+    ],
+    run: null,
+    check: check as MachineCheck,
+    ...change,
+  };
+};
+const installs = [[{ type: "machineAdd", name: "sam@mini.local", by: THIS_WINDOW }]];
+
+it("#5680: Try again on the prompt installs again on a listed computer, in use or not, where an install was asked", async () => {
+  await ended({ name: "studio", id: "studio-id", target: "studio" });
+  await again();
+  await ended({ name: "studio", id: "studio-id", target: "studio" }, true);
+  await again();
+  expect(invoke.mock.calls).toEqual(
+    Array(2).fill([{ type: "machineAdd", name: "studio", by: THIS_WINDOW }]),
+  );
+  expect(send).not.toHaveBeenCalled();
+});
+
+it("#5680: closed with Later, the computer's own page still installs again, and says there when another change runs", async () => {
+  ownPage = "mini-id";
+  const machine = installEnded();
+  await show({ ...machine, check: { ...machine.check!, state: "waiting" } });
+  await show(machine);
+  await act(() =>
+    all("button")
+      .find((each) => text(each) === MACHINES_WORDS.later)!
+      .props.onClick(),
+  );
+  expect(all("h2")).toEqual([]);
+
+  invoke.mockResolvedValue({ state: "busy" });
+  await act(() => all("a")[0]!.props.onClick());
+  expect(invoke.mock.calls).toEqual(installs);
+  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkEnded("mini")]);
+  expect(alerts()).toEqual([MACHINES_WORDS.busy]);
+  expect(send).not.toHaveBeenCalled();
 });

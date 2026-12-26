@@ -457,6 +457,40 @@ describe("a message on its way", () => {
     await givenBack(sending, BACK.unsure);
   });
 
+  it("#5762: replaced by another session once its chat was deleted, given back as one that may have arrived", async () => {
+    const { me, key, server } = await idle();
+    const { sending } = await sentOnce(me, key, "Next");
+    me.sockets.at(-1)!.socket.terminate();
+    await until(me.client, (state) => state.connection.status === "reconnecting");
+    const next = await peer(server.address);
+    await next.apply({ type: "openSession", key });
+    await until(next.client, (state) => state.transcripts[key]?.runs[1]?.state === "completed");
+    await next.apply({ type: "deleteTask", key, stamp: stamp(next.client) });
+    me.client.replacedBy((...asked) => next.client.holds(...asked));
+    me.client.stop();
+    await givenBack(sending, BACK.unsure);
+  });
+
+  it("#5762: replaced by another session whose connection drops before it could look, given back after 30 seconds as one that may have arrived", async () => {
+    const { me, key, server } = await idle();
+    const { sending } = await sentOnce(me, key, "Next");
+    const next = await peer(server.address);
+    await until(next.client, (state) => state.connection.status === "connected");
+    next.hold.when = (frame) => frame.t === "task.snapshot";
+    me.client.replacedBy((...asked) => next.client.holds(...asked));
+    me.client.stop();
+    await heldUntil(next, () => next.hold.frames.length > 0);
+    next.sockets.at(-1)!.socket.terminate();
+    await until(next.client, (state) => state.connection.status === "reconnecting");
+    let over = false;
+    void sending.catch(() => (over = true));
+    next.clock.advance(29_999);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(over).toBe(false);
+    next.clock.advance(1);
+    await givenBack(sending, BACK.unsure);
+  });
+
   it("#4401: replaced by another session that stops before it could look, given back as one that may have arrived", async () => {
     const { me, key, server } = await idle();
     const { sending } = await sentOnce(me, key, "Next");

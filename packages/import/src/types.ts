@@ -4,7 +4,7 @@ export type Skipped = {
   where: string;
   why: string;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
-  left?: LeftReason;
+  left?: LeftReason | GoneReason;
   count?: number;
   bot?: string;
 };
@@ -41,6 +41,12 @@ export type LeftReason =
    * one that doesn't come over included.
    */
   | "workspacesNotFound";
+
+/**
+ * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
+ * its place by now, or it can't be read any more. The next import looks again.
+ */
+export type GoneReason = "filesChanged" | "filesVanished" | "skillsUnreadable";
 
 export type OpenClawBotSummary = {
   id: string;
@@ -89,6 +95,8 @@ export type OpenClawPicture =
 export type OpenClawFile = {
   name: string;
   path: string;
+  /** Which file was read (`entryId`): one put in its place since is another. */
+  id: string;
   size: number;
   sha256: string;
   /** Hash of the copy the engine would keep, when a gateway guide was left out. */
@@ -101,6 +109,8 @@ export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "
 export type OpenClawSkill = {
   name: string;
   dir: string;
+  /** Which folder was read (`entryId`): one put in its place since is another. */
+  id: string;
   from: OpenClawSkillSource;
   description?: string;
   /** Turned off in the source's settings (Hermes's `skills.disabled`). */

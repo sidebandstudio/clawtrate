@@ -1070,6 +1070,37 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("away"));
       });
 
+      test("#6053: Settings on Windows explains a locked SSH key and retries only that computer", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["box", "mini"]);
+        await page.evaluate(() => {
+          const fixture = (window as unknown as Fixture).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, computer: "this PC" },
+            botHomes: state.botHomes!.map((home) =>
+              home.kind === "here"
+                ? { ...home, name: "this PC" }
+                : home.id === "home-mini"
+                  ? { ...home, connected: false, passphrase: true as const }
+                  : home,
+            ),
+          }));
+        });
+        await expect(row(settings, "mini")).toContainText("Passphrase needed");
+        await expect(row(settings, "box")).not.toContainText("Passphrase needed");
+        await picture(page, name("passphrase-list"));
+        await row(settings, "mini").locator(".mh-open").click();
+        const card = settings.getByTestId("machine-away");
+        await expect(card).toContainText("Your SSH key for mini needs its passphrase.");
+        await expect(card).toContainText("Then run ssh-add in a normal PowerShell window");
+        await expect(card.getByRole("button", { name: "Copy command" })).toBeVisible();
+        await picture(page, name("passphrase-away"));
+        await card.getByRole("button", { name: "Try again" }).click();
+        expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-mini" }]);
+      });
+
       test("#4082: another computer over SSH connects again from its own page, says its own check, and Retry when offline", async ({
         page,
       }) => {
@@ -1882,6 +1913,67 @@ for (const theme of ["dark", "light"] as const) {
     });
   });
 }
+
+/**
+ * Install again of `box`, not in use, held by Tailscale's check, or stopped once it ran out, as the
+ * host says it.
+ */
+async function installHeld(page: Page, state: "waiting" | "ended") {
+  await page.evaluate((held) => {
+    const fixture = (window as unknown as Fixture).clawtrateFixture;
+    fixture.setState((state) => {
+      const machine = state.connection.machine!;
+      const check = { state: held, name: "box", key: 88, id: "home-box", target: "box" };
+      const run: MachineRun = {
+        name: "box",
+        step: "installing",
+        status: held === "waiting" ? "running" : "stopped",
+        results: {},
+      };
+      const list = machine.list!.map((each) => (each.target === "box" ? { ...each, check } : each));
+      return {
+        ...state,
+        connection: { ...state.connection, machine: { ...machine, list, run, check } },
+      };
+    });
+  }, state);
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`Install again held by Tailscale's check, dark, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    test("#5680: once the check ran out, Try again installs again on that computer, from the prompt and from its page", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", ["box", "mini"]);
+      await endBox(page, { current: false, checking: false });
+      await row(settings, "box").locator(".mh-open").click();
+      const away = settings.getByTestId("machine-away");
+      const prompt = page.getByTestId("tailscale-check");
+      const installs = { type: "machineAdd", name: "box", by: expect.any(String) };
+
+      await installHeld(page, "waiting");
+      await expect(prompt.getByRole("heading", { name: "Verify access to box" })).toBeVisible();
+      await installHeld(page, "ended");
+      await expect(prompt.getByRole("heading")).toHaveText("Tailscale's check for box ended");
+      await prompt.getByRole("button", { name: "Later" }).click();
+      await expect(prompt).toHaveCount(0);
+
+      // Closed, its page says it, with the same way on.
+      await expect(away).toContainText("Tailscale's check for box ended");
+      await expect(away.getByTestId("machine-state")).toHaveText("Not connected");
+      await expect(away.getByRole("button")).toHaveText(["Try again"]);
+      await picture(page, `several-computers-install-check-ended-dark-${size.name}.png`);
+      await away.getByRole("button", { name: "Try again" }).click();
+      await expect.poll(() => calls(page)).toEqual([installs]);
+
+      await installHeld(page, "waiting");
+      await installHeld(page, "ended");
+      await prompt.getByRole("button", { name: "Try again" }).click();
+      await expect.poll(() => calls(page)).toEqual([installs, installs]);
+    });
+  });
 
 // The card comes while someone types (#4281): a key still being typed never presses its button.
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
