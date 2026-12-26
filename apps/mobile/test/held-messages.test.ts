@@ -1335,6 +1335,28 @@ describe("words in the quote bar (#5921)", () => {
     expect(all(drawn, "quote-sheet")).toHaveLength(0);
   });
 
+  it("the passage being quoted sits on a quiet fill with no coloured edge, in the bar, the box and Select Text", async () => {
+    const { drawn } = await quoteChat();
+    const quiet = (id: string) => {
+      const { style } = one(drawn, id).props;
+      expect(style).toMatchObject({ backgroundColor: LIGHT["bg-inset"] });
+      expect(style.borderLeftWidth).toBeUndefined();
+    };
+    await quoteInBar(drawn, "Is this right?");
+    quiet("quote-excerpt");
+    await press(one(drawn, "quote-add"));
+    quiet("composer-quote");
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    quiet("quote-excerpt");
+  });
+
   it("#5921: a quote refused after the person went to another computer goes back to its own chat, with its comment", async () => {
     const { answer, drawn } = await quoteChat();
     await quoteInBar(drawn, "Is this right?");

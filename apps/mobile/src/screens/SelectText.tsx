@@ -17,6 +17,7 @@ import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { ClockRow, ScreenFrame, ScreenScrollHeader } from "../components/ScreenFrame.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { CloseIcon } from "../components/icons.tsx";
+import { passageFill } from "../components/ReplyQuotes.tsx";
 import { Button, lineHeight, RoundButton, SHEET_TURNS, Txt } from "../components/ui.tsx";
 import { MESSAGE_ACTION_WORDS as W, selectedText } from "../presentation/message-actions.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
@@ -134,11 +135,7 @@ export function SelectText({
                 testID="quote-excerpt"
                 accessible
                 accessibilityLabel={`${quote.bot}: ${quoting.passage.text}`}
-                style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor: c["accent-line"],
-                  paddingLeft: S["space-2"],
-                }}
+                style={passageFill(c)}
               >
                 <Txt size={S["text-sm"]} weight="medium" color="text-muted">
                   {quote.bot}

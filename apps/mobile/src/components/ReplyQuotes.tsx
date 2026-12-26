@@ -20,6 +20,14 @@ export const QuoteJumpContext = createContext<{
   marked: { messageId: string; range: { start: number; end: number } } | null;
 } | null>(null);
 
+/** A passage being quoted, in the composer, its bar or Select Text: a quiet fill, no coloured edge. */
+export const passageFill = (c: { "bg-inset": string }) => ({
+  backgroundColor: c["bg-inset"],
+  borderRadius: S["radius-md"],
+  paddingHorizontal: 10,
+  paddingVertical: 6,
+});
+
 export const useQuoteMark = (messageId: string | undefined) => {
   const marked = useContext(QuoteJumpContext)?.marked;
   return marked && marked.messageId === messageId ? marked.range : null;
@@ -76,12 +84,7 @@ function DraftQuote({
           accessible
           testID="composer-quote"
           accessibilityLabel={`${bot}: ${redact(quote.text)}`}
-          style={{
-            flex: 1,
-            borderLeftWidth: 2,
-            borderLeftColor: c["accent-line"],
-            paddingLeft: S["space-2"],
-          }}
+          style={{ flex: 1, ...passageFill(c) }}
         >
           <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
             {bot}
@@ -263,11 +266,7 @@ export function InlineQuoteBar({
           testID="quote-excerpt"
           accessible
           accessibilityLabel={`${bot}: ${passage.text}`}
-          style={{
-            borderLeftWidth: 2,
-            borderLeftColor: c["accent-line"],
-            paddingLeft: S["space-2"],
-          }}
+          style={passageFill(c)}
         >
           <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
             {bot}
