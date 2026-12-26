@@ -2550,10 +2550,16 @@ it("#5392: when Google's own daily limit is used up the bot hears so, and a limi
   expect(counted()).toBe(answers.length);
   expect(s.history(desk).map(({ outcome }) => outcome)).toEqual(answers.map(() => "failed"));
   expect(s.fake.refreshes).toBe(0);
-  // Gmail's own words stay as they are.
-  expect(s.grant(desk, "bot-1", "read")).toBe("accepted");
+});
+
+it("#5935: only a calendar read is told that Google is limiting requests", async () => {
+  const s = await setup();
+  const desk = await s.connect(DESK);
+  for (const capability of ["read", "calendar-read"] as const)
+    expect(s.grant(desk, "bot-1", capability)).toBe("accepted");
   s.fake.apiStatus = 429;
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual(NOT_REACHED);
+  expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual(LIMITED);
 });
 
 it("#5392: a calendar read that never went to Google counts for nothing", async () => {
