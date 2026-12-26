@@ -73,12 +73,15 @@ describe("a run's results on the page", () => {
       "this PC",
     );
     expect(shown).toContain("Your SSH key for homelab needs its passphrase.");
-    expect(shown).toContain("which is off until an administrator turns it on");
-    expect(shown).toContain("run the command below in PowerShell as an administrator");
+    expect(shown).toContain(
+      "Run the command below in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window, type the passphrase and press Try again.",
+    );
+    expect(shown).toContain(
+      "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ssh-add finds a key with a usual name, like id_ed25519.",
+    );
     expect(shown).toContain(
       "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
     );
-    expect(shown).toContain("Then run ssh-add in a normal Terminal window, type the passphrase");
     expect(shown).not.toContain("ssh homelab works");
     expect(shown).not.toContain(FREE);
   });

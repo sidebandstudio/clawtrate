@@ -149,12 +149,13 @@ export const MACHINE_WORDS = {
   // The steps: https://learn.microsoft.com/windows-server/administration/openssh/openssh_keymanagement
   keyLocked: (name: string) => `Your SSH key for ${name} needs its passphrase.`,
   keyLockedLine: [
-    "Clawtrate can't ask for it, so the key has to be in Windows' SSH agent, which is off until an administrator turns it on. First run the command below in PowerShell as an administrator. Then run ",
+    "Run the command below in PowerShell as an administrator. Then run ",
     { command: "ssh-add" },
-    " in a normal Terminal window, type the passphrase and press Try again.",
+    " in a normal PowerShell window, type the passphrase and press Try again.",
   ],
   agentOn: "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
   keyLockedInfo: [
+    "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ",
     { command: "ssh-add" },
     " finds a key with a usual name, like id_ed25519. For any other key, add its file's path after it.",
   ],

@@ -718,6 +718,7 @@ Known limits:
 - A Tailscale device with the same short name as one of the person's SSH aliases is listed as one machine with it, though it may be another box. Nothing Tailscale says of it (Windows, offline) is carried onto the alias; the look says what the box is.
 - A user name holding `@` is not accepted in a name.
 - On Windows, where the PATH's `ssh` is in a folder with a space in its name, a computer on the way (`ProxyJump`) may not be reached: `ssh` starts itself again by that path, unquoted. Windows' own `ssh` is in no such folder.
+- On Windows, where Git's own `ssh` comes first in the `PATH`, a key that needs its passphrase stays locked after the steps the app gives: that `ssh` doesn't ask Windows' SSH agent.
 
 The tests (`packages/machines/test`) hand the package a made-up transport and never reach a machine. `scripts.test.ts` runs the install and remove scripts with `sh -c` on the test's computer in a scratch home, with a `PATH` of links to the standard tools they name and stand-ins for the download; no real `curl` or `wget` is on it.
 
