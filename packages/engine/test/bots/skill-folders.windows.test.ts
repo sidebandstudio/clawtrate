@@ -308,10 +308,9 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
       parts: ["skills", "alpha"],
       kinds: ["dir", "dir"],
     };
-    const read = vi.spyOn(scan, "scanPlacesSync").mockReturnValueOnce([
-      { state: "read", links: [relativeLink] },
-      { state: "none" },
-    ]);
+    const read = vi
+      .spyOn(scan, "scanPlacesSync")
+      .mockReturnValueOnce([{ state: "read", links: [relativeLink] }, { state: "none" }]);
     try {
       expect(carriesLinksOutSync(copy, true)).toBe(true);
       expect(read).toHaveBeenCalledOnce();

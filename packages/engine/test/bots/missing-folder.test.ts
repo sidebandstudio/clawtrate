@@ -173,13 +173,17 @@ describe("a bot missing its folder", () => {
     expect(scheduler.tick()).toBe(0);
     expect(checks).toHaveLength(1);
     expect(record.view((state) => state.bot(BOT_ID)?.failure)).toBe("missing");
+    // Another reader finds the folder before the scheduler's check finishes.
+    await recheckFolder(record, botsRoot, BOT_ID);
+    expect(record.view((state) => state.bot(BOT_ID)?.status)).toBe("ready");
     scheduler.stop();
     expect(checks[0]?.aborted).toBe(true);
     waiting.resolve();
-    await waiting.promise;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const due = () => record.readers()["checkins.due"]?.({ now: T0 + HOUR });
+    expect(due()).toMatchObject({ value: [{ botId: BOT_ID }, { botId: BOT_ID }] });
     scheduler.start();
     expect(scheduler.tick()).toBe(0);
-    const due = () => record.readers()["checkins.due"]?.({ now: T0 + HOUR });
     await vi.waitFor(() => expect(due()).toMatchObject({ value: [] }), { timeout: 10_000 });
     expect(checks).toHaveLength(2);
     expect(scheduler.lastError).toBeUndefined();
