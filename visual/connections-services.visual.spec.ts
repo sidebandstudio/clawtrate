@@ -1303,6 +1303,16 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(card.getByRole("button")).toHaveText(["Update Clawtrate on Devbox"]);
         await picture(page, name("outdated"));
 
+        // Cancel takes the row away until the engine was asked again, and the keyboard keeps its place.
+        await connections(page, "outdated&updates=nothing-newer&engineupdate=waiting", theme);
+        await service(page, "slack:T0HARBOUR", "Slack");
+        await card.getByRole("button", { name: "Cancel" }).press("Enter");
+        await expect(card.getByRole("button")).toHaveText([
+          "Update when it finishes",
+          "Update now",
+        ]);
+        await expect(title(page)).toBeFocused();
+
         // Nothing newer for that engine is known here, so the way there is Settings › Updates.
         await connections(page, "outdated&updates=nothing-newer", theme);
         await expect(row(page, "slack:T0HARBOUR")).toContainText("Needs an update");

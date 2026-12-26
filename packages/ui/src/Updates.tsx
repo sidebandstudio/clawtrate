@@ -9,7 +9,14 @@ import {
   type UpdateTrack,
 } from "@clawtrate/core";
 import type { useDesktopUpdateSnapshot } from "./update-reading.ts";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+} from "react";
 import { selectContents, type CopyResult } from "./clipboard.ts";
 import { CopyFace, useCopied } from "./copied.tsx";
 import { ENGINE_PROGRAM } from "./setup/machine-words.ts";
@@ -303,6 +310,14 @@ function focusResultOnRemoval(button: HTMLButtonElement | null) {
     };
 }
 
+// The same for a row that goes with its button, as after Cancel where it is only `offered`.
+function focusTitleOnRemoval(row: HTMLDivElement | null) {
+  if (row)
+    return () => {
+      if (row.contains(document.activeElement)) document.getElementById("b-section-title")?.focus();
+    };
+}
+
 /**
  * One build's list of what it adds (F-554), behind a disclosure: plain lines,
  * no links. The offered build's is open; the others wait to be opened.
@@ -437,6 +452,13 @@ export function EngineUpdate({
     result !== null ? { title: updatedSaid(result), actions: [] } : engineCard(engine, state);
   const scene = result !== null ? "updated" : repairFor(state.engineUpdate);
   const row = useRef<HTMLDivElement>(null);
+  const placed = useCallback(
+    (node: HTMLDivElement | null) => {
+      row.current = node;
+      return offered ? focusTitleOnRemoval(node) : undefined;
+    },
+    [offered],
+  );
   // When the illustration replaces the focused button in a short window, keep the
   // status below it in view. Leave anyone reading another part of the panel alone.
   useLayoutEffect(() => {
@@ -456,7 +478,7 @@ export function EngineUpdate({
   if (!card || (offered && !updateOffered(card, state.engineUpdate))) return null;
   return (
     <div
-      ref={row}
+      ref={placed}
       className="settings-card-row engine-update"
       data-scene={visible && scene ? scene : undefined}
       aria-busy={card.busy}
