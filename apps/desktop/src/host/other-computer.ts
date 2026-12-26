@@ -264,7 +264,7 @@ export function sealedListStore<T extends { current: boolean }>(
 ): {
   load(): Promise<Listed<T> | null>;
   save(kept: Listed<T> | null, requireSave?: boolean): Promise<boolean>;
-  beforeRemoval(freshSSH: boolean): Promise<T[] | null>;
+  beforeRemoval(ssh: boolean): Promise<T[] | null>;
 } {
   let held: Listed<T> | null = null;
   let writes: Promise<void> = Promise.resolve();
@@ -399,21 +399,23 @@ export function sealedListStore<T extends { current: boolean }>(
       return opening;
     },
     // The background engine retries at startup, before the app has opened the list.
-    async beforeRemoval(freshSSH) {
+    async beforeRemoval(ssh) {
       await writes;
       if (!firstLoad) await this.load();
       if (!(await firstLoad)) return null;
       // A write after a locked launch can still restore devices from copies. Until the
       // store has accounted for each copy, the primary file alone cannot rule a device out.
-      // A device made by a new SSH pairing this run cannot be in a pre-existing copy.
-      if (box && !freshSSH) {
+      // Each SSH pairing gets a new device from the engine. Only the machine list can
+      // save it. A missing origin could also mean a setup code, even without a host.
+      if (box && !ssh) {
         const numbers = await copies();
         if (!numbers || numbers.some((n) => !opened.some(({ at }) => at === copyAt(n))))
           return null;
       }
       if (unopened || skipped) {
         const read = (await sealed()) && (await unsealFile());
-        return read ? [...listOf(held), ...read.kept, ...restored] : null;
+        if (read) return [...listOf(held), ...read.kept, ...restored, ...carried];
+        if (!ssh) return null;
       }
       return [...listOf(held), ...carried];
     },
@@ -522,7 +524,7 @@ export const sealedComputerStore = (
         : [`engine ${JSON.stringify([kept.host, kept.engineId])}`]),
     ],
   });
-  cancelled.protect((freshSSH) => store.beforeRemoval(freshSSH));
+  cancelled.protect((ssh) => store.beforeRemoval(ssh));
   return {
     load: store.load,
     async save(kept, requireSave) {

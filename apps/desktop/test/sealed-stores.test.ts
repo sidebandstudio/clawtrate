@@ -299,17 +299,30 @@ describe("checking the list before removing a device", () => {
     expect(await store.load()).toEqual({ ...restored, called: "Office" });
   });
 
-  it("#6058: an unreadable copy holds an older removal but not a fresh SSH cancellation", async () => {
+  it.each([
+    ["list", "now"],
+    ["list", "after restart"],
+    ["copy", "now"],
+    ["copy", "after restart"],
+  ])("#6058: an unreadable %s allows only a known SSH cancellation %s", async (file, when) => {
     const dir = tempDir("kept-");
     const path = join(dir, "machine");
     const other = join(dir, "other");
     const { box: sealer } = box();
-    writeFileSync(`${other}.unopened-1`, "unreadable");
+    writeFileSync(file === "list" ? other : `${other}.unopened-1`, "unreadable");
     await pending(path);
     const queue = sealedMachineStore(path, sealer).cancelled!;
     const store = sealedComputerStore(other, sealer, queue);
     expect(await store.load()).toBeNull();
-    const slot = queue.reserve("Study");
+    const code = queue.reserve("Study", "code");
+    if ("waiting" in code) throw new Error("Full too soon");
+    code.remember({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: "code-device",
+      token: "code-session",
+    });
+    const slot = queue.reserve("Study", "ssh");
     if ("waiting" in slot) throw new Error("Full too soon");
     slot.remember({
       engineId: kept.engineId,
@@ -335,10 +348,14 @@ describe("checking the list before removing a device", () => {
       queueMicrotask(() => socket.onopen?.(undefined as never));
       return socket;
     };
-    await queue.retry(kept.engineId, dial, 1000, AbortSignal.timeout(5000));
+    const removals =
+      when === "now"
+        ? queue
+        : sealedComputerStore(other, sealer, sealedMachineStore(path, sealer).cancelled).cancelled!;
+    await removals.retry(kept.engineId, dial, 1000, AbortSignal.timeout(5000));
     expect(sent).toEqual(["new-session"]);
     expect(readdirSync(dir).filter((name) => name.startsWith("machine.cancelled-"))).toHaveLength(
-      1,
+      2,
     );
   });
 

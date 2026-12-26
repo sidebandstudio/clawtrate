@@ -2054,7 +2054,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         await held.close();
         return CONNECT_FAILED;
       }
-      const room = cancelled.reserve(shownName(machine));
+      const room = cancelled.reserve(shownName(machine), "ssh");
       if ("waiting" in room) {
         await held.close();
         const full = { state: "removals-full", waiting: room.waiting };
