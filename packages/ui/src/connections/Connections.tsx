@@ -361,29 +361,29 @@ export function useConnectionsSection({
   }, [botGone, shown]);
 
   // On an account's page the first bot to come is the one chosen where there was none, and a choice
-  // whose bot is gone is let go, which is said once.
+  // whose bot is gone is let go. That is said once, as soon as the page shows it.
   const first = bots[0]?.id;
   const permits = shown && account !== undefined && !accountState(account, offer);
+  const goneSaid = useRef(true);
   useEffect(() => {
     if (account === undefined) return;
     if (botId === null) {
       if (first !== undefined) setBotId(first);
-    } else if (!bot && botId !== GONE) {
+    } else if (botId !== GONE) {
+      if (bot) return;
+      goneSaid.current = false;
       setBotId(GONE);
-      if (permits) announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
+    } else if (permits && !goneSaid.current) {
+      goneSaid.current = true;
+      announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
     }
   }, [account, botId, bot, first, permits, announce]);
-  // A keyboard the switches held goes to the tabs, one a tab held to the next first, and with no bot
-  // left to the page's title.
-  const landing = permits && !bot ? account.id : null;
-  useEffect(() => {
-    if (landing !== null) land(landing);
-  }, [landing, first, land]);
   // Another engine has its own accounts and bots: its list, with nothing chosen on the one before.
   useMachineChange(useLastVerified(state.connection), () => {
     setPage({ page: "list" });
     setOver(null);
     setBotId(null);
+    setByBotOwn(null);
   });
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.

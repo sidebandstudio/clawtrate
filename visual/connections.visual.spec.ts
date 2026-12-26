@@ -522,6 +522,9 @@ const record = (
     });
   }, change);
 
+const section = (page: Page, name: string) =>
+  settingsPage(page).getByRole("button", { name, exact: true });
+
 /** What Settings' live region says from now on, one entry each time it speaks. */
 const listen = async (page: Page) => {
   await page.getByTestId("b-announcer").evaluate((region) => {
@@ -555,11 +558,14 @@ test("#5910: the page keeps waiting for a choice, whatever bots come and go, and
   await expect(tab(page, "Pip")).toBeVisible();
   await expect(shown.getByRole("tab", { selected: true })).toHaveCount(0);
   await expect(shown.getByRole("switch")).toHaveCount(0);
+  // The keyboard stayed on the tab it was on, now the second, and leaves it only as that goes.
+  await expect(tab(page, "Juniper")).toBeFocused();
+  await record(page, { without: "juniper" });
+  await expect(tabs.first()).toBeFocused();
   // Another section and back, and the accounts gone and back as on a reconnect.
-  const section = (name: string) => settingsPage(page).getByRole("button", { name, exact: true });
-  await section("General").click();
+  await section(page, "General").click();
   await expect(shown).toBeHidden();
-  await section("Connections").click();
+  await section(page, "Connections").click();
   await expect(waits).toBeVisible();
   await record(page, { accounts: "none" });
   await expect(waits).toHaveCount(0);
@@ -571,6 +577,30 @@ test("#5910: the page keeps waiting for a choice, whatever bots come and go, and
   await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
   await expect(tabs.last()).toBeFocused();
   expect(await allowed(page)).toEqual([]);
+});
+
+test("#5910: a bot that goes while another section is open is said on the way back, and a keyboard on none of it stays", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  const said = await listen(page);
+  await tab(page, "Pip").click();
+  await section(page, "General").click();
+  await expect(shown).toBeHidden();
+  await record(page, { without: "pip" });
+  await expect(title(page)).toBeFocused();
+  expect(await said()).toEqual([]);
+  await section(page, "Connections").click();
+  await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
+  await expect.poll(said).toEqual(["That bot is gone. Choose another."]);
+  // The next one goes while nothing on the page has the keyboard.
+  await tab(page, "main").click();
+  await tab(page, "main").blur();
+  await record(page, { without: "main" });
+  await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
+  await expect.poll(async () => (await said()).length).toBe(2);
+  await expect(page.locator("body")).toBeFocused();
 });
 
 test("#5910: another engine's accounts open on their list, with no bot chosen from the one before", async ({

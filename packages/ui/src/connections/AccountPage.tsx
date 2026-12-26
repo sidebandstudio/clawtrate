@@ -174,7 +174,7 @@ export function AccountPage({
   else if (!bot)
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
-        <BotTabs bots={bots} bot={undefined} base={id} onBot={onBot} />
+        <BotTabs bots={bots} bot={undefined} base={id} accountId={account.id} onBot={onBot} />
         <div
           className="cx-panel"
           role="tabpanel"
@@ -190,13 +190,8 @@ export function AccountPage({
   else {
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
-        <BotTabs bots={bots} bot={bot} base={id} onBot={onBot} />
-        <div
-          className="cx-panel"
-          role="tabpanel"
-          id={`${id}-panel`}
-          aria-labelledby={`${id}-tab-${bot.id}`}
-        >
+        <BotTabs bots={bots} bot={bot} base={id} accountId={account.id} onBot={onBot} />
+        <BotPanel base={id} bot={bot} accountId={account.id}>
           {whoElse && (
             <p className="cx-line cx-changers" data-testid="access-changers">
               {whoElse}
@@ -224,7 +219,7 @@ export function AccountPage({
             offer={offer}
             onRemove={onRemove}
           />
-        </div>
+        </BotPanel>
       </SettingsGroup>
     );
   }
@@ -430,12 +425,14 @@ function BotTabs({
   bots,
   bot,
   base: id,
+  accountId,
   onBot,
 }: {
   bots: readonly Bot[];
   bot: Bot | undefined;
   /** The page's id: each tab's is `<base>-tab-<bot>`, and the panel's `<base>-panel`. */
   base: string;
+  accountId: string;
   onBot: (botId: string) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
@@ -478,31 +475,84 @@ function BotTabs({
       onKeyDown={onKeyDown}
     >
       {bots.map((each, index) => (
-        <button
+        <BotTab
           key={each.id}
-          type="button"
-          role="tab"
-          id={`${id}-tab-${each.id}`}
-          aria-selected={each.id === bot?.id}
-          aria-controls={`${id}-panel`}
+          bot={each}
+          base={id}
+          accountId={accountId}
+          selected={each.id === bot?.id}
           tabIndex={index === at ? 0 : -1}
           onClick={() => onBot(each.id)}
-        >
-          <Avatar bot={each} className="cx-avatar" />
-          <span>{each.name}</span>
-        </button>
+        />
       ))}
     </div>
   );
 }
 
-/** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+function BotTab({
+  bot,
+  base,
+  accountId,
+  selected,
+  ...rest
+}: {
+  bot: Bot;
+  base: string;
+  accountId: string;
+  selected: boolean;
+} & Pick<ComponentProps<"button">, "tabIndex" | "onClick">) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLandOnTab(ref, accountId);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="tab"
+      id={`${base}-tab-${bot.id}`}
+      aria-selected={selected}
+      aria-controls={`${base}-panel`}
+      {...rest}
+    >
+      <Avatar bot={bot} className="cx-avatar" />
+      <span>{bot.name}</span>
+    </button>
+  );
+}
+
+/** What the chosen bot may do there, which goes with it. */
+function BotPanel({
+  base,
+  bot,
+  accountId,
+  children,
+}: {
+  base: string;
+  bot: Bot;
+  accountId: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLandOnTab(ref, accountId);
+  return (
+    <div
+      ref={ref}
+      className="cx-panel"
+      role="tabpanel"
+      id={`${base}-panel`}
+      aria-labelledby={`${base}-tab-${bot.id}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** What goes with what it acts on, a control or a group: the keyboard there goes to the bot's tab. */
 export function useLandOnTab(ref: RefObject<HTMLElement | null>, accountId: string | null) {
   const land = useLanding();
   useLayoutEffect(() => {
-    const button = ref.current;
+    const held = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => land(accountId));
+      if (held?.contains(document.activeElement)) queueMicrotask(() => land(accountId));
     };
   }, [ref, accountId, land]);
 }
