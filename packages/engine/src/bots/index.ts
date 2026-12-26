@@ -1294,21 +1294,28 @@ export async function linkBotSkills(
     await junctionsEnded(join(root, id), AbortSignal.any([signal, limit]));
     if (signal.aborted) return [];
   }
-  const { folder, seen } = guard(label(id), () => {
-    const before = SYSTEM_CALLS.stat(join(root, id));
-    const { folder } = openBot(root, id);
-    if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
-      throw new BotError("invalid", "a folder changed while it was in use");
-    }
-    return { folder, seen: { dev: before.dev, ino: before.ino } };
-  });
   try {
-    return await linkSkills(folder, calls, signal, seen);
+    return await linkNow(root, id, calls, signal);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
     });
   }
+}
+
+/** A settings edit reports linking errors directly. Only Windows needs a separate program. */
+export function linkAfterSkillEdit(root: string, id: string): void {
+  if (process.platform === "win32") void linkBotSkills(root, id).catch(() => {});
+  else guard(label(id), () => linkNow(root, id));
+}
+
+function linkNow(root: string, id: string, calls?: Partial<SkillCalls>, signal?: AbortSignal) {
+  const before = SYSTEM_CALLS.stat(join(root, id));
+  const { folder } = openBot(root, id);
+  if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
+    throw new BotError("invalid", "a folder changed while it was in use");
+  }
+  return linkSkills(folder, calls, signal, { dev: before.dev, ino: before.ino });
 }
 
 /**

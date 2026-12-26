@@ -535,12 +535,12 @@ async function makePlanned(
  * in the folder first seen at `folder`, which must be the one `seen` when given; when there is none
  * such, each place is answered whole.
  */
-export async function linkSkills(
+export function linkSkills(
   folder: string,
   given: Partial<SkillCalls> = {},
   signal?: AbortSignal,
   seen?: SeenId,
-): Promise<LeftSkill[]> {
+): LeftSkill[] | Promise<LeftSkill[]> {
   const calls: SkillCalls = { ...SYSTEM_CALLS, ...given };
   const top = topAt(folder);
   if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
@@ -584,8 +584,8 @@ export async function linkSkills(
       left.push(placeLeft(folder, place));
     }
   }
-  if (planned.length > 0) await makePlanned(top, planned, calls, left, signal);
-  return left;
+  if (planned.length === 0) return left;
+  return makePlanned(top, planned, calls, left, signal).then(() => left);
 }
 
 /**
