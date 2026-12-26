@@ -273,6 +273,11 @@ export const LEFT_GROUPS: readonly {
     codes: ["skillsIncomplete"],
   },
   {
+    title: "Skills with a name already used",
+    line: "Your bot has a skill whose name differs only in capitals.",
+    codes: ["skillNameTaken"],
+  },
+  {
     title: "The oldest messages of very long chats",
     line: "Past what one bring-over carries. The newest came over.",
     codes: ["eventsOverLimit"],

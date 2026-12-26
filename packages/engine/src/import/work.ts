@@ -2,7 +2,7 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync } from "node:fs";
+import { lstatSync, readdirSync } from "node:fs";
 import { basename, join, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
@@ -237,6 +237,19 @@ const messageSource = (message: OpenClawMessage): string =>
 const skillName = (skill: OpenClawBot["skills"][number]): string | undefined =>
   [skill.name, basename(skill.dir)].find((name) => SEGMENT.test(name));
 
+/**
+ * Whether the bot has a skill whose name is `name` in other capitals, and its disk can't keep both.
+ * The listing gives a folder's own name; a disk that tells capitals apart finds nothing at `name`.
+ */
+function hasInOtherCapitals(skills: string, name: string): boolean {
+  try {
+    const there = lstatSync(join(skills, name), { throwIfNoEntry: false }) !== undefined;
+    return there && !readdirSync(skills).includes(name);
+  } catch {
+    return false;
+  }
+}
+
 const add = (counts: Counts, code: string, by = 1): void => {
   if (by !== 0) counts[code] = (counts[code] ?? 0) + by;
 };
@@ -425,9 +438,13 @@ export function importReaders(options: {
               files: bot.files.filter(
                 (file) => copied[file.name] !== (file.copySha256 ?? file.sha256),
               ).length,
-              skills: bot.skills.filter(
-                (skill) => copied[`skills/${skillName(skill)}`] === undefined,
-              ).length,
+              skills: bot.skills.filter((skill) => {
+                const name = skillName(skill);
+                return (
+                  copied[`skills/${name}`] === undefined &&
+                  !(name && hasInOtherCapitals(join(botsRoot, botId, "skills"), name))
+                );
+              }).length,
               chats: bot.chats.filter(
                 (chat) => state.taskOfSource(chatSource(source, chat)) === undefined,
               ).length,
@@ -841,6 +858,10 @@ export function importEffectHandlers(options: {
             continue;
           }
           if (copied[`skills/${name}`] !== undefined) continue;
+          if (hasInOtherCapitals(join(botsRoot, botId, "skills"), name)) {
+            left("skillNameTaken", skill.dir);
+            continue;
+          }
           let files: ReturnType<typeof skillFiles>;
           try {
             files = skillFiles({ path: skill.dir, id: skill.id }, left);

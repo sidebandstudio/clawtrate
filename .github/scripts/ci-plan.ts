@@ -171,6 +171,9 @@ const DESKTOP_TEST_PATHS = [
   "e2e-packaged/windows-beta/app.ts",
   "e2e-packaged/windows-beta/first-window.ts",
   "e2e-packaged/real-update/verdict.ts",
+  // The update tests read these lines on the screen.
+  "packages/ui/src/Updates.tsx",
+  "packages/ui/src/update-restart.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -257,6 +260,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
   "packages/engine/test/tailscale-windows.ts",
+  "packages/engine/test/import-skill-names.ts",
   "packages/engine-client/test/engine.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
