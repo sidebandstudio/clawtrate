@@ -494,7 +494,8 @@ describe("the windows job's gate", () => {
       ["pull_request", "merge_group"].every((event) => plan({ event, files: [file] }).plan.windows);
     const read = reached(tracked(":(glob)**/*.windows.test.ts"), { packages: true });
     const found = new Set<string>();
-    // What a file opened so imports or opens is walked too: the loop goes on with what it adds.
+    // What a file opened so opens is walked too, and what a TypeScript one imports: the loop goes on
+    // with what it adds. A path put together at run time isn't seen.
     for (const file of read) {
       if (!/(^|\/)test\//.test(file)) continue;
       for (const path of opened(file)) {
