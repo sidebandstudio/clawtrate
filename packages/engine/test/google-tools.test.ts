@@ -2214,7 +2214,7 @@ it("#5392: the times of a calendar read reach Google as the same instants, also 
   // The hour that comes twice in New York, and the one that is skipped.
   for (const [from, to] of [
     ["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"],
-    ["2026-03-08T01:59:59-05:00", "2026-03-08T03:00:00-04:00"],
+    ["2026-03-08T01:59:00-05:00", "2026-03-08T03:00:00-04:00"],
   ]) {
     expect(await read({ from, to })).toMatchObject({ refused: false });
     const { startTime, endTime, timeZone } = s.fake.calendarInputs.at(-1)!;

@@ -7,7 +7,7 @@ import { DECLINE } from "../turns/commands.ts";
 import { accountsClosedBy, SERVICE_NAMES, workIn } from "../turns/speaker.ts";
 import type { StateView } from "../types.ts";
 import { askQuestion } from "./ask-question.ts";
-import { NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
+import { CHANGED, NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { openFor } from "./google-send.ts";
 import { refusedAccess, usedFor } from "./google.ts";
 import { MEMORY_TOOLS_ELSEWHERE } from "./memory.ts";
@@ -115,8 +115,9 @@ export async function allowedAccounts(
         state.connector(id) === workIn(state, turnId)?.person &&
         state.grantUse(id, botId, capability) === (sends ? "ask" : "allow"),
     );
+  /** In the history of the account the card names, whatever that one's address is by now. */
   const refuse = (error: ToolRefusal): never => {
-    refusedAccess(record, botId, tool.name, input);
+    refusedAccess(record, botId, tool.name, input, id);
     throw error;
   };
   const stillOpen = () => heldToOpenChat(tool, input, context, turnId);
@@ -126,6 +127,8 @@ export async function allowedAccounts(
   stillOpen();
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
+    // What the call itself has wrong, a yes can't mend.
+    if (tool.refusal?.(input as never, context) !== undefined) return;
     // The account as the record names it, never as the bot wrote it.
     const { name, named, service } = record.view((state) => ({
       name: state.bot(botId)?.name ?? "Your bot",
@@ -169,6 +172,8 @@ export async function allowedAccounts(
   const { optionId } = (card()?.answer ?? {}) as { optionId?: unknown };
   if (optionId !== ALLOW_REQUEST && optionId !== ANSWER_FIRST)
     return refuse(new NotAllowed(NOT_ALLOWED));
+  if (record.view((state) => state.connectionFor(address)?.id) !== id)
+    return refuse(new NotAllowed(CHANGED));
   // Anything can have changed while the card waited: a web page read meanwhile closes the accounts.
   held();
   stillOpen();

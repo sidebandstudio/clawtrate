@@ -85,6 +85,7 @@ const DRAFT_UNCONFIRMED =
   "Don't save it again unless the person asks.";
 
 const DAY_MS = 86_400_000;
+const MINUTE_MS = 60_000;
 
 type Why =
   | Exclude<GrantUse, "allow">
@@ -428,9 +429,10 @@ const NO_RANGE =
   "Give from and to as ISO 8601 times with Z or an offset from UTC, with from before to.";
 
 /**
- * The two instants a list of events is between, to the second, as they go to Google: from now and
- * for 7 days where the call doesn't say. Undefined for times that name no instant, as a date alone,
- * which begins at another hour in each time zone, or that are not one after the other.
+ * The two instants a list of events is between, as they go to Google: from now and for 7 days where
+ * the call doesn't say. Both are whole minutes, the first before and the second after what the call
+ * says, so its card can name them as they are. Undefined for times that name no instant, as a date
+ * alone, which begins at another hour in each time zone, or that are not one after the other.
  */
 function calendarRange(input: { from?: unknown; to?: unknown }):
   | {
@@ -440,10 +442,10 @@ function calendarRange(input: { from?: unknown; to?: unknown }):
   | undefined {
   const from = input.from === undefined ? Date.now() : zonedTime(String(input.from));
   if (from === undefined) return undefined;
-  const to = input.to === undefined ? from + 7 * DAY_MS : zonedTime(String(input.to));
-  if (to === undefined) return undefined;
-  const [start, end] = [from, to].map((at) => Math.floor(at / 1000) * 1000) as [number, number];
-  if (end <= start) return undefined;
+  const start = Math.floor(from / MINUTE_MS) * MINUTE_MS;
+  const to = input.to === undefined ? start + 7 * DAY_MS : zonedTime(String(input.to));
+  if (to === undefined || to <= from) return undefined;
+  const end = Math.ceil(to / MINUTE_MS) * MINUTE_MS;
   return { from: new Date(start).toISOString(), to: new Date(end).toISOString() };
 }
 
@@ -457,18 +459,35 @@ export function withTimes(tool: string, input: Record<string, unknown>): Record<
   return { ...input, ...calendarRange(input) };
 }
 
-/** "Nov 1 at 12:00 AM", in the engine's time zone, with the year where it isn't this one. */
-function dayAndTime(time: string): string {
-  const say = (at: number, options: Intl.DateTimeFormatOptions) =>
-    new Intl.DateTimeFormat("en-US", { timeZone: ownZone(), ...options }).format(at);
+const inOwnZone = (options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("en-US", { timeZone: ownZone(), ...options });
+
+/** "EDT": the engine's time zone as its clock is set at that time. */
+const clockIn = (time: string): string | undefined =>
+  inOwnZone({ timeZoneName: "short" })
+    .formatToParts(Date.parse(time))
+    .find(({ type }) => type === "timeZoneName")?.value;
+
+/**
+ * "Nov 1 at 12:00 AM", in the engine's time zone, with the year where it isn't this one. `clock`:
+ * with "EDT" too.
+ */
+function dayAndTime(time: string, clock: boolean): string {
   const at = Date.parse(time);
-  const [year, thisYear] = [at, Date.now()].map((each) => say(each, { year: "numeric" }));
-  const day = say(at, {
+  const [year, thisYear] = [at, Date.now()].map((each) =>
+    inOwnZone({ year: "numeric" }).format(each),
+  );
+  const day = inOwnZone({
     month: "short",
     day: "numeric",
     ...(year !== thisYear && { year: "numeric" }),
-  });
-  return `${day} at ${say(at, { hour: "numeric", minute: "2-digit" })}`.replace(/\s/gu, " ");
+  }).format(at);
+  const hour = inOwnZone({
+    hour: "numeric",
+    minute: "2-digit",
+    ...(clock && { timeZoneName: "short" }),
+  }).format(at);
+  return `${day} at ${hour}`.replace(/\s/gu, " ");
 }
 
 /**
@@ -489,7 +508,9 @@ export function calendarAsked(
   if (input.event_id !== undefined) return read("One event, with its description and guests.");
   const range = calendarRange(input);
   if (range === undefined) return undefined;
-  const events = `Events from ${dayAndTime(range.from)} to ${dayAndTime(range.to)}.`;
+  // Where the clocks change in between, an hour can come twice.
+  const change = clockIn(range.from) !== clockIn(range.to);
+  const events = `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}.`;
   return read(input.query ? `${events} Only those that match a search.` : events);
 }
 
@@ -500,8 +521,9 @@ const readCalendar = (use: GoogleUse) =>
       "Reads the primary calendar of a connected Google account, if the owner allowed you to read " +
       "Calendar on it. With event_id, returns that event as JSON: id, title, start, end, " +
       "location, description and attendees. Without it, lists events between from and to " +
-      "(ISO 8601 times with Z or an offset from UTC, so give a day's start and end in the person's " +
-      `time zone; by default the next 7 days), at most ${MAX_EVENTS}, as JSON: id, title, ` +
+      "(ISO 8601 times with Z or an offset from UTC, so give a day as its midnight and the next " +
+      "one in the person's time zone, each with its own offset; by default the next 7 days), at " +
+      `most ${MAX_EVENTS}, as JSON: id, title, ` +
       "start, end and location for each, and left_out. Long text is cut. " +
       UNTRUSTED,
     input: {
