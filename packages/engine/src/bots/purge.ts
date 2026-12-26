@@ -5,7 +5,9 @@ import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 import { readMeta, transaction, writeMeta } from "../schema.ts";
 import { madeIdentityOf, sameFolder } from "../subscriptions/home.ts";
+import type { StoredEvent } from "../types.ts";
 import type { BotPurged } from "../wire/frames.ts";
+import { recordDeletion, type Deletion } from "./deleted.ts";
 import { codeOf, idAt } from "./files.ts";
 import { readRemoved, removedEntry } from "./index.ts";
 import { trashFolder, type TrashPlace } from "./trash.ts";
@@ -23,21 +25,21 @@ export function rememberRemoval(db: DatabaseSync, botId: string, identity: strin
   writeMeta(db, REMOVED + botId, identity);
 }
 
-export function forgetRemoval(db: DatabaseSync, botId: string, retry: boolean): void {
+export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEvent): void {
   const key = REMOVED + botId;
-  if (retry) {
-    const row = db
-      .prepare(
-        `SELECT b.removed_entry, b.created_at, d.sequence
-         FROM bots b LEFT JOIN deleted_bots d
-           ON d.bot_id = b.id AND d.bot_sequence = b.bot_sequence AND d.folder = 'kept'
-         WHERE b.id = ?`,
-      )
-      .get(botId);
+  const filesLeft = purge?.payload.filesLeft;
+  if (purge && (filesLeft === "busy" || filesLeft === "unavailable")) {
+    const row = db.prepare("SELECT removed_entry, created_at FROM bots WHERE id = ?").get(botId);
     const identity = readMeta(db, key);
     if (typeof row?.removed_entry === "string" && identity) {
-      const deletion = row.sequence === null ? "" : `/${row.sequence}`;
-      writeMeta(db, PENDING + row.removed_entry, `${row.created_at}:${identity}${deletion}`);
+      // Use the purge's own sequence so an owner who saw the removal hears of completion too.
+      const { sequence, occurredAt, payload } = purge;
+      const deletion = payload.deletion && { sequence, occurredAt, payload: payload.deletion };
+      writeMeta(
+        db,
+        PENDING + row.removed_entry,
+        JSON.stringify({ createdAt: row.created_at, identity, deletion }),
+      );
     }
   }
   db.prepare("DELETE FROM meta WHERE key = ?").run(key);
@@ -105,22 +107,24 @@ export async function purgeFolder(
   return target.identity ? result : { filesLeft: "changed" };
 }
 
+function pendingPurge(value: string): { createdAt: number; identity: string; deletion?: Deletion } {
+  if (value.startsWith("{")) return JSON.parse(value);
+  // Older entries identify the folder but not who requested permanent deletion.
+  const [saved = ""] = value.split("/");
+  const [createdAt, ...identity] = saved.split(":");
+  return { createdAt: Number(createdAt), identity: identity.join(":") };
+}
+
 /** One try per start. Never infer what to delete from the contents of .removed. */
 export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace): void {
   const pending = db.prepare("SELECT key, value FROM meta WHERE key GLOB ?").all(PENDING + "*");
   for (const { key, value } of pending) {
     const entry = String(key).slice(PENDING.length);
-    const [saved = "", deletion] = String(value).split("/");
-    const [createdAt, ...identity] = saved.split(":");
-    const target = { createdAt: Number(createdAt), identity: identity.join(":") };
+    const target = pendingPurge(String(value));
     const { folder, filesLeft } = attempt(root, entry, target, trash);
     if (folder || filesLeft === "changed") {
       transaction(db, () => {
-        // The bot's id can be in use again. Tell the owner only about this deletion.
-        if (folder && deletion)
-          db.prepare(
-            "UPDATE deleted_bots SET folder = 'gone', told = 0 WHERE sequence = ? AND folder = 'kept'",
-          ).run(Number(deletion));
+        if (folder && target.deletion) recordDeletion(db, target.deletion);
         db.prepare("DELETE FROM meta WHERE key = ?").run(String(key));
       });
     }

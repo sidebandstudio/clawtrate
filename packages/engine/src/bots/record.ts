@@ -28,7 +28,7 @@ import {
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
-import { deletedBy, forgetDeleted } from "./deleted.ts";
+import { deletedBy, deletionFor, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { tooOldToAskLine } from "./ask-words.ts";
@@ -989,7 +989,7 @@ function instructionsOf(state: StateView, payload: Payload): Payload {
 }
 
 /** The bot `payload` names goes from the record, with everything of its tasks. */
-function purged(state: StateView, payload: BotPurged): Decision {
+function purged(state: StateView, payload: BotPurged & { deletion?: Payload }): Decision {
   const gone = goneHandoffs(state, state.pendingHandoffsTo(payload.botId));
   return { events: [...gone, { kind: "bot.purged", payload: { ...payload } }], effects: [] };
 }
@@ -1056,8 +1056,11 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   if (work === "purge" && ok) {
     // Where its folder went: the person's Trash, or deleted. None for a bot that had no folder.
     const { folder, filesLeft } = command.payload;
-    if (filesLeft === "busy" || filesLeft === "unavailable" || filesLeft === "changed")
-      return purged(state, { botId, filesLeft });
+    if (filesLeft === "busy" || filesLeft === "unavailable") {
+      const deletion = deletionFor(state, command, botId, "gone");
+      return purged(state, { botId, filesLeft, ...(deletion && { deletion }) });
+    }
+    if (filesLeft === "changed") return purged(state, { botId, filesLeft });
     if (folder === "trash" || folder === "deleted") return purged(state, { botId, folder });
     return purged(state, { botId });
   }
@@ -2471,7 +2474,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     if (is === "ready" && was === "removed") {
       botChanged(db, id, "restored", event.occurredAt);
       forgetDeleted(db, id);
-      forgetRemoval(db, id, false);
+      forgetRemoval(db, id);
     }
     // A copy's files the person gave its source: given to it in the commit it is ready in.
     if (is === "ready" && Array.isArray(payload.references)) {
@@ -2491,8 +2494,7 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
   "bot.purged"(db, event) {
     const id = String(event.payload.botId);
     botChanged(db, id, "purged", event.occurredAt);
-    const { filesLeft } = event.payload;
-    forgetRemoval(db, id, filesLeft === "busy" || filesLeft === "unavailable");
+    forgetRemoval(db, id, event);
     cancelTaskEffects(db, TASKS, id, event.occurredAt, "The bot was deleted.");
     for (const table of ["turn_homes", "turn_usage"]) {
       db.prepare(
