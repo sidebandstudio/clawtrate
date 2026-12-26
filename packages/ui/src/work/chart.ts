@@ -420,8 +420,13 @@ export const CHART_WORDS = {
   nothing: "This table has no column of numbers to chart.",
   cannotDraw: "These values are too far apart to draw on one scale.",
   noValues: "The rows shown have no numbers in the columns chosen.",
-  cut: (shown: number, left: number) =>
-    `The chart draws the first ${shown.toLocaleString("en-US")} rows shown; ${left.toLocaleString("en-US")} more are in the table.`,
+  cut: ({ kind, rows, left }: ChartData) => {
+    const shown = rows.length.toLocaleString("en-US");
+    const more = left.toLocaleString("en-US");
+    return kind === "line"
+      ? `The chart draws the first ${shown} rows along the horizontal axis, leaving ${more} more in the table.`
+      : `The chart draws the first ${shown} rows shown; ${more} more are in the table.`;
+  },
 } as const;
 
 /** Characters that turn the direction text is drawn in, shown as what they are. */

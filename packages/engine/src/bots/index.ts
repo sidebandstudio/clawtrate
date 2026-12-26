@@ -1501,6 +1501,9 @@ async function readNames(id: string, at: string, take: (name: string) => void): 
 /** A page of a folder all of whose names are gone once looked at is read again at most this often. */
 const FOLDER_PAGE_TRIES = 2;
 
+/** On Windows, how long the checks of one page's files may take in all; the rest are left out. */
+const FOLDER_CHECKS_MAX_MS = 30_000;
+
 /**
  * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
  * their exact names after the exact name `after`: an entry identified as a link is listed as one,
@@ -1531,11 +1534,13 @@ export async function listBotFolder(
   });
   let disappeared = 0;
   let remaining: number | undefined;
+  let until: number | undefined;
   for (;;) {
     const release = process.platform === "win32" ? await holdFolders(id, folders) : undefined;
     let page;
     try {
-      page = await folderPage(id, folders, parts, after, limit);
+      until ??= performance.now() + FOLDER_CHECKS_MAX_MS;
+      page = await folderPage(id, folders, parts, after, limit, until);
     } finally {
       if (release) await release();
     }
@@ -1577,6 +1582,7 @@ async function folderPage(
   parts: readonly string[],
   after: string | null,
   limit: number,
+  until: number,
 ): Promise<
   | { entries: FolderEntry[]; next: string | null }
   | { skipThrough: string; count: number }
@@ -1621,7 +1627,9 @@ async function folderPage(
     const allPresent = found.size === limit;
     // The same page supplies @ suggestions. Check only this page, one file at a time.
     for (const [name, entry] of found) {
-      if (entry.isFile() && !(await checkFolderFile(folders, name, entry))) found.delete(name);
+      if (!entry.isFile()) continue;
+      const checked = performance.now() < until && (await checkFolderFile(folders, name, entry));
+      if (!checked) found.delete(name);
     }
     guard(label(id), () => confirmFolders(folders));
     if (!found.size && allPresent && kept.length > limit) {

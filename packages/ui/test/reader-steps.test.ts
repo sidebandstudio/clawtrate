@@ -3,12 +3,12 @@
 // place in words, the ends that don't wrap, a list that changes under the open
 // file, and a list of another task that is never used.
 
-import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
+import type { ChatFile, ClawtrateBridge, Transcript, TranscriptItem } from "@clawtrate/core";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { ArtifactRequest } from "../src/work/ArtifactReader.tsx";
-import { ArtifactView } from "../src/work/ArtifactReader.tsx";
+import { ArtifactView, readArtifact } from "../src/work/ArtifactReader.tsx";
 import { shownLevels, type Level } from "../src/work/FilesTab.tsx";
 import { ReaderSteps } from "../src/work/ReaderSteps.tsx";
 import {
@@ -91,6 +91,52 @@ const off = (html: string) =>
   );
 
 describe("F-633: Previous and Next in the reader move through the task's files and say where you are", () => {
+  it("#1501: both directions follow the formats on a chat card before the next file", () => {
+    const document = { id: "report", name: "Report" };
+    const pdf = { ...file("report.pdf", "a"), document };
+    const notes = file("notes.md", "b");
+    const word = { ...file("report.docx", "c"), document };
+    const chat = transcript(KEY, [
+      { ...item("a", 100, [pdf]), runId: "turn" },
+      { ...item("b", 200, [notes]), runId: "turn" },
+      { ...item("c", 300, [word]), runId: "turn" },
+    ]);
+    const middle = { file: word, sentAt: 300 };
+    expect(placeOf(chat, request(pdf))?.next).toEqual(middle);
+    expect(placeOf(chat, request(notes))?.previous).toEqual(middle);
+    expect(placeOf(chat, request(word))).toEqual({
+      at: 1,
+      count: 3,
+      previous: { file: pdf, sentAt: 100 },
+      next: { file: notes, sentAt: 200 },
+    });
+  });
+
+  it("#1501: you can leave a gone file and both directions skip it but keep a retryable file", async () => {
+    const first = file("first.txt", "first");
+    const gone = file("gone.txt", "gone");
+    const retry = file("retry.txt", "retry");
+    const chat = transcript(KEY, [item("turn", 100, [first, gone, retry])]);
+    const bridge = {
+      getState: () => ({ connection: SHOWN }),
+      invoke: async ({ artifactId }: ChatFile) =>
+        artifactId === gone.artifactId
+          ? { status: "failed", message: "This file is gone.", gone: true }
+          : { status: "failed", message: "Try again." },
+    } as unknown as ClawtrateBridge;
+    await readArtifact(bridge, request(retry));
+    await readArtifact(bridge, request({ ...gone }));
+    const failed = placeOf(chat, request(gone))!;
+    expect(failed.previous?.file).toBe(first);
+    expect(failed.next?.file).toBe(retry);
+    const start = placeOf(chat, request(first))!;
+    expect(placeWords(start)).toBe("File 1 of 2");
+    expect(start.next?.file).toBe(retry);
+    const end = placeOf(chat, request(retry))!;
+    expect(placeWords(end)).toBe("File 2 of 2");
+    expect(end.previous?.file).toBe(first);
+  });
+
   it("F-633: Next opens the file below in the list the conversation shows, and the place reads 2 of 7", () => {
     expect(handedFiles(SEVEN).map((each) => each.file.name)).toEqual([
       "plan.md",

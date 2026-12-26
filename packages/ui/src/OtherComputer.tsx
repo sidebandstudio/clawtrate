@@ -441,6 +441,7 @@ export type UnreachedWords = {
   line: LinePart[];
   /** A command to run once, with Copy. */
   code?: string;
+  info?: LinePart[];
   /** Beside Try again, a button opens System Settings (`LocalNetworkButton`). */
   settings?: true;
   /**
@@ -453,6 +454,14 @@ export type UnreachedWords = {
   button?: string;
   others?: StopWords["others"];
 };
+
+/** The same steps as when adding a computer with a passphrase on Windows. */
+export const passphraseWords = (name: string) => ({
+  title: MACHINE_WORDS.keyLocked(name),
+  line: [...MACHINE_WORDS.keyLockedLine],
+  code: MACHINE_WORDS.agentOn,
+  info: [...MACHINE_WORDS.keyLockedInfo],
+});
 
 /**
  * What the card says when the other machine in use is unreached: why the host stopped trying, by
@@ -486,6 +495,7 @@ export function unreachedWords(connection: ConnectionState): UnreachedWords | nu
     case "key-not-kept":
       return { title: MACHINE_WORDS.keyNotKept(name), line: [MACHINE_WORDS.keyNotKeptLine(host)] };
     case "sign-in-failed":
+      if (gaveUp.passphrase) return passphraseWords(name);
       return {
         title: MACHINE_WORDS.signInFailed(name),
         line: [MACHINE_WORDS.check, { command: `ssh ${host}` }, MACHINE_WORDS.worksThen],
@@ -665,6 +675,10 @@ const CheckPrompt = createContext<{
   again: () => {},
 });
 
+// Keys are times. Two computers can start a check in the same millisecond.
+const sameCheck = (a: MachineCheck | null, b: MachineCheck | undefined) =>
+  a !== null && b !== undefined && a.key === b.key && a.id === b.id && a.target === b.target;
+
 /**
  * Holds Tailscale's check prompt for the window. It opens by itself once for each of the check's
  * keys: once in a wait for the machine, so a retry's check is only in the status line, which opens
@@ -684,14 +698,20 @@ export function TailscaleCheckProvider({
   const [chosen, setChosen] = useState<string | null>(null);
   const check =
     chosen === null ? machine?.check : machine?.list?.find((each) => each.id === chosen)?.check;
-  const [open, setOpen] = useState(false);
-  const [opened, setOpened] = useState<number | null>(null);
-  // Set while drawing, as state that follows the connection is.
-  if (check === undefined && open) setOpen(false);
-  if (machine?.check?.state === "waiting" && opened !== machine.check.key) {
-    setOpened(machine.check.key);
+  const [open, setOpen] = useState<MachineCheck | null>(null);
+  const [opened, setOpened] = useState<MachineCheck[]>([]);
+  // When the check clears, an older ended check can be there again. Close the prompt either way.
+  if (open && !sameCheck(open, check)) setOpen(null);
+  const waiting = machine?.check;
+  if (waiting?.state === "waiting" && !opened.some((each) => sameCheck(each, waiting))) {
+    // Between retries a computer can still be in the same wait without a check. Keep the
+    // last key for each listed computer so another prompt doesn't undo Later in that gap.
+    const held = opened.filter(
+      (each) => each.id !== waiting.id && machine?.list?.some((entry) => entry.id === each.id),
+    );
+    setOpened([...held, waiting]);
     setChosen(null);
-    setOpen(true);
+    setOpen(waiting);
   }
   // Try again pressed on the prompt while another change runs.
   const { why, turnAway, clear } = useTurnedAway();
@@ -703,7 +723,7 @@ export function TailscaleCheckProvider({
   const prompt = useMemo(() => {
     const show = (check?: MachineCheck) => {
       setChosen(check?.id ?? null);
-      setOpen(true);
+      setOpen(check ?? null);
     };
     return {
       show,
@@ -711,7 +731,7 @@ export function TailscaleCheckProvider({
       // tried again on that machine only: added again where an Add asked, which needs no code or
       // key typed before, or paired again if its session there ended.
       again: (check?: MachineCheck) => {
-        setOpened(null);
+        setOpened((before) => before.filter((each) => !sameCheck(each, check)));
         clear();
         const press = (
           command:
@@ -747,12 +767,13 @@ export function TailscaleCheckProvider({
           onVerify={() => {
             void bridge.send({
               type: "machineVerify",
-              ...(check.id === undefined ? {} : { homeId: check.id }),
+              key: check.key,
+              ...(check.id === undefined ? { target: check.target! } : { homeId: check.id }),
             });
-            setOpen(false);
+            setOpen(null);
           }}
           onAgain={() => prompt.again(check)}
-          onClose={() => setOpen(false)}
+          onClose={() => setOpen(null)}
         />
       )}
     </CheckPrompt.Provider>
@@ -1859,6 +1880,8 @@ export function WaitCard({
   const checked = useCheckLine(connection, check);
   const stopped = stage === "stopped";
   const unreached = stage === "unreached" && checked === null ? unreachedWords(connection) : null;
+  const infoId = useId();
+  const under = unreached?.settings || unreached?.code;
   const restart = restarting && checked === null && unreached === null && !stopped;
   const press = (checked !== null || !stopped) && !restart && (
     <button
@@ -1881,7 +1904,13 @@ export function WaitCard({
                 ? OTHER_WORDS.failed(other.name)
                 : (unreached?.title ??
                   (restart ? restartingOn(other.name) : waitLine(stage, other.name))))}
+            {unreached?.info && <InfoTip id={infoId} about={unreached.title} />}
           </span>
+          {unreached?.info && (
+            <InfoCard id={infoId}>
+              <Line parts={unreached.info} />
+            </InfoCard>
+          )}
           {checked === null &&
             (stopped ? (
               <small>{OTHER_WORDS.removeAndAddAgain}</small>
@@ -1893,12 +1922,16 @@ export function WaitCard({
               )
             ))}
         </span>
-        {!unreached?.settings && press}
+        {!under && press}
       </div>
-      {/* Two buttons have a row of their own: beside them the words would have no room. */}
-      {unreached?.settings && (
+      {unreached?.code && (
+        <div className="other-code">
+          <CommandLine command={unreached.code} label="Copy command" />
+        </div>
+      )}
+      {under && (
         <div className="settings-card-row other-actions">
-          <LocalNetworkButton />
+          {unreached?.settings && <LocalNetworkButton />}
           {press}
         </div>
       )}
@@ -2389,6 +2422,10 @@ export function OtherComputerCover({
             check={ownCheck(connection)}
             onInstall={onOpenMachine}
           />
+        </div>
+      ) : unreached?.code ? (
+        <div className="other-screen-card">
+          <WaitCard connection={connection} check={ownCheck(connection)} />
         </div>
       ) : (
         <LoadingBots

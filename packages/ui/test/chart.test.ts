@@ -188,8 +188,23 @@ describe("#1370 F-640: what a chart draws", () => {
       },
     );
     expect(labelled.rows[0]!.whole).toBe(long);
-    expect(CHART_WORDS.cut(500, 100)).toBe(
+    expect(CHART_WORDS.cut(one)).toBe(
       "The chart draws the first 500 rows shown; 100 more are in the table.",
+    );
+  });
+
+  it("#1584: a capped line describes the rows it takes in axis order even when the table runs backwards", () => {
+    const columns = ["day", "north", "south", "east", "west"];
+    const rows = Array.from({ length: 252 }, (_, row) => [String(252 - row), "1", "2", "3", "4"]);
+    const data = chartData(columns, rows, columnKinds(rows, columns.length), {
+      kind: "line",
+      x: 0,
+      values: [1, 2, 3, 4],
+    });
+    expect(data.rows[0]!.x).toBe(1);
+    expect(data.rows.at(-1)!.x).toBe(250);
+    expect(CHART_WORDS.cut(data)).toBe(
+      "The chart draws the first 250 rows along the horizontal axis, leaving 2 more in the table.",
     );
   });
 

@@ -1070,6 +1070,37 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("away"));
       });
 
+      test("#6053: Settings on Windows explains a locked SSH key and retries only that computer", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, ["box", "mini"]);
+        await page.evaluate(() => {
+          const fixture = (window as unknown as Fixture).clawtrateFixture;
+          fixture.setState((state) => ({
+            ...state,
+            connection: { ...state.connection, computer: "this PC" },
+            botHomes: state.botHomes!.map((home) =>
+              home.kind === "here"
+                ? { ...home, name: "this PC" }
+                : home.id === "home-mini"
+                  ? { ...home, connected: false, passphrase: true as const }
+                  : home,
+            ),
+          }));
+        });
+        await expect(row(settings, "mini")).toContainText("Passphrase needed");
+        await expect(row(settings, "box")).not.toContainText("Passphrase needed");
+        await picture(page, name("passphrase-list"));
+        await row(settings, "mini").locator(".mh-open").click();
+        const card = settings.getByTestId("machine-away");
+        await expect(card).toContainText("Your SSH key for mini needs its passphrase.");
+        await expect(card).toContainText("Then run ssh-add in a normal PowerShell window");
+        await expect(card.getByRole("button", { name: "Copy command" })).toBeVisible();
+        await picture(page, name("passphrase-away"));
+        await card.getByRole("button", { name: "Try again" }).click();
+        expect(await calls(page)).toEqual([{ type: "retryBotHome", homeId: "home-mini" }]);
+      });
+
       test("#4082: another computer over SSH connects again from its own page, says its own check, and Retry when offline", async ({
         page,
       }) => {
@@ -1113,7 +1144,7 @@ for (const theme of ["dark", "light"] as const) {
         await away.getByRole("button", { name: "Verify" }).click();
         await prompt.getByRole("button", { name: "Verify with Tailscale" }).click();
         expect((await calls(page)).slice(1)).toEqual([
-          { type: "machineVerify", homeId: "home-box" },
+          { type: "machineVerify", homeId: "home-box", key: 77 },
         ]);
 
         // Another computer, offline: Retry on its page, for it alone.
