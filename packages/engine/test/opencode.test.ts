@@ -536,6 +536,28 @@ describe("OpenCode, offered", () => {
     expect(bot.model).toBe("bravo/small");
   });
 
+  it("#5968: the first inherited message runs on the model chosen for the new program", async () => {
+    const { adapter, opened } = openCode({ found: true, signedIn: true, models: MODELS }, [
+      [{ type: "say", pieces: ["Hello."] }],
+    ]);
+    const { peer } = await engineWith(adapter);
+    await shellWith(peer, settled);
+    const { botId, taskId } = await botOn(peer, {
+      agent: "codex",
+      model: "garden",
+      effort: "high",
+    });
+    const move = { botId, agent: "opencode", model: null };
+    expect(await send(peer, "command", "bot.update", move)).toMatchObject({ ok: true });
+    expect(await send(peer, "command", "message.send", { taskId, text: "Hello" })).toMatchObject({
+      ok: true,
+    });
+    await ended(peer);
+    expect(opened.map(({ model, effort }) => [model, effort])).toEqual([
+      ["bravo/large", undefined],
+    ]);
+  });
+
   it("a bot moved onto it starts on its own default, unless the move names a model", async () => {
     const { adapter } = openCode({ found: true, signedIn: true, models: MODELS }, []);
     const { peer } = await engineWith(adapter);

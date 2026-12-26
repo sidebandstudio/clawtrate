@@ -39,6 +39,12 @@ function fern(permissions: "ask" | "full" = "ask") {
     `UPDATE bots SET name = 'Fern', permissions = '${permissions}', subscription = 'codex' WHERE id = 'bot-1'`,
   );
   db.close();
+  record.commit({
+    id: "listed",
+    kind: "subscription.models",
+    at: 1,
+    payload: { subscriptionId: "kiro", models: [{ id: "auto", isDefault: true }] },
+  });
   let n = 0;
   const commit = (kind: string, payload: Payload, id = `test-${++n}`) => {
     const { status, error } = record.commit({

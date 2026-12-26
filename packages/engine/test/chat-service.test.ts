@@ -52,7 +52,7 @@ it("#4187: a linked bot answers a private message once, in its thread, and both 
 
 it("#5851: the app is told which agent keeps a bot from being linked", async () => {
   const engine = await chatEngine(await chatService());
-  const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+  const kiro = { agent: "kiro", subscription: "kiro", model: "auto", effort: null };
   const moved = await engine.ask("command", "bot.update", { botId: "maple", ...kiro });
   expect(moved).toMatchObject({ ok: true });
   await soon(() => expect(engine.links()?.cannotLink).toEqual([{ botId: "maple", why: "kiro" }]));

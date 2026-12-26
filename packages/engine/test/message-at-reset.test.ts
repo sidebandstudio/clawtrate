@@ -78,6 +78,34 @@ function engine() {
 }
 
 describe("#5276: a message sent again when the plan resets", () => {
+  it("#5968: a switch without a usable model leaves the bot, chat, files and scheduled message alone", async () => {
+    const e = engine();
+    const chat = e.stopped();
+    const { taskId } = chat;
+    e.ok("task.model.set", { taskId, model: "garden", effort: "high" });
+    expect(e.press(chat).error).toBeNull();
+    const bot = () => e.record().view((state) => state.bot("ada"));
+    const effects = () => e.db.prepare("SELECT * FROM effects").all();
+    const before = { bot: bot(), chat: e.record().snapshot(taskId), effects: effects() };
+    for (const patch of [
+      {},
+      { model: null },
+      { model: "garden" },
+      { model: "/small" },
+      { model: "garden/" },
+    ]) {
+      const move = e.commit("bot.update", { botId: "ada", agent: "opencode", ...patch });
+      expect(move.receipt.error).toBe(
+        "OpenCode needs a model before ada can switch. Try again once its models have loaded.",
+      );
+      expect(move.events).toEqual([]);
+      expect({ bot: bot(), chat: e.record().snapshot(taskId), effects: effects() }).toEqual(before);
+    }
+    expect(e.retry(chat)?.state).toBe("scheduled");
+    await e.fire(chat);
+    expect(e.turns(chat).at(-1)?.status).toBe("queued");
+  });
+
   it("#5276: goes once, as a new message of the person's with a turn of its own", async () => {
     const e = engine();
     const chat = e.stopped();
