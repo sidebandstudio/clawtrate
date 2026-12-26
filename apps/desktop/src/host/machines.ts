@@ -592,9 +592,10 @@ type Machine = {
   /**
    * Tailscale holds its try under way for a check in the browser: its page, held here only for that
    * try; or null once the try ended with it unanswered. `key` is when the windows' prompt opens by
-   * itself again. The next try, a switch away or a quit retires it.
+   * itself again. `adds`: an Add's try, which Try again makes again. The next try, a switch away or
+   * a quit retires it.
    */
-  check: { key: number; link: string | null } | null;
+  check: { key: number; link: string | null; adds: boolean } | null;
   /** Tailscale's last check there wasn't answered, also once it isn't shown: a try may bring it back. */
   checkOpen: boolean;
   /** The ids of the codes made there for a phone, and of the phones that joined with them. */
@@ -695,6 +696,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const machines: Machine[] = [];
   /** The machine the latest Add was for, while it isn't kept yet: its run and check are shown. */
   let adding: Machine | null = null;
+  /** The machine the latest Add was for: its check stays the prompt's once the Add has ended. */
+  let lastAdd: Machine | null = null;
   /** The machine an Add or Connect again is setting up, while it runs: its check is the press's. */
   let settingUp: Machine | null = null;
   let run: MachineRun | null = null;
@@ -782,18 +785,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   });
   /**
    * Whether a machine's check is shown: the one in use's, and that of a setup or a try a press
-   * started. Another machine's try by itself waits on its check unshown, until it is the one in use.
+   * started, an Add's also once it ended, for Try again. Another machine's try by itself waits on its
+   * check unshown, until it is the one in use.
    */
   const checkShown = (machine: Machine) =>
     machine.check !== null &&
     !machine.dropped &&
     ((machine === adding && machine.kept === null) ||
       machine === settingUp ||
+      machine.check.adds ||
       machine.pressed ||
       machine.kept?.current === true);
-  /** The check the window's prompt shows: the press's setup's, else the one in use's. */
+  /** The check the window's prompt shows: the press's setup's, else the one in use's, else an Add's. */
   const checked = () =>
-    [adding?.kept === null ? adding : null, settingUp, current()].find(
+    [adding?.kept === null ? adding : null, settingUp, current(), lastAdd].find(
       (each) => each !== null && checkShown(each),
     ) ?? null;
   /** A machine's own check as the windows are told it, while it is shown; else null. */
@@ -803,7 +808,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           state: machine.check!.link === null ? "ended" : "waiting",
           name: shownName(machine),
           key: machine.check!.key,
-          ...(machine.id === "" ? { target: machine.name } : { id: machine.id }),
+          ...(machine.id === "" ? {} : { id: machine.id }),
+          ...(machine.id === "" || machine.check!.adds ? { target: machine.name } : {}),
         }
       : null;
 
@@ -1298,6 +1304,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (status === "reconnecting" && was === "connected" && machine.forward !== null) {
         machine.waitSince = Date.now();
         machine.gaveUp = null;
+        leaveEndedCheck(machine);
       }
       was = status;
       if (dial !== undefined || !waiting(on)) return;
@@ -1489,12 +1496,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     leaveUpdate(machine);
     machine.unfollow();
   };
+  /** The connection there went: a check that ended before says nothing of why. */
+  const leaveEndedCheck = (machine: Machine) => {
+    if (machine.check?.link === null) machine.check = null;
+  };
   /** This device's session there is over. `replaced`: another engine answers there now. */
   const endPairing = (machine: Machine, replaced = false) => {
     const { kept } = machine;
     if (!kept || machine.revoked) return;
     machine.revoked = true;
     machine.carried = null;
+    leaveEndedCheck(machine);
     leaveUpdate(machine);
     stopRetry(machine);
     const ended = (each: KeptMachine) => ({
@@ -1728,9 +1740,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * Tailscale SSH's check for one try's SSH calls on `machine`: each page it asks at is shown under
    * `key`, and null, a call that asked came back whole, clears it. `end` closes the try: a page
    * still unanswered is said as ended, until the machine's next try. `held` hears when a check
-   * holds one of its calls, and when it doesn't any more.
+   * holds one of its calls, and when it doesn't any more. `adds`: it is an Add's try.
    */
-  const watch = (machine: Machine, key: number, signal: AbortSignal): Watching => {
+  const watch = (machine: Machine, key: number, signal: AbortSignal, adds = false): Watching => {
     if (machine.check !== null) {
       machine.check = null;
       refresh();
@@ -1742,7 +1754,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       held: () => {},
       onCheck: (page) => {
         if (!trying || signal.aborted || (page === null && machine.check === null)) return;
-        machine.check = page === null ? null : { key, link: page };
+        machine.check = page === null ? null : { key, link: page, adds };
         machine.checkOpen = page !== null;
         refresh();
         watching.held(page !== null);
@@ -1751,7 +1763,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (!trying) return;
         trying = false;
         if (machine.check === null || machine.check.key !== key) return;
-        machine.check = signal.aborted ? null : { key, link: null };
+        machine.check = signal.aborted ? null : { key, link: null, adds };
+        // Why an earlier Connect again failed is older than what stopped this Add.
+        if (adds && !signal.aborted) machine.failed = null;
         refresh();
       },
     };
@@ -1810,7 +1824,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     given?: GivenLink,
   ): Promise<MachineResult | null> => {
     if (closed) throw new Error("Closed.");
-    const watching = watch(machine, key, signal);
+    // A pasted link's try only connects by that link.
+    const watching = watch(machine, key, signal, why === "add" && given === undefined);
     try {
       return await connectWatched(machine, signal, why, watching, given);
     } finally {
@@ -2014,6 +2029,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     const dropped = () => {
       if (machine.forward !== held) return;
       machine.forward = null;
+      leaveEndedCheck(machine);
       void held.close();
       machine.waitSince = Date.now();
       machine.gaveUp = null;
@@ -2452,6 +2468,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       adding = machine;
     }
     const added = machine;
+    lastAdd = added;
     const held = newKey;
     const first = added.kept === null;
     const end = () => void endRun(added);
@@ -2464,7 +2481,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           // Reaching a new machine is its first SSH call, the one Tailscale SSH holds for its check:
           // the steps before connecting watch for it too, under the attempt's one key.
           const key = Date.now();
-          const watching = watch(added, key, signal);
+          const watching = watch(added, key, signal, true);
           const { onCheck } = watching;
           try {
             const refused = await trusted(name, held, trust, signal);
@@ -2866,6 +2883,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const removeMachine = async (machine: Machine): Promise<MachineResult> => {
     leaveUpdate(machine);
     await endRun(machine);
+    // An Add's that ended is over: its Try again would install what is being removed.
+    machine.check = null;
     const removed = fenced(machine, async (signal) => {
       const { name } = machine;
       // Removed there already: what is left is the entry's write.
