@@ -373,7 +373,6 @@ export function useConnectionsSection({
     goneSaid.current = now;
     if (now === null) return;
     announce(now);
-    land(choiceGone);
   }, [choiceGone, gone, announce, land]);
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
