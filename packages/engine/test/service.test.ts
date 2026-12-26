@@ -283,6 +283,7 @@ const LINUX_STATE = [
   "--property=UnitFileState",
   "--property=ExecMainCode",
   "--property=ExecMainStatus",
+  "--property=MainPID",
 ];
 const LINGER_OFF =
   "Lingering is off for person, so the service stops when they log out; an administrator turns it on with: sudo loginctl enable-linger person";
