@@ -7,6 +7,7 @@
 // refused before any card. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person
 // first. A run tried again after a usage limit saves no draft the runs before it saved already, and
 // no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
+import { zoneCity } from "@clawtrate/agents/schedule-words";
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
 import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
@@ -460,6 +461,10 @@ export function withTimes(tool: string, input: Record<string, unknown>): Record<
   return { ...input, ...calendarRange(input) };
 }
 
+/** Whether a call is a calendar read whose times name no days, which the tool refuses. */
+export const namesNoDays = (tool: string, input: Record<string, unknown>): boolean =>
+  tool === CALENDAR_TOOL && input.event_id === undefined && calendarRange(input) === undefined;
+
 const inOwnZone = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("en-US", { timeZone: ownZone(), ...options });
 
@@ -511,7 +516,10 @@ export function calendarAsked(
   if (range === undefined) return undefined;
   // Around a change of the clocks the same time can come twice.
   const change = clockIn(range.from, -HOUR_MS) !== clockIn(range.to, HOUR_MS);
-  const events = `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}.`;
+  // The engine's own time can be another than the person's.
+  const events =
+    `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}, ` +
+    `${zoneCity(ownZone())} time.`;
   return read(input.query ? `${events} Only those that match a search.` : events);
 }
 
