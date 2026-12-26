@@ -1160,6 +1160,8 @@ export function Composer({
   );
   // One submit sends once: while a send is on its way, another does nothing.
   const submitting = useRef(false);
+  // Set while a press waits for what it reads before its message can go: a second one is the same.
+  const looking = useRef(false);
   // What a send took out of the box, until the box is drawn without it: a second press before that
   // still has it, and sends nothing.
   const tookOut = useRef<{
@@ -1640,6 +1642,24 @@ export function Composer({
     async (how: SendMode | "new-task", quoteOnly = false, pastWeek = false) => {
       // While the message goes to another bot, no new task of this one is offered, by its keys too.
       if (how === "new-task" && (handTo !== null || !newTasks)) return;
+      if (looking.current) return;
+      const look = async <T,>(read: Promise<T>): Promise<T> => {
+        looking.current = true;
+        try {
+          return await read;
+        } finally {
+          looking.current = false;
+        }
+      };
+      const goes = () => {
+        if (submitting.current)
+          onNotice({
+            title: STILL_IN_COMPOSER,
+            reason:
+              "The composer is still handing off the previous message. Send this draft again when it finishes.",
+          });
+        return submitting.current || tookOut.current !== null;
+      };
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
       // ask a question: never a message. Anywhere else it is sent as any message is.
       const theme =
@@ -1651,7 +1671,7 @@ export function Composer({
         handTo === null
           ? themeCommandOf(text)
           : undefined;
-      const themeSubscriptions = theme ? await themeCommand.check() : null;
+      const themeSubscriptions = theme ? await look(themeCommand.check()) : null;
       if (theme && themeSubscriptions !== null) {
         // One question at a time: the box holds its words until it ends.
         if (themeCommand.asking) return;
@@ -1681,15 +1701,7 @@ export function Composer({
           });
         return;
       }
-      if (submitting.current) {
-        onNotice({
-          title: STILL_IN_COMPOSER,
-          reason:
-            "The composer is still handing off the previous message. Send this draft again when it finishes.",
-        });
-        return;
-      }
-      if (tookOut.current !== null) return;
+      if (goes()) return;
       // Words alone, while a question that takes typed text is open, answer it as its own
       // "Type your own answer" does: no message waits behind the question to run after it. A quote
       // sent from its own box is a message, whatever `view` said before it was added.
@@ -1772,9 +1784,10 @@ export function Composer({
         (quotes.length > 0 || linked.length > 0 || paging) &&
         leadingCommand(tokens, text, slashRows)?.kind === "unknown"
       ) {
-        rows = await bridge
-          .invoke({ type: "readComposerMenu", key: taskKey, trigger: "/" })
-          .catch(() => null);
+        const read = { type: "readComposerMenu", key: taskKey, trigger: "/" } as const;
+        rows = await look(bridge.invoke(read).catch(() => null));
+        // A page's edits may have gone meanwhile.
+        if (goes()) return;
         const refusal =
           quotesRefusal(tokens, quotes, text, rows) ??
           tasksRefusal(tokens, linked.length, text, rows);

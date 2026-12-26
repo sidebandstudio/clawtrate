@@ -46,11 +46,14 @@ afterEach(() => {
   writes = [];
   room = () => true;
   linking = undefined;
+  listing = undefined;
 });
 
 const none = () => {};
 /** What the reading of a message's linked chats waits for. */
 let linking: Promise<unknown> | undefined;
+/** What the reading of the "/" menu waits for. */
+let listing: Promise<unknown> | undefined;
 const SENDING = "clawtrate.draft-sending.";
 const sendings = () =>
   [...kept].flatMap(([name, value]) =>
@@ -76,7 +79,10 @@ async function box(engine: string, take: (command: BridgeCommand) => unknown) {
   const state = { ...initialState, connection } as unknown as ClawtrateState;
   const invoke = async (command: BridgeCommand) => {
     if (command.type === "listArchived") return { tasks: [], more: false };
-    if (command.type === "readComposerMenu") return [];
+    if (command.type === "readComposerMenu") {
+      await listing;
+      return [];
+    }
     if (command.type === "linkTasks") {
       await linking;
       return command.keys.map((key) => ({ link: { gateway: engine, key }, title: "Beds" }));
@@ -323,6 +329,23 @@ it("#5864: a second Enter before the emptied box is drawn sends nothing again", 
   await at.type("Water the beds");
   await at.press();
   expect(sends(at.sent)).toHaveLength(2);
+  await at.close();
+});
+
+it("#5864: a second Enter while a command's kind is still read sends it once", async () => {
+  const engine = engineId();
+  kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const read = Promise.withResolvers<void>();
+  const at = await box(engine, () => new Promise(none));
+  await at.type("/water the beds");
+  listing = read.promise;
+  await at.press();
+  await at.press();
+  expect(sends(at.sent)).toEqual([]);
+  await act(async () => read.resolve());
+  expect(sends(at.sent)).toMatchObject([{ linkKeys: ["t9"] }]);
+  expect(at.said).toEqual([]);
+  expect(at.words()).toBe("");
   await at.close();
 });
 
