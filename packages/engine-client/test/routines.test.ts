@@ -7,7 +7,7 @@ import type { ScriptStep } from "@clawtrate/agents";
 import { fieldsOf, type NewRoutine, type RoutineSchedule } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { openRecord } from "../../engine/src/record.ts";
-import { RETRY_FIRST_MS } from "../src/index.ts";
+import { createEngineSession, RETRY_FIRST_MS } from "../src/index.ts";
 import { runOutcome } from "../../ui/src/routines/schedule.ts";
 import { bot, connected, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
@@ -53,6 +53,103 @@ const writes = (me: Peer) =>
     .filter((frame) => frame.t === "command" && String(frame.kind).startsWith("checkin."));
 
 describe("routines on the engine", () => {
+  it("#1691: retrying a paused routine after a lost reply and reconnect confirms its finished run once", async () => {
+    const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+    const me = await peer(address);
+    const phone = createEngineSession(me.client, { retryRoutineStarts: true });
+    const botId = await bot(me);
+    await until(me.client, (state) => state.routines.status === "loaded");
+    const made = await phone.apply({
+      type: "createRoutine",
+      input: routine(botId),
+      key: "draft-1",
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("not saved");
+    const { id } = made.routine;
+    const target = () => ({ id, listedOn: listedOn(me), stamp: stamp(me.client) });
+    const paused = await phone.apply({ type: "setRoutineEnabled", enabled: false, ...target() });
+    expect(paused.status).toBe("saved");
+    const start = () => phone.apply({ type: "runRoutineNow", ...target() });
+    const starts = () => writes(me).filter((frame) => frame.kind === "checkin.run");
+    const history = async () =>
+      (await phone.apply({ type: "readRoutineRuns", id, offset: 0 })).runs;
+    me.hold.when = (frame) => frame.t === "result" && frame.id === starts()[0]?.id;
+    const first = start();
+    await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+    expect(await history()).toHaveLength(1);
+    me.client.disconnect();
+    expect(await first).toMatchObject({ status: "unknown" });
+    me.hold.when = null;
+    await me.client.connect({ url: address });
+    await connected(me.client);
+    await until(me.client, () => listed(me)[0]?.lastTurn === "done");
+    expect(starts()).toHaveLength(1);
+    const firstId = starts()[0]!.id;
+    const retry = await start();
+    expect(starts().map((frame) => frame.id)).toEqual([firstId, firstId]);
+    expect(await history()).toHaveLength(1);
+    expect(retry).toMatchObject({ status: "started", retried: true });
+    expect(await start()).toEqual({ status: "started", runId: null });
+    expect(starts()[2]!.id).not.toBe(firstId);
+    expect(await history()).toHaveLength(2);
+    phone.dispose();
+  });
+
+  it("#1691: only a press for the same routine on the same engine retries an unanswered start, until a refusal", async () => {
+    const first = await engine([]);
+    const other = await engine([]);
+    const me = await peer(first.address);
+    const phone = createEngineSession(me.client, { retryRoutineStarts: true });
+    const listedHere = () =>
+      until(
+        me.client,
+        (state) =>
+          state.routines.status === "loaded" && state.routines.listedOn === state.connection.hello,
+      );
+    await listedHere();
+    const id = randomUUID();
+    const start = (routineId = id) =>
+      phone.apply({
+        type: "runRoutineNow",
+        id: routineId,
+        listedOn: listedOn(me),
+        stamp: stamp(me.client),
+      });
+    const starts = () => writes(me).filter((frame) => frame.kind === "checkin.run");
+    // The routine is gone, but its refusal hasn't reached the phone.
+    const lost = Promise.withResolvers<void>();
+    me.hold.when = (frame) => frame.t === "result" && frame.id === starts()[0]?.id;
+    me.hold.onHeld = lost.resolve;
+    const pending = Promise.all([start(), start()]);
+    await lost.promise;
+    me.client.pause();
+    expect((await pending).map((answer) => answer.status)).toEqual(["unknown", "unknown"]);
+    me.hold.when = null;
+    me.client.retry();
+    await connected(me.client);
+    await listedHere();
+    expect(starts()).toHaveLength(1);
+    const original = starts()[0]!.id;
+    expect((await start(randomUUID())).status).toBe("refused");
+    expect(starts().at(-1)!.id).not.toBe(original);
+    const switchTo = async (address: string) => {
+      me.client.disconnect();
+      await me.client.connect({ url: address });
+      await connected(me.client);
+      await listedHere();
+    };
+    await switchTo(other.address);
+    expect((await start()).status).toBe("refused");
+    expect(starts().at(-1)!.id).not.toBe(original);
+    await switchTo(first.address);
+    expect((await start()).status).toBe("refused");
+    expect(starts().at(-1)!.id).toBe(original);
+    expect((await start()).status).toBe("refused");
+    expect(starts().at(-1)!.id).not.toBe(original);
+    phone.dispose();
+  });
+
   it("#5276: a failed run's message names its routine, can't be sent again as the person's, and Run now starts a new run", async () => {
     const fails: ScriptStep[] = [
       { type: "end", outcome: "failed", failure: { kind: "other", message: "It broke." } },

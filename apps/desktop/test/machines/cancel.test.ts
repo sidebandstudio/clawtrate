@@ -3,11 +3,16 @@
 // over a made-up transport. No `ssh` runs.
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
+import { copyFile, mkdir, readdir, readFile, rename, rmdir, unlink } from "node:fs/promises";
+import { join } from "node:path";
 import { type AddressInfo, connect, createServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
 
-import { answering, chat, until } from "./engine-box.ts";
+import { tempDir } from "../../../../test/temp-dir.ts";
+import { cancelledDevices } from "../../src/host/cancelled-devices.ts";
+import * as sockets from "../../src/host/machine-socket.ts";
+import { answering, chat, engineBox, heldWaits, until } from "./engine-box.ts";
 import { added, pc } from "./stream-pc.ts";
 
 type Made = Awaited<ReturnType<typeof pc>>;
@@ -284,37 +289,40 @@ it.each(["true", "look", "install", "service", "tunnel-on", "status", "forward",
   },
 );
 
+const waiting = {
+  waitForYes: "always",
+  administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair",
+  control: { platform: process.platform },
+} as const;
+
+/** Give the yes before the app's own close gets there. */
+function crossCancel(yes: () => Promise<void>, withholdClose = false) {
+  const { close } = WebSocket.prototype;
+  const says = vi.fn(yes);
+  const closes = vi.spyOn(WebSocket.prototype, "close").mockImplementation(function (
+    this: WebSocket,
+    ...given
+  ) {
+    if (this.url !== "ws://engine/ws" || says.mock.calls.length > 0)
+      return close.apply(this, given);
+    if (withholdClose) return void says();
+    void says().finally(() => close.apply(this, given));
+  });
+  onTestFinished(() => closes.mockRestore());
+  return says;
+}
+
 it.each(systems)(
   "#6008: a yes that crosses a Cancel on %s after the code's time is over leaves no device there",
   async (_, streams) => {
-    const { box, runtime } = await pc(
-      { streams, pair: "door" },
-      {
-        boxed: {
-          waitForYes: "always",
-          administratorCommand: "sudo ~/.local/bin/clawtrate-engine pair",
-          control: { platform: process.platform },
-        },
-      },
-    );
+    const { box, runtime } = await pc({ streams, pair: "door" }, { boxed: waiting });
     const tablet = await answering(box.owner, box.engine.port);
     runtime.add("box");
     await until(box.owner.store, (state) => state.joining?.requests.length === 1);
     vi.useFakeTimers({ toFake: ["Date"] });
     onTestFinished(() => void vi.useRealTimers());
     vi.setSystemTime(Date.now() + 4.6 * 60_000);
-    // The yes is given before the app's own close gets there.
-    const { close } = WebSocket.prototype;
-    const says = vi.fn(() => tablet.says(true));
-    const closes = vi.spyOn(WebSocket.prototype, "close").mockImplementation(function (
-      this: WebSocket,
-      ...given
-    ) {
-      if (this.url !== "ws://engine/ws" || says.mock.calls.length > 0)
-        return close.apply(this, given);
-      void says().finally(() => close.apply(this, given));
-    });
-    onTestFinished(() => closes.mockRestore());
+    const says = crossCancel(() => tablet.says(true));
     runtime.setup.cancel();
     // What a quit waits for.
     await runtime.close();
@@ -322,3 +330,614 @@ it.each(systems)(
     expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
   },
 );
+
+function protectedStore() {
+  const dir = tempDir("cancelled-");
+  const sealed = new Map<string, string>();
+  return {
+    dir,
+    sealed,
+    path: join(dir, "machine"),
+    box: {
+      available: async () => true,
+      encrypt: async (text: string) => {
+        const id = String(sealed.size);
+        sealed.set(id, text);
+        return Buffer.from(id);
+      },
+      decrypt: async (data: Uint8Array) => sealed.get(Buffer.from(data).toString())!,
+    },
+  };
+}
+
+const savedRemoval = (dir: string) =>
+  vi.waitFor(async () =>
+    expect(await readdir(dir)).toEqual([expect.stringMatching(/^machine\.cancelled-[^.]+$/)]),
+  );
+
+/** Cancel crosses a yes and the way back drops or takes too long. */
+async function leftBehind(store: ReturnType<typeof protectedStore>, slow = false) {
+  const first = await pc({ pair: "door" }, { store, boxed: waiting });
+  const { box, runtime, fake } = first;
+  const tablet = await answering(box.owner, box.engine.port);
+  const before = await box.devices();
+  runtime.add("box");
+  await first.shows(() => runtime.setup.join !== null);
+  const waits = slow ? heldWaits(2_000) : null;
+  const says = crossCancel(() => {
+    if (slow) fake.say.signInMs = 10_000;
+    else fake.say.down = true;
+    return tablet.says(true);
+  });
+  runtime.setup.cancel();
+  await vi.waitFor(() => expect(fake.dials).toHaveLength(2));
+  waits?.pass(2_000);
+  await vi.waitFor(() => expect(fake.calls.at(-1)).toBe("close"));
+  expect(says.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
+  expect(await first.kept()).toBeNull();
+  const device = (await box.devices()).find(({ name }) => name === "Study PC")!;
+  expect(device).toBeDefined();
+  fake.say.down = false;
+  delete fake.say.pair;
+  delete fake.say.signInMs;
+  return { ...first, before, device };
+}
+
+it.each([
+  ["a slow sign-in", "after restart"],
+  ["a lost connection", "in the same run"],
+  ["a lost connection", "after manual removal"],
+  ["a slow sign-in", "without secure storage"],
+] as const)(
+  "#6058: after %s the next Add clears only the cancelled device %s",
+  async (why, when) => {
+    const store = protectedStore();
+    const { dir, sealed } = store;
+    const available = when !== "without secure storage";
+    store.box.available = async () => available;
+    const first = await leftBehind(store, why === "a slow sign-in");
+    const { box, runtime, before, device: cancelled } = first;
+    if (available) await savedRemoval(dir);
+    const files = await readdir(dir);
+    expect(files).toHaveLength(available ? 1 : 0);
+    if (available) {
+      const opaque = await readFile(join(dir, files[0]!), "utf8");
+      expect(opaque).toBe("0");
+      expect(sealed.get(opaque)).toContain(cancelled.id);
+    }
+    store.box.available = async () => true;
+    let later: Made = first;
+    if (when === "after restart" || when === "after manual removal") {
+      await runtime.close();
+      if (when === "after manual removal")
+        await box.owner.call("device.revoke", { deviceId: cancelled.id });
+      later = await pc({}, { remote: box, store });
+    }
+    expect(later.runtime.client.state.connection.machine?.kept ?? null).toBeNull();
+    const sent = new Map<WebSocket, string[]>();
+    const { send } = WebSocket.prototype;
+    const sends = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (
+      this: WebSocket,
+      ...given
+    ) {
+      if (this.url === "ws://engine/ws" && typeof given[0] === "string") {
+        const frame = JSON.parse(given[0]) as { t: string; kind?: string };
+        sent.set(this, [...(sent.get(this) ?? []), frame.kind ?? frame.t]);
+      }
+      return send.apply(this, given);
+    });
+    onTestFinished(() => sends.mockRestore());
+    if (when === "after restart") {
+      // The same address and engine id, but a different key. No sign-in or code goes there.
+      const other = await engineBox();
+      later.fake.say.leadsTo = other.engine.port;
+      expect((await later.run(() => later.runtime.add("box"))).status).toBe("stopped");
+      expect(sent.size).toBe(0);
+      expect(await readdir(dir)).toEqual(files);
+      delete later.fake.say.leadsTo;
+    }
+    expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+    const kept = (await later.kept())!;
+    expect(kept.device.id).not.toBe(cancelled.id);
+    expect((await box.devices()).map(({ id }) => id).sort()).toEqual(
+      [...before.map(({ id }) => id), kept.device.id].sort(),
+    );
+    expect([...sent.values()]).toContainEqual(
+      when === "after manual removal" ? ["hello"] : ["hello", "device.revoke"],
+    );
+    expect(await readdir(dir)).toEqual(["machine"]);
+    expect(sealed.get(await readFile(store.path, "utf8"))).not.toContain(cancelled.id);
+  },
+);
+
+it("#6058: removal waits for Tailscale approval beyond 35 seconds on the next Add", async () => {
+  const { box, runtime, run, fake, waiting, device } = await leftBehind(protectedStore());
+  const approval = Promise.withResolvers<"approved">();
+  fake.say.check = {
+    link: "https://login.tailscale.com/a/0example1",
+    at: "dial",
+    answered: approval.promise,
+  };
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const adding = run(() => runtime.add("box"));
+    await waiting();
+    await vi.advanceTimersByTimeAsync(36_000);
+    expect(fake.dials[2]!.destroyed).toBe(false);
+    approval.resolve("approved");
+    expect((await adding).status).toBe("done");
+    expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  } finally {
+    approval.resolve("approved");
+    vi.useRealTimers();
+  }
+});
+
+it("#6058: a stalled protected write holds neither the cancelled forward nor a quit past its limit", async () => {
+  const store = protectedStore();
+  const gate = Promise.withResolvers<void>();
+  const encrypt = store.box.encrypt;
+  store.box.encrypt = async (text) => {
+    await gate.promise;
+    return encrypt(text);
+  };
+  try {
+    const { runtime, fake } = await leftBehind(store);
+    expect(fake.dials.every((stream) => stream.destroyed)).toBe(true);
+    const waits = heldWaits(2_500);
+    const closed = vi.fn();
+    void runtime.close().then(closed);
+    waits.pass(2_500);
+    await vi.waitFor(() => expect(closed).toHaveBeenCalledOnce());
+  } finally {
+    gate.resolve();
+  }
+  await savedRemoval(store.dir);
+});
+
+it.each(["Cancel", "Quit"])(
+  "#6058: %s during a stalled protected read closes the forward and never sends a sign-in",
+  async (how) => {
+    const store = protectedStore();
+    const { runtime, fake, run } = await leftBehind(store);
+    await savedRemoval(store.dir);
+    const gate = Promise.withResolvers<void>();
+    const decrypt = store.box.decrypt;
+    const reading = Promise.withResolvers<void>();
+    store.box.decrypt = async (data) => {
+      reading.resolve();
+      await gate.promise;
+      return decrypt(data);
+    };
+    try {
+      const stop = new AbortController();
+      const adding = run(() => runtime.addStaying("box", stop.signal));
+      await reading.promise;
+      const ended = vi.fn();
+      if (how === "Cancel") {
+        stop.abort();
+        void adding.then(ended);
+      } else void runtime.close().then(ended);
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+      expect(fake.calls.at(-1)).toBe("close");
+    } finally {
+      gate.resolve();
+    }
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(fake.dials).toHaveLength(2);
+    expect(await readdir(store.dir)).toHaveLength(1);
+  },
+);
+
+it("#6058: a second Add can stop while the first removal is pending and a quit still saves it", async () => {
+  const store = protectedStore();
+  const first = await pc({ pair: "door" }, { store, boxed: waiting });
+  const { box, runtime, fake } = first;
+  const tablet = await answering(box.owner, box.engine.port);
+  runtime.add("box");
+  await first.shows(() => runtime.setup.join !== null);
+  const waits = heldWaits(2_000, 2_500);
+  crossCancel(() => {
+    fake.say.signInMs = 10_000;
+    return tablet.says(true);
+  });
+  runtime.setup.cancel();
+  await vi.waitFor(() => expect(fake.dials).toHaveLength(2));
+  const device = (await box.devices()).find(({ name }) => name === "Study PC")!;
+  const stop = new AbortController();
+  const adding = first.run(() => runtime.addStaying("box", stop.signal));
+  await vi.waitFor(() => expect(fake.calls.filter((step) => step === "forward")).toHaveLength(2));
+  stop.abort();
+  expect((await adding).status).toBe("stopped");
+  expect(fake.dials).toHaveLength(2);
+  expect(fake.dials[1]!.destroyed).toBe(false);
+  const quit = runtime.close();
+  waits.pass(2_500);
+  await quit;
+  expect(fake.dials[1]!.destroyed).toBe(true);
+  const later = await pc({}, { remote: box, store });
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+});
+
+/** Drop just the removal, leaving the next connection alone. */
+function dropRemoval(onWelcome?: () => void, keepOpen = false) {
+  const lost = vi.fn();
+  const { send } = WebSocket.prototype;
+  const sends = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (
+    this: WebSocket,
+    ...given
+  ) {
+    if (this.url === "ws://engine/ws" && typeof given[0] === "string") {
+      const frame = JSON.parse(given[0]) as { t: string; kind?: string };
+      if (frame.t === "follow") onWelcome?.();
+      if (frame.kind === "device.revoke") {
+        lost();
+        if (!keepOpen) this.close();
+        return;
+      }
+    }
+    return send.apply(this, given);
+  });
+  onTestFinished(() => sends.mockRestore());
+  return { lost, restore: () => sends.mockRestore() };
+}
+
+it("#6058: Cancel just as the yes arrives remembers a removal lost on the original socket", async () => {
+  const store = protectedStore();
+  const { box, runtime, fake, run, shows } = await pc({ pair: "door" }, { store, boxed: waiting });
+  const tablet = await answering(box.owner, box.engine.port);
+  const stop = new AbortController();
+  const dropped = dropRemoval(() => stop.abort());
+  const adding = run(() => runtime.addStaying("box", stop.signal));
+  await shows(() => runtime.setup.join !== null);
+  await tablet.says(true);
+  expect((await adding).status).toBe("stopped");
+  await vi.waitFor(() => expect(dropped.lost).toHaveBeenCalledOnce());
+  expect(fake.dials).toHaveLength(1);
+  dropped.restore();
+  const device = (await box.devices()).find(({ name }) => name === "Study PC")!;
+  delete fake.say.pair;
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+});
+
+it("#6058: a failed retry still lets Add finish and saves the removal when storage returns", async () => {
+  const store = protectedStore();
+  store.box.available = async () => false;
+  const { runtime, box, run, device } = await leftBehind(store);
+  expect(await readdir(store.dir)).toEqual([]);
+  store.box.available = async () => true;
+  const dropped = dropRemoval();
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  expect(dropped.lost).toHaveBeenCalledOnce();
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(true);
+  dropped.restore();
+  await runtime.close();
+  expect(await readdir(store.dir)).toHaveLength(2);
+  const later = await pc({}, { remote: box, store });
+  await later.connected();
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  expect(await readdir(store.dir)).toEqual(["machine"]);
+});
+
+it("#6058: a failed rename leaves no partial removal and the next write seals it", async () => {
+  const { dir, path, box } = protectedStore();
+  const pending = cancelledDevices(path, box);
+  const entry = { engineId: "engine", key: "key", deviceId: "device", token: "stand-in" };
+  reserve(pending).remember(entry);
+  await pending.flush();
+  const name = (await readdir(dir))[0]!;
+  const file = join(dir, name);
+  await unlink(file);
+  await mkdir(file);
+  reserve(pending).remember(entry);
+  await pending.flush();
+  expect(await readdir(dir)).toEqual([name]);
+  await rmdir(file);
+  await pending.flush();
+  expect(await box.decrypt(await readFile(file))).toBe(JSON.stringify(entry));
+});
+
+it("#6058: a late yes is sealed before quit stops waiting for the socket to close", async () => {
+  const store = protectedStore();
+  const { box, runtime, fake, shows } = await pc({ pair: "door" }, { store, boxed: waiting });
+  const tablet = await answering(box.owner, box.engine.port);
+  runtime.add("box");
+  await shows(() => runtime.setup.join !== null);
+  const waits = heldWaits(2_000, 2_500);
+  crossCancel(() => tablet.says(true), true);
+  runtime.setup.cancel();
+  const quit = runtime.close();
+  try {
+    await savedRemoval(store.dir);
+    expect(fake.dials).toHaveLength(1);
+    expect(fake.dials[0]!.destroyed).toBe(false);
+  } finally {
+    waits.pass(2_500);
+    await quit;
+  }
+  expect(fake.dials[0]!.destroyed).toBe(true);
+  const device = (await box.devices()).find(({ name }) => name === "Study PC")!;
+  expect(device).toBeDefined();
+  const later = await pc({}, { remote: box, store });
+  expect(await later.kept()).toBeNull();
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  expect(await readdir(store.dir)).toEqual(["machine"]);
+});
+
+it("#6058: a quit just before rename leaves a sealed removal to finish and no other file is used", async () => {
+  const store = protectedStore();
+  const { box, runtime, device } = await leftBehind(store);
+  await runtime.close();
+  const name = (await readdir(store.dir))[0]!;
+  const file = join(store.dir, name);
+  const other = name + ".backup";
+  await copyFile(file, join(store.dir, other));
+  await rename(file, file + ".1ec14dd6-e8c5-4fc7-a12c-e7942d7bce44");
+  const later = await pc({}, { remote: box, store });
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  expect((await readdir(store.dir)).sort()).toEqual(["machine", other]);
+});
+
+type Pending = ReturnType<typeof cancelledDevices>;
+
+function reserve(pending: Pending, computer = "Study") {
+  const slot = pending.reserve(computer);
+  if ("waiting" in slot) throw new Error("No room for a removal.");
+  return slot;
+}
+
+async function unsaved(count: number) {
+  const store = protectedStore();
+  store.box.available = async () => false;
+  const cancelled = cancelledDevices(store.path, store.box);
+  for (let i = 0; i < count; i++) {
+    reserve(cancelled).remember({
+      engineId: `other-${i}`,
+      deviceId: `device-${i}`,
+      key: "key",
+      token: "stand-in",
+    });
+  }
+  await cancelled.flush();
+  return { ...store, cancelled };
+}
+
+it("#6058: a full list keeps every unsaved device and retries removal before pairing again", async () => {
+  const store = await unsaved(99);
+  const { runtime, run, fake, box, device } = await leftBehind(store);
+  const dropped = dropRemoval();
+  const before = (await box.devices()).map(({ id }) => id).sort();
+  const stopped = await run(() => runtime.add("box"));
+  expect(dropped.lost).toHaveBeenCalledOnce();
+  expect(stopped.status).toBe("stopped");
+  expect(stopped.results.connect).toEqual({ state: "removals-full", waiting: "Study" });
+  expect((await box.devices()).map(({ id }) => id).sort()).toEqual(before);
+  expect(fake.dials).toHaveLength(3);
+  expect(store.cancelled.full).toBe(true);
+  dropped.restore();
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  // Both the removal and the new connection have given their slot back.
+  expect(store.cancelled.full).toBe(false);
+  reserve(store.cancelled);
+  expect(store.cancelled.full).toBe(true);
+});
+
+it("#6058: a full list retries saving other computers before refusing a new pairing", async () => {
+  const store = await unsaved(100);
+  const { runtime, run, fake, box } = await pc({}, { store });
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  expect(fake.dials).toEqual([]);
+  expect(await box.devices()).toEqual([]);
+  store.box.available = async () => true;
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  expect((await readdir(store.dir)).filter((name) => name.includes(".cancelled-"))).toHaveLength(
+    100,
+  );
+  expect(store.cancelled.full).toBe(false);
+});
+
+it("#6058: a full list lets a saved computer connect and reconnect without a new device", async () => {
+  const store = await unsaved(99);
+  const { runtime, run, fake, box, connected } = await added({}, { store });
+  reserve(store.cancelled).remember({
+    engineId: "another",
+    deviceId: "last",
+    key: "key",
+    token: "stand-in",
+  });
+  expect(store.cancelled.full).toBe(true);
+  const before = (await box.devices()).map(({ id }) => id).sort();
+  expect((await run(() => runtime.connectAgain())).status).toBe("done");
+  const opened = fake.dials.length;
+  await fake.drop();
+  await vi.waitFor(() => expect(fake.dials.length).toBeGreaterThan(opened));
+  await connected();
+  expect((await box.devices()).map(({ id }) => id).sort()).toEqual(before);
+  expect(store.cancelled.full).toBe(true);
+});
+
+it("#6058: a pairing reserves the last slot before a yes and returns it when nobody says yes", async () => {
+  const store = await unsaved(99);
+  const { runtime, shows, fake, box } = await pc({ pair: "door" }, { store, boxed: waiting });
+  const tablet = await answering(box.owner, box.engine.port);
+  runtime.add("box");
+  await shows(() => runtime.setup.join !== null);
+  expect(store.cancelled.reserve("Another")).toEqual({ waiting: "Study" });
+  await tablet.says(false);
+  await vi.waitFor(() => expect(fake.calls.at(-1)).toBe("close"));
+  expect(store.cancelled.full).toBe(false);
+  expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+});
+
+it("#6058: a full list names a waiting computer and leaves a pasted SSH code unused", async () => {
+  const store = await unsaved(100);
+  const made = await pc({}, { store });
+  const { runtime, run, fake, box } = made;
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  const { code } = (await box.owner.call("device.code.create", { host: null })) as { code: string };
+  const address = new URL(box.owner.state.connection.gatewayUrl!).host;
+  const link = engineLink(address, code, undefined, box.owner.engineKey!);
+  expect(await runtime.connect(link, "window-one")).toEqual({
+    kind: "failed",
+    name: "box",
+    reason:
+      "Clawtrate can't add a computer right now. It still has to remove devices from connections you cancelled, and it can't save that list on this computer. Connect to Study again so Clawtrate can finish removing them, then try again.",
+  });
+  expect(fake.dials).toEqual([]);
+  expect(await box.devices()).toEqual([]);
+  expect(await takes(made, code)).toBe(true);
+});
+
+it("#6058: a pasted link whose dial throws gives back the last slot and closes the forward", async () => {
+  const store = await unsaved(99);
+  const made = await pc({ stopped: true }, { store });
+  const { runtime, run, fake, box } = made;
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  delete fake.say.stopped;
+  const { code } = (await box.owner.call("device.code.create", { host: null })) as { code: string };
+  const address = new URL(box.owner.state.connection.gatewayUrl!).host;
+  const link = engineLink(address, code, undefined, box.owner.engineKey!);
+  // Fail during socket construction, before a client can hear a close.
+  const dial = vi.spyOn(sockets, "throughStream").mockImplementationOnce(() => {
+    throw new Error("Cannot open stream");
+  });
+  onTestFinished(() => dial.mockRestore());
+  expect(await runtime.connect(link, "window-one")).toEqual({ kind: "not-reached" });
+  expect(dial).toHaveBeenCalledOnce();
+  expect(store.cancelled.full).toBe(false);
+  expect(fake.calls.filter((call) => call === "close")).toHaveLength(1);
+  expect(await runtime.connect(link, "window-one")).toEqual({ kind: "connected" });
+});
+
+it.each(["confirmed", "lost"])(
+  "#6058: after the list write fails and the forward rejects close, a %s removal decides what stays",
+  async (outcome) => {
+    const store = await unsaved(99);
+    const { runtime, run, fake, box } = await pc({}, { store });
+    store.box.available = async () => true;
+    vi.spyOn(store.box, "encrypt").mockRejectedValueOnce(new Error("Cannot save the list"));
+    const forward = fake.transport.forward;
+    const close = vi.fn(async () => {
+      throw new Error("Close failed");
+    });
+    vi.spyOn(fake.transport, "forward").mockImplementationOnce(async (...args) => {
+      const result = await forward(...args);
+      if (result.state !== "forwarded") throw new Error("No forward");
+      return {
+        ...result,
+        close: async () => {
+          await result.close();
+          await close();
+        },
+      };
+    });
+    const dropped = outcome === "lost" ? dropRemoval() : null;
+    expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+    expect(close).toHaveBeenCalledOnce();
+    if (dropped) expect(dropped.lost).toHaveBeenCalledOnce();
+    store.box.available = async () => false;
+    await store.cancelled.flush();
+    expect(store.cancelled.full).toBe(false);
+    expect(await readdir(store.dir)).toHaveLength(dropped ? 1 : 0);
+    expect(await box.devices()).toHaveLength(dropped ? 1 : 0);
+  },
+);
+
+it("#6058: a failed list write saves the device before a revoke can take the rest of quit", async () => {
+  const store = protectedStore();
+  const { runtime, box } = await pc({}, { store });
+  vi.spyOn(store.box, "encrypt").mockRejectedValueOnce(new Error("Cannot save the list"));
+  const waits = heldWaits(2_000, 2_500);
+  const removing = dropRemoval(undefined, true);
+  runtime.add("box");
+  await vi.waitFor(() => expect(removing.lost).toHaveBeenCalledOnce());
+  const quit = runtime.close();
+  try {
+    await savedRemoval(store.dir);
+  } finally {
+    waits.pass(2_500);
+    await quit;
+    removing.restore();
+  }
+  const [device] = await box.devices();
+  expect(device).toBeDefined();
+  const later = await pc({}, { remote: box, store });
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device!.id)).toBe(false);
+  expect(await readdir(store.dir)).toEqual(["machine"]);
+});
+
+/** All 100 saves are still waiting, even though their devices have been removed. */
+function holdWrites(pending: Pending, store: ReturnType<typeof protectedStore>) {
+  const first = Promise.withResolvers<boolean>();
+  const rest = Promise.withResolvers<boolean>();
+  store.box.available = () => rest.promise;
+  vi.spyOn(store.box, "available").mockImplementationOnce(() => first.promise);
+  for (let i = 0; i < 100; i++) {
+    const old = { engineId: "engine", key: "key", deviceId: String(i), token: "stand-in" };
+    reserve(pending).remember(old);
+    pending.forget(old);
+  }
+  store.box.available = vi.fn(async () => true);
+  return { first, rest };
+}
+
+it("#6058: quit saves the next removal as soon as one of 100 older writes finishes", async () => {
+  const store = protectedStore();
+  const pending = cancelledDevices(store.path, store.box);
+  const { first, rest } = holdWrites(pending, store);
+  const entry = { engineId: "engine", key: "key", deviceId: "last", token: "stand-in" };
+  reserve(pending).remember(entry);
+  const flushed = pending.flush();
+  first.resolve(true);
+  try {
+    await savedRemoval(store.dir);
+  } finally {
+    rest.resolve(true);
+    await flushed;
+  }
+  const files = await readdir(store.dir);
+  expect(files).toHaveLength(1);
+  expect(await store.box.decrypt(await readFile(join(store.dir, files[0]!)))).toBe(
+    JSON.stringify(entry),
+  );
+});
+
+it("#6058: two flushes wait for room after a sealed deletion leaves 100 writes running", async () => {
+  const store = protectedStore();
+  const pending = cancelledDevices(store.path, store.box);
+  const sealed = { engineId: "engine", key: "key", deviceId: "sealed", token: "stand-in" };
+  reserve(pending).remember(sealed);
+  await pending.flush();
+  await savedRemoval(store.dir);
+
+  const { first, rest } = holdWrites(pending, store);
+  const next = { ...sealed, deviceId: "next" };
+  reserve(pending).remember(next);
+  const removed = pending.forget(sealed);
+  const flushed = Promise.all([pending.flush(), pending.flush()]);
+  try {
+    // Both passes wake for the deletion. Neither can start another write yet.
+    await removed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.box.available).not.toHaveBeenCalled();
+    expect(await readdir(store.dir)).toEqual([]);
+    first.resolve(false);
+    await savedRemoval(store.dir);
+    expect(store.box.available).toHaveBeenCalledOnce();
+  } finally {
+    first.resolve(false);
+    rest.resolve(false);
+    await flushed;
+  }
+  const files = await readdir(store.dir);
+  expect(files).toHaveLength(1);
+  expect(await store.box.decrypt(await readFile(join(store.dir, files[0]!)))).toBe(
+    JSON.stringify(next),
+  );
+});

@@ -272,8 +272,11 @@ export function applySidebarChange(
       if (change.section !== null) {
         const name = sectionName(change.section);
         const existing = sections.find((section) => section.name === name);
-        if (existing) existing.bots.push(change.botId);
-        else {
+        if (existing) {
+          if (existing.bots.length >= MAX_SIDEBAR_BOTS)
+            throw new SidebarFullError(`A section can hold at most ${MAX_SIDEBAR_BOTS} bots.`);
+          existing.bots.push(change.botId);
+        } else {
           if (change.requireExisting) throw new Error("That section no longer exists.");
           if (sections.filter((section) => section.bots.length > 0).length >= MAX_SIDEBAR_SECTIONS)
             throw new Error(`There can be at most ${MAX_SIDEBAR_SECTIONS} sections.`);

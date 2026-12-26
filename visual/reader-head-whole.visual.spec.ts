@@ -60,13 +60,9 @@ const KINDS: Kind[] = [
     body: "markdown",
     nth: 1,
     then: async (page) => {
-      // At 320 Compare is always in More; wider, it stands in the head.
-      const button = reader(page).getByTestId("reader-compare");
-      if (page.viewportSize()!.width > 320 && (await button.isVisible())) await button.click();
-      else {
-        await reader(page).getByTestId("reader-more").click();
-        await page.getByRole("menuitem", { name: "Compare with…" }).click();
-      }
+      // At both widths Compare folds into More once the reader measures the head.
+      await reader(page).getByTestId("reader-more").click();
+      await page.getByRole("menuitem", { name: "Compare with…" }).click();
       await reader(page).locator(".compare-choice").nth(1).click();
       await expect(reader(page).getByTestId("compare")).toBeVisible();
     },

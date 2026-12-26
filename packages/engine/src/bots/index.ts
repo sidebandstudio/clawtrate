@@ -16,7 +16,7 @@ import {
   type Stats,
 } from "node:fs";
 import { opendir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
 import { checkFolderFile, holdFolder, verifyPaths } from "./hold-windows.ts";
 import {
@@ -73,7 +73,12 @@ import {
   type ReadResult,
 } from "./files.ts";
 import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
-import { JUNCTIONS_END_WAIT_MS, JUNCTIONS_TIMEOUT_MS, junctionsEnded } from "./junctions.ts";
+import {
+  JUNCTIONS_END_WAIT_MS,
+  JUNCTIONS_TIMEOUT_MS,
+  junctionsEnded,
+  makeJunctions,
+} from "./junctions.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
@@ -99,6 +104,7 @@ import {
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
   readGivenFiles,
@@ -477,30 +483,40 @@ export function moveBot(
 export interface DiskNames {
   /** Names with accents, spaces and signs, not only plain ones (`PLAIN_NAME`). */
   takesNames: boolean;
+  /**
+   * Names with accents and spaces, as long as Windows holds them too: what a disk says that refuses
+   * some signs. Its own field, as an engine that doesn't know it sends plain names alone.
+   */
+  takesWindowsNames?: true;
   /** Two names that differ only in capitals, as two. */
   tellsCaseApart: boolean;
   /** Two names that differ only in how an accent is written, as two. */
   tellsAccentsApart: boolean;
 }
 
-/** Which names the disk under `root` holds, tried with a folder of its own there. */
+/** Which names the disk under `root` holds, each tried by itself with a folder of its own there. */
 export function diskNames(root: string): DiskNames {
-  const name = `${CREATING}case-\u00e9 :?-${randomUUID()}`;
-  const none = (other: string) => entryAt(join(root, other)) === undefined;
-  try {
-    mkdirSync(join(root, name));
+  /** Whether it holds a name with `part` in it, and has nothing under what `other` makes of it. */
+  const holds = (part: string, other?: (name: string) => string): boolean => {
+    const name = `${CREATING}case-${part}${randomUUID()}`;
     try {
-      return {
-        takesNames: true,
-        tellsCaseApart: none(name.toUpperCase()),
-        tellsAccentsApart: none(name.normalize("NFD")),
-      };
-    } finally {
-      rmdirSync(join(root, name));
+      mkdirSync(join(root, name));
+      try {
+        return other === undefined || entryAt(join(root, other(name))) === undefined;
+      } finally {
+        rmdirSync(join(root, name));
+      }
+    } catch {
+      return false;
     }
-  } catch {
-    return { takesNames: false, tellsCaseApart: false, tellsAccentsApart: false };
-  }
+  };
+  const takesNames = holds("\u00e9 :?-");
+  return {
+    takesNames,
+    ...(!takesNames && holds("\u00e9 -") && { takesWindowsNames: true }),
+    tellsCaseApart: holds("", (name) => name.toUpperCase()),
+    tellsAccentsApart: holds("\u00e9-", (name) => name.normalize("NFD")),
+  };
 }
 
 /**
@@ -1283,6 +1299,10 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
   });
 }
 
+// A slow helper may outlive its answer. Only removal still needs to wait for its exit.
+const delayedLinks = new Map<string, SkillMarks>();
+const LINK_RETRY_MS = 10 * 60_000;
+
 /**
  * Before a session of the bot opens and after each of its turns: the links its skills need where
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
@@ -1300,10 +1320,32 @@ export async function linkBotSkills(
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
-  if (process.platform === "win32" && signal !== undefined) {
-    const limit = AbortSignal.timeout(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
-    await junctionsEnded(join(root, id), AbortSignal.any([signal, limit]));
-    if (signal.aborted) return [];
+  if (process.platform === "win32") {
+    const key = resolve(root, id).toLowerCase();
+    if (signal !== undefined && !delayedLinks.has(key)) {
+      const limit = AbortSignal.timeout(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
+      await junctionsEnded(join(root, id), AbortSignal.any([signal, limit]));
+      if (signal.aborted) return [];
+    }
+    // Only read the marks if there are links to make. A partial run can have made some
+    // of them, so compare the skills themselves, not the list of links still missing.
+    if (calls?.junctions === undefined) {
+      calls = {
+        ...calls,
+        junctions: async (bot, seen, places, stop) => {
+          const marks = skillMarks(readSkills(root, id));
+          const delayed = delayedLinks.get(key);
+          if (delayed && !skillsChanged(delayed, marks)) return [];
+          delayedLinks.delete(key);
+          return makeJunctions(bot, seen, places, stop, () => {
+            delayedLinks.set(key, marks);
+            setTimeout(() => {
+              if (delayedLinks.get(key) === marks) delayedLinks.delete(key);
+            }, LINK_RETRY_MS).unref();
+          });
+        },
+      };
+    }
   }
   try {
     return await linkNow(root, id, calls, signal, noLinkAt);
@@ -1503,6 +1545,9 @@ async function readNames(id: string, at: string, take: (name: string) => void): 
 /** A page of a folder all of whose names are gone once looked at is read again at most this often. */
 const FOLDER_PAGE_TRIES = 2;
 
+/** On Windows, how long the checks of one page's files may take in all; the rest are left out. */
+const FOLDER_CHECKS_MAX_MS = 30_000;
+
 /**
  * One folder of the bot's folder (its top for ""), a page of `limit` entries in the order of
  * their exact names after the exact name `after`: an entry identified as a link is listed as one,
@@ -1533,11 +1578,13 @@ export async function listBotFolder(
   });
   let disappeared = 0;
   let remaining: number | undefined;
+  let until: number | undefined;
   for (;;) {
     const release = process.platform === "win32" ? await holdFolders(id, folders) : undefined;
     let page;
     try {
-      page = await folderPage(id, folders, parts, after, limit);
+      until ??= performance.now() + FOLDER_CHECKS_MAX_MS;
+      page = await folderPage(id, folders, parts, after, limit, until);
     } finally {
       if (release) await release();
     }
@@ -1579,6 +1626,7 @@ async function folderPage(
   parts: readonly string[],
   after: string | null,
   limit: number,
+  until: number,
 ): Promise<
   | { entries: FolderEntry[]; next: string | null }
   | { skipThrough: string; count: number }
@@ -1623,7 +1671,9 @@ async function folderPage(
     const allPresent = found.size === limit;
     // The same page supplies @ suggestions. Check only this page, one file at a time.
     for (const [name, entry] of found) {
-      if (entry.isFile() && !(await checkFolderFile(folders, name, entry))) found.delete(name);
+      if (!entry.isFile()) continue;
+      const checked = performance.now() < until && (await checkFolderFile(folders, name, entry));
+      if (!checked) found.delete(name);
     }
     guard(label(id), () => confirmFolders(folders));
     if (!found.size && allPresent && kept.length > limit) {

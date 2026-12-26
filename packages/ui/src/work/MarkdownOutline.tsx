@@ -105,7 +105,7 @@ export function useOutline({
   bodyRef: RefObject<HTMLDivElement | null>;
   on: boolean;
   drawn: unknown;
-}): { button: ReactNode; list: ReactNode; start: () => void } {
+}): { button: ReactNode; list: ReactNode; start: () => void; dismiss: () => void } {
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   // Kept here, not in the button: the button can fold into "More" while the list stays usable.
   const [open, setOpen] = useState(false);
@@ -126,7 +126,8 @@ export function useOutline({
   const start = useCallback(() => {
     if (!open) toggleRef.current();
   }, [open]);
-  if (!found) return { button: null, list: null, start };
+  const dismiss = () => setOpen(false);
+  if (!found) return { button: null, list: null, start, dismiss };
   return {
     button: (
       <span className="reader-outline">
@@ -162,6 +163,7 @@ export function useOutline({
       </>
     ),
     start,
+    dismiss,
   };
 }
 

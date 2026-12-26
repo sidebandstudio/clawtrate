@@ -825,7 +825,16 @@ function RoutineDetail({
   };
   const [helpOpen, setHelpOpen] = useState(false);
   const toggle = useRoutineToggle(routine, target, covered, rereadBot);
-  const run = useRunNow(routine, gone ? null : target, covered, gone ? null : historyConnection);
+  const run = useRunNow(
+    routine,
+    gone ? null : target,
+    covered,
+    gone ? null : historyConnection,
+    () => {
+      if (sameRoutineConnection(drawn, client.store.get())) retry();
+    },
+  );
+  const runMessage = run.message === run.label ? null : run.message;
   const theirs = othersRoutine(routine, connection);
   const editLabel = theirs?.entry ?? "Edit";
   const actions: PageActions =
@@ -908,7 +917,7 @@ function RoutineDetail({
   const instruction = (routine.textCut ? redactExcerpt : redact)(routine.text);
   const drawnPage = framePage(
     <>
-      {(ranOnce || gone || waits || run.line || run.message) && (
+      {(ranOnce || gone || waits || run.line || runMessage) && (
         <Section>
           {ranOnce ? (
             <Words>
@@ -928,7 +937,7 @@ function RoutineDetail({
             </>
           )}
           {run.line && <Words color="text-muted">{run.line}</Words>}
-          {run.message && <Words color={run.failed ? "danger" : "text-muted"}>{run.message}</Words>}
+          {runMessage && <Words color={run.failed ? "danger" : "text-muted"}>{runMessage}</Words>}
         </Section>
       )}
       <Section modifiers={[listRowBackground(c["bg-bubble"])]}>

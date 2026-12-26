@@ -55,6 +55,33 @@ export const attachedAs = (info: AttachmentInfo): Attached => ({
 
 const kept = new Map<string, readonly Attached[]>();
 
+// Across all drafts in this window, keep at most the engine host's 128 MiB for
+// opening pictures. Count a File once while drawing it, and allow two bytes
+// per character for the thumbnail and reduced copy. The upload is separate.
+const PREVIEW_BYTES = 128 * 1024 * 1024;
+
+const previewBytes = (file: Attached) =>
+  ((file.drawing ?? file.picture)?.size ?? 0) +
+  2 * ((file.preview?.length ?? 0) + (file.opened?.length ?? 0));
+
+export function limitPreviews(
+  scope: string | null | undefined,
+  taskKey: string,
+  files: readonly Attached[],
+): Attached[] {
+  const key = `${scope ?? ""}|${taskKey}`;
+  let room = PREVIEW_BYTES;
+  for (const [other, draft] of kept) {
+    if (other !== key) for (const file of draft) room -= previewBytes(file);
+  }
+  return files.map((file) => {
+    const bytes = previewBytes(file);
+    if (bytes > room) return { ...file, preview: null, opened: null, drawing: null, picture: null };
+    room -= bytes;
+    return file;
+  });
+}
+
 /** Whether a draft scope keeps its files while the composer is away: `engine:<id>` only. */
 export const keepsFilesAway = (scope: string | null | undefined): boolean =>
   typeof scope === "string" && scope.startsWith("engine:") && scope.length > "engine:".length;
@@ -100,7 +127,8 @@ export function keepFiles(
 ): void {
   const key = `${scope ?? ""}|${taskKey}`;
   const was = onEngine(kept.get(key));
-  if (keepsFilesAway(scope) && files.length > 0) kept.set(key, files);
+  if (keepsFilesAway(scope) && files.length > 0)
+    kept.set(key, limitPreviews(scope, taskKey, files));
   else kept.delete(key);
   const now = keepsFilesAway(scope) ? onEngine(files) : [];
   if (was.length === 0 && now.length === 0) return;

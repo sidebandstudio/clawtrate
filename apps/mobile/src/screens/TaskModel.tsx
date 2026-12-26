@@ -109,9 +109,7 @@ export function TaskModel({
   const { client, send, redact, redactExcerpt = redact } = runtime;
   const { key, botId, sessionId } = task;
   const { connectedAt } = connection;
-  // On the engine a model goes by the name its agent's list gives it, never its id (desk rule 16).
   const engine = connection.engine === true;
-  const nameOf = (ref: string) => modelName(client.store.get().accounts.models, ref);
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<CatalogRead | null>(null);
   const [saving, setSaving] = useState<{ status: string; patch: TaskModelPatch } | null>(null);
@@ -205,7 +203,7 @@ export function TaskModel({
         const effort = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.effort;
         const text = engine
           ? modelChangeWords(
-              patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
+              patch.model ? { ...patch, model: modelName(models, patch.model) } : patch,
               redact(bot.name),
               receipt.previousEffort,
               effort ?? null,

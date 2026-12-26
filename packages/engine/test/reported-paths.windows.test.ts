@@ -521,6 +521,108 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
       unlinkSync(file);
     });
   }
+
+  it("#6068: with a real helper that starts slowly, a turn's file stays closed until it is ready, then opens", async () => {
+    vi.resetModules();
+    // The engine's own script, twelve seconds late: past the five that the engine's start waits and
+    // the five that the turn does.
+    vi.doMock("node:worker_threads", async (load) => {
+      const threads = await load<typeof Threads>();
+      return {
+        ...threads,
+        Worker: class extends threads.Worker {
+          constructor(code: string, options: Threads.WorkerOptions) {
+            const script = Buffer.from(String(options.workerData), "base64").toString("utf16le");
+            super(code, {
+              ...options,
+              workerData: Buffer.from(
+                `[Threading.Thread]::Sleep(12000)\n${script}`,
+                "utf16le",
+              ).toString("base64"),
+            });
+          }
+        },
+      };
+    });
+    onTestFinished(() => {
+      vi.doUnmock("node:worker_threads");
+      vi.resetModules();
+    });
+    const { prepareFolderReads, prepareReports } = await import("../src/bots/hold-windows.ts");
+    const { changeNamer } = await import("../src/turns/changes.ts");
+    const { botPathFacts, createBot, listBotFolder } = await import("../src/bots/index.ts");
+    const { botReaders } = await import("../src/bots/work.ts");
+    const root = realpathSync.native(tempDir("engine-slow-"));
+    const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
+    const folder = join(root, botId);
+    const away = tempDir("engine-slow-away-");
+    const path = "report.txt";
+    writeFileSync(join(folder, path), "one");
+    writeFileSync(join(away, "secret.txt"), "two");
+    symlinkSync(away, join(folder, "link"), "junction");
+    const readers = botReaders({ record: testRecord(recordPath()), botsRoot: root });
+    const close = await prepareFolderReads();
+    const release = await prepareReports();
+    const wait = vi.spyOn(Atomics, "wait");
+    try {
+      const facts = () => botPathFacts(root, botId, [path]);
+      const unchecked = [{ size: null, linked: false, unsure: true, unchecked: true }];
+      expect(facts()).toEqual(unchecked);
+      const { changes } = changeNamer(folder, []).report(
+        [
+          { path, kind: "changed" },
+          { path: "link/secret.txt", kind: "changed" },
+        ],
+        "item",
+      );
+      expect(changes).toEqual([
+        { path, kind: "changed" },
+        { path: "secret.txt", kind: "changed", outside: true },
+      ]);
+      expect(wait).not.toHaveBeenCalled();
+      // The preview and the folder wait for the helper, and only then give the file.
+      const reads = Promise.all([
+        readers["bot.workspace.file"]!({ botId, path }, new AbortController().signal),
+        listBotFolder(root, botId, "", null, 10),
+      ]);
+      expect(facts()).toEqual(unchecked);
+      const [preview, list] = await reads;
+      expect(preview).toMatchObject({ value: { bytes: "b25l" } });
+      expect(list.entries).toContainEqual(expect.objectContaining({ path, size: 3 }));
+      expect(facts()).toEqual([{ size: 3, linked: false }]);
+    } finally {
+      wait.mockRestore();
+      release();
+      await close();
+    }
+  }, 40_000);
+
+  it("#6068: the checks of one folder's files end after thirty seconds in all", async () => {
+    const helper = await import("../src/bots/hold-windows.ts");
+    const { createBot, listBotFolder } = await import("../src/bots/index.ts");
+    const root = tempDir("engine-slow-page-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const folder = join(root, id, "notes");
+    mkdirSync(folder);
+    const names = Array.from({ length: 20 }, (_, at) => `${String(at).padStart(2, "0")}.md`);
+    for (const name of names) writeFileSync(join(folder, name), "plan");
+    const close = await helper.prepareFolderReads();
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    const check = vi.spyOn(helper, "checkFolderFile").mockImplementation(async () => {
+      now += 4_000;
+      return true;
+    });
+    try {
+      const { entries } = await listBotFolder(root, id, "notes", null, 20);
+      expect(entries.map(({ name }) => name)).toEqual(names.slice(0, 8));
+      expect(check).toHaveBeenCalledTimes(8);
+    } finally {
+      check.mockRestore();
+      clock.mockRestore();
+      await close();
+    }
+  });
 });
 
 describe.runIf(process.platform === "win32")("a reported path on Windows", () => {

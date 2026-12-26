@@ -511,7 +511,11 @@ export const NO_SUBSCRIPTION_THERE =
 
 /** What the runner asks of the bots' folders about their skills. */
 export interface BotSkills {
-  link(botId: string, signal?: AbortSignal): readonly LeftSkill[] | Promise<readonly LeftSkill[]>;
+  link(
+    botId: string,
+    signal: AbortSignal,
+    incomplete: (path: string, linked: readonly string[]) => void,
+  ): readonly LeftSkill[] | Promise<readonly LeftSkill[]>;
   /**
    * Resolves true once no program of the bot's steps is left running (on Windows one told to end
    * can outlive its step), or false when `signal` stops the wait first.
@@ -1449,10 +1453,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const ending = new Set<Promise<void>>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
+  const unlinked = new Map<string, Map<string, Set<string>>>();
   const stopLinks = new AbortController();
 
   /** By bot: how often its sessions were outdated (`TurnRunner.reopen`). */
   const outdatings = new Map<string, number>();
+  const reopen = (botId: string) => {
+    outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
+  };
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -1670,9 +1678,28 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (signal?.aborted === true) return;
       try {
         if (missingFolder(botId) !== undefined) return;
-        const left = await skills.link(botId, stopLinks.signal);
+        const now = new Map<string, Set<string>>();
+        const left = await skills.link(botId, stopLinks.signal, (path, linked) => {
+          now.set(path, new Set(linked));
+        });
         // Stopped as the runner closed: the places it says are the stop's, not the bot's.
-        if (!stopLinks.signal.aborted) sayLeft(turn, botId, left);
+        if (stopLinks.signal.aborted) return;
+        // A program that only looks at startup missed these skills even if their files never changed.
+        const before = unlinked.get(botId);
+        for (const { path, linked } of left) now.set(path, new Set(linked));
+        // A place can gain one link while another still fails there.
+        if (before) {
+          for (const [path, linked] of before) {
+            const current = now.get(path);
+            if (!current || [...current].some((name) => !linked.has(name))) {
+              reopen(botId);
+              break;
+            }
+          }
+        }
+        if (now.size) unlinked.set(botId, now);
+        else unlinked.delete(botId);
+        sayLeft(turn, botId, left);
       } catch {
         // The bot's folder could not be read now: the next step tries again.
       }
@@ -4082,9 +4109,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return turn?.waitingSince !== undefined && turn.asking.size === 0;
     },
     closeBot,
-    reopen(botId) {
-      outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
-    },
+    reopen,
     skillMoved(botId, name) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;

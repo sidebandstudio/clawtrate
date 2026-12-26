@@ -520,7 +520,8 @@ export function Composer({
     draftKey,
     { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
-    focused && attaches && !answering,
+    // Beside words typed for a secret it listens too, to say a pasted image can't go with them.
+    focused && attaches && (!answering || secret),
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
   const [attachmentsHeight, setAttachmentsHeight] = useState(0);

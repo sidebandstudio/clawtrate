@@ -7,9 +7,10 @@ import { MAX_SAVE_BYTES, NOT_OPEN_IN_VIEW } from "@clawtrate/core";
 import { fileTooLarge, NOT_CONNECTED } from "@clawtrate/engine-client";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { execFileSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import type { EventEmitter } from "node:events";
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -18,10 +19,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type * as Fs from "node:fs/promises";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ALREADY_SAVING,
   downloadMark,
@@ -39,6 +41,11 @@ import {
 } from "../src/main/save.ts";
 import type * as Save from "../src/main/save.ts";
 import type * as LowPower from "../src/main/low-power.ts";
+
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof Fs>();
+  return { ...fs, rename: vi.fn(fs.rename), rm: vi.fn(fs.rm) };
+});
 
 /**
  * Each file the main process marked as a download, in order, with what it held then: its own mark
@@ -74,6 +81,9 @@ const electron = vi.hoisted(() => ({
   /** The folder pickers shown and not answered yet. */
   pickers: [] as Array<{ options: unknown; answer: (chosen: ChosenFolder) => void }>,
   appDir: "",
+  window: null as null | (EventEmitter & { webContents: EventEmitter; hide(): void }),
+  quit: vi.fn(),
+  stop: vi.fn(),
   /** The data folder a refused start under the test runner chose. */
   userData: [] as string[],
   /** The engine's answer for a handed file a page asks to save. */
@@ -85,6 +95,8 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
   watchLowPower: () => () => {},
 }));
 
+const { EventEmitter: Emitter } = await vi.hoisted(() => import("node:events"));
+const appEvents = new Emitter();
 vi.mock("electron", () => {
   const app = {
     setName() {},
@@ -97,17 +109,28 @@ vi.mock("electron", () => {
     setPath: (_name: string, path: string) => electron.userData.push(path),
     whenReady: async () => {},
     isPackaged: true,
-    on() {},
-    quit() {},
+    on: appEvents.on.bind(appEvents),
+    quit: electron.quit,
     requestSingleInstanceLock: () => true,
     setBadgeCount() {},
   };
-  class BrowserWindow {
+  class BrowserWindow extends Emitter {
+    constructor() {
+      super();
+      electron.window = this;
+    }
     static getAllWindows = () => [];
     static fromWebContents = () => null;
-    webContents = { send() {}, on() {}, isDestroyed: () => false };
-    on() {}
-    once() {}
+    webContents = Object.assign(new Emitter(), {
+      id: -1,
+      send() {},
+      isCrashed: () => false,
+      isDestroyed: () => false,
+    });
+    hide = vi.fn();
+    isNormal = () => false;
+    isFullScreen = () => false;
+    isVisible = () => false;
     setMenuBarVisibility() {}
     loadFile() {}
     loadURL() {}
@@ -151,6 +174,7 @@ vi.mock("electron", () => {
     },
     session: {
       defaultSession: {
+        flushStorageData() {},
         setSpellCheckerLanguages() {},
         webRequest: { onBeforeRequest() {} },
         setPermissionRequestHandler() {},
@@ -204,7 +228,7 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
     ...(await importOriginal<object>()),
     startDesktopEngine: () => ({
       started: (startHostRuntime as unknown as () => Promise<unknown>)(),
-      stop: async () => {},
+      stop: electron.stop,
     }),
   };
 });
@@ -233,6 +257,302 @@ describe("saving a file the Work pane holds", () => {
       name: "usage.png",
     });
     expect(new Uint8Array(readFileSync(target))).toEqual(bytes);
+  });
+
+  it("#6117: an export replaces the old file once another program lets go, without writing it twice", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.clawtrate-bot.json");
+    writeFileSync(target, "earlier");
+    const move = vi.fn<SaveFs["rename"]>(rename);
+    for (const code of ["EBUSY", "EPERM", "EACCES"]) {
+      move.mockRejectedValueOnce(Object.assign(new Error("held"), { code }));
+    }
+    const mark = vi.fn(noMark);
+    expect(await writeExactly({ ...real, rename: move }, target, bytes, mark)).toEqual({
+      status: "saved",
+      name: basename(target),
+    });
+    expect(move).toHaveBeenCalledTimes(4);
+    expect(mark).toHaveBeenCalledTimes(1);
+    for (const [from, to] of move.mock.calls) {
+      expect([from, to]).toEqual([mark.mock.calls[0]![0], target]);
+    }
+    expect(readFileSync(target).equals(bytes)).toBe(true);
+    expect(readdirSync(dir)).toEqual([basename(target)]);
+  });
+
+  it("#6117: a file that stays open keeps its bytes and the save explains how to try again without naming a path", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    const move = vi.fn<SaveFs["rename"]>(async (from, to) => {
+      throw Object.assign(new Error(`EBUSY: rename ${from} to ${to}`), { code: "EBUSY" });
+    });
+    const pieces = (async function* () {
+      yield bytes;
+    })();
+    const result = await writePieces(
+      { ...real, open, rename: move },
+      target,
+      bytes.length,
+      pieces,
+      noMark,
+    );
+    expect(result).toEqual({
+      status: "failed",
+      message: "Another program may have this file open. Close it there and try again.",
+      target: "unchanged",
+    });
+    expect(move).toHaveBeenCalledTimes(6);
+    expect(readFileSync(target, "utf8")).toBe("earlier");
+    expect(readdirSync(dir)).toEqual(["plan.txt"]);
+  });
+
+  it("#6117: a save succeeds when creating its part file changes the folder's reported birth time", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    const disk: SaveFs = {
+      ...real,
+      async stat(path) {
+        const info = await stat(path);
+        if (path === dir) {
+          // Some disks report the last change as the birth time.
+          info.ctimeMs = readdirSync(dir).some((name) => name.endsWith(".part")) ? 2 : 1;
+          info.birthtimeMs = info.ctimeMs;
+        }
+        return info;
+      },
+    };
+    expect(await writeExactly(disk, target, bytes, noMark)).toEqual({
+      status: "saved",
+      name: "plan.txt",
+    });
+    expect(readFileSync(target).equals(bytes)).toBe(true);
+    expect(readdirSync(dir)).toEqual(["plan.txt"]);
+  });
+
+  it("#6117: cleanup leaves the moved folder's part file and its namesake in the replacement folder alone", async () => {
+    const dir = join(folder(), "chosen");
+    const moved = dir + "-old";
+    mkdirSync(dir);
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    let part = "";
+    const result = await writeExactly(real, target, bytes, async (path) => {
+      part = basename(path);
+      renameSync(dir, moved);
+      mkdirSync(dir);
+      writeFileSync(path, "unrelated");
+    });
+    expect(result).toEqual({
+      status: "failed",
+      message: "The file or its folder changed. Choose where to save it again.",
+      target: "unknown",
+    });
+    expect(readFileSync(join(moved, "plan.txt"), "utf8")).toBe("earlier");
+    expect(readFileSync(join(moved, part)).equals(bytes)).toBe(true);
+    expect(readdirSync(dir)).toEqual([part]);
+    expect(readFileSync(join(dir, part), "utf8")).toBe("unrelated");
+  });
+
+  it.each(["edited", "replaced", "removed", "created", "folder changed"])(
+    "#6117: a retry keeps what changed while the file was held (%s)",
+    async (change) => {
+      const dir = join(folder(), "chosen");
+      mkdirSync(dir);
+      const target = join(dir, "plan.txt");
+      if (change !== "created") writeFileSync(target, "before");
+      const move = vi
+        .fn<SaveFs["rename"]>((from, to) => rename(from, to))
+        .mockImplementationOnce(async () => {
+          if (change === "folder changed") {
+            renameSync(dir, dir + "-old");
+            mkdirSync(dir);
+          } else if (change === "removed") rmSync(target);
+          else if (change === "replaced") {
+            writeFileSync(target + ".new", "before");
+            renameSync(target + ".new", target);
+          } else writeFileSync(target, "edited");
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+      const result = await writeExactly({ ...real, rename: move }, target, bytes, noMark);
+      expect(result).toMatchObject({
+        status: "failed",
+        message: "The file or its folder changed. Choose where to save it again.",
+      });
+      expect(move).toHaveBeenCalledOnce();
+      if (change === "removed" || change === "folder changed") expect(readdirSync(dir)).toEqual([]);
+      else {
+        expect(readFileSync(target, "utf8")).toBe(change === "replaced" ? "before" : "edited");
+        expect(readdirSync(dir)).toEqual(["plan.txt"]);
+      }
+    },
+  );
+
+  it.each(["replaced", "deleted", "folder moved"])(
+    "#6117: a retry checks again if the original changed during the read (%s)",
+    async (change) => {
+      const dir = join(folder(), "chosen");
+      mkdirSync(dir);
+      const target = join(dir, "plan.txt");
+      writeFileSync(target, "before");
+      const move = vi
+        .fn<SaveFs["rename"]>((from, to) => rename(from, to))
+        .mockRejectedValueOnce(Object.assign(new Error("held"), { code: "EBUSY" }));
+      let reads = 0;
+      const disk: SaveFs = {
+        ...real,
+        rename: move,
+        async readFile(path) {
+          const old = await readFile(path);
+          if (++reads === 2) {
+            if (change === "deleted") rmSync(target);
+            else if (change === "folder moved") {
+              renameSync(dir, dir + "-old");
+              mkdirSync(dir);
+              renameSync(join(dir + "-old", "plan.txt"), target);
+            } else {
+              writeFileSync(target + ".new", "newer");
+              renameSync(target + ".new", target);
+            }
+          }
+          return old;
+        },
+      };
+      expect(await writeExactly(disk, target, bytes, noMark)).toMatchObject({
+        status: "failed",
+        message: "The file or its folder changed. Choose where to save it again.",
+      });
+      expect(move).toHaveBeenCalledOnce();
+      if (change === "deleted") expect(readdirSync(dir)).toEqual([]);
+      else expect(readFileSync(target, "utf8")).toBe(change === "replaced" ? "newer" : "before");
+    },
+  );
+
+  it.each(["released", "edited", "still held"])(
+    "#6117: a lock that starts after the first read needs another successful check before replacement (%s)",
+    async (state) => {
+      const dir = folder();
+      const target = join(dir, "plan.txt");
+      writeFileSync(target, "before");
+      const held = Object.assign(new Error(`busy: ${target}`), { code: "EBUSY" });
+      let reads = 0;
+      const move = vi.fn<SaveFs["rename"]>(async (from, to) => {
+        if (reads === 1) throw held;
+        expect(reads).toBeGreaterThanOrEqual(3);
+        await rename(from, to);
+      });
+      const disk: SaveFs = {
+        ...real,
+        rename: move,
+        async readFile(path) {
+          if (++reads === 2 || (reads > 2 && state === "still held")) {
+            if (state === "edited") writeFileSync(path, "edited");
+            throw held;
+          }
+          return readFile(path);
+        },
+      };
+      const result = await writeExactly(disk, target, bytes, noMark);
+      if (state === "released") {
+        expect(result).toEqual({ status: "saved", name: "plan.txt" });
+        expect(readFileSync(target).equals(bytes)).toBe(true);
+      } else {
+        expect(move).toHaveBeenCalledOnce();
+        expect(result).toMatchObject({
+          status: "failed",
+          message:
+            state === "edited"
+              ? "The file or its folder changed. Choose where to save it again."
+              : "Another program may have this file open. Close it there and try again.",
+        });
+        expect(readFileSync(target, "utf8")).toBe(state === "edited" ? "edited" : "before");
+      }
+      expect(readdirSync(dir)).toEqual(["plan.txt"]);
+    },
+  );
+
+  it.each(["EIO", "EACCES"])(
+    "#6117: an initial stat failure never shows the file path (%s)",
+    async (code) => {
+      const dir = folder();
+      const target = join(dir, "plan.txt");
+      writeFileSync(target, "before");
+      const disk: SaveFs = {
+        ...real,
+        async stat(path) {
+          if (path === target) throw Object.assign(new Error(`${code}: stat ${path}`), { code });
+          return stat(path);
+        },
+      };
+      expect(await writeExactly(disk, target, bytes, noMark)).toEqual({
+        status: "failed",
+        message:
+          code === "EACCES"
+            ? "Another program may have this file open. Close it there and try again."
+            : "Couldn't check the file. Choose where to save it again.",
+        target: "unknown",
+      });
+      expect(readFileSync(target, "utf8")).toBe("before");
+      expect(readdirSync(dir)).toEqual(["plan.txt"]);
+    },
+  );
+
+  it("#6117: one save at a time can replace a given file, and a retry keeps a later save", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const move = vi
+      .fn<SaveFs["rename"]>((from, to) => rename(from, to))
+      .mockImplementationOnce(async () => {
+        held.resolve();
+        await release.promise;
+        throw Object.assign(new Error("held"), { code: "EBUSY" });
+      });
+    const first = writeExactly({ ...real, rename: move }, target, bytes, noMark);
+    await held.promise;
+    const cancel = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    const ended = vi.fn();
+    const cancelled = writeExactly(
+      real,
+      target,
+      bytes,
+      async () => waiting.resolve(),
+      cancel.signal,
+    ).then(ended);
+    await waiting.promise;
+    const ready = Promise.withResolvers<void>();
+    const data = Buffer.from("later");
+    const second = writePieces(
+      { ...real, open, rename: move },
+      target,
+      data.length,
+      (async function* () {
+        yield data;
+      })(),
+      async () => ready.resolve(),
+    );
+    try {
+      await ready.promise;
+      cancel.abort();
+      await vi.waitFor(() => expect(ended).toHaveBeenCalledOnce());
+      expect(await writeExactly(real, join(dir, "other.txt"), bytes, noMark)).toEqual({
+        status: "saved",
+        name: "other.txt",
+      });
+      expect(move).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      await Promise.all([first, cancelled, second]);
+    }
+    expect(await second).toEqual({ status: "saved", name: "plan.txt" });
+    expect(await first).toMatchObject({ status: "failed" });
+    expect(readFileSync(target, "utf8")).toBe("later");
+    expect(readdirSync(dir).sort()).toEqual(["other.txt", "plan.txt"]);
   });
 
   it("F-319: a failed write that left the earlier file says it is unchanged only after reading it back", async () => {
@@ -655,7 +975,7 @@ describe("saving a file into a folder", () => {
 describe("the main process's save handler", () => {
   let id = 0;
   /** A window's page, as the handler sees its sender. */
-  const page = () => Object.assign(new EventEmitter(), { id: (id += 1) });
+  const page = () => Object.assign(new Emitter(), { id: (id += 1) });
   const save = (sender: EventEmitter, name: string, data: unknown) =>
     Promise.resolve().then(
       () =>
@@ -801,8 +1121,7 @@ describe("the main process's save handler", () => {
     const TASK = "task-1";
     const STAMP = { gatewayId: "engine-a", target: 1 };
     /** A page with the task open: its session is made by its first command. */
-    const opened = async () => {
-      const sender = page();
+    const opened = async (sender: EventEmitter = page()) => {
       const { origin } = (await electron.handlers.get("clawtrate:hello")!({ sender })) as {
         origin: string;
       };
@@ -949,6 +1268,28 @@ describe("the main process's save handler", () => {
       expect(await stopped).toMatchObject({ status: "failed", target: "absent" });
       expect(failing.reads()).toBe(2);
       expect(marks).toHaveLength(1);
+    });
+
+    it("#6117: closing the window stops a pending retry for an export or a file a bot sent", async () => {
+      for (const handed of [false, true]) {
+        const dir = folder();
+        const target = join(dir, "kept.bin");
+        writeFileSync(target, "earlier");
+        const sender = await opened();
+        if (handed) serving(4, [piece(4, 1)]);
+        const pending = handed
+          ? saveHanded(sender, named())
+          : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        vi.mocked(rename).mockImplementationOnce(async () => {
+          sender.emit("destroyed");
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+        answer({ canceled: false, filePath: target });
+        expect(await pending).toEqual({ status: "cancelled" });
+        expect(readdirSync(dir)).toEqual(["kept.bin"]);
+        expect(readFileSync(target, "utf8")).toBe("earlier");
+      }
     });
 
     it("#4313: a window that closes while its file is marked leaves the target as it was", async () => {
@@ -1296,6 +1637,173 @@ describe("the main process's save handler", () => {
         expect(await closed).toEqual({ status: "cancelled" });
         expect(readdirSync(untouched)).toEqual([]);
       });
+    });
+
+    /** A fresh app so that each case can close its own window or finish its own quit. */
+    async function start(os: "darwin" | "win32", withEngine = true) {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      Object.defineProperty(process, "platform", { ...platform, value: os });
+      onTestFinished(() => {
+        Object.defineProperty(process, "platform", platform);
+      });
+      vi.resetModules();
+      if (!withEngine) {
+        // The host is available, but this launch owns no engine process to stop.
+        const { startHostRuntime } = await import("../src/host/runtime.ts");
+        const runtime = await (startHostRuntime as unknown as () => Promise<unknown>)();
+        const engine = await import("../src/engine/process.ts");
+        const start = vi.spyOn(engine, "startSayingWhy").mockResolvedValueOnce(runtime);
+        onTestFinished(() => start.mockRestore());
+      }
+      appEvents.removeAllListeners();
+      electron.handlers.clear();
+      electron.quit.mockClear();
+      electron.stop.mockClear();
+      electron.appDir = folder();
+      process.env.CLAWTRATE_DATA_DIR = join(electron.appDir, "gateway");
+      await import("../src/main/index.ts");
+      await vi.waitFor(() => expect(electron.handlers.has("clawtrate:link:take")).toBe(true));
+      return electron.window!;
+    }
+
+    it("#6117: closing a Mac window cancels export and handed file retries, hiding or minimizing it leaves them running", async () => {
+      const win = await start("darwin");
+      const sender = await opened(win.webContents);
+      for (const action of ["close", "hide", "minimize"] as const) {
+        for (const handed of [false, true]) {
+          const dir = folder();
+          const target = join(dir, "kept.bin");
+          writeFileSync(target, "earlier");
+          if (handed) serving(4, [piece(4, 1)]);
+          const pending = handed
+            ? saveHanded(sender, named())
+            : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+          await dialogOpened();
+          const preventDefault = vi.fn();
+          vi.mocked(rename).mockImplementationOnce(async () => {
+            win.emit(action, { preventDefault });
+            throw Object.assign(new Error("held"), { code: "EBUSY" });
+          });
+          answer({ canceled: false, filePath: target });
+          if (action === "close") {
+            expect(await pending).toEqual({ status: "cancelled" });
+            expect(preventDefault).toHaveBeenCalledOnce();
+            expect(win.hide).toHaveBeenCalled();
+            expect(readFileSync(target, "utf8")).toBe("earlier");
+            win.emit("show");
+          } else {
+            expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+            expect(preventDefault).not.toHaveBeenCalled();
+          }
+          expect(readdirSync(dir)).toEqual(["kept.bin"]);
+        }
+      }
+    });
+
+    it("#6117: navigating away as either save dialog answers starts no write", async () => {
+      const win = await start("darwin");
+      for (const handed of [false, true]) {
+        const sender = await opened(win.webContents);
+        const dir = folder();
+        const served = serving(4, [piece(4, 1)]);
+        const pending = handed
+          ? saveHanded(sender, named())
+          : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        marks.length = 0;
+        answer({ canceled: false, filePath: join(dir, "kept.bin") });
+        sender.emit("did-start-navigation", { isMainFrame: true, isSameDocument: false });
+        expect(await pending).toEqual({ status: "cancelled" });
+        expect(marks).toHaveLength(0);
+        expect(served.reads()).toBe(0);
+        expect(readdirSync(dir)).toEqual([]);
+      }
+    });
+
+    it("#6117: a file already arriving keeps saving when the Mac window is put away", async () => {
+      const win = await start("darwin");
+      const sender = await opened(win.webContents);
+      const served = serving(8, [piece(4, 1), "wait", piece(4, 2)]);
+      const dir = folder();
+      const target = join(dir, "kept.bin");
+      const pending = saveHanded(sender, named());
+      await dialogOpened();
+      answer({ canceled: false, filePath: target });
+      await vi.waitFor(() => expect(served.reads()).toBe(2));
+      win.emit("close", { preventDefault: vi.fn() });
+      expect(win.hide).toHaveBeenCalledOnce();
+      served.go();
+      expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+      expect(readFileSync(target)).toEqual(Buffer.concat([piece(4, 1), piece(4, 2)]));
+      expect(readdirSync(dir)).toEqual(["kept.bin"]);
+    });
+
+    it.each(["finished", "stuck", "without an engine"])(
+      "#6117: Windows quit gives a cancelled save time to clean up with a deadline (%s)",
+      async (cleanup) => {
+        const win = await start("win32", cleanup !== "without an engine");
+        const dir = folder();
+        const target = join(dir, "kept.bin");
+        writeFileSync(target, "earlier");
+        const pending = save(win.webContents, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        const held = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const removing = Promise.withResolvers<void>();
+        const remove = vi.mocked(rm).getMockImplementation()!;
+        vi.mocked(rm).mockImplementationOnce(async (...args) => {
+          removing.resolve();
+          await release.promise;
+          return remove(...args);
+        });
+        vi.mocked(rename).mockImplementationOnce(async () => {
+          held.resolve();
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          answer({ canceled: false, filePath: target });
+          await held.promise;
+          // Let the retry start waiting. A close must wake it without advancing the clock.
+          await new Promise((resolve) => setImmediate(resolve));
+          if (cleanup === "finished") win.webContents.emit("destroyed");
+          const preventDefault = vi.fn();
+          appEvents.emit("before-quit", { preventDefault });
+          await removing.promise;
+          await new Promise((resolve) => setImmediate(resolve));
+          expect(preventDefault).toHaveBeenCalledOnce();
+          expect(electron.stop).toHaveBeenCalledTimes(cleanup === "without an engine" ? 0 : 1);
+          expect(electron.quit).not.toHaveBeenCalled();
+          if (cleanup !== "stuck") {
+            release.resolve();
+            expect(await pending).toEqual({ status: "cancelled" });
+          } else {
+            await vi.advanceTimersByTimeAsync(500);
+          }
+          await new Promise((resolve) => setImmediate(resolve));
+          expect(electron.quit).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+          release.resolve();
+          await pending;
+        }
+        expect(readFileSync(target, "utf8")).toBe("earlier");
+        expect(readdirSync(dir)).toEqual(["kept.bin"]);
+      },
+    );
+
+    it("#6117: quit never waits for an open save dialog or writes its late answer", async () => {
+      const win = await start("win32");
+      const dir = folder();
+      const pending = save(win.webContents, "plan.clawtrate-bot.json", supplied().buffer);
+      await dialogOpened();
+      appEvents.emit("before-quit", { preventDefault: vi.fn() });
+      await vi.waitFor(() => expect(electron.stop).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(electron.quit).toHaveBeenCalledOnce();
+      answer({ canceled: false, filePath: join(dir, "late.json") });
+      expect(await pending).toEqual({ status: "cancelled" });
+      expect(readdirSync(dir)).toEqual([]);
     });
   });
 });
