@@ -23,39 +23,50 @@ export type { KeyKind } from "./names.ts";
 const MAX_PARSED_BYTES = 2 * 1024 * 1024;
 /** Archives in archives deeper than this aren't opened. */
 const MAX_DEPTH = 3;
-/** How long the check works before it gives way, and on one file in all. */
+/** How long the check works before it gives way, on one file in all, and on files kept together. */
 const WORK_MS = 10;
 const MAX_WORK_MS = 10_000;
+const MAX_WORK_TOGETHER_MS = 60_000;
+
+/** The work left for files kept together, such as a skill's: each file takes from it. */
+export interface WorkLeft {
+  ms: number;
+}
+export const workTogether = (): WorkLeft => ({ ms: MAX_WORK_TOGETHER_MS });
 
 type Found = KeyKind | undefined;
 
 /** The kind of key file the names on the way to a file make it, `parts` ending with its own. */
 export function keyKindByName(parts: readonly string[]): Found {
   const says = nameSays(parts);
-  return says === "hint" || says === "guide" || says === "plain" ? undefined : says;
+  return says === "hint" || says === "plain" ? undefined : says;
 }
 
 /**
  * The kind of key file the file at `parts`, with these bytes, is; undefined for any other file, and
- * "unreadable" for one that can't be judged, or not within `MAX_WORK_MS` of work.
+ * "unreadable" for one that can't be judged, or not within `MAX_WORK_MS` of work and what is `left`
+ * for the files it is kept with.
  */
-export async function keyKindOf(parts: readonly string[], bytes: Uint8Array): Promise<Found> {
+export async function keyKindOf(
+  parts: readonly string[],
+  bytes: Uint8Array,
+  left: WorkLeft = workTogether(),
+): Promise<Found> {
   const whole = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const work = kindOf(parts, whole, 0, roomToUnpack());
-  let worked = 0;
-  while (worked < MAX_WORK_MS) {
+  const end = left.ms - MAX_WORK_MS;
+  while (left.ms > Math.max(end, 0)) {
     const from = performance.now();
-    let took = 0;
     try {
-      while (took < WORK_MS) {
+      do {
         const step = work.next();
         if (step.done) return step.value;
-        took = performance.now() - from;
-      }
+      } while (performance.now() - from < WORK_MS);
     } catch {
       return "unreadable";
+    } finally {
+      left.ms -= performance.now() - from;
     }
-    worked += took;
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
   return "unreadable";
@@ -64,7 +75,7 @@ export async function keyKindOf(parts: readonly string[], bytes: Uint8Array): Pr
 function* kindOf(parts: readonly string[], bytes: Buffer, depth: number, room: Room): Steps<Found> {
   yield;
   const says = nameSays(parts);
-  if (says !== "hint" && says !== "guide" && says !== "plain") return says;
+  if (says !== "hint" && says !== "plain") return says;
   if (bytes.length === 0) return undefined;
   const name = parts.at(-1) ?? "";
   const packed = yield* unpack(name, bytes, room);
@@ -349,14 +360,6 @@ const isSum = (value: string) =>
   /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/i.test(value) ||
   /^(?:sha\d+|md5)[-:]/i.test(value);
 
-/** The values in a line, each out of its quotes, its brackets and its name; without addresses. */
-const valuesOf = (line: string): string[] =>
-  line
-    .split(/[\s"'`|,;(){}<>[\]]+/)
-    .filter((each) => !each.includes("://"))
-    .flatMap((each) => each.split("="))
-    .map((each) => withoutEnd(each, ".:"));
-
 type Bar = {
   /** How a value under a secret's name must look to count. */
   counts: (value: string) => boolean;
@@ -399,10 +402,8 @@ function* kindOfText(name: string, text: string, says: NameSays, test: boolean):
 
 function* holdsSecret(end: string, text: string, says: NameSays, test: boolean): Steps<boolean> {
   const hint = says !== "plain";
-  const guide = says === "guide";
   const bar = { counts: test ? hasLongRun : isReal, hint };
   const inText = { counts: test ? hasLongRun : isKeyInText, hint: false };
-  const inGuide = { counts: bar.counts, hint: false };
   const large = text.length > MAX_PARSED_BYTES;
   const braced = /^\s*[{[]/.test(text);
   if (braced && !large) {
@@ -432,25 +433,13 @@ function* holdsSecret(end: string, text: string, says: NameSays, test: boolean):
       if (line.split(/\s+/).some((each) => isRandom(each) && !isSum(each))) return true;
     }
   }
-  if (guide) {
-    // One value on its own; an address or a sum is what a guide shows.
-    for (const line of stretchesOf(text)) {
-      yield;
-      if (valuesOf(line).some((each) => isRandom(each) && !each.split(/[/:]+/).some(isSum)))
-        return true;
-    }
-  }
-  const keeps = guide || KEEPS_VALUES.has(end) || large || braced || (yield* isList(text));
+  const keeps = KEEPS_VALUES.has(end) || large || braced || (yield* isList(text));
   for (const piece of piecesOf(text)) {
     yield;
-    // Among sign-ins, a guide is read without the marks around its names and values too.
-    const marks = /^html?$/.test(end) ? /<\/?[a-z][^<>]{0,200}>/gi : /\*\*|`/g;
-    for (const each of guide ? [piece, piece.replace(marks, " ")] : [piece]) {
-      if (pairsHoldSecret(each, keeps ? bar : inText, !KEEPS_VALUES.has(end))) return true;
-      if (textHoldsSecret(each, guide ? inGuide : inText)) return true;
-    }
+    if (pairsHoldSecret(piece, keeps ? bar : inText, !KEEPS_VALUES.has(end))) return true;
+    if (textHoldsSecret(piece, inText)) return true;
     // `curl -u sam:password`, which a guide shows with a password that is none.
-    const signsIn = !guide && /^(?:md|mdx|markdown|rst)$/.test(end) ? inText.counts : bar.counts;
+    const signsIn = /^(?:md|mdx|markdown|rst)$/.test(end) ? inText.counts : bar.counts;
     for (const [, password = ""] of piece.matchAll(USER_AND_PASSWORD))
       if (signsIn(password)) return true;
   }
