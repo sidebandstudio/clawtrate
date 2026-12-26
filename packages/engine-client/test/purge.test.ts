@@ -4,6 +4,8 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
+  rmSync,
   renameSync,
   symlinkSync,
   writeFileSync,
@@ -23,6 +25,7 @@ const disk = vi.hoisted(() => ({
   unknownBirth: "",
   noNumber: false,
   birthChanged: false,
+  holdEmpty: false,
   code: "EBUSY",
   held: 0,
   partial: false,
@@ -62,7 +65,12 @@ vi.mock("node:fs", async (load) => {
     }
     return found;
   }) as typeof fs.lstatSync;
-  return { ...fs, rmSync, lstatSync };
+  const rmdirSync: typeof fs.rmdirSync = (path) => {
+    if (path === disk.folder && disk.holdEmpty)
+      throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+    fs.rmdirSync(path);
+  };
+  return { ...fs, rmSync, lstatSync, rmdirSync };
 });
 
 async function setup(held: number, partial = false) {
@@ -82,6 +90,7 @@ async function setup(held: number, partial = false) {
     disk.unknownBirth = "";
     disk.noNumber = false;
     disk.birthChanged = false;
+    disk.holdEmpty = false;
     disk.code = "EBUSY";
   });
   const purge = (deleteFiles = true) =>
@@ -211,6 +220,36 @@ it("#6116: a disk without birth times keeps the settings until the held file can
   expectNoRemoval(home);
 });
 
+it("#6116: without birth times only the original empty folder can go after bot.json is gone", async () => {
+  const { first, home, bots, botId, folder, purge } = await setup(0);
+  disk.unknownBirth = join(bots, botId);
+  disk.holdEmpty = true;
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  expect(readdirSync(folder)).toEqual([]);
+  disk.holdEmpty = false;
+  const place = tempDir("trash-");
+  const trash = join(place, ".Trash");
+  mkdirSync(trash);
+  const next = await engine([], { home, trash: { platform: "darwin", home: place, env: {} } });
+  await next.close();
+  expect(existsSync(folder)).toBe(false);
+  expect(readdirSync(trash)).toEqual([]);
+  expect(unfinished(home)).toEqual([]);
+  expectNoRemoval(home);
+});
+
+it("#6116: without birth times an empty replacement stays even if bot.json is gone", async () => {
+  const { home, folder } = await heldWithoutBirth();
+  renameSync(folder, folder + "-old");
+  mkdirSync(folder);
+  const next = await engine([], { home });
+  await next.close();
+  expect(readdirSync(folder)).toEqual([]);
+  expect(unfinished(home)).toMatchObject([{ notice: { filesLeft: "changed" } }]);
+  expectNoRemoval(home);
+});
+
 it("#6116: a disk without birth times still sends the whole folder to Trash first", async () => {
   const { home, folder, botId } = await heldWithoutBirth();
   const place = tempDir("trash-");
@@ -286,6 +325,143 @@ function unfinished(home: string) {
     db.close();
   }
 }
+
+/** A stand-in for the saved history of a purge requested by a manager. */
+async function pendingHistory() {
+  const { first, home, folder, bots, purge } = await setup(Infinity);
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  disk.held = 0;
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    const deletion = {
+      sequence: 101,
+      occurredAt: 5010,
+      payload: {
+        botId: "notes",
+        botSequence: 8,
+        name: "Original",
+        by: { person: "kit" },
+        folder: "gone",
+      },
+    };
+    db.prepare(
+      "UPDATE meta SET value = json_set(value, '$.deletion', json(?)) WHERE key GLOB 'purge-folder:*'",
+    ).run(JSON.stringify(deletion));
+  } finally {
+    db.close();
+  }
+  return { home, folder, bots };
+}
+
+function history(home: string) {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT sequence, deleted_at, name, person_id, folder FROM deleted_bots")
+      .all();
+  } finally {
+    db.close();
+  }
+}
+
+it("#6116: an already absent entry finishes the pending purge and its owner history once", async () => {
+  const { home, folder } = await pendingHistory();
+  rmSync(folder, { recursive: true });
+  for (let start = 0; start < 2; start++) {
+    const next = await engine([], { home });
+    await next.close();
+    expect(unfinished(home)).toEqual([]);
+    expectNoRemoval(home);
+    expect(history(home)).toEqual([
+      { sequence: 101, deleted_at: 5010, name: "Original", person_id: "kit", folder: "gone" },
+    ]);
+  }
+});
+
+for (const change of [
+  "missing parent",
+  "replaced parent",
+  "replaced root",
+  "link",
+  "bad name",
+  "read error",
+]) {
+  it(`#6116: cleanup cannot confirm absence with a ${change}`, async () => {
+    const { home, folder, bots } = await pendingHistory();
+    const removed = join(bots, ".removed");
+    if (change === "missing parent" || change === "replaced parent") {
+      renameSync(removed, removed + "-old");
+      if (change === "replaced parent") mkdirSync(removed);
+    } else if (change === "replaced root") {
+      renameSync(bots, bots + "-old");
+      mkdirSync(removed, { recursive: true });
+    } else if (change === "link") {
+      renameSync(folder, folder + "-old");
+      symlinkSync(folder + "-old", folder, "junction");
+    } else if (change === "bad name") {
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      try {
+        db.exec("UPDATE meta SET key = 'purge-folder:invalid' WHERE key GLOB 'purge-folder:*'");
+      } finally {
+        db.close();
+      }
+    } else {
+      rmSync(folder, { recursive: true });
+      disk.blocked = 1;
+    }
+    const next = await engine([], { home });
+    await next.close();
+    expect(unfinished(home)).toMatchObject([
+      { notice: { filesLeft: change === "read error" ? "busy" : "changed" } },
+    ]);
+    expect(history(home)).toEqual([]);
+  });
+}
+
+it("#6116: a busy retry from before parent identities were kept can confirm absence next time", async () => {
+  const { home, folder } = await pendingHistory();
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    db.exec(
+      "UPDATE meta SET value = json_remove(value, '$.parents') WHERE key GLOB 'purge-folder:*'",
+    );
+  } finally {
+    db.close();
+  }
+  disk.held = Infinity;
+  const busy = await engine([], { home });
+  await busy.close();
+  expect(unfinished(home)).toMatchObject([{ notice: { filesLeft: "busy" } }]);
+  disk.held = 0;
+  rmSync(folder, { recursive: true });
+  const next = await engine([], { home });
+  await next.close();
+  expect(unfinished(home)).toEqual([]);
+  expectNoRemoval(home);
+  expect(history(home)).toMatchObject([{ name: "Original", folder: "gone" }]);
+});
+
+it("#6116: an older retry keeps the recorded name and purge date despite replacement settings", async () => {
+  const { home, folder } = await pendingHistory();
+  const db = new DatabaseSync(join(home, "record.sqlite"));
+  try {
+    db.exec(`DELETE FROM meta WHERE key GLOB 'purge-left:*';
+      UPDATE meta SET value = json_remove(value, '$.ref', '$.parents') WHERE key GLOB 'purge-folder:*'`);
+  } finally {
+    db.close();
+  }
+  renameSync(folder, folder + "-old");
+  mkdirSync(folder);
+  const settings = JSON.parse(readFileSync(join(folder + "-old", "bot.json"), "utf8"));
+  writeFileSync(join(folder, "bot.json"), JSON.stringify({ ...settings, name: "Replacement" }));
+  const next = await engine([], { home });
+  await next.close();
+  expect(unfinished(home)).toMatchObject([
+    { notice: { name: "Original", at: 5010, filesLeft: "changed" } },
+  ]);
+  expect(history(home)).toEqual([]);
+});
 
 it("#6116: a file left behind keeps one reference and the latest reason until cleanup succeeds", async () => {
   const { first, home, purge } = await setup(Infinity);

@@ -1,6 +1,7 @@
 // Only the folder put away by bot.remove can be deleted. A recursive delete can get as far
 // as bot.json before a sharing violation, so keep the folder's identity outside it.
 import { randomUUID } from "node:crypto";
+import { rmdirSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -28,6 +29,16 @@ export function rememberRemoval(db: DatabaseSync, botId: string, identity: strin
   writeMeta(db, REMOVED + botId, identity);
 }
 
+interface Removal {
+  identity: string | undefined;
+  parents?: string;
+}
+
+function savedRemoval(db: DatabaseSync, key: string): Removal {
+  const value = readMeta(db, key);
+  return value?.startsWith("{") ? JSON.parse(value) : { identity: value };
+}
+
 export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEvent): void {
   const key = REMOVED + botId;
   const filesLeft = purge?.payload.filesLeft;
@@ -37,7 +48,7 @@ export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEve
       .get(botId);
     const ref = String(purge.sequence);
     writeMeta(db, LEFT + ref, JSON.stringify({ name: row?.name, at: purge.occurredAt, filesLeft }));
-    const identity = readMeta(db, key);
+    const { identity, parents } = savedRemoval(db, key);
     if (filesLeft !== "changed" && typeof row?.removed_entry === "string" && identity) {
       // Use the purge's own sequence so an owner who saw the removal hears of completion too.
       const { sequence, occurredAt, payload } = purge;
@@ -45,7 +56,7 @@ export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEve
       writeMeta(
         db,
         PENDING + row.removed_entry,
-        JSON.stringify({ ref, createdAt: row.created_at, identity, deletion }),
+        JSON.stringify({ ref, createdAt: row.created_at, identity, parents, deletion }),
       );
     }
   }
@@ -54,17 +65,40 @@ export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEve
 
 type Result = Pick<BotPurged, "folder" | "filesLeft">;
 
-interface Target {
+interface Target extends Removal {
   createdAt: number;
-  identity: string | undefined;
   // An older removal or an interrupted move. Pin the first folder seen across short retries.
   recover?: { id: string; db: DatabaseSync; seen?: string };
 }
 
+function parentIds(root: string): string | undefined {
+  const bots = folderId(root);
+  if (!bots) return undefined;
+  const removed = folderId(join(root, ".removed"));
+  return removed && `${bots}/${removed}`;
+}
+
 function attempt(root: string, entry: string, target: Target, trash?: TrashPlace): Result {
   try {
-    if (!idAt(root)?.isDirectory()) return { filesLeft: "changed" };
-    const { from, id } = removedEntry(root, entry);
+    const parents = parentIds(root);
+    if (!parents || (target.parents && parents !== target.parents)) return { filesLeft: "changed" };
+    let moved;
+    try {
+      moved = removedEntry(root, entry);
+    } catch (error) {
+      // Only a valid name missing under the same real parents confirms a finished deletion.
+      // A link or a file in its place also raises not-found, but lstat still sees it.
+      if (
+        codeOf(error) === "not-found" &&
+        target.parents &&
+        target.identity &&
+        !idAt(join(root, ".removed", entry)) &&
+        parentIds(root) === parents
+      )
+        return { folder: "deleted" };
+      throw error;
+    }
+    const { from, id } = moved;
     const found = idAt(from);
     if (!found?.isDirectory()) return { filesLeft: "changed" };
     const { identity, createdAt, recover } = target;
@@ -78,14 +112,27 @@ function attempt(root: string, entry: string, target: Target, trash?: TrashPlace
     const noBirth = found.birthtimeNs === 0n && identity === madeIdentityOf(found);
     if (!expected || found.ino === 0n || (!noBirth && !sameFolder(expected, found)))
       return { filesLeft: "changed" };
-    // Only a previously verified folder with a birth time can survive losing bot.json.
+    target.parents = parents;
+    // Only a previously verified folder with a birth time can lose bot.json and still have files removed.
     if (idAt(join(from, "bot.json"))) {
       if (readRemoved(root, entry).createdAt !== createdAt) return { filesLeft: "changed" };
       if (!identity && recover) {
         rememberRemoval(recover.db, id, expected);
         target.identity = expected;
       }
-    } else if (!identity || noBirth) return { filesLeft: "changed" };
+    } else if (!identity) return { filesLeft: "changed" };
+    else if (noBirth) {
+      // The last unlink succeeded but the directory itself may have been busy. Without
+      // settings we can only remove the empty directory, never its contents or move it.
+      try {
+        rmdirSync(from);
+        return { folder: "deleted" };
+      } catch (error) {
+        const code = codeOf(error);
+        if (code === "ENOTEMPTY" || code === "EEXIST") return { filesLeft: "changed" };
+        throw error;
+      }
+    }
     return {
       folder: trashFolder(from, {
         name: id,
@@ -108,11 +155,11 @@ export async function purgeFolder(
   bot: { id: string; createdAt: number },
   trash?: TrashPlace,
 ): Promise<Result> {
-  const identity = readMeta(db, REMOVED + bot.id);
+  const saved = savedRemoval(db, REMOVED + bot.id);
   const target: Target = {
     createdAt: bot.createdAt,
-    identity,
-    ...(!identity && { recover: { id: bot.id, db } }),
+    ...saved,
+    ...(!saved.identity && { recover: { id: bot.id, db } }),
   };
   let result = attempt(root, entry, target, trash);
   for (const ms of [50, 100, 150]) {
@@ -121,12 +168,15 @@ export async function purgeFolder(
     result = attempt(root, entry, target, trash);
   }
   // Without a verified identity there is nothing safe to retry at startup.
-  return target.identity ? result : { filesLeft: "changed" };
+  const { identity, parents } = target;
+  if (!identity) return { filesLeft: "changed" };
+  if (parents && (result.filesLeft === "busy" || result.filesLeft === "unavailable"))
+    writeMeta(db, REMOVED + bot.id, JSON.stringify({ identity, parents }));
+  return result;
 }
 
-interface PendingPurge {
+interface PendingPurge extends Removal {
   createdAt: number;
-  identity: string;
   deletion?: Deletion;
   ref?: string;
 }
@@ -157,10 +207,16 @@ export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace)
         writeMeta(
           db,
           LEFT + ref,
-          JSON.stringify({ ...(previous && JSON.parse(previous)), filesLeft }),
+          JSON.stringify({
+            name: target.deletion?.payload.name,
+            at: target.deletion?.occurredAt,
+            ...(previous && JSON.parse(previous)),
+            filesLeft,
+          }),
         );
         if (filesLeft !== "changed") {
-          if (!target.ref) writeMeta(db, String(key), JSON.stringify({ ...target, ref }));
+          // Save the parents too if an older retry just verified the original folder.
+          writeMeta(db, String(key), JSON.stringify({ ...target, ref }));
           return;
         }
       }
