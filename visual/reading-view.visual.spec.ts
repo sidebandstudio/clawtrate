@@ -47,6 +47,28 @@ async function reading(page: Page, name = PDF, access = "write") {
   if (name === PDF) await expect(count(page)).toHaveText("1 / 2");
 }
 
+async function searchWhileReading(page: Page, group: string, term: string, match: string) {
+  await openFixture(
+    page,
+    `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on`,
+    "dark",
+  );
+  await openFile(page, CODE);
+  await page.getByTestId("artifact-wide").click();
+  await expect(bar(page)).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+k");
+  const palette = page.getByTestId("search-palette");
+  await palette.getByRole("combobox", { name: "Search" }).fill(term);
+  await palette
+    .getByTestId(`search-group-${group}`)
+    .getByRole("option")
+    .filter({ hasText: match })
+    .click();
+  await expect(palette).toHaveCount(0);
+  await expect(bar(page)).toHaveCount(0);
+  await expect(page.locator(".transcript")).toBeInViewport();
+}
+
 /** Rested: no pointer over anything, nothing focused, the pages drawn. */
 async function rest(page: Page) {
   await page.mouse.move(0, 0);
@@ -57,6 +79,20 @@ async function rest(page: Page) {
 for (const size of [WIDE, PHONE])
   test.describe(`the reading view, ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1411: Search uncovers a message in the open task and keeps the file beside it where it fits", async ({
+      page,
+    }) => {
+      const match = "Write up the disk report";
+      await searchWhileReading(page, "messages", "disk report", match);
+      if (size.phone) await expect(page.getByTestId("work-panel")).toBeHidden();
+      else await expect(reader(page)).toBeVisible();
+      const found = page.locator(".transcript .msg-unit[data-found]");
+      await expect(found).toContainText(match);
+      await expect(found).toBeInViewport();
+      await expect(page.locator(".transcript")).toBeFocused();
+      await picture(found.getByRole("paragraph"), `reading-search-dark-${size.name}.png`);
+    });
 
     test("F-307: a PDF opens as the file alone under one bar, the composer at its foot; its strip and its pill's menu", async ({
       page,
@@ -189,7 +225,6 @@ test.describe("the whole window at every width", () => {
   });
 
   for (const [group, term, match, width] of [
-    ["messages", "disk report", "Write up the disk report", 1440],
     ["tasks", "disk almost", "Disk almost full on the media box", 1440],
     ["tasks", "disk almost", "Disk almost full on the media box", 1100],
     ["bots", "marlow", "Marlow", 900],
@@ -198,34 +233,10 @@ test.describe("the whole window at every width", () => {
       page,
     }) => {
       await page.setViewportSize({ width, height: 800 });
-      await openFixture(
-        page,
-        `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on`,
-        "dark",
-      );
-      await openFile(page, CODE);
-      await page.getByTestId("artifact-wide").click();
-      await expect(bar(page)).toBeVisible();
-      await page.keyboard.press("ControlOrMeta+k");
-      const palette = page.getByTestId("search-palette");
-      await palette.getByRole("combobox", { name: "Search" }).fill(term);
-      await palette
-        .getByTestId(`search-group-${group}`)
-        .getByRole("option")
-        .filter({ hasText: match })
-        .click();
-      await expect(palette).toHaveCount(0);
-      await expect(bar(page)).toHaveCount(0);
-      await expect(page.locator(".transcript")).toBeInViewport();
+      await searchWhileReading(page, group, term, match);
       if (width === 1440) await expect(reader(page)).toBeVisible();
       else await expect(page.getByTestId("work-panel")).toBeHidden();
       if (group === "bots") await expect(page.locator(".title-pill")).toContainText(match);
-      if (group === "messages") {
-        const found = page.locator(".transcript .msg-unit[data-found]");
-        await expect(found).toContainText(match);
-        await expect(found).toBeInViewport();
-        await expect(page.locator(".transcript")).toBeFocused();
-      }
     });
 
   test("#1411: Escape from the floating composer returns to the file in the drawer first", async ({
