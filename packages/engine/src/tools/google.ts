@@ -426,7 +426,7 @@ function fitted<T>(
   let kept = items.length;
   const text = () =>
     JSON.stringify({ ...fields, [key]: items.slice(0, kept), left_out: total - kept });
-  while (kept > 0 && text().length > MAX_TOOL_RESULT_CHARS) kept--;
+  if (kept > 0 && text().length > MAX_TOOL_RESULT_CHARS) kept--;
   return text();
 }
 
