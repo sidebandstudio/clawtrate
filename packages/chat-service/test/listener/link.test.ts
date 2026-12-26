@@ -510,7 +510,13 @@ describe("The listener and the service", () => {
       const settings = { origin: "https://chat.example.com", discord: { listenerKey } };
       const room = new ListenerRoom(
         { now: Date.now, settings } as never,
-        { sockets: () => [socket] } as never,
+        {
+          sockets: () => [socket],
+          after(ms: number, then: () => void) {
+            const timer = setTimeout(then, ms);
+            return () => clearTimeout(timer);
+          },
+        } as never,
       );
       room.opened(socket);
       expect(vi.getTimerCount()).toBe(1);

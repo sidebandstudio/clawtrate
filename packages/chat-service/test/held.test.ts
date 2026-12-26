@@ -10,9 +10,16 @@ import {
 } from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CALLS_A_DAY, HOLD_MS, MAX_HELD, MAX_OPEN_DELIVERIES, SAY_MS } from "../src/engine-room.ts";
-import { EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
-import type { Delivered, HeldRun, InstallationPort } from "../src/room.ts";
+import {
+  CALLS_A_DAY,
+  HELD_A_DAY,
+  HOLD_MS,
+  MAX_HELD,
+  MAX_OPEN_DELIVERIES,
+  SAY_MS,
+} from "../src/engine-room.ts";
+import { Awake, EngineRoom, type Kept, type Parts, type RoomSocket } from "../src/handler.ts";
+import { DAY, type Delivered, type HeldRun, type InstallationPort } from "../src/room.ts";
 import { engineKey } from "./stand-ins.ts";
 
 beforeEach(() => void vi.useFakeTimers());
@@ -51,9 +58,12 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
     settings: { origin: ORIGIN },
     installation: () => port,
   };
+  let seconds = 0;
+  const awake = new Awake(Date.now, (more) => void (seconds += more));
   const room = new EngineRoom(own.id, parts as unknown as Parts, {
     kept: store,
     background: () => {},
+    after: (ms, then) => awake.after(ms, then),
     sockets: () => sockets,
   });
   /** The computer connects. `got`: what its engine says to each delivery. */
@@ -104,7 +114,7 @@ function createRoom(kept = new Map<string, unknown>(), more: Partial<Installatio
     }
     await vi.advanceTimersByTimeAsync(end - Date.now());
   };
-  return { connects, kept, passes, room, told, written: () => written };
+  return { awake: () => seconds, connects, kept, passes, room, told, written: () => written };
 }
 
 const question = (eventId: string, more: object = {}) =>
@@ -383,7 +393,32 @@ describe("a question whose computer can't be reached", () => {
     expect(kept.get("held")).toEqual([{ ...ids, told: true }]);
     expect(JSON.stringify([...kept])).not.toContain("canary");
     await passes(HOLD_MS);
+    // How many waited today stays until that day is over.
+    expect([...kept.keys()]).toEqual([...before, "today", "wake"]);
+    await passes(DAY);
     expect([...kept.keys()]).toEqual(before);
+  });
+
+  it("#5847: keeps its room awake once, however many wait, and no longer than any of them does", async () => {
+    const { awake, connects, passes, room } = createRoom();
+    await room.deliver(question("e1"));
+    await passes(30 * SECOND);
+    await room.deliver(question("e2", { threadId: "2" }));
+    await passes(30 * SECOND);
+    expect((await connects()).events).toEqual(["e1", "e2"]);
+    await passes(DAY);
+    expect(awake()).toBeCloseTo(60, 1);
+  });
+
+  it("#5847: waits at most so often a day for one computer", async () => {
+    const { connects, passes, room } = createRoom();
+    for (let i = 0; i < HELD_A_DAY; i += 1) {
+      expect(await room.deliver(question(`e${i}`))).toBe("held");
+      (await connects(() => "refused")).cut();
+    }
+    expect(await room.deliver(question("one more"))).toBe("away");
+    await passes(DAY);
+    expect(await room.deliver(question("the day after"))).toBe("held");
   });
 
   it("#5721: is said not to run by a room that forgot it, and an engine that has it ends it", async () => {

@@ -62,6 +62,10 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
   const room = new EngineRoom(id, parts as unknown as Parts, {
     kept,
     background: (work) => void working.push(work),
+    after: (ms, then) => {
+      const timer = setTimeout(then, ms);
+      return () => clearTimeout(timer);
+    },
     sockets: () => sockets,
   });
   const socket = (state: RoomSocket["state"] = null) => {

@@ -4,16 +4,23 @@
 // the day at a time.
 import { DAY, MINUTE, type Kept } from "./room.ts";
 
-/** What the host counts: requests to the Worker and to the rooms, and rows of the rooms' stores. */
+/**
+ * What the host counts: requests to the Worker and to the rooms, the seconds each room is awake, and
+ * rows of the rooms' stores.
+ */
 export interface Used {
   worker: number;
   rooms: number;
+  awake: number;
   written: number;
   read: number;
 }
-const KINDS = ["worker", "rooms", "written", "read"] as const satisfies (keyof Used)[];
+const KINDS = ["worker", "rooms", "awake", "written", "read"] as const satisfies (keyof Used)[];
 
-/** A day of Cloudflare's free plan. Its rows written are as many, and its rows read fifty times. */
+/**
+ * A day of Cloudflare's free plan. Its rows written are as many, and its rows read fifty times. Its
+ * 13,000 GB-s are a second awake for each request, as it counts 128 MB for a room.
+ */
 export const DAY_REQUESTS = 100_000;
 const READ_FOR_EACH = 50;
 /** From this part of any of them on, nothing new is started. */
@@ -49,7 +56,7 @@ export class DayRoom implements DayPort {
   #today(): Used & { day: number } {
     const day = dayOf(this.#now());
     const kept = this.#kept.get<Used & { day: number }>("today");
-    return kept?.day === day ? kept : { day, worker: 0, rooms: 0, written: 0, read: 0 };
+    return kept?.day === day ? kept : { day, worker: 0, rooms: 0, awake: 0, written: 0, read: 0 };
   }
   async report(used: Partial<Used>): Promise<boolean> {
     const today = this.#today();
@@ -60,6 +67,50 @@ export class DayRoom implements DayPort {
   async full(): Promise<boolean> {
     const today = this.#today();
     return KINDS.some((kind) => today[kind] >= FULL_AT * allowance(kind, this.#requests));
+  }
+}
+
+/**
+ * How long one room is awake: while anything it was asked for isn't done, and while a timer of its
+ * runs. That counts once, however much goes on at a time. A room rests while it only waits for its
+ * alarm or for a socket.
+ */
+export class Awake {
+  readonly #now: () => number;
+  readonly #count: (seconds: number) => void;
+  #busy = 0;
+  #since = 0;
+
+  constructor(now: () => number, count: (seconds: number) => void) {
+    this.#now = now;
+    this.#count = count;
+  }
+  #tell(more: 1 | -1): void {
+    const now = this.#now();
+    if (this.#busy > 0) this.#count(Math.max(0, now - this.#since) / 1_000);
+    this.#since = now;
+    this.#busy += more;
+  }
+  async during<T>(work: () => T | Promise<T>): Promise<T> {
+    this.#tell(1);
+    try {
+      return await work();
+    } finally {
+      this.#tell(-1);
+    }
+  }
+  /** A timer. Gives what stops it. */
+  after(ms: number, then: () => void): () => void {
+    let stop = (): void => {};
+    void this.during(() => new Promise<void>((resolve) => (stop = resolve)));
+    const timer = setTimeout(() => {
+      stop();
+      then();
+    }, ms);
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
   }
 }
 
@@ -83,6 +134,7 @@ export class DayMeter {
     this.#counts = {
       worker: some("worker"),
       rooms: some("rooms"),
+      awake: some("awake"),
       written: some("written"),
       read: some("read"),
     };
