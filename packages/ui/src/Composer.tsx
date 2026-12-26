@@ -102,7 +102,17 @@ import {
   writeDraft,
 } from "./kept-drafts.ts";
 import { asPressed, cameBack } from "./came-back.ts";
-import { attachedAs, keepFiles, keepsFilesAway, keptFilesOf, type Attached } from "./kept-files.ts";
+import {
+  attachedAs,
+  isLostOnQuit,
+  isOnlyHere,
+  keepFiles,
+  keepsFilesAway,
+  keptFilesOf,
+  letGoFiles,
+  onFilesChanged,
+  type Attached,
+} from "./kept-files.ts";
 import {
   keepSend,
   onKeptSends,
@@ -471,11 +481,6 @@ function writeDraftList(key: string, values: string[]): void {
     // Storage may be unavailable; the draft still lives for this page.
   }
 }
-
-/** A file that lives in this window alone: a restart loses it. */
-const isOnlyHere = (file: Attached) => !file.onEngine;
-/** One a quit would lose: only here, and still there. */
-const isLostOnQuit = (file: Attached) => isOnlyHere(file) && !file.missing;
 
 function missingFileNote(names: string[]): string {
   if (names.length === 1) return `${names[0]} wasn't kept. Add it again, or send without it.`;
@@ -925,6 +930,14 @@ export function Composer({
   useEffect(
     () => onDraftWritten(`files:${draftKey}`, () => setFiles(keptFilesOf(gateway, draftTask))),
     [draftKey, gateway, draftTask],
+  );
+  // One the host lost meanwhile says so, and a deleted chat's go.
+  useEffect(
+    () =>
+      onFilesChanged((key, change) => {
+        if (key === draftKey) setFiles(change);
+      }),
+    [draftKey],
   );
   // Files only added here live in this window: a restart asks first while any wait, also while this
   // composer is away and an engine draft's files are kept for its return. Those the engine keeps
@@ -2202,6 +2215,7 @@ export function Composer({
             type: "releaseAttachments",
             attachmentIds: extra.map((each) => each.file.id),
           });
+        else if (asked) letGoFiles([attachedAs(asked)], bridge);
         return back;
       };
       // A send that doesn't go puts back what it took where the draft is now: the field as it was
@@ -2210,14 +2224,21 @@ export function Composer({
       // another bot is out of there, or its chat was deleted meanwhile.
       const putBack = (said: Pick<Notice, "title" | "reason">, back: Attached[]): boolean => {
         tookOut.current = null;
-        if (keptSend?.dropped()) return false;
+        if (keptSend?.dropped()) {
+          letGoFiles(back, bridge);
+          return false;
+        }
         const home = draftHome(draftNow.current);
         // Only where its words were taken from in front of those: else they'd be lost with it.
         const partLeft = left !== "" && was !== null && toSame;
         const asBefore = partLeft && readDraft(home) === left && readDraftHandTo(home) === null;
         const full = asBefore ? boxAnswers(queuedOn) : boxTaken(goingTo, queuedOn);
         const { title, reason } = said;
-        if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
+        if (full && keptSend?.waits({ title, reason }, back.map(asKept))) {
+          // It waits with the files its engine keeps. The host's copies can't be sent from there.
+          letGoFiles(back, bridge);
+          return false;
+        }
         if (asBefore) {
           asPressed(home, pressed, before);
           const at = { from: 0, to: before.length - left.length };
@@ -3068,24 +3089,31 @@ export function Composer({
       if (refusalFor({ size: chip.bytes, type: chip.mimeType, name: chip.name }, ceilings))
         continue;
       const { key, file } = chip;
-      const settle = (change: Partial<Attached>, release?: AttachmentInfo) =>
-        setFiles((current) => {
-          // Removed while it was on its way: what the host took for it is let go at once.
-          if (release && !current.some((each) => each.key === key))
-            void bridge.send({ type: "releaseAttachments", attachmentIds: [release.id] });
-          return current.map((each) => (each.key === key ? { ...each, ...change } : each));
-        });
+      const settle = (change: Partial<Attached>, taken?: AttachmentInfo) => {
+        const settled = (current: Attached[]) => {
+          // Removed while it was on its way, or handed over by the composer drawn since as well:
+          // what the host took for it here is let go at once.
+          const at = current.find((each) => each.key === key);
+          if (at && !at.info)
+            return current.map((each) => (each === at ? { ...each, ...change } : each));
+          if (taken && at?.info?.id !== taken.id) letGoFiles([attachedAs(taken)], bridge);
+          return current;
+        };
+        // Also for a composer that went meanwhile: the file waits with its draft.
+        if (here.current && draftHome(draftNow.current) === draftNow.current) setFiles(settled);
+        else changeFiles(settled);
+      };
       handing.current.add(key);
       void file
         .arrayBuffer()
         .then((data) => bridge.attach({ name: file.name, type: chip.mimeType, data }))
         .then(
-          (info) => settle({ info, file: null }, info),
+          (info) => settle({ info, file: null, error: null }, info),
           (error: unknown) =>
             settle({ error: error instanceof Error ? error.message : String(error) }),
         );
     }
-  }, [files, ceilings, bridge]);
+  }, [files, ceilings, bridge, changeFiles]);
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     if (event.clipboardData.files.length > 0) {

@@ -221,6 +221,7 @@ import { DialogsWait } from "./bots/Dialog.tsx";
 import { onQuotes } from "./quotes.ts";
 import { botRestored, holdWords, listEngines } from "./unsent-here.ts";
 import { followGoneChats } from "./gone-chats.ts";
+import { followHeldFiles } from "./kept-files.ts";
 import { endGone } from "./bots/forget-typed.ts";
 import { wordKeys } from "./kept-drafts.ts";
 import { availableScreen, engineMachine, hereOf } from "./format.ts";
@@ -321,6 +322,10 @@ export function Shell({
     () => listEngines(read.botHomes?.map((home) => home.gatewayId) ?? [gatewayId]),
     [read.botHomes, gatewayId],
   );
+  // The files added to messages stay while they wait, and one that's lost says so: asked for again
+  // at once on each connection, as the host may be another by then.
+  const { connectedAt } = read.connection;
+  useEffect(() => followHeldFiles(bridge), [bridge, connectedAt]);
   // Nor does what waits for a chat deleted on another device.
   const { discovery, bots: readBots, tasksByBot: readTasks, botHomes: readHomes } = read;
   useEffect(
