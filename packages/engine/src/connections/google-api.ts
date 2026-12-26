@@ -598,7 +598,7 @@ export function googleApi(testOrigin?: string) {
     const guests = list(each.attendees);
     const hidden =
       record(each.guestPermissions).guestsCanSeeGuests === false &&
-      record(each.organizer).self !== true;
+      Boolean(each);
     const attendees = guests
       .slice(0, MAX_ADDRESSES)
       .map((one) => cut(record(one).email, FIELD_CHARS))
