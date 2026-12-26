@@ -1036,6 +1036,35 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
   });
 
+  it("#5864: a quote left unsent while words typed for a secret stand in the box waits with the words set aside, and comes back with them", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await act(async () =>
+      one(renderer, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: "Saturday".length } },
+      }),
+    );
+    await press(one(renderer, "select-quote"));
+    await act(async () => one(renderer, "quote-comment").props.onChangeText("Is this right?"));
+    await press(one(renderer, "quote-close"));
+    expect(all(renderer, "quote-sheet")).toHaveLength(0);
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await press(one(renderer, "secret-clear"));
+    await settle(
+      () =>
+        one(renderer, "composer-field").props.value ===
+        `${EARLIER}\n\n> Saturday\n\nIs this right?`,
+    );
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+  });
+
   it("#5923: words written before a question arrives go as a message, not as its answer", async () => {
     const drawn = await asked();
     const { renderer, chat } = drawn;
