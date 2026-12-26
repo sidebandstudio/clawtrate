@@ -10,7 +10,7 @@ import { WebSocket } from "ws";
 
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { keyedSocket } from "../../src/host/key-way.ts";
-import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
+import { sealedMachineStore, withMachines, type MachineStore } from "../../src/host/machines.ts";
 import { withOtherComputer } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until, type Say } from "./engine-box.ts";
@@ -26,7 +26,7 @@ export async function pc(
   say: Say = {},
   more: {
     joinWaitMs?: number;
-    store?: { path: string; box: SecretBox };
+    store?: { path: string; box: SecretBox; cancelled?: MachineStore["cancelled"] };
     remote?: Awaited<ReturnType<typeof engineBox>>;
     forward?: Transport["forward"];
     /** How that computer's engine is started. */
@@ -40,6 +40,8 @@ export async function pc(
     path: join(tempDir("kept-"), "machine"),
     box: plainBox,
   };
+  const store = sealedMachineStore(path, seal);
+  if (more.store?.cancelled) store.cancelled = more.store.cancelled;
   const local = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate Desktop",
@@ -57,7 +59,7 @@ export async function pc(
       deviceName: "Study PC",
     }),
     transport: more.forward ? { ...fake.transport, forward: more.forward } : fake.transport,
-    store: sealedMachineStore(path, seal),
+    store,
     pkg: PKG,
     deviceName: "Study PC",
     revokeWaitMs: 2_000,

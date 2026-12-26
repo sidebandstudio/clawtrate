@@ -8,6 +8,11 @@ import { open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 type Cancelled = { engineId: string; key: string; deviceId: string; token: string };
+const MAX_PENDING = 100;
+export type RemovalSlot = {
+  remember(entry: Cancelled): void;
+  release(): void;
+};
 type Dial = (key: string) => EngineSocket;
 
 /** No ordinary client: it would follow the shell and send other calls as soon as it got in. */
@@ -69,8 +74,9 @@ const REMOVAL =
 
 /** One sealed file per cancellation, so another computer's try never rewrites it. */
 export function cancelledDevices(path: string, box: SecretBox | null) {
-  // Bound: one per cancelled device that hasn't been sealed yet, with at most one write each.
-  const held = new Map<string, Cancelled>();
+  // Reserve before sending a code. A late yes exchanges its reservation for the device,
+  // so even a failed removal and failed write together can never displace an older one.
+  const held = new Map<string, { computer: string; entry?: Cancelled }>();
   const writes = new Map<string, Promise<void>>();
   const prefix = (engineId: string) => `${basename(path)}.cancelled-${hash(engineId)}-`;
   const file = ({ engineId, deviceId }: Cancelled) => prefix(engineId) + hash(deviceId);
@@ -86,7 +92,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     return writing;
   };
   const seal = (name: string, entry: Cancelled) => {
-    if (!box || writes.has(name)) return;
+    if (!box || writes.has(name) || writes.size >= MAX_PENDING) return;
     const save = async () => {
       if (!(await box.available())) return;
       const data = await box.encrypt(JSON.stringify(entry));
@@ -111,15 +117,31 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   };
 
   return {
-    remember(entry: Cancelled) {
-      const name = file(entry);
-      held.set(name, entry);
-      seal(name, entry);
+    get full() {
+      return held.size >= MAX_PENDING;
+    },
+    reserve(computer: string): RemovalSlot | { waiting: string } {
+      if (held.size >= MAX_PENDING) {
+        return { waiting: held.values().next().value!.computer };
+      }
+      const id = randomUUID();
+      held.set(id, { computer });
+      return {
+        release() {
+          held.delete(id);
+        },
+        remember(entry) {
+          if (!held.delete(id)) return;
+          const name = file(entry);
+          held.set(name, { computer, entry });
+          seal(name, entry);
+        },
+      };
     },
     forget,
     async flush() {
       // Storage may have returned since the first attempt.
-      for (const [name, entry] of held) seal(name, entry);
+      for (const [name, { entry }] of held) if (entry) seal(name, entry);
       await Promise.all(writes.values());
     },
 
@@ -141,7 +163,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         const final = name.slice(0, start.length + 32);
         if (name !== final && writes.has(final)) continue;
         try {
-          let entry = held.get(name);
+          let entry = held.get(name)?.entry;
           if (entry) seal(name, entry);
           else {
             if (!box || !(await box.available()) || signal.aborted) continue;

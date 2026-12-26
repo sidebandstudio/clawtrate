@@ -83,7 +83,7 @@ import {
   type StepId,
   type Transport,
 } from "@clawtrate/machines";
-import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
+import { cancelledDevices, revokeCancelled, type RemovalSlot } from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { deviceJoins, deviceMarks, markedAlready } from "./device-marks.ts";
 import type { JoinedDevice } from "./paired-devices.ts";
@@ -1718,6 +1718,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
    * is left by closing its socket. A new connection there waits for the outcome before retrying.
    */
   const endMade = (
+    slot: RemovalSlot,
     pairing: EngineClient,
     device: () => PairedDevice | null,
     held: Held,
@@ -1748,7 +1749,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       const made = device();
       if (!made || !key) return;
       const entry = { engineId, key, deviceId: made.id, token: made.token };
-      cancelled.remember(entry);
+      slot.remember(entry);
       return entry;
     };
     let entry = remember();
@@ -1781,6 +1782,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       })
       .finally(() => {
         stopSaving();
+        slot.release();
         return held.close();
       });
     endings.set(engineId, over);
@@ -1975,11 +1977,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return dialled;
     };
     const refused = (): MachineResult => (found === null ? CONNECT_FAILED : keyResult(found));
-    let keyed = given && held.dial(given.link);
-    if (keyed === null) {
-      await held.close();
-      return CONNECT_FAILED;
-    }
     const signedIn = () =>
       !given && !another && machine.kept !== null && !machine.revoked ? machine.kept.device : null;
     // As over a socket, the code's answer also says the key of an engine whose key isn't kept yet.
@@ -2027,7 +2024,37 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         }
       }
     }
+    let slot: RemovalSlot | undefined;
     if (pairs) {
+      // The existing sign-in and this engine's pending removals have had their turn. Only
+      // sending a new code needs room for a device whose yes might cross Cancel.
+      if (cancelled.full && !signal.aborted) {
+        signal.addEventListener("abort", stop, { once: true });
+        const timer = setTimeout(stop, revokeWaitMs);
+        try {
+          await Promise.race([cancelled.flush(), stopped.promise]);
+        } finally {
+          clearTimeout(timer);
+          signal.removeEventListener("abort", stop);
+        }
+      }
+      if (signal.aborted || closed) {
+        await held.close();
+        return CONNECT_FAILED;
+      }
+      const room = cancelled.reserve(shownName(machine));
+      if ("waiting" in room) {
+        await held.close();
+        const full = { state: "removals-full", waiting: room.waiting };
+        return full;
+      }
+      slot = room;
+      let keyed = given && held.dial(given.link);
+      if (keyed === null) {
+        slot.release();
+        await held.close();
+        return CONNECT_FAILED;
+      }
       let paired: PairedDevice | null = null;
       let socket: EngineSocket | null = null;
       /** Whether the code went out on the connection it has now. */
@@ -2078,17 +2105,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         over = true;
         // Still on its way there, as after a Cancel while `ssh` signs in: the code never goes.
         if (!sent) pairing.pause();
-        endMade(pairing, () => paired, held, engineId, itsKey, removeDial, socket);
+        endMade(slot, pairing, () => paired, held, engineId, itsKey, removeDial, socket);
         refresh();
         return outcome in NOT_LET_IN ? NOT_LET_IN[outcome as keyof typeof NOT_LET_IN] : refused();
       } else {
         if (outcome === "mismatch") machine.mismatch = pairing.state.connection.error;
         pairing.stop();
+        slot.release();
       }
     }
     watching.end();
     if (next === null || device === null || signal.aborted || closed || machine.dropped) {
-      if (pairs && next !== null) endMade(next, () => device, held, engineId, itsKey, removeDial);
+      if (slot && next !== null)
+        endMade(slot, next, () => device, held, engineId, itsKey, removeDial);
       else {
         if (next !== null) leave(next);
         await held.close();
@@ -2142,7 +2171,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (before.kept?.device.id === device.id) {
           next.stop();
           await held.close();
-        } else await letGo(next, device.id, held);
+        } else if (!(await letGo(next, device.id, held)) && itsKey) {
+          slot?.remember({ engineId, key: itsKey, deviceId: device.id, token: device.token });
+        }
+        slot?.release();
         refresh();
         return CONNECT_FAILED;
       }
@@ -2160,6 +2192,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       };
       if (!machines.includes(machine)) machines.push(machine);
     }
+    slot?.release();
     // The same machine again: what its last client read stays shown until this one reads it.
     // Never from another engine, such as one installed there afresh.
     const last = before.client?.state;

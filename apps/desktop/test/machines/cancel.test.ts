@@ -623,13 +623,13 @@ it("#6058: a failed rename leaves no partial removal and the next write seals it
   const { dir, path, box } = protectedStore();
   const pending = cancelledDevices(path, box);
   const entry = { engineId: "engine", key: "key", deviceId: "device", token: "stand-in" };
-  pending.remember(entry);
+  reserve(pending).remember(entry);
   await pending.flush();
   const name = (await readdir(dir))[0]!;
   const file = join(dir, name);
   await unlink(file);
   await mkdir(file);
-  pending.remember(entry);
+  reserve(pending).remember(entry);
   await pending.flush();
   expect(await readdir(dir)).toEqual([name]);
   await rmdir(file);
@@ -678,4 +678,96 @@ it("#6058: a quit just before rename leaves a sealed removal to finish and no ot
   expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
   expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
   expect((await readdir(store.dir)).sort()).toEqual(["machine", other]);
+});
+
+type Pending = ReturnType<typeof cancelledDevices>;
+
+function reserve(pending: Pending, computer = "Study") {
+  const slot = pending.reserve(computer);
+  if ("waiting" in slot) throw new Error("No room for a removal.");
+  return slot;
+}
+
+async function unsaved(count: number) {
+  const store = protectedStore();
+  store.box.available = async () => false;
+  const cancelled = cancelledDevices(store.path, store.box);
+  for (let i = 0; i < count; i++) {
+    reserve(cancelled).remember({
+      engineId: `other-${i}`,
+      deviceId: `device-${i}`,
+      key: "key",
+      token: "stand-in",
+    });
+  }
+  await cancelled.flush();
+  return { ...store, cancelled };
+}
+
+it("#6058: a full list keeps every unsaved device and retries removal before pairing again", async () => {
+  const store = await unsaved(99);
+  const { runtime, run, fake, box, device } = await leftBehind(store);
+  const dropped = dropRemoval();
+  const before = (await box.devices()).map(({ id }) => id).sort();
+  const stopped = await run(() => runtime.add("box"));
+  expect(dropped.lost).toHaveBeenCalledOnce();
+  expect(stopped.status).toBe("stopped");
+  expect(stopped.results.connect).toEqual({ state: "removals-full", waiting: "Study" });
+  expect((await box.devices()).map(({ id }) => id).sort()).toEqual(before);
+  expect(fake.dials).toHaveLength(3);
+  expect(store.cancelled.full).toBe(true);
+  dropped.restore();
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  // Both the removal and the new connection have given their slot back.
+  expect(store.cancelled.full).toBe(false);
+  reserve(store.cancelled);
+  expect(store.cancelled.full).toBe(true);
+});
+
+it("#6058: a full list retries saving other computers before refusing a new pairing", async () => {
+  const store = await unsaved(100);
+  const { runtime, run, fake, box } = await pc({}, { store });
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  expect(fake.dials).toEqual([]);
+  expect(await box.devices()).toEqual([]);
+  store.box.available = async () => true;
+  expect((await run(() => runtime.add("box"))).status).toBe("done");
+  expect((await readdir(store.dir)).filter((name) => name.includes(".cancelled-"))).toHaveLength(
+    100,
+  );
+  expect(store.cancelled.full).toBe(false);
+});
+
+it("#6058: a full list lets a saved computer connect and reconnect without a new device", async () => {
+  const store = await unsaved(99);
+  const { runtime, run, fake, box, connected } = await added({}, { store });
+  reserve(store.cancelled).remember({
+    engineId: "another",
+    deviceId: "last",
+    key: "key",
+    token: "stand-in",
+  });
+  expect(store.cancelled.full).toBe(true);
+  const before = (await box.devices()).map(({ id }) => id).sort();
+  expect((await run(() => runtime.connectAgain())).status).toBe("done");
+  const opened = fake.dials.length;
+  await fake.drop();
+  await vi.waitFor(() => expect(fake.dials.length).toBeGreaterThan(opened));
+  await connected();
+  expect((await box.devices()).map(({ id }) => id).sort()).toEqual(before);
+  expect(store.cancelled.full).toBe(true);
+});
+
+it("#6058: a pairing reserves the last slot before a yes and returns it when nobody says yes", async () => {
+  const store = await unsaved(99);
+  const { runtime, shows, fake, box } = await pc({ pair: "door" }, { store, boxed: waiting });
+  const tablet = await answering(box.owner, box.engine.port);
+  runtime.add("box");
+  await shows(() => runtime.setup.join !== null);
+  expect(store.cancelled.reserve("Another")).toEqual({ waiting: "Study" });
+  await tablet.says(false);
+  await vi.waitFor(() => expect(fake.calls.at(-1)).toBe("close"));
+  expect(store.cancelled.full).toBe(false);
+  expect((await box.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
 });
