@@ -2161,8 +2161,15 @@ export type BridgeResultByType = {
   sendQueuedNow: void;
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
   takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
-  /** "unsure" when the engine can't say, or can't keep it from arriving still. */
-  findSent: { found: "sent" | "not-sent" | "unsure" };
+  /**
+   * "unsure" when the engine can't say, or can't keep it from arriving still. `reason`: why it came
+   * back, when the host that sent it is still there: its page alone was loaded again.
+   */
+  findSent:
+    | { found: "sent" }
+    | { found: "unsure" }
+    | { found: "not-sent"; reason?: string }
+    | { found: "taken-back"; reason: string };
   unlinkThread: void;
   startCall: { callId: string };
   endCall: void;

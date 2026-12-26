@@ -2,13 +2,19 @@
 // answered they are kept in the browser's storage, beside the drafts and as long as they are. When
 // the app ends meanwhile, the next start finds them here, asks the engine what became of them, and
 // puts those it doesn't have back in their box. Nothing kept here is ever sent by itself.
-import { attachmentInfoOf, type AttachmentInfo, type MenuRow } from "@clawtrate/core";
+import {
+  attachmentInfoOf,
+  type AttachmentInfo,
+  type BridgeCommand,
+  type BridgeResultFor,
+  type MenuRow,
+} from "@clawtrate/core";
 import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
 import type { HeldQuote } from "./quotes.ts";
 
-/** What became of one: in its chat, not there and never to be, or neither can be said. */
-export type Became = "sent" | "not-sent" | "unsure";
+/** What became of one, as the host says it. */
+export type Became = BridgeResultFor<Extract<BridgeCommand, { type: "findSent" }>>;
 /** A file of it: with `info` the engine keeps it, else its bytes were in the app that ended. */
 export type KeptSendFile = {
   name: string;
@@ -47,8 +53,12 @@ const here = new Map<string, { key: string; dropped?: true }>();
 onDropped((which) => {
   for (const each of here.values()) if (which(each.key)) each.dropped = true;
 });
+/** Those to ask about once more, as they were asked for while this window did already. */
+const again = new Set<string>();
 /** What this window finds there from before it wasn't sent by it. */
 const started = Date.now();
+/** Those it sent since and has let go of (`leaves`). */
+const left = new Set<string>();
 const lockOf = (id: string) => `clawtrate.sending.${id}`;
 /** What every window of the app sees, and what ends with the window that holds it. */
 const locks = (): LockManager | undefined => globalThis.navigator?.locks;
@@ -68,6 +78,7 @@ export function keepSend(key: string, send: KeptSend) {
   const end = () => {
     ended = true;
     here.delete(send.id);
+    again.delete(send.id);
     free();
   };
   return {
@@ -93,6 +104,13 @@ export function keepSend(key: string, send: KeptSend) {
     /** It is back and stays kept, as the box isn't free. False when the storage has none of it. */
     waits(said: Why, files: KeptSendFile[]) {
       if (ended || !kept || !put(name, { ...send, emptied: true, files, said })) return false;
+      end();
+      return true;
+    },
+    /** Its answer can't come any more: it stays kept, to be asked for. False with none kept. */
+    leaves() {
+      if (ended || !kept) return false;
+      left.add(send.id);
       end();
       return true;
     },
@@ -137,7 +155,7 @@ function read(name: string): KeptSend | null {
   }
 }
 
-/** What the browser keeps for the drafts `keys`, the one pressed last first. */
+/** What the browser keeps for the drafts `keys`, in the order they were pressed. */
 function keptFor(keys: readonly string[]): { name: string; send: KeptSend }[] {
   try {
     const store = storage();
@@ -147,17 +165,17 @@ function keptFor(keys: readonly string[]): { name: string; send: KeptSend }[] {
         const send = read(name);
         return send === null ? [] : [{ name, send }];
       })
-      .sort((a, b) => b.send.at - a.send.at);
+      .sort((a, b) => a.send.at - b.send.at);
   } catch {
     return [];
   }
 }
 
 /**
- * What an app that ended left on its way for the drafts `keys`, and what waits there for a free box.
- * `ask` says what became of a message; one it can't say of yet is left for the next time. Each goes
- * to `settle` with that, the one pressed last first, so each in front of the ones after it: null once
- * it is over, else why it is back while it waits on. Then `stored` is told that it is kept no more.
+ * What a page that ended left on its way for the drafts `keys`, and what waits there for a free box.
+ * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
+ * say of yet is left for the next time. Each goes to `settle` with that: null once it is over, else
+ * why it is back while it waits on. Then `stored` is told that it is kept no more.
  */
 export async function recoverSends(
   keys: readonly string[],
@@ -165,8 +183,10 @@ export async function recoverSends(
   settle: (send: KeptSend, became: Became) => Why | null,
   stored: () => void,
 ): Promise<void> {
-  const recover = async (name: string, send: KeptSend) => {
-    const became = send.said || send.newTask ? "unsure" : await ask(send);
+  // Not before the shell has opened the chat, as it does once the box is first drawn.
+  await null;
+  const over = async (name: string, send: KeptSend) => {
+    const became: Became = send.said || send.newTask ? { found: "unsure" } : await ask(send);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return;
     const said = settle(send, became);
@@ -176,24 +196,27 @@ export async function recoverSends(
       stored();
     } else if (!send.said) put(name, { ...send, emptied: true, said });
   };
-  for (const { name, send } of keptFor(keys)) {
-    if (here.has(send.id)) continue;
+  const recover = async (name: string, send: KeptSend): Promise<void> => {
+    if (here.has(send.id)) return void again.add(send.id);
     // Where windows can't see each other's locks, another may be sending one pressed since.
-    if (!locks() && !send.said && send.at >= started) continue;
+    if (!locks() && !send.said && send.at >= started && !left.has(send.id)) return;
     here.set(send.id, { key: "" });
     try {
       // Held by the window that sends it, or that asks already: that one gives it back.
       const shared = locks();
       if (shared)
         await shared.request(lockOf(send.id), { ifAvailable: true }, (lock) =>
-          lock ? recover(name, send) : undefined,
+          lock ? over(name, send) : undefined,
         );
-      else await recover(name, send);
+      else await over(name, send);
     } catch {
-      // Not connected any more: asked again on the next connection.
-      break;
+      // Not connected: asked again on the next connection.
     } finally {
       here.delete(send.id);
     }
-  }
+    // That connection came before this answer, or its box was free meanwhile.
+    const now = again.delete(send.id) ? read(name) : null;
+    if (now !== null) await recover(name, now);
+  };
+  await Promise.all(keptFor(keys).map(({ name, send }) => recover(name, send)));
 }

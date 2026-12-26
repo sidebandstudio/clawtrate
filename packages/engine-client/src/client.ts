@@ -135,6 +135,8 @@ export type Outgoing = { readonly id: string; readonly now?: true };
 export const SENDS_ITSELF_MS = 10 * 60_000;
 /** One whose connection ended later than that is still looked for in its task this long. */
 const LAST_LOOK_MS = 30_000;
+/** How many messages that ended here this client remembers the end of (`ended`). */
+const MAX_ENDS = 64;
 
 /** Why a message came back to the composer, in the words its person reads (`GivenBack`). */
 export const BACK = {
@@ -389,8 +391,11 @@ export interface EngineClient extends HostClient {
    * given back (`BACK.taken`). False when no such row is on its way here.
    */
   takeBack(taskId: string, rowId: string): boolean;
-  /** Resolves once no message of `sending` with this id is on its way here, however it ended. */
-  settled(id: string): Promise<void>;
+  /**
+   * How the message this client sent (`sending`) as `id` ended, once it has: null when the engine
+   * took it, else why it came back. Undefined for one it didn't send, or has forgotten.
+   */
+  ended(id: string): Promise<Error | null | undefined>;
   /**
    * Closes the id a message was sent under, so it can't come any more once its words are back: the
    * id of the message its engine had taken already, or false once it is closed. Null when that
@@ -733,6 +738,9 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * Never matched by words or time. In memory, and only of the engine this client speaks to.
    */
   const sendings = new Map<string, Going>();
+  /** How each message of `sending` ends, also for a page that is loaded again meanwhile. */
+  const ends = new Map<string, Promise<Error | null>>();
+  const over: string[] = [];
   /** `sendingNew`'s commands while their answers are out, kept as `sendings` are. */
   const sendingsNew = new Set<Sent>();
   /** Why the last Stop of a turn didn't go through, by the turn, while it runs on (`stopTurn`). */
@@ -1999,7 +2007,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         if (going.ended) return going.over;
         return send({ id, ...(how && { now: true as const }) });
       });
-      return Promise.race([sending, going.over]).then(
+      const answer = Promise.race([sending, going.over]).then(
         (made) => {
           going.settled();
           settle();
@@ -2041,6 +2049,15 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           throw error instanceof OutcomeUnknownError ? new Error(NOT_CONNECTED) : error;
         },
       );
+      const end = answer.then(
+        () => null,
+        (error: Error) => (unansweredSend(error) ? null : error),
+      );
+      ends.set(id, end);
+      void end.then(() => {
+        if (over.push(id) > MAX_ENDS) ends.delete(over.shift()!);
+      });
+      return answer;
     },
     sendingNew(kind, payload) {
       const sent = startSend(randomId());
@@ -2070,9 +2087,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       going.end(new GivenBack(BACK.taken, "send-taken-back"));
       return true;
     },
-    async settled(id) {
-      await sendings.get(id)?.done;
-    },
+    ended: async (id) => ends.get(id),
     settleSend,
     replacedBy(by) {
       took = by;

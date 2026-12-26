@@ -17,6 +17,7 @@ import {
   MAX_MESSAGE_JSON_CHARS,
   MAX_QUOTES,
   quotedMessage,
+  HostReplyLost,
   newSendId,
   randomId,
   RECORDING_KEPT,
@@ -87,6 +88,7 @@ import {
   unkeptDrafts,
   writeDraft,
 } from "./kept-drafts.ts";
+import { asPressed, cameBack } from "./came-back.ts";
 import { attachedAs, keepFiles, keepsFilesAway, keptFilesOf, type Attached } from "./kept-files.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
@@ -494,6 +496,7 @@ export function fieldEscape(
 }
 
 const STILL_IN_COMPOSER = "This message is still in the composer.";
+const COULDNT_SEND = "Couldn't send this message.";
 export const UNCONFIRMED = "Couldn't confirm this message.";
 export const TAKEN_BACK = "Message taken back.";
 /** A message on its way as the app ended, back in its box (`kept-sends.ts`). */
@@ -508,6 +511,13 @@ export const CAME_BACK = {
     reason: "It may have arrived. Look in the chat before you send it again.",
   },
 };
+/** The same, or why it came back while its page was loaded again, as said in the page that sent it. */
+export const whyCameBack = (became: Exclude<Became, { found: "sent" }>) =>
+  became.found === "taken-back"
+    ? { title: TAKEN_BACK, reason: became.reason }
+    : became.found === "not-sent" && became.reason !== undefined
+      ? { title: COULDNT_SEND, reason: became.reason }
+      : CAME_BACK[became.found];
 
 export type Notice = {
   id: string;
@@ -1189,12 +1199,12 @@ export function Composer({
   // once the chat can be read and its task is listed, and only after the shell has opened it, which
   // it does as this is first drawn: a chat not open yet has no list to read. A read that failed is
   // asked again only once either changes; until then the chip stays.
-  const cameBack = useRef(tokens);
+  const chipsBack = useRef(tokens);
   const taskListed = useClawtrateSelector(
     (state) => state.tasksByBot[bot.id]?.some((task) => task.key === taskKey) === true,
   );
   useEffect(() => {
-    const chips = cameBack.current.filter((chip) => !chip.attach);
+    const chips = chipsBack.current.filter((chip) => !chip.attach);
     if (!connected || !taskListed || chips.length === 0) return;
     const listed = async ({ name, insert }: MenuRow) => {
       const query = name.slice(0, MAX_MENU_QUERY_CHARS);
@@ -1204,7 +1214,7 @@ export function Composer({
     const settle = (still: boolean[]) => {
       // Sent before the answer came: its message goes as it was pressed.
       if (submitting.current) return;
-      cameBack.current = [];
+      chipsBack.current = [];
       const now = readDraftChips(draftHome(draftNow.current));
       const gone = chips.filter((chip, at) => !still[at] && now.includes(chip));
       if (gone.length === 0) return;
@@ -1216,8 +1226,9 @@ export function Composer({
     });
     return () => clearTimeout(asking);
   }, [connected, taskListed, bridge, taskKey, setTokens, restoreWords]);
-  // A message this chat's box sent as the app ended: its engine is asked for it, and one it doesn't
-  // have is back in front of what is in the box. A stand-in's, as its conversation arrived since.
+  // A message this chat's box sent as the app ended or its page was loaded again: its host is asked
+  // for it, and one that didn't go is back in front of what is in the box. A stand-in's, as its
+  // conversation arrived since.
   const isMain = useClawtrateSelector(
     (state) =>
       state.tasksByBot[bot.id]?.some((task) => task.key === taskKey && task.isMain === true) ===
@@ -1270,6 +1281,21 @@ export function Composer({
     writeDraftChips(home, readDraftChips(home));
     writeDraftTasks(home, readDraftTasks(home));
   }, []);
+  /** The words of a message that didn't go, back among those that did so before, as pressed. */
+  const restoreSent = useCallback(
+    (at: number, words: string) => {
+      const home = draftHome(draftNow.current);
+      const box = readDraft(home);
+      const back = cameBack(home, { at, text: words }, box);
+      // Words being dictated go on where they were.
+      const moved = (place: number) =>
+        place < back.from ? place : Math.min(place, box.length) + back.text.length - box.length;
+      const { start, end } = dictatedAt.current;
+      dictatedAt.current = { start: moved(start), end: moved(end) };
+      setText(back.text);
+    },
+    [setText],
+  );
   /** Null once it is in its chat or back in the box, else why it is back while it waits for that. */
   const comeBack = useCallback(
     (send: KeptSend, became: Became) => {
@@ -1280,7 +1306,7 @@ export function Composer({
         !send.emptied &&
         box.startsWith(send.text) &&
         readDraftHandTo(home)?.botId === send.handTo?.botId;
-      if (became === "sent") {
+      if (became.found === "sent") {
         if (!there) return null;
         setText(box.slice(send.text.length).replace(/^\s+/, ""));
         setHandTo(null);
@@ -1292,11 +1318,11 @@ export function Composer({
         for (const { id } of send.quotes) removeQuote(place, id);
         return null;
       }
-      const why = send.said ?? CAME_BACK[became];
+      const why = send.said ?? whyCameBack(became);
       const queuedOn = send.queueFor ?? null;
       if (!there && (submitting.current || boxTaken(send.handTo, queuedOn))) return why;
       if (!there) {
-        if (send.text !== "") restoreWords(send.text, "failed send");
+        if (send.text !== "") restoreSent(send.at, send.text);
         setHandTo(send.handTo);
       }
       if (queuedOn !== null) queueAgain(queuedOn);
@@ -1328,7 +1354,7 @@ export function Composer({
     [
       boxTaken,
       queueAgain,
-      restoreWords,
+      restoreSent,
       setText,
       setHandTo,
       changeFiles,
@@ -1536,17 +1562,17 @@ export function Composer({
   useLayoutEffect(() => {
     asksNow.current = asks ? { question: queueQuestion, secret } : null;
   }, [asks, queueQuestion, secret]);
-  // What came back and waits for the box goes in once that is free.
+  // What came back and waits for the box goes in once that is free. Also with no connection: the
+  // host may have it on its way still, or have seen its end.
   const boxFree =
     !answering &&
     !asks &&
     handTo === null &&
     !holdsContent({ text, files, tokens, quotes, linked: taskKeys });
   useEffect(() => {
-    if (!engine || !connected || !keepsFilesAway(gateway)) return;
+    if (!engine || !keepsFilesAway(gateway)) return;
     const keys = [draftKey, ...(isMain ? [`${gateway}|${mainTaskKey(bot.id)}`] : [])];
-    const ask = async ({ id }: KeptSend) =>
-      (await bridge.invoke({ type: "findSent", key: taskKey, sendId: id })).found;
+    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     void recoverSends(keys, ask, comeBack, storeDraft);
   }, [
     engine,
@@ -1926,6 +1952,7 @@ export function Composer({
       const goingTo = handTo;
       // On the disk before the box is empty, and until its engine has it. Never a secret.
       const sendId = goingTo ? randomId() : newSendId();
+      const pressed = Date.now();
       const withIt = how === "new-task" ? null : (reading?.file ?? null);
       // Meant as a message, it doesn't come back as an answer.
       const queuedOn = how === "hold" ? null : view.queueQuestion;
@@ -1936,7 +1963,7 @@ export function Composer({
       const keptSend =
         engine && keepsFilesAway(gateway) && !secretNow.current && !isSecretDraft(draftKey)
           ? keepSend(draftKey, {
-              ...{ id: sendId, at: Date.now(), text: words, handTo: goingTo },
+              ...{ id: sendId, at: pressed, text: words, handTo: goingTo },
               ...(how === "new-task" && { newTask: true }),
               ...(queuedOn !== null && { queueFor: queuedOn }),
               chips: chips.map(({ kind, name, insert }) => ({ kind, name, insert })),
@@ -2054,10 +2081,13 @@ export function Composer({
         const { title, reason } = said;
         if (full && keptSend?.waits({ title, reason }, back.map(asKept))) return false;
         if (asBefore) {
+          asPressed(home, pressed, before);
           setText(before);
           setHandTo(goingTo);
+        } else if (!full) {
+          if (words !== "") restoreSent(pressed, words);
+          setHandTo(goingTo);
         } else if (words !== "") restoreMeant({ text: words, handTo: goingTo }, "failed send");
-        else if (!full) setHandTo(goingTo);
         if (queuedOn !== null) queueAgain(queuedOn);
         changeFiles((current) => [...back, ...current.filter((file) => !taken.includes(file))]);
         if (missingFiles.length) setMissingFiles(missingFiles);
@@ -2181,22 +2211,27 @@ export function Composer({
           if (how === "new-task") onNotice(unconfirmedNewTask(error, bot.name));
           return;
         }
+        // The browser lost its host, which may have it: it is asked for once that is back.
+        const cut = error instanceof HostReplyLost;
+        if (cut && keptSend?.leaves()) return;
         const back = refusedWith(error);
         const week = refusedWeekLimit(error);
         // Beside the limit's buttons stands its own sentence: a missing file says so on its chip.
         const reason =
           (week ? null : missingFilesReason(back)) ??
           (error instanceof Error ? error.message : String(error));
-        const said = {
-          title: unsureSend(error)
-            ? UNCONFIRMED
-            : takenBackSend(error)
-              ? TAKEN_BACK
-              : how === "new-task"
-                ? "Couldn't start a new task."
-                : "Couldn't send this message.",
-          reason,
-        };
+        const said = cut
+          ? CAME_BACK.unsure
+          : {
+              title: unsureSend(error)
+                ? UNCONFIRMED
+                : takenBackSend(error)
+                  ? TAKEN_BACK
+                  : how === "new-task"
+                    ? "Couldn't start a new task."
+                    : COULDNT_SEND,
+              reason,
+            };
         const inBox = putBack(said, back);
         send.settle(!inBox);
         if (!inBox) return;
@@ -2256,6 +2291,7 @@ export function Composer({
       boxAnswers,
       boxTaken,
       queueAgain,
+      restoreSent,
       storeDraft,
       setPicker,
       onAnnounce,

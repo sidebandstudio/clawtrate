@@ -749,6 +749,24 @@ describe("what became of a message sent before", () => {
     expect(await find(me, key, newSendId())).toBe("unsure");
   });
 
+  it("#5864: a page that was loaded again is told why one sent before that came back", async () => {
+    const { me, key, line } = await idle();
+    line.dead = true;
+    const id = newSendId();
+    const ended = endOf(sendAs(me, key, "Next", id));
+    await expect.poll(() => rows(me, key).length).toBe(1);
+    const found = me.apply({ type: "findSent", key, sendId: id });
+    await me.apply({ type: "cancelQueued", key, messageId: rows(me, key)[0]!.id });
+    expect(await found).toEqual({ found: "taken-back", reason: BACK.taken });
+    expect(takenBackSend(await ended)).toBe(true);
+    // Also with no connection.
+    await drop(me);
+    const refused = newSendId();
+    expect(await endOf(sendAs(me, key, "Then", refused))).toMatchObject({ message: NOT_CONNECTED });
+    const answer = await me.apply({ type: "findSent", key, sendId: refused });
+    expect(answer).toEqual({ found: "not-sent", reason: NOT_CONNECTED });
+  });
+
   it("#5864: one still on its way here is waited for", async () => {
     let lost = true;
     const { me, key } = await idle({

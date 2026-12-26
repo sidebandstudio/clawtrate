@@ -8,6 +8,7 @@
 import {
   DRAFT_DISCARD_EMOJI,
   drawsDraftCard,
+  HostReplyLost,
   MAX_OUTBOX,
   namesOutgoing,
   newSendId,
@@ -46,7 +47,15 @@ import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { CAME_BACK, ShelfRow, TAKEN_BACK, UNCONFIRMED, useWhyBack } from "./Composer.tsx";
+import { cameBack } from "./came-back.ts";
+import {
+  CAME_BACK,
+  ShelfRow,
+  TAKEN_BACK,
+  UNCONFIRMED,
+  useWhyBack,
+  whyCameBack,
+} from "./Composer.tsx";
 import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
 import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
@@ -1312,11 +1321,10 @@ export function ThreadView({
   // as its thread is opened after the app ended.
   const engine = draftKey.startsWith('["engine:');
   const why = useWhyBack(draftKey);
-  /** A reply that didn't go is ahead of anything typed since, with why. */
+  /** A reply that didn't go is ahead of anything typed since, as it was pressed `at`, with why. */
   const putBack = useCallback(
-    (words: string, said: Omit<Why, "id"> | null) => {
-      const current = readDraft(draftKey);
-      writeDraft(draftKey, current.trim() ? `${words}\n${current}` : words);
+    (at: number, words: string, said: Omit<Why, "id"> | null) => {
+      writeDraft(draftKey, cameBack(draftKey, { at, text: words }, readDraft(draftKey)).text);
       threadListeners.forEach((listener) => listener());
       if (said) sayWhy(draftKey, said);
     },
@@ -1324,11 +1332,10 @@ export function ThreadView({
   );
   const [taskKey, online] = [env?.taskKey, env?.connected === true];
   useEffect(() => {
-    if (!engine || !online || taskKey === undefined) return;
-    const ask = async ({ id }: KeptSend) =>
-      (await bridge.invoke({ type: "findSent", key: taskKey, sendId: id })).found;
+    if (!engine || taskKey === undefined) return;
+    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     const settle = (send: KeptSend, became: Became) => {
-      if (became !== "sent") putBack(send.text, CAME_BACK[became]);
+      if (became.found !== "sent") putBack(send.at, send.text, whyCameBack(became));
       return null;
     };
     const stored = () => writeDraft(draftKey, readDraft(draftKey));
@@ -1428,10 +1435,10 @@ export function ThreadView({
   const send = async (pastWeek = false) => {
     const body = text.trim();
     if (!body) return;
-    const sendId = newSendId();
+    const [sendId, pressed] = [newSendId(), Date.now()];
     const none = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
     const kept = engine
-      ? keepSend(draftKey, { id: sendId, at: Date.now(), text: body, ...none })
+      ? keepSend(draftKey, { id: sendId, at: pressed, text: body, ...none })
       : null;
     endWhy(draftKey);
     setText("");
@@ -1458,6 +1465,9 @@ export function ThreadView({
     } catch (failure) {
       // The engine took it, or its chat was deleted meanwhile: nothing comes back.
       if (unansweredSend(failure) || kept?.dropped()) return;
+      // The browser lost its host, which may have it: it is asked for once that is back.
+      const cut = failure instanceof HostReplyLost;
+      if (cut && kept?.leaves()) return;
       const reason = failure instanceof Error ? failure.message : String(failure);
       const refused = refusedWeekLimit(failure);
       const title = unsureSend(failure)
@@ -1465,7 +1475,7 @@ export function ThreadView({
         : takenBackSend(failure)
           ? TAKEN_BACK
           : "Couldn't send this reply:";
-      putBack(body, refused ? null : { title, reason });
+      putBack(pressed, body, refused ? null : cut ? CAME_BACK.unsure : { title, reason });
       if (refused) setAtLimit({ refused, reason });
     } finally {
       kept?.settled();

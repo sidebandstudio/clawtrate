@@ -2,12 +2,13 @@
 import {
   type BridgeCommand,
   type ReplyQuote,
+  takenBackSend,
   unansweredSend,
   unsureSend,
   type QuestionAnswer,
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
-import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
+import { arrivedSend, BACK, type EngineClient, type Outgoing } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError, Withdrawn } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
 import { ANSWER, cardId, drawnAs, optionFor } from "../fold/cards.ts";
@@ -289,12 +290,18 @@ export const TASK_COMMANDS = {
     if (client.endWait(mine(command.key), command.messageId, "now")) return;
     await client.command("queued.send-now", { messageId: command.messageId });
   },
-  // One still on its way here is waited for first: until then nothing can be said of it.
+  // One still on its way here is waited for first: until then nothing can be said of it. One that
+  // ended here says why; of one that couldn't be known then, the engine may know by now.
   async findSent({ key, sendId }, { client, mine }) {
     const taskId = mine(key);
-    await client.settled(sendId);
+    const end = await client.ended(sendId);
+    if (end === null) return { found: "sent" };
+    if (end !== undefined && !unsureSend(end))
+      return { found: takenBackSend(end) ? "taken-back" : "not-sent", reason: end.message };
+    if (end !== undefined && !client.sendsNow()) return { found: "unsure" };
     const became = await client.settleSend(taskId, sendId);
-    if (became !== null) return { found: became === false ? "not-sent" : "sent" };
+    if (became === false) return { found: "not-sent", ...(end && { reason: BACK.lost }) };
+    if (became !== null) return { found: "sent" };
     // Its chat may have it all the same. Not there, it may still arrive.
     const held = await client.holds(taskId, sendId);
     if (held === null && !client.sendsNow()) throw new Error(NOT_CONNECTED);

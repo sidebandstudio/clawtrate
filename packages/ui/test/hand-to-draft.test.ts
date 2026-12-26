@@ -187,6 +187,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     expect([box.chip(), box.text()]).toEqual([null, "Thanks."]);
     expect(box.notices).toEqual([]);
     await box.type("");
+    await waitUntil(() => box.text() !== "", "the message in the box");
     expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
     expect(box.notices).toMatchObject([{ title: "Couldn't send this message.", back: true }]);
     await box.leave();
