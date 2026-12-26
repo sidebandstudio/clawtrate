@@ -270,6 +270,21 @@ export const CLOSE_GRACE_MS = 1000;
  */
 export const PING_INTERVAL_MS = 30_000;
 
+/** Saving a skill first reads its file to keep the rest of the front matter. */
+function savesFile(frame: ClientFrame & { t: "read" | "call" }): boolean {
+  if (frame.t === "read") {
+    const { name } = frame.payload;
+    return frame.kind === "bot.file" && typeof name === "string" && name.startsWith("skills/");
+  }
+  return (
+    frame.kind === "bot.file.write" ||
+    frame.kind === "bot.memory.item" ||
+    frame.kind === "bot.memory.add" ||
+    frame.kind === "profile.memory.item" ||
+    frame.kind === "profile.memory.add"
+  );
+}
+
 /** The time and the timers the server uses; tests pass one they move by hand. */
 export interface ServerClock {
   now(): number;
@@ -3703,13 +3718,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           // No temporary file or open handle survives the wait.
           if (
             retries < 5 &&
-            frame.t === "call" &&
-            (frame.kind === "bot.file.write" ||
-              frame.kind === "bot.memory.item" ||
-              frame.kind === "bot.memory.add") &&
             answer.t === "answer" &&
             !answer.ok &&
-            (answer.reason === FILE_HELD || answer.reason === FILE_MAY_BE_HELD)
+            (answer.reason === FILE_HELD || answer.reason === FILE_MAY_BE_HELD) &&
+            savesFile(frame)
           ) {
             clock.after(100, () => receive(connection, frame, retries + 1));
             return;

@@ -904,12 +904,13 @@ export function replace(
   return undefined;
 }
 
-/** Takes `line` out of `file`'s archive again; left there, a second Undo answers as it can. */
-function dropEntry(place: MemoryPlace, botId: string, file: MemoryFile, line: string): void {
+/** Whether the archive no longer holds the entry for a change that failed. */
+function dropEntry(place: MemoryPlace, botId: string, file: MemoryFile, line: string): boolean {
   try {
     changeArchive(place, botId, archiveOf(file), (text) => withoutLine(text, line));
+    return true;
   } catch {
-    // Left in the archive.
+    return false;
   }
 }
 
@@ -1478,7 +1479,18 @@ export function changeItem(
         at,
       );
     } catch (error) {
-      if (entry !== undefined) dropEntry(place, botId, file, entry);
+      // Replaying a held save after a failed rollback would add the same archive entry twice.
+      if (
+        entry !== undefined &&
+        !dropEntry(place, botId, file, entry) &&
+        error instanceof BotError &&
+        error.code === "unavailable"
+      ) {
+        throw new BotError(
+          "unavailable",
+          "the memory didn't change, but its archive still has a copy. Close any program using either file and try again",
+        );
+      }
       throw error;
     }
     if (found) return;

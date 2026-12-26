@@ -6,7 +6,7 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { hashText } from "../../src/bots/files.ts";
 import { createBot } from "../../src/bots/index.ts";
 import { botCallers } from "../../src/bots/work.ts";
-import { listMemory } from "../../src/memory/index.ts";
+import { listMemory, listProfile } from "../../src/memory/index.ts";
 import { testRecord } from "../helpers.ts";
 import { manualClock, owner, serve } from "../socket.ts";
 
@@ -41,13 +41,14 @@ async function setUp(name: string, ...failures: string[]) {
   const record = testRecord();
   const botsRoot = tempDir("held-saves-");
   createBot(botsRoot, { id: botId, name: "Bot", agent: "codex" });
-  const path = join(botsRoot, botId, name);
+  const profile = tempDir("held-profile-");
+  const path = name === "profile/USER.md" ? join(profile, "USER.md") : join(botsRoot, botId, name);
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, before);
   const files = () => readdirSync(dirname(path)).sort();
   const original = files();
   const clock = manualClock();
-  const server = await serve(record, { clock, callers: botCallers({ record, botsRoot }) });
+  const server = await serve(record, { clock, callers: botCallers({ record, botsRoot, profile }) });
   const peer = await owner(server.port);
   const attempts: number[] = [];
   disk.replacing = (target) => {
@@ -62,7 +63,10 @@ async function setUp(name: string, ...failures: string[]) {
     expect(await peer.next()).toEqual({ t: "pong" });
   };
   const read = () => readFileSync(path, "utf8");
-  const memory = () => listMemory({ record, botsRoot }, botId).items;
+  const memory = () =>
+    name === "profile/USER.md"
+      ? listProfile({ record, botsRoot, profile }).items
+      : listMemory({ record, botsRoot }, botId).items;
   return { attempts, clock, files, memory, original, path, peer, ping, read, save };
 }
 
@@ -75,7 +79,10 @@ it.each(["MEMORY.md", "AGENTS.md", "skills/notes/SKILL.md"])(
     for (let n = 0; n < 3; n++) {
       expect(e.read()).toBe(before);
       expect(e.files()).toEqual(e.original);
-      e.clock.advance(100);
+      e.clock.advance(99);
+      expect(e.attempts).toHaveLength(n + 1);
+      e.clock.advance(1);
+      expect(e.attempts).toHaveLength(n + 2);
     }
     expect(await saved).toMatchObject({ ok: true, value: { hash: hashText(text) } });
     expect(e.attempts).toEqual([0, 100, 200, 300]);
@@ -156,6 +163,41 @@ it("#6117: editing a memory retries without losing another item saved in the mea
   expect(await saved).toMatchObject({ ok: true });
   expect(e.read()).toBe(`${text}\n- Another item.\n`);
   expect(e.attempts).toEqual([0, 100]);
+});
+
+it.each(["add", "item"])("#6117: profile.memory.%s retries the same held profile", async (kind) => {
+  const e = await setUp("profile/USER.md", "EBUSY");
+  const payload = kind === "add" ? { text } : { id: e.memory()[0]!.id, text };
+  const saved = e.peer.call(`profile.memory.${kind}`, payload);
+  await e.ping();
+  e.clock.advance(100);
+  expect(await saved).toMatchObject({ ok: true });
+  expect(e.attempts).toEqual([0, 100]);
+  expect(e.read()).toBe(kind === "add" ? `${before}\n- ${text}` : text);
+});
+
+it("#6117: a failed archive rollback never repeats the same memory edit", async () => {
+  const e = await setUp("MEMORY.md", "EBUSY");
+  const archive = join(dirname(e.path), "archive", "memory.md");
+  let writes = 0;
+  const replacing = disk.replacing!;
+  disk.replacing = (target) => {
+    if (target === archive && ++writes === 2) {
+      throw Object.assign(new Error("held"), { code: "EBUSY" });
+    }
+    replacing(target);
+  };
+  const saved = e.peer.call("bot.memory.item", { botId, id: e.memory()[0]!.id, text });
+  await e.ping();
+  for (let n = 0; n < 5; n++) e.clock.advance(100);
+  expect(readFileSync(archive, "utf8").match(/<!-- archived /g)).toHaveLength(1);
+  expect(e.attempts).toEqual([0]);
+  expect(e.read()).toBe(before);
+  expect(await saved).toMatchObject({
+    ok: false,
+    reason:
+      "The memory didn't change, but its archive still has a copy. Close any program using either file and try again.",
+  });
 });
 
 it("#6117: a held save ends when its connection closes", async () => {
