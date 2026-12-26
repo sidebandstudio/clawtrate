@@ -68,8 +68,9 @@ export const ICONS: Record<GoogleAbility, ReactNode> = {
 };
 
 /**
- * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
- * a bot's page to the account's card. With no account, or neither there, to the page's title.
+ * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, with
+ * none chosen to the first, or on a bot's page to the account's card. With no account, or neither
+ * there, to the page's title.
  */
 function landOnTab(accountId: string | null) {
   const now = document.activeElement;
@@ -78,7 +79,7 @@ function landOnTab(accountId: string | null) {
     accountId === null
       ? null
       : document.querySelector<HTMLElement>(
-          `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+          `.cx-tabs [role="tab"][tabindex="0"], [data-bot-account="${CSS.escape(accountId)}"]`,
         );
   (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
 }
@@ -117,6 +118,7 @@ export function AccountPage({
   account: GoogleAccount | undefined;
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
+  /** None while there is no bot, or once the one chosen is gone. */
   bot: Bot | undefined;
   busy: boolean;
   answer: string | null;
@@ -163,11 +165,27 @@ export function AccountPage({
         )}
       </div>
     );
-  else if (!bot)
+  else if (bots.length === 0)
     permissions = (
       <div className="sp-group">
         <p className="cx-line">{ACCESS_WORDS.noBots}</p>
       </div>
+    );
+  else if (!bot)
+    permissions = (
+      <SettingsGroup heading={ACCESS_WORDS.permissions}>
+        <BotTabs bots={bots} bot={undefined} base={id} onBot={onBot} />
+        <div
+          className="cx-panel"
+          role="tabpanel"
+          id={`${id}-panel`}
+          aria-label={ACCESS_WORDS.permissions}
+        >
+          <p className="cx-line" data-testid="access-bot-gone">
+            {ACCESS_WORDS.botGone}
+          </p>
+        </div>
+      </SettingsGroup>
     );
   else {
     permissions = (
@@ -406,7 +424,7 @@ export function AccessEnd({
 /**
  * A tab for each bot, its face and name. Many scroll sideways inside the row, the chosen one kept
  * in view; the arrow keys, Home and End choose another in the same press, and take the keyboard
- * with them.
+ * with them. With none chosen the keyboard comes in on the first.
  */
 function BotTabs({
   bots,
@@ -415,12 +433,16 @@ function BotTabs({
   onBot,
 }: {
   bots: readonly Bot[];
-  bot: Bot;
+  bot: Bot | undefined;
   /** The page's id: each tab's is `<base>-tab-<bot>`, and the panel's `<base>-panel`. */
   base: string;
   onBot: (botId: string) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const at = Math.max(
+    0,
+    bots.findIndex((each) => each.id === bot?.id),
+  );
   useLayoutEffect(() => {
     const list = row.current;
     const tab = list?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -429,9 +451,8 @@ function BotTabs({
     const end = start + tab.offsetWidth;
     if (start < list.scrollLeft) list.scrollLeft = start;
     else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth;
-  }, [bot.id]);
+  }, [bot?.id]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = bots.findIndex((each) => each.id === bot.id);
     const next =
       event.key === "ArrowRight"
         ? (at + 1) % bots.length
@@ -456,15 +477,15 @@ function BotTabs({
       ref={row}
       onKeyDown={onKeyDown}
     >
-      {bots.map((each) => (
+      {bots.map((each, index) => (
         <button
           key={each.id}
           type="button"
           role="tab"
           id={`${id}-tab-${each.id}`}
-          aria-selected={each.id === bot.id}
+          aria-selected={each.id === bot?.id}
           aria-controls={`${id}-panel`}
-          tabIndex={each.id === bot.id ? 0 : -1}
+          tabIndex={index === at ? 0 : -1}
           onClick={() => onBot(each.id)}
         >
           <Avatar bot={each} className="cx-avatar" />

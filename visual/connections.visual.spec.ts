@@ -105,6 +105,36 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("waiting"));
       });
 
+      test("#5910: once the bot chosen is gone the page offers no switch until the person chooses another", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme);
+        const shown = await account(page, "desk@example.com");
+        await tab(page, "Pip").click();
+        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        await calendar.focus();
+        await record(page, { without: "pip" });
+        await expect(shown.getByTestId("access-bot-gone")).toHaveText(
+          "That bot is gone. Choose another.",
+        );
+        await expect(page.getByTestId("b-announcer")).toHaveText(
+          "That bot is gone. Choose another.",
+        );
+        await expect(shown.getByRole("switch")).toHaveCount(0);
+        await expect(shown.getByRole("tab", { selected: true })).toHaveCount(0);
+        const first = shown.getByRole("tab").first();
+        await expect(first).toBeFocused();
+        await picture(page, name("bot-gone"));
+        // The next press chooses a bot, and allows nothing.
+        await page.keyboard.press("Space");
+        await expect(first).toHaveAttribute("aria-selected", "true");
+        await expect(calendar).toHaveAttribute("aria-checked", "false");
+        expect(await allowed(page)).toEqual([]);
+        await calendar.click();
+        await expect(calendar).toHaveAttribute("aria-checked", "true");
+        expect(await allowed(page)).toEqual(["main"]);
+      });
+
       test('#3635: a bot allowed one ability, its Remove, its question and the account\'s "…"', async ({
         page,
       }) => {
@@ -489,6 +519,16 @@ const record = (
       };
     });
   }, change);
+
+/** The bots that were given access, in the order asked. */
+const allowed = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { sent: { type: string; botId?: string }[] } }
+    ).clawtrateFixture.sent
+      .filter((command) => command.type === "setGoogleAccess")
+      .map((command) => command.botId),
+  );
 
 test("#4249: a bot whose allowed access stopped working has no face on the list, and its access can still be removed", async ({
   page,

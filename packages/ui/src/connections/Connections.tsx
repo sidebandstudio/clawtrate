@@ -60,7 +60,15 @@ import {
   type Missing,
   type TaskFailed,
 } from "./task-words.ts";
-import { ABILITY_WORDS, ACCESS_WORDS, allowedFor, changeFailed, holds, sendOf } from "./words.ts";
+import {
+  ABILITY_WORDS,
+  ACCESS_WORDS,
+  accountState,
+  allowedFor,
+  changeFailed,
+  holds,
+  sendOf,
+} from "./words.ts";
 import "./connections.css";
 import "./connect.css";
 
@@ -191,9 +199,10 @@ export function useConnectionsSection({
         accounts.find((each) => each.state === "connected" && each.confirmed) ??
         accounts[0])
       : undefined;
-  // The bot chosen stays while the page is open, whatever changes.
+  // The bot chosen stays while the page is open, whatever changes. Once it's gone no other takes its
+  // place under a switch: the person chooses. With no bot yet, the first to come is the one.
   const [botId, setBotId] = useState<string | null>(null);
-  const bot = bots.find((each) => each.id === botId) ?? bots[0];
+  const bot = botId === null ? bots[0] : bots.find((each) => each.id === botId);
   const pageBot = page.page === "bot" ? bots.find((each) => each.id === page.id) : undefined;
   const [over, setOver] = useState<Over>(null);
   const [filter, setFilter] = useState<string | null>(null);
@@ -346,6 +355,26 @@ export function useConnectionsSection({
     if (shown && (now === null || now === document.body))
       document.querySelector<HTMLElement>("#b-section-title")?.focus();
   }, [botGone, shown]);
+
+  // The page of an account that opened with no bot keeps the first to come.
+  const firstCome = page.page === "account" && botId === null ? bots[0]?.id : undefined;
+  useEffect(() => {
+    if (firstCome !== undefined) setBotId(firstCome);
+  }, [firstCome]);
+  // The bot whose switches an account's page showed is gone: that is said once, and a keyboard they
+  // held goes to the tabs, or with no bot left to the page's title.
+  const choiceGone =
+    shown && account && !accountState(account, offer) && botId !== null && !bot ? account.id : null;
+  const gone = bots.length > 0 ? ACCESS_WORDS.botGone : ACCESS_WORDS.noBots;
+  const goneSaid = useRef<string | null>(null);
+  useEffect(() => {
+    const now = choiceGone === null ? null : gone;
+    if (goneSaid.current === now) return;
+    goneSaid.current = now;
+    if (now === null) return;
+    announce(now);
+    land(choiceGone);
+  }, [choiceGone, gone, announce, land]);
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
   useEffect(() => {
