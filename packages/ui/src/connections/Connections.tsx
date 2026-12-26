@@ -377,7 +377,6 @@ export function useConnectionsSection({
   // left to the page's title.
   const landing = permits && !bot ? account.id : null;
   useEffect(() => {
-    if (landing !== null) land(landing);
   }, [landing, first, land]);
   // Another engine has its own accounts and bots: its list, with nothing chosen on the one before.
   useMachineChange(useLastVerified(state.connection), () => {
