@@ -10,6 +10,8 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,12 +21,14 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import {
   applicationsMover,
   askAtStart,
+  keepLink,
   keepMoved,
   LOOK_AGAIN_MS,
   movedLine,
   MOVING_AFTER_MS,
   moveWhenAsked,
   QUESTIONS,
+  takeLink,
   takeMoved,
   translocated,
   watchArrival,
@@ -676,6 +680,62 @@ it("#5730: a start cut short before the login item is added again tries at the n
   const openAtLogin = vi.fn();
   expect(takeMoved(path, openAtLogin)).toBe(true);
   expect(openAtLogin).toHaveBeenCalledOnce();
+});
+
+describe("a link the old copy was opened with", () => {
+  const LINK = "clawtrate://pair?code=ABCD-1234";
+  const kept = () => join(dir, "link-to-open");
+
+  it("#5730: reaches the copy in Applications once, through a file only this person can read", () => {
+    // Whatever is there already keeps none of its own rights.
+    writeFileSync(kept(), "older", { mode: 0o644 });
+    chmodSync(kept(), 0o644);
+    keepLink(kept(), LINK);
+    if (process.platform !== "win32") expect(statSync(kept()).mode & 0o777).toBe(0o600);
+    expect(takeLink(kept(), true)).toBe(LINK);
+    expect(existsSync(kept())).toBe(false);
+    expect(takeLink(kept(), true)).toBeNull();
+  });
+
+  it("#5730: is thrown away unread once it is a minute old, and by any other copy", () => {
+    const aged = (seconds: number) => {
+      keepLink(kept(), LINK);
+      const at = Date.now() / 1000 - seconds;
+      utimesSync(kept(), at, at);
+    };
+    aged(50);
+    expect(takeLink(kept(), true)).toBe(LINK);
+    for (const [seconds, inApplications] of [
+      [61, true],
+      [-120, true],
+      [0, false],
+    ] as const) {
+      aged(seconds);
+      expect(takeLink(kept(), inApplications)).toBeNull();
+      expect(existsSync(kept())).toBe(false);
+    }
+  });
+
+  it("#5730: none is left behind by a move with no link waiting", () => {
+    keepLink(kept(), LINK);
+    keepLink(kept(), null);
+    expect(existsSync(kept())).toBe(false);
+  });
+
+  it("#5730: it is written just before the quit and taken before any newer link, and never goes on a command line", () => {
+    const main = readFileSync(new URL("../src/main/index.ts", import.meta.url), "utf8");
+    const leaves = main.slice(main.indexOf("    leave(moved) {"));
+    expect(leaves).toMatch(
+      /keepLink\(keptLinkPath\(\), links\.waiting\(\)\);\s+if \(!endingSession\) openAfterQuit\(APPLICATIONS_PLACE\);\s+quitNow\(\);/,
+    );
+    expect(main.match(/openAfterQuit\(/g)).toHaveLength(1);
+    const taken = main.indexOf(
+      "realMac ? takeLink(keptLinkPath(), macApp === APPLICATIONS_PLACE) : null",
+    );
+    expect(taken).toBeGreaterThan(main.indexOf("app.requestSingleInstanceLock("));
+    expect(taken).toBeLessThan(main.indexOf('app.on("open-url"'));
+    expect(taken).toBeLessThan(main.indexOf("void main();"));
+  });
 });
 
 it("#5730: after the move, bots of the background engine that use this Mac need the other copy gone", () => {

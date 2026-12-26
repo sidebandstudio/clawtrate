@@ -98,6 +98,19 @@ describe("links from the operating system", () => {
     }
   });
 
+  it("#5730: the link itself waits as long as the window hasn't taken it, never the way back from Slack", () => {
+    const inbox = new LinkInbox(() => {});
+    expect(inbox.waiting()).toBeNull();
+    inbox.receive("clawtrate://open");
+    inbox.receive(LINK);
+    expect(inbox.waiting()).toBe(LINK);
+    inbox.take();
+    expect(inbox.waiting()).toBeNull();
+    inbox.receive(LINK);
+    inbox.back({ engine: "engine-1", service: "slack" });
+    expect(inbox.waiting()).toBeNull();
+  });
+
   it("#4187: back from Slack in time, the window is told to show Slack's page, and gets nothing the link held", async () => {
     let told = 0;
     const inbox = new LinkInbox(() => (told += 1));
