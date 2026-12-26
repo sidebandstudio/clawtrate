@@ -11,6 +11,7 @@ import {
   type OutgoingMessage,
   type Task,
 } from "@clawtrate/core";
+import { notificationAsync } from "expo-haptics";
 import { createElement, useSyncExternalStore, type ReactElement } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
@@ -1270,15 +1271,52 @@ describe("a message waiting for the connection on the engine (#5864)", () => {
     expect(all(back, "composer-returned")).toHaveLength(0);
   });
 
+  it("#5864: Message taken back is a plain note with no error buzz, as the person chose it", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    const dead = goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    vi.mocked(notificationAsync).mockClear();
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Message taken back.", BACK.taken]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["bg-inset"]);
+    expect(all(drawn, "notice-dismiss")).toHaveLength(1);
+    expect(notificationAsync).not.toHaveBeenCalled();
+  });
+
   it("#5864: a send that comes back unsure says Couldn't confirm this message, above why", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
     const drawn = await drawOn(chat);
     goDead(chat);
     await sendText(drawn, "Check the disk");
     await settle(() => outboxOf(chat).length === 1);
+    vi.mocked(notificationAsync).mockClear();
     await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
     await settle(() => all(drawn, "composer-notice").length === 1);
     expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["danger-soft"]);
+    expect(notificationAsync).toHaveBeenCalledExactlyOnceWith("error");
     expect(field(drawn).props.value).toBe("Check the disk");
+  });
+
+  it("#5894: an empty chat on the engine waits for its machine by name, with the line under it", async () => {
+    const chat = await engineChat([]);
+    const drawn = await drawOn(chat);
+    chat.held.hold(() => true);
+    chat.me.sockets.at(-1)!.socket.terminate();
+    await settle(() => chat.me.client.state.connection.status !== "connected");
+    expect(
+      one(drawn, "chat-empty")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual([
+      "Waiting for your computer",
+      "This conversation loads when the connection returns.",
+    ]);
   });
 });
