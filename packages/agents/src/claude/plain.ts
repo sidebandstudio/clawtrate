@@ -8,7 +8,7 @@
 //
 // Nothing here is kept from one look to the next, so each look sees what is there then.
 
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -141,9 +141,36 @@ async function textIsPlain(
   }
 }
 
+/** Archiving a skill on Windows leaves its junction in place for a later restore. */
+async function missingOwnSkill(path: string, look: Look): Promise<boolean> {
+  const name = basename(path);
+  const skills = join(look.root, "skills");
+  const target = join(skills, name);
+  return (
+    path === join(look.root, ".claude", "skills", name) &&
+    (await lstat(path)).isSymbolicLink() &&
+    (await readlink(path)) === target &&
+    (await lstat(skills)).isDirectory() &&
+    (await realpath(skills)) === skills &&
+    (await entryAt(target)) === undefined
+  );
+}
+
 /** A skill's folder: its `SKILL.md`, and no plugin's own description beside it. */
 async function skillIsPlain(path: string, look: Look): Promise<boolean> {
-  const real = await inside(path, look);
+  let real: string | undefined;
+  try {
+    real = await inside(path, look);
+  } catch (error) {
+    if (
+      process.platform === "win32" &&
+      (error as NodeJS.ErrnoException).code === "ENOENT" &&
+      (await missingOwnSkill(path, look))
+    ) {
+      return true;
+    }
+    throw error;
+  }
   if (real === undefined || !(await lstat(real)).isDirectory()) return false;
   const names = await namesIn(real, look);
   if (names.some((name) => /^\.claude/iu.test(name))) return false;
