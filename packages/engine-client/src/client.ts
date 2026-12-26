@@ -1415,7 +1415,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           if (beside === tried && on === socket && !opened) wait(dial);
         };
       };
-      wait(dial);
+      wait(() => dropped(on, "silent"));
     };
     next();
     stillWatched = () => {
