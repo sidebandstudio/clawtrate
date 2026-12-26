@@ -317,9 +317,10 @@ export function InlineQuoteBar({
           // The bar closes once it is sent: words typed meanwhile would go with it.
           editable={!sending}
           maxLength={MAX_QUOTE_CHARS}
-          placeholder={QUOTE_WORDS.comment}
+          // VoiceOver hears the label, then the placeholder: tight, the label keeps the longer words.
+          placeholder={tight ? "Comment" : QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
-          accessibilityLabel="Comment"
+          accessibilityLabel={tight ? QUOTE_WORDS.comment : "Comment"}
           {...(tight && { accessibilityHint: `${bot}: ${passage.text}` })}
           onChangeText={setComment}
           style={{

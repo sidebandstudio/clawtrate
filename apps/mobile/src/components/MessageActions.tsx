@@ -38,6 +38,7 @@ import {
   AppState,
   Keyboard,
   Pressable,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from "react-native";
@@ -103,7 +104,7 @@ import { InlineQuoteBar, passageFill } from "./ReplyQuotes.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, CopyIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
@@ -1284,7 +1285,15 @@ export function ReplyBar({
 ) & { onClear: () => void; disabled?: boolean }) {
   const shape = useContext(VerticalBarHost)?.shape;
   const folded = shape?.hasHinge && shape.sizeClass === "compact";
+  const { fontScale } = useWindowDimensions();
   const title = answer ? answer.title : replyingTo(target);
+  // On its one line at the largest text sizes there, "Replying to" left no room for the name.
+  const shown =
+    answer || !(folded && stacked(fontScale))
+      ? title
+      : target.writerUnknown
+        ? "Message"
+        : target.sender;
   const text = answer ? answer.text : target.text;
   const { c } = useTheme();
   return (
@@ -1311,7 +1320,7 @@ export function ReplyBar({
           // reply's bar is as tall there, and its fill would be cut under the header.
           numberOfLines={folded ? 1 : undefined}
         >
-          {title}
+          {shown}
         </Txt>
         {text !== undefined && (
           <Txt

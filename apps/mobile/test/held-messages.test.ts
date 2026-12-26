@@ -1453,7 +1453,34 @@ describe("the answer bar above the composer (#3824)", () => {
     expect(await lines(false)).toEqual([undefined, 2]);
   });
 
-  it("at the largest text size on the folded Duo, the quote bar gives the passage's room to its comment field, which reads the passage out, and puts Send beside Cancel", async () => {
+  it("at the largest text size on the folded Duo a reply's bar shows only the name, and VoiceOver still hears Replying to", async () => {
+    const draw = async () => {
+      const renderer = await mount(
+        onFoldedDuo(
+          createElement(ReplyBar, {
+            target: { messageId: "m-1", sender: "Wren", text: "The disk is nearly full." },
+            onClear: () => {},
+          }),
+        ),
+      );
+      const bar = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.accessible === true,
+      );
+      return {
+        shown: bar.findAll((node) => node.type === ("Text" as never)).map(textOf),
+        spoken: bar.props.accessibilityLabel,
+      };
+    };
+    const spoken = "Replying to Wren: The disk is nearly full.";
+    expect(await draw()).toEqual({
+      shown: ["Replying to Wren", "The disk is nearly full."],
+      spoken,
+    });
+    native.fontScale = 3.1;
+    expect(await draw()).toEqual({ shown: ["Wren", "The disk is nearly full."], spoken });
+  });
+
+  it("at the largest text size on the folded Duo, the quote bar gives the passage's room to its comment field, which shows Comment and reads out the passage and the longer words, and puts Send beside Cancel", async () => {
     const draw = async () => {
       const renderer = await mount(
         onFoldedDuo(
@@ -1471,20 +1498,28 @@ describe("the answer bar above the composer (#3824)", () => {
         renderer.root
           .findAll((node) => typeof node.type === "string" && wanted.includes(node.props.testID))
           .map((node) => node.props);
+      const field = ids("quote-comment")[0]!;
       return {
         excerpt: ids("quote-excerpt").length,
-        hint: ids("quote-comment")[0]!.accessibilityHint,
+        placeholder: field.placeholder,
+        label: field.accessibilityLabel,
+        hint: field.accessibilityHint,
         pills: ids("quote-cancel", "quote-send", "quote-add").map((props) => props.testID),
       };
     };
     expect(await draw()).toEqual({
       excerpt: 1,
+      placeholder: "Add an optional comment…",
+      label: "Comment",
       hint: undefined,
       pills: ["quote-cancel", "quote-add", "quote-send"],
     });
     native.fontScale = 3.1;
+    // The placeholder says only Comment; VoiceOver, which reads the label first, still hears the rest.
     expect(await draw()).toEqual({
       excerpt: 0,
+      placeholder: "Comment",
+      label: "Add an optional comment…",
       hint: "Wren: check the cache",
       pills: ["quote-cancel", "quote-send", "quote-add"],
     });
