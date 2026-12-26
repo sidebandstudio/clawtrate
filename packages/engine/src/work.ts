@@ -2041,6 +2041,7 @@ export function startWork(options: WorkOptions): Work {
 
   /** This engine's bots, the home they move to and the link they go on, or why none can now. */
   const movingTo = () => {
+    signal.throwIfAborted();
     if (options.own === undefined) throw new Said(MOVE_NOT_JOINED);
     const joined = now()?.home;
     if (joined === undefined || refusal(joined) !== undefined) throw new Said(MOVE_NOT_JOINED);
@@ -2051,7 +2052,7 @@ export function startWork(options: WorkOptions): Work {
     // Where this computer runs the home's bots, as `open` names each one's folder.
     const parent = walk(botsRoot, [joined.engineId], true)!.at(-1)!.path;
     const { movesWeekLimit, askFirst, movesLimits, names } = linked;
-    const takes = [movesWeekLimit, askFirst, movesLimits, names] as const;
+    const takes = [movesWeekLimit, askFirst, movesLimits, names, signal] as const;
     return { own: options.own, linked, parent, key: joinKey(joined), takes };
   };
 

@@ -18,7 +18,7 @@ import {
   type Lacking,
   makeJunctions,
 } from "../../src/bots/junctions.ts";
-import { leavingFor, ownBots } from "../../src/move.ts";
+import { leavingFor, moveOut, ownBots } from "../../src/move.ts";
 import { SCAN_TIMEOUT_MS, scanPlaces } from "../../src/bots/scan.ts";
 import {
   addSkillFile,
@@ -416,6 +416,44 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(read).toHaveBeenCalledOnce();
     expect(record.view((state) => state.bot(botId)?.failure)).toBeNull();
   });
+
+  it.each(["check", "move"])(
+    "#2112: shutdown stops a machine %s before a late scan can restore or read the bot",
+    async (step) => {
+      const botsRoot = tempDir("junction-move-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      record.commit({
+        id: "missing",
+        kind: "bot.folder",
+        payload: { botId, missing: true },
+        at: 1,
+      });
+      createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+      const own = ownBots({ record, botsRoot, closeBot: async () => {} });
+      const read = vi.spyOn(own, "read");
+      const ask = vi.fn(async () => ({}));
+      const stop = new AbortController();
+      const parent = tempDir("move-");
+      const takes = [false, false, [], undefined, stop.signal] as const;
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const count = programs().length;
+      const moving =
+        step === "check"
+          ? leavingFor(own, parent, "home/join", botId, ...takes)
+          : moveOut(own, ask, parent, "home/join", [botId], undefined, ...takes);
+      expect(programs()).toHaveLength(count + 1);
+      const child = last();
+      stop.abort();
+      await answer(child, ["place 0 none", "place 1 none", "done"]);
+      await expect(moving).rejects.toBe(stop.signal.reason);
+      expect(child.told).toBe(1);
+      expect(read).not.toHaveBeenCalled();
+      expect(ask).not.toHaveBeenCalled();
+      expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+    },
+  );
 
   it("#2112: a move leaves the folder in place and reports an unfinished link check", async () => {
     const botsRoot = tempDir("junction-move-");

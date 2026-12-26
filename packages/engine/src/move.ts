@@ -357,7 +357,7 @@ export interface OwnBots {
    * Puts back a bot's folder that an earlier try moved into `parent`, where `work` runs the home's
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
    */
-  bringBack(botId: string, parent: string): void | Promise<void>;
+  bringBack(botId: string, parent: string, signal?: AbortSignal): void | Promise<void>;
   /**
    * The bot as it goes, or why it can't. `names`: which names of files the home it goes to holds;
    * without it only plain ones, and none that differ only in capitals.
@@ -815,7 +815,7 @@ export function ownBots(options: {
   };
 
   return {
-    async bringBack(botId, parent) {
+    async bringBack(botId, parent, signal) {
       const row = record.view((state) => state.bot(botId));
       if (row === undefined || row.status === "removed") return;
       const here = join(botsRoot, botId);
@@ -830,7 +830,9 @@ export function ownBots(options: {
           return;
         }
       }
-      if ((await recheckFolder(record, botsRoot, botId)) === "unchecked") {
+      const checked = await recheckFolder(record, botsRoot, botId, signal);
+      signal?.throwIfAborted();
+      if (checked === "unchecked") {
         throw new MoveRefused(FOLDER_UNCHECKED);
       }
     },
@@ -928,8 +930,11 @@ export async function leavingFor(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
+  signal?: AbortSignal,
 ): Promise<Leaving> {
-  await own.bringBack(from, parent);
+  signal?.throwIfAborted();
+  await own.bringBack(from, parent, signal);
+  signal?.throwIfAborted();
   const leaving = own.read(from, names);
   if (typeof leaving === "string") throw new MoveRefused(leaving);
   // Only the engine it was dropped for holds what came of it: another would take it as removed.
@@ -972,6 +977,7 @@ export async function moveOut(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
+  signal?: AbortSignal,
 ): Promise<Moved[]> {
   const older =
     homeVersion !== undefined &&
@@ -988,7 +994,9 @@ export async function moveOut(
       askFirst,
       limits,
       names,
+      signal,
     );
+    signal?.throwIfAborted();
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.
