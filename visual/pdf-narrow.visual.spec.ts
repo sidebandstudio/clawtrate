@@ -55,6 +55,28 @@ for (const size of [WIDE, PHONE, SMALL]) {
   });
 }
 
+for (const size of [WIDE, PHONE]) {
+  test.describe(`pdf preview limit ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1530: Find explains why text on page 110 has no matches in the preview", async ({
+      page,
+    }) => {
+      await openPdf(page, "artifact-limits", "survey-scans.pdf");
+      await reader(page).getByTestId("pdf-scroll").focus();
+      await page.keyboard.press("ControlOrMeta+f");
+      const find = reader(page).locator(".reader-find");
+      const query = find.getByRole("textbox", { name: "Find in this file" });
+      await query.fill("Survey sheet 110");
+      await expect(find.getByRole("status")).toHaveText("No matches");
+      await expect(query).toHaveAccessibleDescription(
+        "Find searches only the preview, which shows the first 100 of 120 pages.",
+      );
+      await expect(find).toHaveScreenshot(`pdf-find-limit-dark-${size.name}.png`);
+    });
+  });
+}
+
 for (const size of [PHONE, SMALL]) {
   test.describe(`pdf narrow keys ${size.name}`, () => {
     test.use(contextFor(size, "dark"));

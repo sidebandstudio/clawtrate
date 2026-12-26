@@ -176,7 +176,7 @@ export function PdfFind({
       query={query}
       count={searchCount(state?.query === query ? state : null, current)}
       total={total}
-      note={searchNote(state)}
+      note={searchNote(state, file.pages)}
       onQuery={(words) => {
         setQuery(words);
         setCurrent(0);
