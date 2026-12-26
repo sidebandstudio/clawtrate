@@ -21,6 +21,8 @@ const disk = vi.hoisted(() => ({
   blocked: 0,
   renumber: false,
   unknownBirth: "",
+  noNumber: false,
+  birthChanged: false,
   code: "EBUSY",
   held: 0,
   partial: false,
@@ -29,7 +31,8 @@ const disk = vi.hoisted(() => ({
 vi.mock("node:fs", async (load) => {
   const fs = await load<typeof Fs>();
   const rmSync: typeof fs.rmSync = (path, options) => {
-    if (path === disk.folder && ++disk.attempts <= disk.held) {
+    const held = path === disk.folder || path === join(disk.folder, "sheet.csv");
+    if (held && ++disk.attempts <= disk.held) {
       if (disk.replace) {
         fs.renameSync(disk.folder, disk.folder + "-old");
         fs.mkdirSync(disk.folder);
@@ -51,8 +54,11 @@ vi.mock("node:fs", async (load) => {
     );
     if (found && "birthtimeNs" in found) {
       if (path === disk.folder && disk.renumber) found.dev++;
-      if (disk.unknownBirth && (path === disk.unknownBirth || path === disk.folder))
+      if (disk.unknownBirth && (path === disk.unknownBirth || path === disk.folder)) {
         found.birthtimeNs = 0n;
+        if (disk.noNumber) found.ino = 0n;
+      }
+      if (path === disk.folder && disk.birthChanged) found.birthtimeNs++;
     }
     return found;
   }) as typeof fs.lstatSync;
@@ -74,6 +80,8 @@ async function setup(held: number, partial = false) {
     disk.blocked = 0;
     disk.renumber = false;
     disk.unknownBirth = "";
+    disk.noNumber = false;
+    disk.birthChanged = false;
     disk.code = "EBUSY";
   });
   const purge = (deleteFiles = true) =>
@@ -164,13 +172,102 @@ it("#6116: restart recognizes the original folder after the disk is renumbered",
   expectNoRemoval(home);
 });
 
-it("#6116: a missing birth time cannot prove the folder is still the same", async () => {
+it("#6116: a disk without birth times can delete the same folder with matching settings", async () => {
   const { first, home, folder, bots, botId, purge } = await setup(0);
   disk.unknownBirth = join(bots, botId);
+  const outside = tempDir("outside-");
+  writeFileSync(join(outside, "keep"), "Safe");
+  symlinkSync(outside, join(bots, botId, "other"), "junction");
+  expect(await purge()).toMatchObject({ folder: "deleted" });
+  expect(existsSync(folder)).toBe(false);
+  expect(readFileSync(join(outside, "keep"), "utf8")).toBe("Safe");
+  await first.close();
+  expectNoRemoval(home);
+});
+
+it("#6116: without a birth time settings alone cannot prove an older removal's file number", async () => {
+  const { folder, botId, remove } = await olderRemoval();
+  disk.unknownBirth = folder;
+  expect(await remove()).toEqual([{ botId, filesLeft: "changed" }]);
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+});
+
+async function heldWithoutBirth() {
+  const { first, home, folder, bots, botId, purge } = await setup(Infinity);
+  disk.unknownBirth = join(bots, botId);
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  const settings = join(folder, "bot.json");
+  expect(existsSync(settings)).toBe(true);
+  disk.held = 0;
+  return { home, folder, botId, settings };
+}
+
+it("#6116: a disk without birth times keeps the settings until the held file can go", async () => {
+  const { home, folder } = await heldWithoutBirth();
+  const next = await engine([], { home });
+  expect(existsSync(folder)).toBe(false);
+  await next.close();
+  expectNoRemoval(home);
+});
+
+it("#6116: a disk without birth times still sends the whole folder to Trash first", async () => {
+  const { home, folder, botId } = await heldWithoutBirth();
+  const place = tempDir("trash-");
+  const trash = join(place, ".Trash");
+  mkdirSync(trash);
+  await engine([], { home, trash: { platform: "darwin", home: place, env: {} } });
+  expect(existsSync(folder)).toBe(false);
+  expect(readFileSync(join(trash, botId, "sheet.csv"), "utf8")).toBe("Mine");
+  expect(existsSync(join(trash, botId, "bot.json"))).toBe(true);
+});
+
+for (const change of [
+  "missing settings",
+  "different id",
+  "different creation time",
+  "different folder",
+  "new birth time",
+]) {
+  it(`#6116: without birth times cleanup stops for ${change}`, async () => {
+    const { home, folder, settings } = await heldWithoutBirth();
+    const saved = readFileSync(settings, "utf8");
+    const bot = JSON.parse(saved);
+    if (change === "missing settings") renameSync(settings, settings + ".old");
+    if (change === "different id") writeFileSync(settings, JSON.stringify({ ...bot, id: "new" }));
+    if (change === "different creation time")
+      writeFileSync(settings, JSON.stringify({ ...bot, createdAt: bot.createdAt + 1 }));
+    if (change === "different folder") {
+      renameSync(folder, folder + "-old");
+      mkdirSync(folder);
+      writeFileSync(settings, saved);
+      writeFileSync(join(folder, "sheet.csv"), "New");
+    }
+    if (change === "new birth time") disk.unknownBirth = "";
+    const next = await engine([], { home });
+    expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe(
+      change === "different folder" ? "New" : "Mine",
+    );
+    await next.close();
+    expectNoRemoval(home);
+  });
+}
+
+it("#6116: a missing birth time and matching settings cannot replace a missing file number", async () => {
+  const { first, home, folder, bots, botId, purge } = await setup(0);
+  disk.unknownBirth = join(bots, botId);
+  disk.noNumber = true;
   expect(await purge()).toMatchObject({ filesLeft: "changed" });
   await first.close();
   expectNoRemoval(home);
   await engine([], { home });
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+});
+
+it("#6116: matching settings and file number cannot override a changed birth time", async () => {
+  const { folder, purge } = await setup(0);
+  disk.birthChanged = true;
+  expect(await purge()).toMatchObject({ filesLeft: "changed" });
   expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
 });
 

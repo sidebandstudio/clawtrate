@@ -66,16 +66,26 @@ function attempt(root: string, entry: string, target: Target, trash?: TrashPlace
       recover.seen ??= madeIdentityOf(found);
     }
     const expected = identity ?? recover?.seen;
-    if (!expected || !sameFolder(expected, found)) return { filesLeft: "changed" };
-    // Only a previously verified folder can survive losing bot.json to a partial delete.
+    // Where neither lookup has a birth time, require the saved file number and the bot's
+    // own settings on every attempt. Never infer the original number from a recovered move.
+    const noBirth = found.birthtimeNs === 0n && identity === madeIdentityOf(found);
+    if (!expected || found.ino === 0n || (!noBirth && !sameFolder(expected, found)))
+      return { filesLeft: "changed" };
+    // Only a previously verified folder with a birth time can survive losing bot.json.
     if (idAt(join(from, "bot.json"))) {
       if (readRemoved(root, entry).createdAt !== createdAt) return { filesLeft: "changed" };
       if (!identity && recover) {
         rememberRemoval(recover.db, id, expected);
         target.identity = expected;
       }
-    } else if (!identity) return { filesLeft: "changed" };
-    return { folder: trashFolder(from, { name: id, ...(trash && { place: trash }) }) };
+    } else if (!identity || noBirth) return { filesLeft: "changed" };
+    return {
+      folder: trashFolder(from, {
+        name: id,
+        settingsLast: noBirth,
+        ...(trash && { place: trash }),
+      }),
+    };
   } catch (error) {
     const code = codeOf(error);
     if (code === "not-found" || code === "invalid") return { filesLeft: "changed" };
