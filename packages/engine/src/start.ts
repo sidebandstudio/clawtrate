@@ -1251,7 +1251,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           sweep: () => sweepUnused(held, files),
         }),
         skills: {
-          link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal),
+          link: (botId, signal) =>
+            linkBotSkills(botsRoot, botId, {}, signal, () => shared.waiting(botId)),
           ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,

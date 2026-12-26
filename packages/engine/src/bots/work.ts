@@ -1244,6 +1244,8 @@ export function botCallers(options: {
   skillMoved?: (botId: string, name: string) => void;
 }): Record<string, DirectRequest> {
   const { record, botsRoot, shared } = options;
+  /** Where the engine puts no link: a skill of the bot's own comes back there. */
+  const noLinkAt = (botId: string) => () => shared?.waiting(botId) ?? [];
   const callers: Record<string, DirectRequest> = {
     "bot.file.write": aboutReadyBot(record, (botId, payload, caller) => {
       // Never in the folder of a bot a newer build made on an agent this one doesn't offer.
@@ -1353,7 +1355,7 @@ export function botCallers(options: {
         description: payloadText(payload, "description"),
         text: payloadText(payload, "text"),
       };
-      addSkill(botsRoot, botId, skill, reported, originOf(payload));
+      addSkill(botsRoot, botId, skill, reported, originOf(payload), noLinkAt(botId));
       const id = `bot-file-written:${randomUUID()}`;
       const written = { botId, skill: skill.name };
       record.commit({ id, kind: "bot.file.written", payload: written, at: Date.now() });
@@ -1435,7 +1437,7 @@ export function botCallers(options: {
         const archived = payloadText(payload, "archived");
         const name =
           shared?.restore(botId, archived, Date.now(), caller?.from) ??
-          restoreSkill(botsRoot, botId, archived);
+          restoreSkill(botsRoot, botId, archived, noLinkAt(botId));
         options.skillMoved?.(botId, name);
         const id = `bot-file-written:${randomUUID()}`;
         const written = { botId, skill: name };

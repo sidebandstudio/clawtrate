@@ -2,9 +2,11 @@
 // one that leads to the shared copy makes room for it, and any other stays. On the real disk, with
 // the junctions the engine makes itself.
 import {
+  closeSync,
   existsSync,
   lstatSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   readlinkSync,
@@ -22,8 +24,11 @@ import { testRecord } from "./helpers.ts";
 
 const botId = "bot-1";
 
-/** A bot whose own skill in `place` stands aside for a shared one, linked by the engine before and after. */
-async function aside(place: string) {
+/**
+ * A bot whose own skill in `place`, or one in each place when `both`, stands aside for a shared one,
+ * linked by the engine before and after.
+ */
+async function aside(place: string, both = false) {
   const home = tempDir("library-junction-");
   const botsRoot = join(home, "bots");
   mkdirSync(botsRoot);
@@ -36,8 +41,12 @@ async function aside(place: string) {
   mkdirSync(join(original, "notes"), { recursive: true });
   writeFileSync(join(original, "SKILL.md"), "Original.");
   writeFileSync(join(original, "notes", "moon.md"), "Full.");
+  if (both) {
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "SKILL.md"), "The other.");
+  }
   expect(await linkBotSkills(botsRoot, botId)).toEqual([]);
-  expect(readlinkSync(other)).toBe(original);
+  if (!both) expect(readlinkSync(other)).toBe(original);
   const library = createLibrary({
     record: testRecord(join(home, "record.sqlite")),
     botsRoot,
@@ -53,21 +62,24 @@ async function aside(place: string) {
     archiveOwn: true,
   });
   if ("refused" in share) throw new Error(share.refused);
-  const { skillId } = share.value as { skillId: string };
+  const { skillId, versionId } = share.value as { skillId: string; versionId: string };
   await library.copies.place(botId, "share", false);
   // It says the other folder's link is in the way: that one leads to the original's place.
   await linkBotSkills(botsRoot, botId);
   // The engine's own, where the original stood; the other folder's still leads there.
   expect(readlinkSync(original)).toBe(copy);
-  expect(readlinkSync(other)).toBe(original);
+  expect(readlinkSync(other)).toBe(both ? copy : original);
   const [kept] = readdirSync(archive);
   const ACTIONS = {
     Undo: () => library.callers["library.undo"]!({ botId, skillId }),
     Off: () => library.callers["library.switch"]!({ skillId, botId, on: false }),
     Delete: () => library.callers["library.delete"]!({ skillId }),
+    Rename: () => library.callers["library.rename"]!({ skillId, versionId, name: "tides" }),
   };
   return {
-    ...{ home, original, other, copy, archive },
+    ...{ home, folder, original, other, copy, archive },
+    run: () => library.copies.place(botId, "again", false),
+    link: () => linkBotSkills(botsRoot, botId, {}, undefined, () => library.copies.waiting(botId)),
     keptText: () => readFileSync(join(archive, kept!, "SKILL.md"), "utf8"),
     after: async (action: keyof typeof ACTIONS) => {
       expect(ACTIONS[action]()).toHaveProperty("value");
@@ -78,14 +90,15 @@ async function aside(place: string) {
 
 describe.runIf(process.platform === "win32")("a junction where the original skill stood", () => {
   it.each(
-    (["Undo", "Off", "Delete"] as const).flatMap((action) =>
+    (["Undo", "Off", "Delete", "Rename"] as const).flatMap((action) =>
       ([".claude", ".agents"] as const).map((place) => [action, place] as const),
     ),
   )(
     "#2112: %s brings the bot's own skill back to %s, where the engine's junction to the shared copy stood",
     async (action, place) => {
-      const { original, other, copy, archive, after } = await aside(place);
+      const { folder, original, other, copy, archive, after } = await aside(place);
       await after(action);
+      expect(readdirSync(join(folder, "skills"))).toEqual(action === "Rename" ? ["tides"] : []);
       expect(lstatSync(original).isDirectory()).toBe(true);
       expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
       expect(readFileSync(join(original, "notes", "moon.md"), "utf8")).toBe("Full.");
@@ -103,6 +116,26 @@ describe.runIf(process.platform === "win32")("a junction where the original skil
     await after("Undo");
     expect(lstatSync(original).isDirectory()).toBe(true);
     expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
+    expect(readdirSync(archive)).toEqual([]);
+  });
+
+  it("#2112: an original held open as it goes back gets no link in its place, and the next run brings it back", async () => {
+    const { original, other, archive, after, link, run } = await aside(".claude", true);
+    const held = readdirSync(archive).find(
+      (name) => readFileSync(join(archive, name, "SKILL.md"), "utf8") === "The other.",
+    )!;
+    const fd = openSync(join(archive, held, "SKILL.md"), "r");
+    try {
+      await after("Off");
+    } finally {
+      closeSync(fd);
+    }
+    expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
+    expect(readdirSync(archive)).toEqual([held]);
+    expect(await link()).toEqual([]);
+    expect(lstatSync(other, { throwIfNoEntry: false })).toBeUndefined();
+    await run();
+    expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("The other.");
     expect(readdirSync(archive)).toEqual([]);
   });
 

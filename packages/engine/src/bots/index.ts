@@ -1284,13 +1284,15 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
  * and links only. Answers what was left as it was. On Windows it waits for the program that makes
  * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
- * its path, by its ids, before and after its `bot.json` is read.
+ * its path, by its ids, before and after its `bot.json` is read. `noLinkAt` answers where none goes
+ * (`LibraryCopies.waiting`).
  */
 export async function linkBotSkills(
   root: string,
   id: string,
   calls?: Partial<SkillCalls>,
   signal?: AbortSignal,
+  noLinkAt?: () => readonly string[],
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
@@ -1300,7 +1302,7 @@ export async function linkBotSkills(
     if (signal.aborted) return [];
   }
   try {
-    return await linkNow(root, id, calls, signal);
+    return await linkNow(root, id, calls, signal, noLinkAt);
   } catch (error) {
     return guard(label(id), () => {
       throw error;
@@ -1309,18 +1311,29 @@ export async function linkBotSkills(
 }
 
 /** A settings edit reports linking errors directly. Only Windows needs a separate program. */
-export function linkAfterSkillEdit(root: string, id: string): void {
-  if (process.platform === "win32") void linkBotSkills(root, id).catch(() => {});
-  else guard(label(id), () => linkNow(root, id));
+export function linkAfterSkillEdit(
+  root: string,
+  id: string,
+  noLinkAt?: () => readonly string[],
+): void {
+  if (process.platform === "win32") {
+    void linkBotSkills(root, id, undefined, undefined, noLinkAt).catch(() => {});
+  } else guard(label(id), () => linkNow(root, id, undefined, undefined, noLinkAt));
 }
 
-function linkNow(root: string, id: string, calls?: Partial<SkillCalls>, signal?: AbortSignal) {
+function linkNow(
+  root: string,
+  id: string,
+  calls?: Partial<SkillCalls>,
+  signal?: AbortSignal,
+  noLinkAt?: () => readonly string[],
+) {
   const before = SYSTEM_CALLS.stat(join(root, id));
   const { folder } = openBot(root, id);
   if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
     throw new BotError("invalid", "a folder changed while it was in use");
   }
-  return linkSkills(folder, calls, signal, { dev: before.dev, ino: before.ino });
+  return linkSkills(folder, calls, signal, { dev: before.dev, ino: before.ino }, noLinkAt?.());
 }
 
 /**
