@@ -36,11 +36,11 @@ export function processStartedAt(pid: number): number | undefined {
   try {
     const said = execFileSync("/bin/ps", ["-o", "lstart=", "-p", String(pid)], {
       encoding: "utf8",
-      env: { LC_ALL: "C", PATH: "/usr/bin:/bin" },
+      env: { LC_ALL: "C", PATH: "/usr/bin:/bin", TZ: "UTC" },
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 5_000,
     }).trim();
-    const at = Date.parse(said);
+    const at = Date.parse(`${said} UTC`);
     return Number.isFinite(at) ? at : undefined;
   } catch {
     return undefined;

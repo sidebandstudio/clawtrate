@@ -25,7 +25,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { Writable } from "node:stream";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { NoEngineError, type ControlAnswer } from "../src/control.ts";
 import { Refusal, refusalJson, refusalOf } from "../src/refusal.ts";
@@ -2173,6 +2173,18 @@ describe("#5167: what an update leaves about how it ended", () => {
     // The next one takes its place.
     expect(await s.update(["--home", s.home, "--json"])).toBeUndefined();
     expect(said(s)).toMatchObject({ result: "updated", ...MOVED });
+  });
+
+  it("#5711: a running update keeps its lock and its details across time zones", async () => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    vi.stubEnv("TZ", "America/New_York");
+    const s = await offered();
+    await killedAt(s, inDownload(s));
+    for (const zone of ["UTC", "Asia/Kathmandu"]) {
+      vi.stubEnv("TZ", zone);
+      expect(await s.update(["--home", s.home, "--json"])).toBe("busy");
+      expect(said(s)).toEqual({ result: "running", ...MOVED, begunAt: at });
+    }
   });
 
   it("#5167: one stopped in its switch is unfinished, also with nothing left of its start, until a run finishes or undoes it", async () => {
