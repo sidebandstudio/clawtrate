@@ -81,6 +81,11 @@ it.each([
   ["another scanner", scan.replace("scan-modules", "scan-exports")],
   ["another deadline", scan.replace("5000 ms", "30000 ms")],
   [
+    "a second failed script",
+    scan +
+      "\nOther.sh: No such file or directory\nCommand PhaseScriptExecution failed with a nonzero exit code",
+  ],
+  [
     "a different failed build command",
     scan + "\nCommand SwiftCompile failed with a nonzero exit code",
   ],

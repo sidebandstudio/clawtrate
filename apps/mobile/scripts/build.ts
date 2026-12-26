@@ -25,11 +25,15 @@ export const BUNDLE_ID = "dev.clawtrate.mobile";
 function expoScanTimedOut(lines: string[]): boolean {
   let timedOut = false;
   let missing = false;
+  let scriptFailed = false;
   for (const line of lines) {
     if (line.includes("`ExpoModulesMacros scan-modules` timed out after 5000 ms.")) timedOut = true;
     // Xcode also reports the failed Expo script itself, without an "error:" prefix.
     const command = /^\s*Command (\S+) failed with a nonzero exit code/.exec(line);
-    if (command && command[1] !== "PhaseScriptExecution") return false;
+    if (command) {
+      if (command[1] !== "PhaseScriptExecution" || !missing || scriptFailed) return false;
+      scriptFailed = true;
+    }
     if (!/\berror:/i.test(line)) continue;
     if (
       !timedOut ||
