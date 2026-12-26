@@ -278,6 +278,50 @@ describe("Settings › Skills", () => {
     expect(page.shown()).toContain("What for.");
   });
 
+  it("#2112: Off and Delete identify the bot that still has the skill, and clear the warning after a successful run", async () => {
+    const left =
+      "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.";
+    const failed = stands("otto", { on: false, left });
+    const skill = shared("tide", stands("wren"), failed);
+    const library = {
+      shared: [skill],
+      own: [],
+      deleted: [
+        { id: "old", name: "wind", wasOn: ["pip"], bots: [stands("pip", { on: false, left })] },
+      ],
+    };
+    const page = await mount(library);
+    expect(page.shown()).toContain("On Wren");
+    expect(page.shown()).toContain(`Otto ${left}`);
+    expect(page.shown()).toContain(`Pip ${left}`);
+    await page.open("shared:s-tide");
+    expect(page.row("otto")).toContain(left);
+    expect(page.row("otto")).not.toContain(W.offNextRun);
+    expect(page.row("wren")).not.toContain(left);
+    skill.bots.pop();
+    await page.focus();
+    expect(page.row("otto")).not.toContain(left);
+  });
+
+  it("#2112: a reader sees a failed removal instead of Off and gets no deleted skill details", async () => {
+    const left =
+      "Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.";
+    const page = await mount(
+      {
+        shared: [shared("tide", stands("otto", { on: false, left }))],
+        own: [],
+        deleted: [
+          { id: "old", name: "wind", wasOn: ["pip"], bots: [stands("pip", { on: false, left })] },
+        ],
+      },
+      { state: stateOf(BOTS, { canManage: false }) },
+    );
+    expect(page.shown()).not.toContain("wind");
+    expect(page.shown()).not.toContain("Not on any bot");
+    await page.open("shared:s-tide");
+    expect(page.row("otto")).toBe(`Otto${left}`);
+  });
+
   it("#4860: a bot a skill didn't reach says the engine's sentence for why, and the usual again once a run brought it, with the page open", async () => {
     const why = "This computer's disk is full.";
     const library = {

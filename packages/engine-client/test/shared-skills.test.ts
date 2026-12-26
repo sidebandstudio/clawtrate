@@ -201,6 +201,69 @@ describe("the skills bots share, through the bridge", () => {
     expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
   });
 
+  it.each(["Off", "Delete"])(
+    "#2112: after %s a failed removal shows on the right bot and in Skills until the next successful run",
+    async (action) => {
+      const said = [{ type: "say" as const, pieces: ["Done."] }];
+      const { address, home } = await engine([said, said, said]);
+      const me = await peer(address);
+      const otto = await bot(me, "Otto");
+      const ada = await bot(me);
+      const run = async () => {
+        const { key } = await me.apply({
+          type: "createTask",
+          botId: otto,
+          text: "Hi",
+          label: null,
+        });
+        await until(
+          me.client,
+          ({ transcripts }) => transcripts[key]?.runs[0]?.state === "completed",
+        );
+      };
+      const from = { description: "Reads the tide.", text: "Ask which harbor." };
+      const { skillId } = await me.apply({
+        type: "shareSkill",
+        name: "tide",
+        from,
+        botIds: [otto],
+        stamp: stamp(me.client),
+      });
+      await run();
+      const stampNow = stamp(me.client);
+      if (action === "Off")
+        await me.apply({
+          type: "switchSharedSkill",
+          skillId,
+          botId: otto,
+          on: false,
+          stamp: stampNow,
+        });
+      else await me.apply({ type: "deleteSharedSkill", skillId, stamp: stampNow });
+      const skills = join(home, "bots", otto, "skills");
+      chmodSync(skills, 0o555);
+      try {
+        await run();
+      } finally {
+        chmodSync(skills, 0o755);
+      }
+      const botLeft = async (botId: string) =>
+        (await me.apply({ type: "listBotSkills", botId })).left;
+      const why =
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.";
+      const list = () => me.apply({ type: "listSharedSkills" });
+      const key = action === "Off" ? "shared" : "deleted";
+      expect((await list())[key]).toMatchObject([
+        { id: skillId, bots: [{ botId: otto, left: why }] },
+      ]);
+      expect(await botLeft(otto)).toEqual([{ name: "tide", why }]);
+      expect(await botLeft(ada)).toBeUndefined();
+      await run();
+      expect(await botLeft(otto)).toBeUndefined();
+      expect(JSON.stringify(await list())).not.toContain(why);
+    },
+  );
+
   it("#4860: a skill that didn't reach a bot says why in the list and on the bot's own page, until a run brought it", async () => {
     const said = [{ type: "say" as const, pieces: ["Done."] }];
     const { address, home } = await engine([said, said]);

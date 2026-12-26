@@ -3273,7 +3273,7 @@ export type SkillStanding = {
   current: boolean;
   /** It changed the skill for itself; null when the engine doesn't know. */
   changed: boolean | null;
-  /** Why the bot's last run didn't bring it, as the engine says it (#4860). */
+  /** Why the bot's last run couldn't bring it or remove it. */
   left?: string;
 };
 
@@ -3302,7 +3302,13 @@ export type OwnSkill = {
 };
 
 /** A shared skill deleted while its text is still kept, and the bots it was on for. */
-export type DeletedSkill = { id: string; name: string; wasOn: string[] };
+export type DeletedSkill = {
+  id: string;
+  name: string;
+  wasOn: string[];
+  /** Only bots whose last run could not remove the copy. */
+  bots?: SkillStanding[];
+};
 
 export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[]; deleted: DeletedSkill[] };
 

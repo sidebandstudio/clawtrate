@@ -155,6 +155,21 @@ function ToldLine({ told, busy, onUndo }: { told: Told; busy: boolean; onUndo: (
   );
 }
 
+/** Name the bot next to its removal failure, including when a deleted name is in use again. */
+function removalLines(skill: SharedSkill | DeletedSkill, bots: readonly Bot[]) {
+  return (skill.bots ?? []).flatMap(({ botId, on, left }) => {
+    if (on || !left) return [];
+    const bot = bots.find((each) => each.id === botId);
+    return bot
+      ? [
+          <span key={botId}>
+            <strong>{bot.name}</strong> {left}{" "}
+          </span>,
+        ]
+      : [];
+  });
+}
+
 /** One row of the list; the same skill on several bots is one row, on the first of them. */
 function ListRow({
   row,
@@ -174,19 +189,28 @@ function ListRow({
   onJoin?: (() => void) | undefined;
 }) {
   const open = { title: row.skill.name, page: row.key, onOpen };
-  if (single) return <SettingsOpenRow {...open} line={row.skill.description || undefined} />;
+  const failed = row.kind === "shared" ? removalLines(row.skill, bots) : [];
+  if (single)
+    return (
+      <SettingsOpenRow
+        {...open}
+        line={failed.length ? failed : row.skill.description || undefined}
+      />
+    );
   if (row.kind === "shared") {
     const on = onIds(row.skill);
     const changed = changedIds(row.skill);
     const line = (
       <>
-        {W.on(botsNamed(bots, on))}
+        {(on.length > 0 || failed.length === 0) && W.on(botsNamed(bots, on))}
         {changed.length > 0 && (
           <span className="sk-look">
             {" · "}
             {W.changed(botsNamed(bots, changed), changed.length)}
           </span>
         )}
+        {on.length > 0 && failed.length > 0 && <br />}
+        {failed}
       </>
     );
     return (
@@ -1613,28 +1637,43 @@ export function useSkillsSection({
             <div className="b-disclosure-body">
               <SettingsGroup foot={W.keptFor}>
                 <SettingsCard>
-                  {deleted.map((each) =>
-                    nameTaken(each) ? (
-                      <SettingsRow key={each.id} title={each.name} line={W.nameTaken(each.name)} />
-                    ) : (
+                  {deleted.map((each) => {
+                    const taken = nameTaken(each);
+                    const failed = removalLines(each, bots);
+                    const line = taken
+                      ? W.nameTaken(each.name)
+                      : W.wasOn(botsNamed(bots, each.wasOn));
+                    return (
                       <SettingsRow
                         key={each.id}
                         title={each.name}
-                        line={W.wasOn(botsNamed(bots, each.wasOn))}
+                        line={
+                          failed.length ? (
+                            <>
+                              {line}
+                              <br />
+                              {failed}
+                            </>
+                          ) : (
+                            line
+                          )
+                        }
                       >
-                        <button
-                          type="button"
-                          className="button"
-                          data-size="sm"
-                          aria-label={W.bringBackOf(each.name)}
-                          aria-disabled={waits}
-                          onClick={() => !waits && bringBack(each)}
-                        >
-                          {W.bringBack}
-                        </button>
+                        {!taken ? (
+                          <button
+                            type="button"
+                            className="button"
+                            data-size="sm"
+                            aria-label={W.bringBackOf(each.name)}
+                            aria-disabled={waits}
+                            onClick={() => !waits && bringBack(each)}
+                          >
+                            {W.bringBack}
+                          </button>
+                        ) : null}
                       </SettingsRow>
-                    ),
-                  )}
+                    );
+                  })}
                 </SettingsCard>
               </SettingsGroup>
             </div>
@@ -1755,7 +1794,7 @@ function BotRow({
           ? W.hasOwn(theirs.name)
           : (standing!.left ?? W.nextRun)
         : standing && !on
-          ? W.offNextRun
+          ? (standing.left ?? W.offNextRun)
           : !on && theirs
             ? sameSkill(theirs, row.skill)
               ? W.hasSame
@@ -1772,7 +1811,7 @@ function BotRow({
   if (readOnly)
     return (
       <SettingsRow {...look} line={line}>
-        <span>{on ? W.isOn : W.isOff}</span>
+        {on || !standing?.left ? <span>{on ? W.isOn : W.isOff}</span> : null}
       </SettingsRow>
     );
   return (
