@@ -129,7 +129,7 @@ export async function allowedAccounts(
   if (card() === undefined) {
     // Times that name no days: the tool says so, and a yes wouldn't change it.
     const days = () => record.view((state) => calendarAsked(state, tool.name, input));
-    if (capability === "calendar-read" && days() === undefined) return;
+    void days;
     // The account as the record names it, never as the bot wrote it.
     const { name, named, service } = record.view((state) => ({
       name: state.bot(botId)?.name ?? "Your bot",
