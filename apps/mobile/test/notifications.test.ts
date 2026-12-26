@@ -869,3 +869,61 @@ it("#3718: the iPhone screens use the installed app’s version", async () => {
     vi.doUnmock("expo-notifications");
   }
 });
+
+it("#6036: a file that launched the app, kept by the scene, goes to the first listener alone; then each file opened while it runs; each is taken from the scene's keeping", async () => {
+  vi.resetModules();
+  const inbox = "file:///app/tmp/dev.clawtrate.mobile-Inbox";
+  const PLUGIN = "../config/with-opened-files.mjs";
+  const { OPENED_FILE } = (await import(PLUGIN)) as { OPENED_FILE: string };
+  // What the scene kept (`config/with-opened-files.mjs`): the url event that came with it was lost.
+  const kept: Record<string, unknown> = { [OPENED_FILE]: `${inbox}/wren.clawtrate-bot.json` };
+  let deliver!: (event: { url: string }) => void;
+  vi.doMock("expo-notifications", () => ({}));
+  vi.doMock("react-native", () => ({
+    Settings: {
+      get: (key: string) => kept[key],
+      set: (values: Record<string, unknown>) => Object.assign(kept, values),
+    },
+    Linking: {
+      addEventListener: (_: "url", listener: typeof deliver) => {
+        deliver = listener;
+        return { remove: vi.fn() };
+      },
+    },
+  }));
+  vi.doMock("expo-file-system", () => ({
+    Directory: class {},
+    Paths: {},
+    File: class {
+      size = 120;
+    },
+  }));
+  try {
+    const { createIosHost } = await vi.importActual<{ createIosHost(): IosHost }>(
+      "../src/host/index.ts",
+    );
+    const file = (name: string) => ({
+      uri: `${inbox}/${name}`,
+      name,
+      mimeType: "application/octet-stream",
+      bytes: 120,
+    });
+    const first = vi.fn();
+    createIosHost().opened(first);
+    expect(first).toHaveBeenCalledExactlyOnceWith(file("wren.clawtrate-bot.json"));
+    expect(kept[OPENED_FILE]).toBe("");
+    // A screen drawn again listens again: the file that launched the app is already taken.
+    const again = vi.fn();
+    createIosHost().opened(again);
+    deliver({ url: "https://example.invalid/otto" });
+    kept[OPENED_FILE] = `${inbox}/otto.clawtrate-bot.json`;
+    deliver({ url: `${inbox}/otto.clawtrate-bot.json` });
+    expect(again).toHaveBeenCalledExactlyOnceWith(file("otto.clawtrate-bot.json"));
+    expect(kept[OPENED_FILE]).toBe("");
+    expect(first).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.doUnmock("expo-notifications");
+    vi.doUnmock("react-native");
+    vi.doUnmock("expo-file-system");
+  }
+});

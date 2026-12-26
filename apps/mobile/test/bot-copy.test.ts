@@ -626,4 +626,35 @@ describe("a Clawtrate bot file added on iPhone", () => {
     expect(closed).toEqual([made!.id]);
     expect(chat.sent("bot.create")).toHaveLength(creates + 1);
   });
+
+  it("#6036: a bot file opened in Clawtrate shows the bot to add with no file to choose, and iOS's copy goes once read", async () => {
+    const chat = await engineChat([]);
+    const bytes = writeBotFile(WREN);
+    const removed: string[] = [];
+    const uri = "file:///app/Documents/Inbox/wren.clawtrate-bot.json";
+    const files = vi.fn();
+    const pickers = {
+      files,
+      read: async () => Buffer.from(bytes).toString("base64"),
+      remove: (each: string) => void removed.push(each),
+    } as unknown as Pickers;
+    const opened = {
+      uri,
+      name: "wren.clawtrate-bot.json",
+      mimeType: "application/json",
+      bytes: bytes.length,
+    };
+    const renderer = await drawOver(
+      chat,
+      (state) => createElement(ImportSheet, { state, opened, onClose: () => {} }),
+      { runtime: chat.runtime({ pickers } as never) },
+    );
+    await settle(() => all(renderer, "import-name").length > 0);
+    expect(files).not.toHaveBeenCalled();
+    expect(removed).toEqual([uri]);
+    expect(textOf(one(renderer, "import"))).toContain("Add Wren?");
+    expect(textOf(one(renderer, "import-line"))).toBe(
+      "Label: Gardener · wren.clawtrate-bot.json. The file says it was written by Clawtrate 1.0.0.",
+    );
+  });
 });
