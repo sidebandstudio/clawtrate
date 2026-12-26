@@ -327,7 +327,7 @@ const ARGS = [
   "-NoProfile",
   "-NonInteractive",
   "-EncodedCommand",
-  Buffer.from(SCRIPT, "utf16le").toString("base64"),
+  Buffer.from(SCRIPT.replace(/^[ \t]*#.*\n|^[ \t]+/gm, ""), "utf16le").toString("base64"),
 ];
 
 const STATES = new Set(["none", "link", "more", "bad"]);

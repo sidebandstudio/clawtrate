@@ -330,7 +330,7 @@ const ARGS = [
   "-NoProfile",
   "-NonInteractive",
   "-EncodedCommand",
-  Buffer.from(SCRIPT, "utf16le").toString("base64"),
+  Buffer.from(SCRIPT.replace(/^[ \t]*#.*\n|^[ \t]+/gm, ""), "utf16le").toString("base64"),
 ];
 
 const word = (id: SeenId | null): string => (id === null ? "- -" : `${id.dev} ${id.ino}`);

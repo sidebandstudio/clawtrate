@@ -5,7 +5,7 @@
 import type * as childProcess from "node:child_process";
 import type { EventEmitter } from "node:events";
 import type * as fs from "node:fs";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import type { PassThrough } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -18,33 +18,48 @@ import {
   type Lacking,
   makeJunctions,
 } from "../../src/bots/junctions.ts";
+import { scanPlaces } from "../../src/bots/scan.ts";
 import {
+  addSkillFile,
+  botCallers,
   botEffectHandlers,
+  botReaders,
+  checkBots,
   createBot,
+  createBotResolver,
   createTurnRunner,
   EngineClosingError,
+  linkBotSkills,
   Live,
 } from "../../src/index.ts";
-import { testRecord } from "../helpers.ts";
+import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
 import { manualClock } from "../socket.ts";
 
 /** A program the stand-in started: its pipes, and how often it was told to end. */
 type Program = EventEmitter & {
-  pid: number;
+  path: string;
+  args: string[];
   stdin: PassThrough;
   stdout: PassThrough;
   told: number;
 };
 
-const started = vi.hoisted(() => ({ programs: [] as unknown[] }));
+type Failure = "refused" | "stopped";
+const started = vi.hoisted(() => ({
+  programs: [] as unknown[],
+  failure: undefined as Failure | undefined,
+}));
 
 vi.mock("node:child_process", async (importOriginal) => {
   const original = await importOriginal<typeof childProcess>();
   const { EventEmitter } = await import("node:events");
   const { PassThrough } = await import("node:stream");
-  const spawn = () => {
+  const spawn = (path: string, args: string[]) => {
+    const failure = started.failure;
     const program = Object.assign(new EventEmitter(), {
-      pid: 40_000 + started.programs.length,
+      path,
+      args,
+      pid: failure === "refused" ? undefined : 40_000 + started.programs.length,
       stdin: new PassThrough(),
       stdout: new PassThrough(),
       told: 0,
@@ -52,9 +67,21 @@ vi.mock("node:child_process", async (importOriginal) => {
       kill: () => ((program.told += 1), true),
     });
     started.programs.push(program);
+    if (failure) {
+      queueMicrotask(() => {
+        program.stdout.end();
+        if (failure === "refused") program.emit("error", new Error("Access denied"));
+        else program.emit("exit", null, "SIGTERM");
+        program.emit("close", null, failure === "refused" ? null : "SIGTERM");
+      });
+    }
     return program;
   };
-  return { ...original, spawn, default: { ...original, spawn } };
+  const spawnSync = () =>
+    started.failure === "refused"
+      ? { error: new Error("Access denied"), status: null }
+      : { signal: "SIGTERM", status: null };
+  return { ...original, spawn, spawnSync, default: { ...original, spawn, spawnSync } };
 });
 
 vi.mock("node:fs", async (importOriginal) => {
@@ -65,7 +92,7 @@ vi.mock("node:fs", async (importOriginal) => {
     {
       native: (path: fs.PathLike, options?: fs.EncodingOption) =>
         path === "\\\\?\\GLOBALROOT\\SystemRoot"
-          ? "C:\\Windows"
+          ? "C:\\System Folder\\Windows".padEnd(260, "x")
           : original.realpathSync.native(path, options),
     },
   ) as typeof fs.realpathSync;
@@ -106,6 +133,15 @@ const STOPPED = { made: [], taken: [], stopped: true };
 /** A bot's folder path of the test's own: runs are told apart by their folder. */
 const botFolder = () => join(tempDir("junction-runs-"), "bot-1");
 
+function failPowerShell(failure: Failure) {
+  vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+  started.failure = failure;
+  onTestFinished(() => {
+    started.failure = undefined;
+    vi.unstubAllGlobals();
+  });
+}
+
 /** Whether `promise` has settled once what is due now has run. */
 async function settled(promise: Promise<unknown>): Promise<boolean> {
   let done = false;
@@ -118,11 +154,109 @@ async function settled(promise: Promise<unknown>): Promise<boolean> {
 }
 
 describe("the program that makes a bot's skill junctions", () => {
+  it.each(["junctions", "scan"])(
+    "#2112: the whole %s command fits in fewer than 28,000 UTF-16 units",
+    async (helper) => {
+      const run =
+        helper === "junctions"
+          ? makeJunctions(botFolder(), ID, [PLACE])
+          : scanPlaces(botFolder(), ID, [PLACE.parts], 1001);
+      const program = last();
+      end(program);
+      await run;
+      // The stand-in gives the Windows root 260 units and a space, so the path needs quotes.
+      const command = `"${program.path}" ${program.args.join(" ")}\0`;
+      expect(command.length).toBeLessThan(28_000);
+      const source = readFileSync(new URL(`../../src/bots/${helper}.ts`, import.meta.url), "utf8");
+      const script = /String\.raw`([\s\S]*?)`;/.exec(source)?.[1] as string;
+      const lines = script.split("\n").map((line) => line.trimStart());
+      const sent = Buffer.from(program.args.at(-1)!, "base64").toString("utf16le");
+      expect(sent).toBe(lines.filter((line) => !line.startsWith("#")).join("\n"));
+    },
+  );
+
   it("takes its answer when every link has its outcome", async () => {
     const run = makeJunctions(botFolder(), ID, [PLACE]);
     await answer(last(), ["made 0 alpha", "taken 0 beta", "done"]);
     expect(await run).toEqual([{ made: ["alpha"], taken: ["beta"], stopped: false }]);
   });
+
+  for (const failure of ["refused", "stopped"] as const) {
+    it(`#2112: with PowerShell ${failure}, the first message gets an answer and skill notices`, async () => {
+      const botsRoot = tempDir("junction-bots-");
+      const record = testRecord(recordPath(), { botsRoot });
+      createBot(botsRoot, { id: "bot-1", name: "Bot", agent: "codex", at: 0 });
+      addSkillFile(botsRoot, "bot-1", ["skills", "alpha", "SKILL.md"], Buffer.from("# Alpha"));
+      failPowerShell(failure);
+      const clock = manualClock();
+      clock.advance(10_000);
+      const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done"] }]] });
+      const runner = createTurnRunner({
+        record,
+        agents: new Map([["codex", agent]]),
+        resolveBot: createBotResolver({ record, botsRoot, rules: "" }),
+        live: new Live(),
+        clock,
+        skills: { link: (id, signal) => linkBotSkills(botsRoot, id, {}, signal) },
+      });
+      onTestFinished(() => runner.close());
+      const worker = record.startWorker({ handlers: runner.handlers, now: clock.now });
+      onTestFinished(() => worker.stop());
+      const taskId = taskIdOf(createTask(record));
+      const before = programs().length;
+      sendMessage(record, taskId, "first");
+      await worker.drain();
+      expect(programs().length).toBeGreaterThan(before);
+      const { turns, messages } = record.snapshot(taskId);
+      expect(turns).toMatchObject([{ status: "finished" }]);
+      expect(messages.at(-1)).toMatchObject({ role: "bot", text: "Done" });
+      expect(messages.filter((each) => each.line?.kind === "skill-left")).toMatchObject(
+        [".agents/skills", ".claude/skills"].map((path) => ({
+          line: { kind: "skill-left", reason: "place", name: null, path },
+          text: `The bot's skills could not be linked in ${path}.`,
+        })),
+      );
+    });
+
+    it(`#2112: with PowerShell ${failure}, a returned folder stays untouched until verified`, async () => {
+      const botsRoot = tempDir("junction-return-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const botId = "bot-1";
+      const read = botReaders({ record, botsRoot })["bot.file"]!;
+      const check = () => read({ botId, name: "SOUL.md" }, new AbortController().signal);
+      const row = () => record.view((state) => state.bot(botId));
+      const missing = await check();
+      expect(missing).toHaveProperty("refused");
+      createBot(botsRoot, { id: botId, name: "Bot", job: "Notes", agent: "codex", at: 0 });
+      const folder = join(botsRoot, botId);
+      rmSync(join(folder, "CLAUDE.md"));
+      const tree = () =>
+        readdirSync(folder, { recursive: true }).map((name) => {
+          const path = join(folder, name);
+          const entry = lstatSync(path, { bigint: true });
+          return [name, entry.ino, entry.isFile() ? readFileSync(path) : null];
+        });
+      const before = tree();
+      failPowerShell(failure);
+      checkBots({ record, botsRoot });
+      expect(row()).toMatchObject({ failure: "missing" });
+      const count = programs().length;
+      expect(await check()).toEqual(missing);
+      expect(programs()).toHaveLength(count + 1);
+      const edit = botCallers({ record, botsRoot })["bot.file.write"]!;
+      expect(edit({ botId, name: "USER.md", text: "New", hash: null })).toHaveProperty("refused");
+      expect(row()).toMatchObject({ failure: "missing" });
+      expect(tree()).toEqual(before);
+
+      started.failure = undefined;
+      const retry = check();
+      expect(programs()).toHaveLength(count + 2);
+      expect(row()).toMatchObject({ failure: "missing" });
+      await answer(last(), ["place 0 none", "place 1 none", "done"]);
+      expect(await retry).toMatchObject({ value: { text: "Notes\n" } });
+      expect(row()).toMatchObject({ status: "ready", failure: null });
+    });
+  }
 
   it("#2112: passes a name with spaces and Unicode as one word and checks the reply", async () => {
     const name = "Caf\u00e9 orders (new)";
