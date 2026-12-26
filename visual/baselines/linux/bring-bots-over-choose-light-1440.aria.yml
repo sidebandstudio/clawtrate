@@ -56,7 +56,7 @@
       - checkbox "Pip" [checked]
       - text: Pip 2 routines · 1 skill Claude Code
   - paragraph:
-    - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.
+    - text: Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.
     - button "About Bring your bots over"
   - button "Bring 4 bots over"
 - status

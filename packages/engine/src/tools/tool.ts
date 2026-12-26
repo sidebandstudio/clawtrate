@@ -191,6 +191,8 @@ export interface ToolContext {
   ownWords?(turnId: string): OwnWords | undefined;
   /** The bot asks first, and this call had no card as `Tool.allowed` said it needs none. */
   readonly unasked?: true;
+  /** The bot doesn't ask before this call, and it had no card as `Tool.mustAsk` didn't want one. */
+  readonly unheld?: true;
   /** Whether the run waited for an answer when its routine's next run began: it asks nothing more. */
   gaveWay?(turnId: string): boolean;
   /** Whether the run still asks before changes after a card turned that off for the next one. */
@@ -618,7 +620,8 @@ export interface Tool<Shape extends z.ZodRawShape = z.ZodRawShape> {
   doneBefore?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /**
    * Whether the call waits for a yes also where its bot doesn't ask before changes: once its run
-   * called `check_bot`. Its card names the bot it is about.
+   * called `check_bot`, whose card names the bot it is about, or for a read of a Google account on an
+   * engine several people use. It only reads. A read checks the same again, with `context.unheld` set.
    */
   mustAsk?(input: z.infer<z.ZodObject<Shape>>, context: ToolContext): boolean;
   /** It puts up a card of its own for what it does, so no other card is shown for its calls. */
