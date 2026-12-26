@@ -3,7 +3,7 @@
 // and JSON nested too deep, an SVG drawn as a picture that runs and loads nothing, a recording
 // and a video that play only when asked, at the speed chosen last. Dark, at 1440 and phone width.
 // The scene is apps/desktop/src/fixture/bot-kinds.ts, all of it made up.
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import { KINDS_SVG } from "../apps/desktop/src/fixture/bot-kinds.ts";
 import {
   contextFor,
@@ -51,6 +51,27 @@ async function loaded(page: Page) {
     })
     .toBeGreaterThanOrEqual(1);
   return player;
+}
+
+/** Give the player a frame of a different shape, drawn here without a device. */
+async function frame(video: Locator, width: number, height: number) {
+  await video.evaluate(
+    (element: HTMLVideoElement, size) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = size.width;
+      canvas.height = size.height;
+      element.srcObject = canvas.captureStream();
+      canvas.getContext("2d")!.fillRect(0, 0, canvas.width, canvas.height);
+    },
+    { width, height },
+  );
+  await expect
+    .poll(() => video.evaluate((el: HTMLVideoElement) => [el.videoWidth, el.videoHeight]))
+    .toEqual([width, height]);
+  return () =>
+    video.evaluate((element: HTMLVideoElement) => {
+      for (const track of (element.srcObject as MediaStream).getTracks()) track.stop();
+    });
 }
 
 for (const size of [WIDE, PHONE]) {
@@ -167,19 +188,10 @@ for (const size of [WIDE, PHONE]) {
       expect(await layout()).toEqual(loadedSize);
 
       // A portrait frame wider than the pane must still fit without moving the button.
-      await video.evaluate((element: HTMLVideoElement) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 720;
-        canvas.height = 1280;
-        element.srcObject = canvas.captureStream();
-        canvas.getContext("2d")!.fillRect(0, 0, canvas.width, canvas.height);
-      });
-      await expect.poll(() => video.evaluate((el: HTMLVideoElement) => el.videoHeight)).toBe(1280);
+      const stop = await frame(video, 720, 1280);
       await expect(video).toHaveCSS("object-fit", "contain");
       expect(await layout()).toEqual(loadedSize);
-      await video.evaluate((element: HTMLVideoElement) => {
-        for (const track of (element.srcObject as MediaStream).getTracks()) track.stop();
-      });
+      await stop();
     });
 
     test("#1370 F-117: a video, with its speed, matches its baseline", async ({ page }) => {
@@ -354,6 +366,30 @@ test.describe("artifact kinds behaviour", () => {
     const after = (await head.boundingBox())!;
     expect(after.y).toBe(before.y);
     await expect(head).toBeInViewport();
+  });
+
+  test("#1623: a wide video keeps its controls above the composer in a short window", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await open(page);
+    await show(page, "ridge-clip.webm", "video");
+    const video = await loaded(page);
+    await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+    const composer = reader(page).locator(".reading-composer");
+    await expect(composer).toBeVisible();
+    await settle(page);
+    const speed = reader(page).getByTestId("media-speed");
+    const before = await speed.boundingBox();
+    const stop = await frame(video, 1680, 720);
+    await expect(video).toBeInViewport({ ratio: 1 });
+    await expect(speed).toBeInViewport({ ratio: 1 });
+    const after = (await speed.boundingBox())!;
+    expect(after).toEqual(before);
+    expect(after.y + after.height).toBeLessThanOrEqual((await composer.boundingBox())!.y);
+    await speed.click();
+    await expect(page.getByRole("menu", { name: "Playback speed" })).toBeInViewport({ ratio: 1 });
+    await stop();
   });
 
   test("F-117: nothing plays until asked; it plays and pauses, its position moves, and the speed chosen is kept for the next one", async ({
