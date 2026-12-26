@@ -5,12 +5,34 @@
 
 import type { EngineSocket } from "@clawtrate/engine-client";
 import type { SecretBox } from "@clawtrate/core/node";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import type * as Files from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { sealedMachineStore, type KeptMachine } from "../src/host/machines.ts";
 import { sealedComputerStore, type KeptComputer } from "../src/host/other-computer.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+
+// A file held open elsewhere can still be read while its deletion is refused.
+const lockedFiles = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof Files>();
+  return {
+    ...fs,
+    rm: async (path: string, options?: Parameters<typeof fs.rm>[1]) => {
+      if (lockedFiles.has(path)) throw Object.assign(new Error("Busy"), { code: "EBUSY" });
+      return fs.rm(path, options);
+    },
+  };
+});
 
 /**
  * A box that seals by XOR, says it is available as `available` says, and counts each ask;
@@ -244,6 +266,113 @@ describe("checking the list before removing a device", () => {
     await store.save(kept);
     expect(queue.pending(page)).toEqual([]);
   });
+
+  it.each(["final", "temporary", "both"])(
+    "#6058: a confirmed removal retries only file cleanup when deletion fails for %s",
+    async (which) => {
+      const dir = tempDir("kept-");
+      const path = join(dir, "store");
+      await pending(path);
+      const file = join(dir, readdirSync(dir)[0]!);
+      const next = file + ".1ec14dd6-e8c5-4fc7-a12c-e7942d7bce44";
+      if (which === "temporary") renameSync(file, next);
+      if (which === "both") copyFileSync(file, next);
+      const { box: sealer, asked } = box();
+      const queue = sealedComputerStore(path, sealer).cancelled!;
+      const shown = Promise.withResolvers<void>();
+      const stop = queue.follow(shown.resolve);
+      let calls = 0;
+      const retry = () =>
+        queue.retry(
+          kept.engineId,
+          () => {
+            if (++calls > 1) throw new Error("Offline");
+            const socket: EngineSocket = {
+              readyState: 1,
+              onopen: null,
+              onclose: null,
+              onerror: null,
+              onmessage: null,
+              send() {
+                this.onmessage?.({
+                  data: JSON.stringify({ t: "refused", reason: "revoked" }),
+                } as never);
+              },
+              close() {},
+            };
+            queueMicrotask(() => socket.onopen?.(undefined as never));
+            return socket;
+          },
+          1000,
+          AbortSignal.timeout(5000),
+        );
+      try {
+        await shown.promise;
+        expect(queue.pending(() => undefined)).toEqual([{}]);
+        lockedFiles.add(file);
+        lockedFiles.add(next);
+        await retry();
+        expect(readdirSync(dir)).toHaveLength(which === "both" ? 2 : 1);
+        await retry();
+        expect(queue.pending(() => undefined)).toEqual([]);
+        expect(calls).toBe(1);
+      } finally {
+        lockedFiles.clear();
+        stop();
+      }
+      const reads = asked.available;
+      await retry();
+      expect(calls).toBe(1);
+      expect(asked.available).toBe(reads);
+      expect(readdirSync(dir)).toEqual([]);
+      // Cleanup finished. Reusing the stand-in's id must not suppress a new record.
+      await pending(path);
+      await retry();
+      expect(calls).toBe(2);
+      expect(queue.pending(() => undefined)).toEqual([{}]);
+    },
+  );
+
+  it.each(["available", "decrypt"])(
+    "#6058: cancelling a retry releases a sealed read stalled in %s",
+    async (step) => {
+      const path = join(tempDir("kept-"), "store");
+      await pending(path);
+      const { box: sealer } = box();
+      const reading = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const wait = async () => {
+        reading.resolve();
+        await release.promise;
+      };
+      const queue = sealedComputerStore(path, {
+        ...sealer,
+        async available() {
+          if (step === "available") await wait();
+          return true;
+        },
+        async decrypt(bytes) {
+          if (step === "decrypt") await wait();
+          return sealer.decrypt(bytes);
+        },
+      }).cancelled!;
+      const stop = new AbortController();
+      const dial = vi.fn(() => {
+        throw new Error("Offline");
+      });
+      const retry = queue.retry(kept.engineId, dial, 1000, stop.signal);
+      try {
+        await reading.promise;
+        stop.abort();
+        expect(await settlesWithin(retry, STILL_WAITING_MS)).toBe(true);
+      } finally {
+        release.resolve();
+        await retry;
+      }
+      expect(dial).not.toHaveBeenCalled();
+      expect(queue.pending(() => undefined)).toEqual([]);
+    },
+  );
 
   it("#6058: after a locked start a failed matching retry shows the removal until confirmed", async () => {
     const path = join(tempDir("kept-"), "store");

@@ -99,25 +99,29 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   const held = new Map<string, { computer: string; entry?: Pending }>();
   const writes = new Map<string, Promise<void>>();
   let protectedList: ((ssh: boolean) => Promise<Saved[] | null>) | undefined;
-  // The first list read can be waiting on secure storage long after this connection ends.
-  const savedBeforeRemoval = async (signal: AbortSignal, ssh: boolean) => {
-    if (!protectedList) return [];
+  // Both the removal and the saved list can wait on secure storage past this connection.
+  const untilAborted = async <T>(signal: AbortSignal, read: () => Promise<T>) => {
     if (signal.aborted) return null;
     const stopped = Promise.withResolvers<null>();
     const stop = () => stopped.resolve(null);
     signal.addEventListener("abort", stop, { once: true });
     try {
-      return await Promise.race([protectedList(ssh), stopped.promise]);
+      return await Promise.race([read(), stopped.promise]);
     } finally {
       signal.removeEventListener("abort", stop);
     }
   };
+  const savedBeforeRemoval = (signal: AbortSignal, ssh: boolean) =>
+    untilAborted(signal, () => protectedList?.(ssh) ?? Promise.resolve([]));
   const base = `${basename(path)}.cancelled-`;
   const prefix = (engineId: string) => `${base}${hash(engineId)}-`;
   const finalName = (name: string) => name.slice(0, base.length + 65);
   const sealedFiles = async (start: string) => {
     if (!box) return [];
-    const files = await readdir(dirname(path), { withFileTypes: true }).catch(() => []);
+    const files = await readdir(dirname(path), { withFileTypes: true }).catch((error) => {
+      if (error.code === "ENOENT") return [];
+      throw error;
+    });
     return files
       .filter(
         (item) =>
@@ -131,6 +135,8 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     prefix(engineId) + hash(deviceId);
   const at = (name: string) => join(dirname(path), name);
 
+  // Only the hashed name survives confirmation while its sealed files await deletion.
+  const confirmed = new Set<string>();
   // A sealed removal outlives its reservation. Keep only what identifies its computer,
   // without retaining the sign-in or showing anything during the first removal attempt.
   const notices = new Map<string, Omit<Cancelled, "token"> & { trying: boolean }>();
@@ -150,7 +156,9 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   };
   const unseal = async (name: string, final: string, signal: AbortSignal) => {
     if (!box || !(await box.available()) || signal.aborted) return;
-    const entry = JSON.parse(await box.decrypt(await readFile(at(name)))) as Pending;
+    const bytes = await readFile(at(name), { signal });
+    if (signal.aborted) return;
+    const entry = JSON.parse(await box.decrypt(bytes)) as Pending;
     if (
       typeof entry.engineId === "string" &&
       entry.engineId &&
@@ -165,14 +173,14 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       return entry;
   };
   const restore = async (signal: AbortSignal) => {
-    for (const name of await sealedFiles(base)) {
+    for (const name of await sealedFiles(base).catch(() => [])) {
       if (signal.aborted) return;
       const final = finalName(name);
-      if (notices.has(final) || writes.has(final)) continue;
+      if (notices.has(final) || writes.has(final) || confirmed.has(final)) continue;
       const read: Read = { name: final };
       reading.add(read);
       try {
-        const entry = await unseal(name, final, signal);
+        const entry = await untilAborted(signal, () => unseal(name, final, signal));
         if (!entry || signal.aborted) continue;
         read.device = { engineId: entry.engineId, deviceId: entry.deviceId };
         const saved = await savedBeforeRemoval(
@@ -207,6 +215,12 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     writes.set(name, writing);
     return writing;
   };
+  const removeFiles = async (final: string) => {
+    confirmed.add(final);
+    // A quit just before rename can leave a temporary copy of the same removal.
+    for (const name of await sealedFiles(final)) await rm(at(name), { force: true });
+    confirmed.delete(final);
+  };
   const seal = (name: string, entry: Pending) => {
     if (!box || writes.has(name) || writes.size >= MAX_PENDING) return;
     const save = async () => {
@@ -219,18 +233,19 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         await handle.writeFile(data).finally(() => handle.close());
         await rename(next, at(name));
       } catch {
-        await rm(next, { force: true });
+        if (held.has(name)) await rm(next, { force: true });
+        else await removeFiles(name);
         return;
       }
       // Removal could have finished during the write.
-      if (!held.delete(name)) await rm(at(name), { force: true });
+      if (!held.delete(name)) await removeFiles(name);
     };
     track(name, save());
   };
   const forget = (entry: Cancelled) => {
     const name = file(entry);
     clear(name);
-    if (!held.delete(name) && box) return track(name, rm(at(name), { force: true }));
+    if (!held.delete(name) && box && !confirmed.has(name)) return track(name, removeFiles(name));
   };
 
   return {
@@ -328,21 +343,30 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     ) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
-      for (const name of await sealedFiles(start)) names.add(name);
+      for (const name of confirmed) if (name.startsWith(start)) names.add(name);
+      for (const name of await sealedFiles(start).catch(() => [])) {
+        // One cleanup covers every copy. Don't ask secure storage about a file it just deleted.
+        if (!confirmed.has(finalName(name))) names.add(name);
+      }
       for (const name of names) {
         if (signal.aborted) return;
         // One app owns this data folder. A temporary file outside its live writes may be
         // complete if the previous run stopped just before rename. Verify it like the final file.
         const final = finalName(name);
-        if (name !== final && writes.has(final)) continue;
+        if (confirmed.has(final)) {
+          if (name === final && !writes.has(final)) await track(final, removeFiles(final));
+          continue;
+        }
+        if (writes.has(final) && !held.has(name)) continue;
         const read: Read = { name: final };
         reading.add(read);
         try {
           let entry = held.get(name)?.entry;
           if (entry) seal(name, entry);
           else {
-            entry = await unseal(name, final, signal);
-            if (!entry || entry.engineId !== engineId) continue;
+            const opened = await untilAborted(signal, () => unseal(name, final, signal));
+            if (!opened || opened.engineId !== engineId) continue;
+            entry = opened;
           }
           // A different listener can refuse a live session as an unknown credential.
           const { via } = entry;
@@ -360,11 +384,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
               () => false,
             ))
           ) {
-            if (name === final) await forget(entry);
-            else {
-              clear(final);
-              await rm(at(name), { force: true });
-            }
+            await forget(entry);
           } else if (reading.has(read) && !notices.has(final)) {
             // This connection may be the first to open the file after a locked launch.
             note(entry, false);
