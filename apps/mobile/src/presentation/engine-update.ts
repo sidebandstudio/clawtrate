@@ -190,7 +190,7 @@ export function updateView(
       if (working.length === 0)
         return {
           title,
-          line: `Updating restarts Clawtrate on ${computer} for about a minute.`,
+          line: "This usually takes about a minute. With a long chat history it can take longer.",
           primary: start(updateOn(computer)),
           secondary: [],
         };
