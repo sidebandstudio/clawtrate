@@ -119,6 +119,7 @@ import {
   type Attached,
 } from "./kept-files.ts";
 import {
+  askOf,
   keepSend,
   NO_ROOM,
   onKeptSends,
@@ -190,6 +191,7 @@ import {
   bindQuotes,
   editQuote,
   bringBack,
+  heldAgain,
   moveQuotes,
   onQuotes,
   putQuotesBack,
@@ -444,6 +446,42 @@ export function followDraft(
   return text === box.text;
 }
 
+/** What Edit gives back of a waiting message. */
+type TakenBack = { text: string; attachments: AttachmentInfo[]; links?: string[] };
+/** The copy of one that is on its way out of its chat, and the id it goes out under. */
+type KeptEdit = Pick<ReturnType<typeof keepSend>, "leaves" | "settled"> & { id: string };
+
+/**
+ * Keeps what Edit takes out of the chat `taskKey` until its draft has it (#5884), as a message on
+ * its way is kept: with its answer lost, it is asked for and comes back as one does. Null away from
+ * the engine. `queueFor`: the question it goes on waiting behind.
+ */
+export function keepEdit(
+  scope: string | null | undefined,
+  taskKey: string,
+  message: OutgoingMessage,
+  back: TakenBack,
+  queueFor: string | null = null,
+): KeptEdit | null {
+  if (!keepsFilesAway(scope)) return null;
+  const { words, quotes } = recalled(back.text);
+  const id = randomId();
+  const kept = keepSend(draftHome(`${scope}|${taskKey}`), {
+    ...{ id, at: Date.now(), edit: message.id, emptied: true, text: words, handTo: null },
+    ...(queueFor !== null && { queueFor }),
+    chips: [],
+    tasks: back.links ?? [],
+    files: back.attachments.map((info) => ({
+      name: info.fileName,
+      mimeType: info.mimeType,
+      bytes: info.sizeBytes,
+      info,
+    })),
+    quotes: heldAgain(quotes, message.quotes),
+  });
+  return { id, leaves: kept.leaves, settled: kept.settled };
+}
+
 /**
  * A message taken back while its chat has no composer: its words, tasks, files and passages go into
  * the draft kept there, ahead of what it holds, as the composer puts them (`onTakenBack`).
@@ -452,7 +490,7 @@ export function keepTakenBack(
   scope: string | null,
   place: QuotePlace,
   message: OutgoingMessage,
-  back: { text: string; attachments: AttachmentInfo[]; links?: string[] },
+  back: TakenBack,
 ): void {
   const home = draftHome(`${scope ?? ""}|${place.taskKey}`);
   const taken = recalled(back.text);
@@ -1759,7 +1797,7 @@ export function Composer({
   useEffect(() => {
     if (!engine || !keepsFilesAway(gateway)) return;
     const keys = [draftKey, ...(isMain ? [`${gateway}|${mainTaskKey(bot.id)}`] : [])];
-    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
+    const ask = (send: KeptSend) => bridge.invoke(askOf(taskKey, send));
     return recoverSends(keys, connected, ask, comeBack, storeDraft);
   }, [
     engine,
@@ -3259,6 +3297,16 @@ export function Composer({
         act={act}
         engine={engine}
         offline={!connected}
+        keep={(back) => {
+          const behind = openQuestion(transcript, true)?.id;
+          const kept = engine ? keepEdit(gateway, taskKey, message, back, behind) : null;
+          if (kept === null) return null;
+          const settled = () => {
+            kept.settled();
+            storeDraft();
+          };
+          return { ...kept, settled };
+        }}
         onTakenBack={(back) => {
           // Its passages come back as chips, ahead of any added since.
           const taken = recalled(back.text);
@@ -4186,6 +4234,7 @@ export function ShelfRow({
   asking,
   steers,
   act,
+  keep,
   onTakenBack,
   onNotice,
   engine = false,
@@ -4218,8 +4267,10 @@ export function ShelfRow({
   takesBack?: boolean;
   /** Runs an action whose control then goes away, keeping focus somewhere useful. */
   act: (action: () => unknown) => void;
+  /** On the engine, keeps a copy of what Edit takes out of the chat, before it does (`keepEdit`). */
+  keep?: (back: TakenBack) => KeptEdit | null;
   /** Edit: the held message's words and files, held again, back where it was written. */
-  onTakenBack: (back: { text: string; attachments: AttachmentInfo[]; links?: string[] }) => void;
+  onTakenBack: (back: TakenBack) => void;
   onNotice: (notice: Omit<Notice, "id">) => void;
 }) {
   const bridge = useBridge();
@@ -4315,6 +4366,32 @@ export function ShelfRow({
       </div>
     );
   }
+  /** The message comes back as one record: its words and its files. */
+  const takeBack = async () => {
+    const taking = {
+      type: "takeBackMessage",
+      key: taskKey,
+      messageId: message.id,
+      ...(message.quotes?.length && { replyQuotes: true as const }),
+    } as const;
+    let kept: KeptEdit | null = null;
+    let back: TakenBack;
+    try {
+      if (engine && keep) kept = keep(await bridge.invoke({ ...taking, look: true }));
+      back = await bridge.invoke({ ...taking, ...(kept && { editId: kept.id }) });
+    } catch (error) {
+      // It may be out of the chat already: its copy stays, to be asked for.
+      if ((unsureSend(error) || error instanceof HostReplyLost) && kept?.leaves()) return;
+      kept?.settled();
+      return onNotice({
+        title: "Couldn't take this message back.",
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+    onTakenBack(back);
+    // On the disk in the draft before it goes from beside it.
+    kept?.settled();
+  };
   const held = message.status === "held";
   // Until the engine's row arrives, Edit and Cancel would name a local id it has never seen.
   const going = message.onItsWay === true;
@@ -4339,25 +4416,7 @@ export function ShelfRow({
       className="button"
       data-size="sm"
       {...writing}
-      onClick={() =>
-        // The message comes back as one record: its words and its files.
-        !offline &&
-        act(() =>
-          bridge
-            .invoke({
-              type: "takeBackMessage",
-              key: taskKey,
-              messageId: message.id,
-              ...(message.quotes?.length && { replyQuotes: true }),
-            })
-            .then(onTakenBack, (error: unknown) =>
-              onNotice({
-                title: "Couldn't take this message back.",
-                reason: error instanceof Error ? error.message : String(error),
-              }),
-            ),
-        )
-      }
+      onClick={() => !offline && act(takeBack)}
     >
       Edit
     </button>

@@ -13,6 +13,7 @@ import { HAND_TO_WORDS } from "./hand-to.ts";
 import { FileIcon } from "./icons.tsx";
 import { heldOf, letGoIds } from "./kept-files.ts";
 import {
+  askOf,
   endWaiting,
   keptSendsVersion,
   onKeptSends,
@@ -26,11 +27,18 @@ import { MessageWords } from "./MessageBoundary.tsx";
 import { SentReplyQuotes } from "./ReplyQuotes.tsx";
 import { PersonText } from "./whole-text.tsx";
 
-/** What waits in the chat of the drafts `keys`, the first pressed first. */
-export function useWaitingSends(keys: readonly string[]): WaitingSend[] {
+/**
+ * What waits in the chat of the drafts `keys`, the first pressed first. One that Edit was taking
+ * out isn't drawn a second time while it is asked for and `inChat` finds it there.
+ */
+export function useWaitingSends(
+  keys: readonly string[],
+  inChat: (messageId: string) => boolean = () => false,
+): WaitingSend[] {
   const version = useSyncExternalStore(onKeptSends, keptSendsVersion, keptSendsVersion);
   const names = keys.join("\n");
-  return useMemo(() => (version < 0 ? [] : waitingSends(names.split("\n"))), [names, version]);
+  const all = useMemo(() => (version < 0 ? [] : waitingSends(names.split("\n"))), [names, version]);
+  return all.filter(({ asked, send: { edit } }) => !asked || edit === undefined || !inChat(edit));
 }
 
 const chipsOf = ({ chips }: KeptSend) => chips.map((chip) => ({ ...chip, description: null }));
@@ -68,7 +76,7 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
   // asked for here, and stays.
   useEffect(() => {
     if (box) return;
-    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
+    const ask = (send: KeptSend) => bridge.invoke(askOf(taskKey, send));
     return recoverSends(
       names.split("\n"),
       connected,

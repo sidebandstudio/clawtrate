@@ -112,25 +112,22 @@ async function box(
   } as unknown as ClawtrateBridge;
   const value = { engine: true, gatewayId: engine, tasks: [{ key: "t9", title: "Beds" }] };
   let tree!: ReturnType<typeof create>;
-  await act(
-    () =>
-      void (tree = create(
-        createElement(BridgeProvider, {
-          bridge,
-          children: createElement(ThreadLinksContext, {
-            value: { ...value, bot: none } as never,
-            children: createElement(Composer, {
-              ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
-              ...{ gatewayId: engine, taskKey: "t1", transcript, connected, canAnswer: true },
-              ...{ newTasks: true, notesHost: {}, quoteWrap: {}, notices: [], limits: null },
-              ...{ focusRef: { current: null }, onAnnounce: none, onReview: none },
-              ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
-              ...{ onDismissNotice: none, onClearNotices: none },
-            } as unknown as ComponentProps<typeof Composer>),
-          }),
-        }),
-      )),
-  );
+  const drawn = (online: boolean) =>
+    createElement(BridgeProvider, {
+      bridge,
+      children: createElement(ThreadLinksContext, {
+        value: { ...value, bot: none } as never,
+        children: createElement(Composer, {
+          ...{ bot: { id: "ada", name: "Ada" }, gateway: `engine:${engine}` },
+          ...{ gatewayId: engine, taskKey: "t1", transcript, canAnswer: true },
+          ...{ connected: online, newTasks: true, notesHost: {}, quoteWrap: {}, notices: [] },
+          ...{ limits: null, focusRef: { current: null }, onAnnounce: none, onReview: none },
+          ...{ onNotice: (notice: Omit<Notice, "id">) => said.push(notice) },
+          ...{ onDismissNotice: none, onClearNotices: none },
+        } as unknown as ComponentProps<typeof Composer>),
+      }),
+    });
+  await act(() => void (tree = create(drawn(connected))));
   await looked();
   type Field = { value: string; onChange(event: unknown): void; onKeyDown(event: unknown): void };
   const field = () =>
@@ -152,6 +149,18 @@ async function box(
     },
     async type(text: string) {
       await act(() => field().onChange({ target: { value: text, selectionStart: text.length } }));
+      await looked();
+    },
+    /** Presses Edit on the message that waits. */
+    async edit() {
+      const [button] = tree.root.findAll(
+        ({ type, props }) => type === "button" && props.children === "Edit",
+      );
+      await act(async () => (button!.props.onClick as () => void)());
+      await looked();
+    },
+    async online(on: boolean) {
+      await act(() => tree.update(drawn(on)));
       await looked();
     },
     words: () => readDraft(`engine:${engine}|t1`),
@@ -1145,4 +1154,206 @@ it("#5864: of a secret's answer nothing is said of space, and no copy is ever wr
     await row.close();
     await at.close();
   });
+});
+
+/** The chat `t1` with a message that waits for the turn before it, and what Edit gives back of it. */
+const PLAN = { id: "f1", fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 2 };
+const BACK = { text: "Water the beds", links: ["t9"], attachments: [PLAN] };
+const REPLY = { messageId: "m1", at: 0, text: "Beds first.", comment: "This one", from: "Ada" };
+const WAITS = {
+  ...QUIET,
+  outbox: [
+    {
+      ...{ id: "m2", text: BACK.text, mode: "queue", status: "queued", runId: "r2" },
+      ...{ messageSeq: null, leftAt: 1, createdAt: 1, error: null, quotes: [REPLY] },
+      attachments: [{ fileName: "plan.txt", mimeType: "text/plain", sizeBytes: 2 }],
+    },
+  ],
+} as object;
+/** A bridge that says what Edit would give back, and answers the rest with `take`. */
+const editing = (take: (command: BridgeCommand) => unknown) => (command: BridgeCommand) =>
+  command.type === "takeBackMessage" && command.look ? BACK : take(command);
+/** What the box of `engine` holds of it. */
+const inBox = (engine: string) => {
+  const of = (part: string) => kept.get(`clawtrate.draft-${part}.engine:${engine}|t1`) ?? "[]";
+  return {
+    words: readDraft(`engine:${engine}|t1`),
+    files: JSON.parse(of("engine-files")),
+    links: JSON.parse(of("tasks")),
+    quotes: quotesAt({ gatewayId: engine, taskKey: "t1" }).map(({ text, reply }) => [
+      text,
+      reply?.comment,
+    ]),
+  };
+};
+const WHOLE = {
+  ...{ words: BACK.text, files: [PLAN], links: ["t9"], quotes: [["Beds first.", "This one"]] },
+};
+const EMPTY = { words: "", files: [], links: [], quotes: [] };
+const unanswered = () =>
+  Object.assign(new Error("The engine didn't confirm it."), { kind: "send-unsure" });
+
+it("#5884: Edit keeps the whole message on this device before it leaves its chat, and until the box has it", async () => {
+  const engine = engineId();
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(
+    engine,
+    editing(() => answer.promise),
+    WAITS,
+  );
+  await at.edit();
+  const [copy, ...more] = sendings();
+  expect(more).toEqual([]);
+  expect(copy).toMatchObject({
+    ...{ edit: "m2", text: BACK.text, tasks: ["t9"], files: [{ info: PLAN }] },
+    quotes: [{ text: "Beds first.", reply: { messageId: "m1", comment: "This one" } }],
+  });
+  const command = { type: "takeBackMessage", key: "t1", messageId: "m2", replyQuotes: true };
+  expect(at.sent).toEqual([
+    { ...command, look: true },
+    { ...command, editId: copy!.id },
+  ]);
+  expect(inBox(engine)).toEqual(EMPTY);
+  await act(async () => answer.resolve(BACK));
+  await looked();
+  expect(inBox(engine)).toEqual(WHOLE);
+  expect([sendings(), at.said]).toEqual([[], []]);
+  await at.close();
+});
+
+it.each([
+  ["the engine's answer", unanswered],
+  ["the web app's own connection", () => new HostReplyLost()],
+])(
+  "#5884: with %s lost, Edit's message is back in the box once, whole, when the connection is",
+  async (_, lost) => {
+    const engine = engineId();
+    let there = false;
+    const take = async (command: BridgeCommand) => {
+      if (command.type === "takeBackMessage") throw lost();
+      if (!there) throw new Error("Not connected to the engine.");
+      return { found: "taken-back", reason: "" };
+    };
+    const at = await box(engine, editing(take), WAITS);
+    await at.edit();
+    const [copy] = sendings();
+    await at.online(false);
+    // Nobody knows yet: it is in no box, and nothing is said to have failed.
+    expect([inBox(engine), at.said]).toEqual([EMPTY, []]);
+    expect(sendings()).toEqual([copy]);
+    there = true;
+    await at.online(true);
+    const ask = { type: "findSent", key: "t1", sendId: copy!.id, edit: "m2" };
+    expect(at.sent.slice(2)).toEqual([ask, ask]);
+    expect(inBox(engine)).toEqual(WHOLE);
+    expect(at.said).toEqual([{ title: "Message taken back.", reason: null, back: true }]);
+    expect(sendings()).toEqual([]);
+    await at.close();
+    const again = await box(engine, none);
+    expect([again.sent, inBox(engine)]).toEqual([[], WHOLE]);
+    await again.close();
+  },
+);
+
+/** What an app that ended during Edit left of the message. */
+const cut = (engine: string) => {
+  const { fileName: name, mimeType, sizeBytes: bytes } = PLAN;
+  const { messageId, at, comment, text } = REPLY;
+  const reply = { messageId, at, comment };
+  left(engine, {
+    ...{ edit: "m2", emptied: true, tasks: ["t9"], files: [{ name, mimeType, bytes, info: PLAN }] },
+    quotes: [{ id: "q-1", title: "Ada", where: null, text, cut: false, reply }],
+  });
+};
+
+it("#5884: when the app closes during Edit, the message is back in the box at the next start, before what is there", async () => {
+  const engine = engineId();
+  cut(engine);
+  kept.set(`clawtrate.draft.engine:${engine}|t1`, "And the ferns");
+  const at = await box(engine, () => ({ found: "taken-back", reason: "" }));
+  expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: "send-1", edit: "m2" }]);
+  expect(inBox(engine)).toEqual({ ...WHOLE, words: "Water the beds\nAnd the ferns" });
+  expect(at.said.map(({ title }) => title)).toEqual(["Message taken back."]);
+  expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#5884: a message that Edit didn't take out stays in its chat, and the box stays as it is", async () => {
+  const engine = engineId();
+  cut(engine);
+  kept.set(`clawtrate.draft.engine:${engine}|t1`, "Water the beds");
+  const at = await box(engine, () => ({ found: "sent" }), WAITS);
+  expect(inBox(engine)).toEqual({ ...EMPTY, words: "Water the beds" });
+  expect([sendings(), at.said]).toEqual([[], []]);
+  await at.close();
+});
+
+it("#5884: one queued behind a question goes back to the box as that, and not as its answer", async () => {
+  const engine = engineId();
+  const chat = asking();
+  const [{ quotes: _, ...waits }] = (WAITS as { outbox: [OutgoingMessage] }).outbox;
+  const outbox = [{ ...waits, attachments: [] }];
+  let there = false;
+  const take = (command: BridgeCommand) => {
+    if (command.type === "takeBackMessage") {
+      if (command.look) return { text: BACK.text, attachments: [] };
+      throw unanswered();
+    }
+    if (!there) throw new Error("Not connected to the engine.");
+    return { found: "taken-back", reason: "" };
+  };
+  const at = await box(engine, take, { ...chat, outbox });
+  await at.edit();
+  expect(sendings()).toMatchObject([{ queueFor: chat.questions![0]!.id }]);
+  await at.online(false);
+  there = true;
+  await at.online(true);
+  expect(at.words()).toBe(BACK.text);
+  expect(at.placeholder()).toBe("Queue a message for Ada");
+  await at.close();
+});
+
+it("#5884: an Edit the engine refuses says so, and leaves nothing on this device", async () => {
+  const engine = engineId();
+  const refused = () => Promise.reject(new Error("That message is not waiting."));
+  const at = await box(engine, editing(refused), WAITS);
+  await at.edit();
+  expect(at.said).toEqual([
+    { title: "Couldn't take this message back.", reason: "That message is not waiting." },
+  ]);
+  expect([inBox(engine), sendings()]).toEqual([EMPTY, []]);
+  await at.close();
+});
+
+it("#5884: a device with room for the words only once has them in the draft after Edit", async () => {
+  const engine = engineId();
+  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  const at = await box(
+    engine,
+    editing(() => BACK),
+    WAITS,
+  );
+  room = (name) => name !== draft || sendings().length === 0;
+  await at.edit();
+  expect([kept.get(draft), sendings()]).toEqual([BACK.text, []]);
+  await at.close();
+});
+
+it("#5884: with no room for a copy, Edit still works, and says when it couldn't", async () => {
+  const engine = engineId();
+  room = (name) => !name.startsWith(SENDING);
+  const answers = [Promise.reject(unanswered()), Promise.resolve(BACK)];
+  answers[0]!.catch(none);
+  const at = await box(
+    engine,
+    editing(() => answers.shift()),
+    WAITS,
+  );
+  await at.edit();
+  expect(at.said).toEqual([
+    { title: "Couldn't take this message back.", reason: "The engine didn't confirm it." },
+  ]);
+  await at.edit();
+  expect(inBox(engine)).toEqual(WHOLE);
+  await at.close();
 });

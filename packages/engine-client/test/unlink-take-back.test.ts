@@ -5,12 +5,13 @@ import type { ScriptStep } from "@clawtrate/agents";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
+  unsureSend,
   validateAttachmentMeta,
   withThreadLinks,
   type BridgeSession,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { createEngineSession } from "../src/index.ts";
+import { createEngineSession, NOT_CONNECTED, RETRY_MAX_MS } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 class HostStore extends AttachmentStore {
@@ -31,13 +32,13 @@ function held() {
 }
 
 /** A bot's open task "Plan", a task "Bed" to link, and a session whose host keeps `store`. */
-async function setUp(waits = false) {
+async function setUp(waits = false, options: Parameters<typeof peer>[1] = {}) {
   const turns = held();
   const done = [[{ type: "say" as const, pieces: ["Read it."] }], [], []];
   const { address } = await engine(waits ? turns.turns : done, {
     ...(waits ? { agent: { clock: turns.clock } } : {}),
   });
-  const me = await peer(address);
+  const me = await peer(address, options);
   const botId = await bot(me);
   const store = new HostStore();
   const session = createEngineSession(me.client, { attachments: store });
@@ -45,7 +46,7 @@ async function setUp(waits = false) {
   await session.apply({ type: "openSession", key });
   const bed = (await session.apply({ type: "newTask", botId, label: "Bed" })).key;
   await until(me.client, (state) => (state.tasksByBot[botId]?.length ?? 0) > 2);
-  return { me, session, store, key, bed, release: turns.release };
+  return { address, me, session, store, key, bed, release: turns.release };
 }
 
 const send = (
@@ -132,7 +133,12 @@ describe("taking a queued message back on the engine", () => {
       me.client.state.transcripts[key]?.outbox.find((each) => each.id === messageId);
     expect(row()?.text).toBe("Then this");
 
+    // Looked at first (#5884), it stays where it is.
+    const look = await session.apply({ type: "takeBackMessage", key, messageId, look: true });
+    expect(row()?.text).toBe("Then this");
+    expect(sent(me, "queued.take-back")).toEqual([]);
     const back = await session.apply({ type: "takeBackMessage", key, messageId });
+    expect(back).toEqual(look);
     expect(back).toEqual({
       text: "Then this",
       attachments: [{ id: fileId, fileName: "seeds.txt", mimeType: "text/plain", sizeBytes: 5 }],
@@ -178,5 +184,104 @@ describe("taking a queued message back on the engine", () => {
       "That message is not waiting.",
     );
     expect(message(me, key, messageId)?.text).toBe("Then this");
+  });
+});
+
+const TAKE = "queued.take-back";
+
+/**
+ * A message waits behind a running turn, and Edit is pressed on it under `editId`: with its command
+ * lost on the way to the engine, or the engine's answer lost on the way back, until `found`.
+ */
+async function edited(lost: "command" | "answer") {
+  const editId = randomUUID();
+  let losing = true;
+  const at = await setUp(true, {
+    withhold: (frame) => losing && lost === "command" && frame.kind === TAKE,
+    drop: (frame) => losing && lost === "answer" && frame.t === "result" && frame.id === editId,
+  });
+  const { me, session, key } = at;
+  await send(session, key, "First");
+  const { messageId } = await send(session, key, "Then this");
+  await until(me.client, () => message(me, key, messageId));
+  const ended = session.apply({ type: "takeBackMessage", key, messageId, editId }).then(
+    () => null,
+    (error: unknown) => error,
+  );
+  await expect.poll(() => sent(me, TAKE).length).toBe(1);
+  if (lost === "answer") await until(me.client, () => !message(me, key, messageId));
+  const find = (from: Peer) =>
+    from.apply({ type: "findSent", key, sendId: editId, edit: messageId });
+  return {
+    ...{ ...at, messageId, editId, ended },
+    /** The connection ends, and is there again. */
+    async cut() {
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+    },
+    async back() {
+      losing = false;
+      me.clock.advance(RETRY_MAX_MS);
+      await until(me.client, (state) => state.connection.status === "connected");
+    },
+    find,
+    /** The app ends, and is started again with the chat open. */
+    async restart() {
+      me.client.stop();
+      const later = await peer(at.address);
+      await later.apply({ type: "openSession", key });
+      await until(later.client, (state) => state.transcripts[key]?.status === "ready");
+      return later;
+    },
+    /** What the app that ended still had on its way reaches the engine after all. */
+    late: (from: Peer) =>
+      from.client.commandOnce(TAKE, { messageId, replyQuotes: true }, editId).then(
+        () => null,
+        (error: unknown) => (error as Error).message,
+      ),
+  };
+}
+
+describe("an Edit whose answer is lost", () => {
+  it("#5884: the message the engine took out is found by its id on the next connection, taken out once", async () => {
+    const { me, key, messageId, editId, ended, cut, back, find } = await edited("answer");
+    await cut();
+    expect(unsureSend(await ended)).toBe(true);
+    await expect(find(me)).rejects.toThrow(NOT_CONNECTED);
+    await back();
+    expect(await find(me)).toEqual({ found: "taken-back", reason: "" });
+    expect(message(me, key, messageId)).toBeUndefined();
+    expect(sent(me, TAKE).map(({ id }) => id)).toEqual([editId, editId]);
+  });
+
+  it("#5884: an app started again finds it too", async () => {
+    const { ended, key, messageId, restart, find } = await edited("answer");
+    const later = await restart();
+    expect(unsureSend(await ended)).toBe(true);
+    expect(message(later, key, messageId)).toBeUndefined();
+    expect(await find(later)).toEqual({ found: "taken-back", reason: "" });
+  });
+
+  it("#5884: one whose Edit never arrived is taken out when it is asked for, and not again by a late Edit", async () => {
+    const { key, messageId, restart, find, late } = await edited("command");
+    const later = await restart();
+    expect(message(later, key, messageId)?.text).toBe("Then this");
+    expect(await find(later)).toEqual({ found: "taken-back", reason: "" });
+    await until(later.client, () => !message(later, key, messageId));
+    const { sequence } = later.client.record(key)!;
+    expect(await late(later)).toBeNull();
+    expect(later.client.record(key)!.sequence).toBe(sequence);
+  });
+
+  it("#5884: one that started running meanwhile stays in the chat, also when the Edit arrives late", async () => {
+    const { key, messageId, release, restart, find, late } = await edited("command");
+    const later = await restart();
+    release();
+    await until(later.client, (state) =>
+      state.transcripts[key]?.runs.every((run) => run.state === "completed"),
+    );
+    expect(await find(later)).toEqual({ found: "sent" });
+    expect(await late(later)).toBe("That message is not waiting.");
+    expect(message(later, key, messageId)?.text).toBe("Then this");
   });
 });

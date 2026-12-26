@@ -644,13 +644,26 @@ export type BridgeCommand =
   | { type: "deleteMessage"; key: string; messageId: string }
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
-  /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
-  | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
+  /**
+   * Take a held or queued message back to edit it: its words and files, files held again under new
+   * ids. On the engine, `look` only says what it would give back, and `editId` is the id it is
+   * taken out under, for `findSent` when the answer is lost (`unsureSend`).
+   */
+  | {
+      type: "takeBackMessage";
+      key: string;
+      messageId: string;
+      replyQuotes?: true;
+      look?: true;
+      editId?: string;
+    }
   /**
    * On the engine: what became of the message sent to this task as `sendId`, also by an app that has
-   * ended since. Once it is "not-sent" it can't arrive any more.
+   * ended since. Once it is "not-sent" it can't arrive any more. With `edit`, `sendId` is the
+   * `editId` that message was to be taken back under: it is by now ("taken-back"), or it stays in
+   * its chat and can't be taken out under that id any more ("sent").
    */
-  | { type: "findSent"; key: string; sendId: string }
+  | { type: "findSent"; key: string; sendId: string; edit?: string }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -5594,6 +5607,9 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message id"),
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
+        ...(command.type === "takeBackMessage" && command.look === true && { look: true as const }),
+        ...(command.type === "takeBackMessage" &&
+          command.editId !== undefined && { editId: id(command.editId, "edit id") }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
     case "findSent":
@@ -5601,6 +5617,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         type: "findSent",
         key: sessionKey(command.key),
         sendId: id(command.sendId, "send id"),
+        ...(command.edit !== undefined && { edit: id(command.edit, "message id") }),
       };
     case "sendAtReset":
       return {
