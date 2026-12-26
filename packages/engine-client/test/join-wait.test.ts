@@ -7,6 +7,7 @@ import {
   createEngineClient,
   createEngineSession,
   PAIR_CODE_REFUSED,
+  SILENT_MS,
   type EngineClientOptions,
   type EngineSocket,
 } from "../src/index.ts";
@@ -290,6 +291,22 @@ describe("a wait for a yes", () => {
     expect(client.state.connection.join).toEqual({ expiresAt: 600_000, ended: "closed" });
     clock.advance(30 * 60_000);
     expect(sockets).toHaveLength(1);
+  });
+
+  it("#5870: with the watch for silence on, a yes may take as long as it needs: the watch starts once let in", async () => {
+    const { client, clock, sockets } = await standIn(PAIR, { here: false, liveness: true });
+    sockets[0]!.say({ t: "join.waiting", expiresAt: 600_000 });
+    // In steps short enough that none counts as a stall.
+    const quiet = (total: number) => {
+      for (let gone = 0; gone < total; gone += 5_000) clock.advance(5_000);
+    };
+    quiet(10 * SILENT_MS);
+    expect(client.state.connection.join).toEqual({ expiresAt: 600_000 });
+    expect(sockets[0]!.sent.map(({ t }) => t)).toEqual(["hello"]);
+    sockets[0]!.say({ ...WELCOME, device: { id: "d1", token: "device-token" } });
+    expect(client.state.connection.status).toBe("connected");
+    quiet(SILENT_MS);
+    expect(client.state.connection.status).toBe("reconnecting");
   });
 
   it("#4124: a yes lets it in on the same socket, and the wait leaves the state", async () => {

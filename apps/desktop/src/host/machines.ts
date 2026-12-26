@@ -1605,6 +1605,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       open: (url) => dials.get(client)!(url),
       here,
       reconnect: false,
+      liveness: true,
+      triesBeside: true,
       fileLimits: ENGINE_SEND_LIMITS,
       shownComputer: (name) => shownComputer(name),
       showsFiles: true,
@@ -1994,6 +1996,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         here,
         waits: true,
         reconnect: false,
+        // Kept as the machine's own once let in. Before that nothing watches it: a yes takes its time.
+        liveness: true,
+        triesBeside: true,
         fileLimits: ENGINE_SEND_LIMITS,
         showsFiles: true,
         showsMailFiles: true,

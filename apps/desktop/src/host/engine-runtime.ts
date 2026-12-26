@@ -127,6 +127,7 @@ export async function startEngineRuntime(
     showsServiceWaits: true,
     // The local owner's client notices an engine that stops answering on an open connection (#2576).
     liveness: true,
+    triesBeside: true,
   });
   // The latest phone or app that joined with a code, for Connect a phone's sheet: the engine says
   // it by the code's id, never the code. Followed while the client is.

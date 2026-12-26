@@ -1441,7 +1441,15 @@ export async function withOtherComputer(
     const id = idOf(kept);
     const client = createEngineClient({
       device: kept.device,
-      open: (url) => {
+      open: (url, trial) => {
+        const { host, lan } = remote.kept;
+        if (trial)
+          return lan === undefined
+            ? open(url, remote.kept)
+            : lanSocket({
+                hosts: [host, ...lan.hosts],
+                open: (each) => open(engineUrl(each), remote.kept),
+              });
         remote.keyFound = null;
         const found = (what: Missed) => {
           remote.keyFound = what;
@@ -1449,7 +1457,6 @@ export async function withOtherComputer(
           const { gaveUp: _earlier, ...going } = remote.wait;
           remote.wait = going;
         };
-        const { host, lan } = remote.kept;
         if (lan === undefined) return open(url, remote.kept, undefined, found);
         return lanSocket({
           hosts: [host, ...lan.hosts],
@@ -1471,6 +1478,7 @@ export async function withOtherComputer(
       readsProgress: true,
       showsServiceWaits: true,
       liveness: true,
+      triesBeside: true,
     });
     const remote: Remote = {
       id,
