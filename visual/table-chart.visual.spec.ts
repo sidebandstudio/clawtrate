@@ -208,15 +208,31 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`chart-dense-dark-${size.name}.png`);
     });
 
-    test("F-640: a table with nothing to chart says so, and matches its baseline", async ({
+    test("F-640 #1903: a table with nothing to chart centres the message below the controls", async ({
       page,
     }) => {
       await chartOf(page, "artifact-chart", "crew-rota.csv", "table");
-      await expect(reader(page).locator(".chart-none")).toHaveText(
-        "This table has no column of numbers to chart.",
-      );
+      const message = reader(page).locator(".chart-none");
+      await expect(message).toHaveText("This table has no column of numbers to chart.");
       await page.mouse.move(0, 0);
       await settle(page);
+      // Measure the words, since the paragraph itself can fill the width.
+      const offset = await message.evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        const words = range.getBoundingClientRect();
+        const pane = element.closest(".work-sections")!;
+        const { left, right, bottom } = pane.getBoundingClientRect();
+        const controls = element.parentElement!.querySelector(".table-filter")!;
+        const top = controls.getBoundingClientRect().bottom;
+        const end = bottom - parseFloat(getComputedStyle(pane).paddingBottom);
+        return {
+          x: (words.left + words.right - left - right) / 2,
+          y: (words.top + words.bottom - top - end) / 2,
+        };
+      });
+      expect(Math.abs(offset.x)).toBeLessThan(2);
+      expect(Math.abs(offset.y)).toBeLessThan(6);
       await expect(page).toHaveScreenshot(`chart-none-dark-${size.name}.png`);
     });
   });

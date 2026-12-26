@@ -537,3 +537,29 @@
 .chart-none {
   margin: 0;
 }
+
+/* With no numeric column, give the message the space left below the table controls. */
+#work-tabpanel-files:not([hidden]):has(.reader-body:not([hidden]) > .table-reader > .chart-none) {
+  display: grid;
+  min-height: 100%;
+
+  & :is(.artifact-reader, .reader-body, .table-reader) {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+  }
+
+  /* In a column the two margins no longer collapse. Keep the header's gap. */
+  & .reader-source-row {
+    margin-top: 0;
+  }
+
+  & .reader-views {
+    align-self: flex-start;
+  }
+
+  & .chart-none {
+    margin: auto;
+    text-align: center;
+  }
+}
