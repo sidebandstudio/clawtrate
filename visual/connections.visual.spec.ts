@@ -490,9 +490,9 @@ test("#4249: Activity names an account it couldn't read, shows the others, and r
 /** The engine's record changes while the page is open: its accounts, or its bots. */
 const record = (
   page: Page,
-  change: { accounts?: "none" | "back" | "no access"; without?: string },
+  change: { accounts?: "none" | "back" | "no access"; without?: string; allBots?: true },
 ) =>
-  page.evaluate(({ accounts, without }) => {
+  page.evaluate(({ accounts, without, allBots }) => {
     type State = {
       bots: { id: string }[];
       connections?: { reviewed: number; accounts: { bots: unknown[] }[] };
@@ -500,10 +500,12 @@ const record = (
     const held = window as unknown as {
       clawtrateFixture: { setState(change: (state: State) => State): void };
       was?: State["connections"];
+      bots?: State["bots"];
     };
     held.clawtrateFixture.setState((state) => {
       const { connections, ...rest } = state;
       if (accounts === "none") held.was = connections;
+      held.bots ??= state.bots;
       const now =
         accounts === "none"
           ? undefined
@@ -514,11 +516,84 @@ const record = (
               : connections;
       return {
         ...rest,
-        bots: state.bots.filter((bot) => bot.id !== without),
+        bots: allBots ? held.bots : state.bots.filter((bot) => bot.id !== without),
         ...(now && { connections: now }),
       };
     });
   }, change);
+
+/** What Settings' live region says from now on, one entry each time it speaks. */
+const listen = async (page: Page) => {
+  await page.getByTestId("b-announcer").evaluate((region) => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver(() => {
+      if (region.textContent) said.push(region.textContent);
+    }).observe(region, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+};
+
+test("#5910: the page keeps waiting for a choice, whatever bots come and go, and says it once", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  const said = await listen(page);
+  await tab(page, "Pip").click();
+  await record(page, { without: "pip" });
+  const waits = shown.getByTestId("access-bot-gone");
+  const tabs = shown.getByRole("tab");
+  await expect(waits).toBeVisible();
+  await expect(tabs.first()).toBeFocused();
+  // The tab with the keyboard goes too: the keyboard is on the next.
+  await record(page, { without: "main" });
+  await expect(tab(page, "main")).toHaveCount(0);
+  await expect(tabs.first()).toBeFocused();
+  // A bot of the same id later isn't the one chosen.
+  await record(page, { allBots: true });
+  await expect(tab(page, "Pip")).toBeVisible();
+  await expect(shown.getByRole("tab", { selected: true })).toHaveCount(0);
+  await expect(shown.getByRole("switch")).toHaveCount(0);
+  // Another section and back, and the accounts gone and back as on a reconnect.
+  const section = (name: string) => settingsPage(page).getByRole("button", { name, exact: true });
+  await section("General").click();
+  await expect(shown).toBeHidden();
+  await section("Connections").click();
+  await expect(waits).toBeVisible();
+  await record(page, { accounts: "none" });
+  await expect(waits).toHaveCount(0);
+  await record(page, { accounts: "back" });
+  await expect(waits).toBeVisible();
+  expect(await said()).toEqual(["That bot is gone. Choose another."]);
+  await tabs.first().focus();
+  await page.keyboard.press("End");
+  await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.last()).toBeFocused();
+  expect(await allowed(page)).toEqual([]);
+});
+
+test("#5910: another engine's accounts open on their list, with no bot chosen from the one before", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  await tab(page, "Pip").click();
+  await page.evaluate(() => {
+    type State = { connection: { gatewayId: string | null } };
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: State) => State): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "another-engine" },
+    }));
+  });
+  await expect(shown).toHaveCount(0);
+  await expect(row(page, "desk@example.com")).toBeVisible();
+  await account(page, "desk@example.com");
+  await expect(tab(page, "main")).toHaveAttribute("aria-selected", "true");
+});
 
 /** The bots that were given access, in the order asked. */
 const allowed = (page: Page) =>
