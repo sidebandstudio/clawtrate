@@ -322,6 +322,69 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       expect(await inputs(page)).toEqual([{ action: "key", keys: "f10" }]);
     });
 
+    test("#5622: only arrows and deletion keys held on the focused Mac repeat until release", async ({
+      page,
+    }) => {
+      await computer(page);
+      await pairedMac(page);
+      await page.getByRole("button", { name: "Open Studio Mac, Working" }).click();
+      const panel = page.getByRole("dialog", { name: "Studio Mac", exact: true });
+      const image = panel.getByRole("img");
+      const { keyboard } = page;
+      await keyboard.down("ArrowLeft");
+      await panel.getByRole("button", { name: "Take control" }).click();
+      await expect(image).toBeFocused();
+      await keyboard.down("ArrowLeft");
+      await keyboard.up("ArrowLeft");
+      expect(await inputs(page)).toEqual([]);
+
+      const hold = async (key: string) => {
+        await keyboard.down(key);
+        await keyboard.down(key);
+        await keyboard.up(key);
+      };
+      await hold("Enter");
+      await hold("Space");
+      await keyboard.down("Meta");
+      await hold("s");
+      await hold("Backspace");
+      await keyboard.up("Meta");
+      expect(await inputs(page)).toEqual([
+        { action: "key", keys: "enter" },
+        { action: "type", text: " " },
+        { action: "key", keys: "cmd+s" },
+        { action: "key", keys: "cmd+backspace" },
+      ]);
+
+      for (const key of [
+        "ArrowLeft",
+        "ArrowRight",
+        "ArrowUp",
+        "ArrowDown",
+        "Backspace",
+        "Delete",
+      ]) {
+        const before = (await inputs(page)).length;
+        await hold(key);
+        const input = { action: "key", keys: key.replace(/^Arrow/, "").toLowerCase() };
+        expect((await inputs(page)).slice(before)).toEqual([input, input]);
+        await image.dispatchEvent("keydown", { key, code: key, repeat: true });
+        expect(await inputs(page)).toHaveLength(before + 2);
+      }
+
+      await keyboard.down("Delete");
+      const sent = await inputs(page);
+      await keyboard.down("Control");
+      await keyboard.down("Delete");
+      await keyboard.up("Control");
+      expect(await inputs(page)).toEqual(sent);
+      await panel.getByRole("button", { name: "Watching" }).focus();
+      await image.focus();
+      await keyboard.down("Delete");
+      await keyboard.up("Delete");
+      expect(await inputs(page)).toEqual(sent);
+    });
+
     test("#3348: paired input stays on the picture and ends with the open view", async ({
       page,
     }) => {
