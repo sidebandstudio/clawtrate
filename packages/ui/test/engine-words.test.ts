@@ -312,6 +312,23 @@ describe("#4320: a turn stopped for a rule its agent can't be held to", () => {
     expect(html).toContain(">Try again</button>");
   });
 
+  it("#6093: once the message went again, its card says why and no longer offers Try again", () => {
+    const line = "Codex hasn't said whether Otto got this. Check what Otto does.";
+    for (const [ending, change] of [
+      ["failed", { reportedStartAt: NOW }],
+      ["not-run", {}],
+    ] as const) {
+      const at = { ...change, anchorItemId: "m1" };
+      const error = { message: line, kind: "other", detail: line };
+      const { ending: drawn, said, html } = card(error, { ...at, sentAgain: true });
+      expect(drawn).toBe(ending);
+      expect(said.resend).toBeNull();
+      expect(html).toContain(shown(line));
+      expect(html).not.toContain(">Try again</button>");
+      expect(card(error, at).html).toContain(">Try again</button>");
+    }
+  });
+
   it("shows the line whole where a server is named for a model, and offers no other model", () => {
     const line =
       "This bot's rules are not enforced on Codex: using model. Change its rules or what it runs on.";

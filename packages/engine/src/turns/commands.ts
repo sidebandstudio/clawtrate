@@ -2616,12 +2616,50 @@ const RUNNER: Record<string, Decider> = {
     if (message?.status !== "steered") return NOTHING;
     const { given, refused, silent, stopped } = command.payload;
     const mayHaveIt = state.given(message.id) && refused !== true;
-    const failed = () =>
-      silent === true
-        ? { failureKind: "other", failureMessage: "No answer was returned." }
-        : unsaid(state, message, stopped === true);
+    const why = silent === true ? "silent" : stopped === true ? "stopped" : undefined;
+    const failed = mayHaveIt ? unsaid(state, message, why) : undefined;
     // Given before it was sent now into this turn, it stays given (`queued.send-now`).
-    return requeued(state, message, newId, given === true, mayHaveIt ? failed() : undefined);
+    return requeued(state, message, newId, given === true, failed);
+  },
+
+  /**
+   * The program said after its time was over whether it `took` a message sent into `turnId`, which
+   * still runs: taken, it is in that turn as if it had said so at once; refused, its own turn stays
+   * failed, with the refusal's words (`why`).
+   */
+  "message.answered-late"(state, command, newId) {
+    const message = state.message(text(command, "messageId") ?? "");
+    const running = state.turn(text(command, "turnId") ?? "");
+    const own = state.turnOfMessage(message?.id ?? "");
+    if (message === undefined || running?.status !== "running" || own?.status !== "failed")
+      return NOTHING;
+    // Still as it was written then: never begun.
+    if (own.startedAt !== null) return NOTHING;
+    const { taskId } = message;
+    const { took, why } = command.payload;
+    const payload = {
+      messageId: message.id,
+      queuedTurnId: own.id,
+      turnId: running.id,
+      callsBefore: state.callCount(running.id),
+      // The program's answer: nobody did anything in the chat.
+      late: true,
+    };
+    const back = { kind: "message.steered", taskId, payload };
+    if (took === true) {
+      const handed = { kind: "message.handed", taskId, payload: { messageId: message.id } };
+      return { events: [back, handed], effects: [] };
+    }
+    const [queued] = queueTurn(state, taskId, message.id, newId).events;
+    const ended = {
+      turnId: queued!.payload.turnId,
+      status: "failed",
+      failureKind: "other",
+      failureMessage: typeof why === "string" && why !== "" ? why : null,
+      handed: false,
+      late: true,
+    };
+    return { events: [back, queued!, { kind: "turn.ended", taskId, payload: ended }], effects: [] };
   },
 
   /** An answer the turn was no longer there to take. */
@@ -2841,18 +2879,23 @@ const withLine = (line: string) => ({
   failureDetail: line,
 });
 
-/** What is said of a message the bot's program was given and never answered before it ended. */
+/** What is said of a message the bot's program was given and says nothing of, while it goes on. */
+export const unsaidLine = (program: string, bot: string): string =>
+  `${program} hasn't said whether ${bot} got this. Check what ${bot} does before you send it again.`;
+
+/** The same of one it never answered before it ended. */
 export const stoppedUnsaidLine = (program: string, bot: string): string =>
   `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
 
-/** Why the steered `message` ends failed: its program `stopped`, or the engine did, before it said. */
-function unsaid(state: StateView, message: Message, stopped: boolean) {
+/** Why the steered `message` ends failed: its program is `silent` or `stopped`, or the engine ended. */
+function unsaid(state: StateView, message: Message, why: "silent" | "stopped" | undefined) {
   const turn = state.turn(message.turnId!)!;
-  if (!stopped) return withLine(maybeGivenLine(state, turn, false));
+  if (why === undefined) return withLine(maybeGivenLine(state, turn, false));
   const bot = state.bot(state.task(message.taskId)?.botId ?? "");
   // The program the turn ran on: the bot may be on another by now.
   const agent = state.subscription(turn.subscriptionId ?? "")?.agent ?? bot?.agent;
-  return withLine(stoppedUnsaidLine(AGENT_NAMES[agent as BotAgent], bot?.name ?? "the bot"));
+  const says = why === "silent" ? unsaidLine : stoppedUnsaidLine;
+  return withLine(says(AGENT_NAMES[agent as BotAgent], bot?.name ?? "the bot"));
 }
 
 function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
@@ -2873,7 +2916,7 @@ function requeued(
   message: Message,
   newId: () => string,
   givenBefore: boolean,
-  failed?: { failureKind: string; failureMessage: string; failureDetail?: string },
+  failed?: ReturnType<typeof withLine>,
 ) {
   // The message shows as not run rather than staying steered.
   const unrunnable =

@@ -521,16 +521,20 @@ export interface TurnInput {
   readonly choice?: TurnChoice;
 }
 
+/** What a program said of input after its time to answer was over; `why` is its refusal's words. */
+export type LateAnswer = { readonly took: true } | { readonly took: false; readonly why: string };
+
 /**
  * Input went to the agent's program, which never said whether it took it: it ended first, its
- * session was closed, or, with `goesOn`, it runs and didn't answer in time.
+ * session was closed, or, with `later`, it runs and didn't answer in time. `later` is its answer,
+ * if one still comes, and undefined once none can.
  */
 export class UnansweredError extends Error {
-  readonly goesOn: boolean;
-  constructor(message: string, goesOn = false) {
+  readonly later: Promise<LateAnswer | undefined> | undefined;
+  constructor(message: string, later?: Promise<LateAnswer | undefined>) {
     super(message);
     this.name = "UnansweredError";
-    this.goesOn = goesOn;
+    this.later = later;
   }
 }
 
