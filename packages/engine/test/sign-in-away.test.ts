@@ -321,6 +321,102 @@ describe("the away sign-in's calls", () => {
     expect(callScope("agent.sign-in")).toBe("owner");
     expect(callScope("agent.sign-in.stop")).toBe("owner");
   });
+
+  it("#5929: only the starting device can stop its unanswered sign-in after reconnecting", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    const other = await engine.device();
+    expect(JSON.parse(phone.peer.texts[0]!)).toMatchObject({ t: "welcome", signInAttempts: true });
+    const attempt = randomUUID();
+    engine.codex.state.holdStart = true;
+    phone.peer.send({
+      t: "call",
+      id: "lost",
+      kind: "agent.sign-in.away",
+      payload: { agent: "codex", attempt },
+    });
+    await until(() => expect(engine.codex.devices).toHaveLength(1));
+    phone.peer.socket.close();
+    await phone.peer.closed;
+    const back = await phone.hello();
+    for (const peer of [engine.me, other.peer])
+      expect(await ask(peer, "agent.sign-in.away.stop", { attempt })).toEqual({
+        value: { result: "none" },
+      });
+    expect(engine.codex.state.deviceStops).toBe(0);
+    expect(await ask(back, "agent.sign-in.away.stop", { attempt })).toEqual({
+      value: { result: "stopped" },
+    });
+    await until(() => expect(engine.codex.state.deviceStops).toBe(1));
+  });
+
+  it("#5929: a stop on reconnect can arrive before the start on the old connection", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    const back = await phone.hello();
+    const attempt = randomUUID();
+    expect(await ask(back, "agent.sign-in.away.stop", { attempt })).toEqual({
+      value: { result: "none" },
+    });
+    const start = { agent: "codex", attempt };
+    expect(await ask(phone.peer, "agent.sign-in.away", start)).toHaveProperty("refused");
+    expect(engine.codex.devices).toHaveLength(0);
+    expect(
+      await ask(back, "agent.sign-in.away", { ...start, attempt: randomUUID() }),
+    ).toMatchObject({
+      value: { result: "started" },
+    });
+  });
+
+  it("#5929: a delayed stop from another window leaves the next sign-in and its own result mark alone", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    const phone = await engine.device();
+    const other = await phone.hello();
+    const agent = "codex";
+    const first = randomUUID();
+    const attempt = randomUUID();
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent, attempt: first })).toMatchObject({
+      value: { result: "started" },
+    });
+    engine.clock.advance(AWAY_SIGN_IN_LIMIT_MS);
+    const started = await ask(other, "agent.sign-in.away", { agent, attempt });
+    expect(started).toMatchObject({ value: { result: "started", id: expect.any(String) } });
+    expect(await ask(phone.peer, "agent.sign-in.away.stop", { attempt: first })).toEqual({
+      value: { result: "none" },
+    });
+    expect(engine.entry(agent).signingIn).toBe(true);
+    expect(await ask(other, "agent.sign-in.away.stop", { attempt })).toEqual({
+      value: { result: "stopped" },
+    });
+    expect(engine.entry(agent).lastSignInId).toBe((started.value as { id: string }).id);
+    expect(JSON.stringify([started, engine.work.list(), engine.me.texts])).not.toContain(attempt);
+  });
+
+  it("#5929: attempts cannot name two running sign-ins or fall back to a stop by agent or subscription", async () => {
+    const engine = await awayEngine();
+    placeCodex(engine.folder);
+    claudeScript(engine.folder, [ADDRESS]);
+    const attempt = randomUUID();
+    const stop = "agent.sign-in.away.stop";
+    expect(await ask(engine.me, "agent.sign-in.away", { agent: "codex", attempt })).toMatchObject({
+      value: { result: "started" },
+    });
+    for (const mark of [attempt, null, ""])
+      expect(
+        await ask(engine.me, "agent.sign-in.away", { agent: "claude", attempt: mark }),
+      ).toHaveProperty("refused");
+    for (const payload of [
+      { agent: "codex", attempt },
+      { subscription: "codex", attempt },
+      { attempt: null },
+    ])
+      expect(await ask(engine.me, stop, payload)).toEqual(NOT_YOURS);
+    expect(engine.entry("codex").signingIn).toBe(true);
+    expect(await ask(engine.me, stop, { attempt })).toEqual({ value: { result: "stopped" } });
+  });
 });
 
 describe("Claude Code's sign-in address", () => {
@@ -1621,9 +1717,28 @@ describe("a sign-in under way belongs to the folder it began on", () => {
       });
     /** The latest child ends; `which` names an earlier one by its place. */
     const exit = (how = "finished", which = exits.length - 1) => exits[which]?.(how);
-    return { record, clock, state, during, call, row, signIn, replace, confirm, exit };
+    return { record, clock, state, during, call, row, signIn, replace, confirm, exit, work };
   }
   const turn = () => new Promise((resolve) => setImmediate(resolve));
+
+  it("#5929: a stop for the old subscription folder cannot stop the sign-in on its replacement", async () => {
+    const e = underWay("claude");
+    const attempt = randomUUID();
+    expect(await e.call("agent.sign-in.away", { attempt })).toMatchObject({
+      value: { result: "started" },
+    });
+    e.replace();
+    e.confirm();
+    expect(await e.call("agent.sign-in.away", { attempt: randomUUID() })).toMatchObject({
+      value: { result: "started" },
+    });
+    const stop = e.work.callers["agent.sign-in.away.stop"]!;
+    expect(await stop({ attempt }, new AbortController().signal)).toEqual({
+      value: { result: "none" },
+    });
+    expect(e.state.stops).toBe(1);
+    expect(e.signIn()?.signingIn).toBe(true);
+  });
 
   for (const kind of ["agent.sign-in", "agent.sign-in.away"]) {
     it(`${kind} on a folder replaced while its program is checked starts nothing, and the change is recorded`, async () => {

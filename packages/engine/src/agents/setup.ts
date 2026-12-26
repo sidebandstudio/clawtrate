@@ -659,6 +659,8 @@ interface Away {
   way: "paste" | "device";
   /** The device session that started it, or null for the owner. */
   by: string | null;
+  /** The app's mark, known even when the answer with the program's id never arrives. */
+  attempt: string | undefined;
   /** The paste way's program's standard input, once its address has been handed over. */
   write?: (text: string) => boolean;
   /** A code has been written to it. */
@@ -827,6 +829,8 @@ const AWAY_ELSEWHERE = { refused: "A sign-in from another computer is agent.sign
 
 /** Who started a call: a device session, or null for the owner. */
 const starterOf = (caller: Caller | undefined): string | null => caller?.deviceId ?? null;
+const isAttempt = (value: unknown): value is string =>
+  typeof value === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(value);
 
 /**
  * The kinds whose adapter can hold a bot to ask first, but whose asking hasn't been checked on the
@@ -1021,6 +1025,10 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
    */
   const following = new Map<BotAgent, SetUpChild>();
   const signIns = new Map<string, SignIn>();
+  // A stop on a new connection can overtake the start on the old one.
+  const dismissed = new Set<string>();
+  const attemptOf = (by: string | null, attempt: string) =>
+    [...signIns.values()].find(({ away }) => away?.by === by && away.attempt === attempt);
   /** By subscription, its last sign-in to end, until that one's program has exited. */
   const leaving = new Map<string, Leaving>();
   const leave = (target: Target, { child }: SignIn): void => {
@@ -2121,13 +2129,13 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
   };
 
   /**
-   * A sign-in of `target`; with `by`, an away one, which belongs to that device session (or, null,
-   * to the owner) from the start. `byPage`: none is started where the page would sign the person in
+   * A sign-in of `target`; with `starter`, an away one, which belongs to that device session or
+   * the owner from the start. `byPage`: none is started where the page would sign the person in
    * and leave this engine out, as the look says; Settings offers the way with a code there.
    */
   const signIn = async (
     target: Target,
-    by?: string | null,
+    starter?: Pick<Away, "by" | "attempt">,
     byPage = false,
     account?: SignInAccount,
   ): Promise<SignInAnswer> => {
@@ -2164,9 +2172,9 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
       ended,
       tell,
     };
-    if (by !== undefined) {
+    if (starter !== undefined) {
       const way = agents.get(target.agent)?.deviceSignIn === undefined ? "paste" : "device";
-      going.away = { way, by, codeSent: false };
+      going.away = { way, ...starter, codeSent: false };
     }
     const stopped = new Promise<"stopped">((resolve) => (going.stop = () => resolve("stopped")));
     signIns.set(target.id, going);
@@ -2591,7 +2599,16 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
           return {
             value: { result: "failed", reason: "account-needed", line: accountLine(target.agent) },
           };
-        const answer = await signIn(target, starterOf(caller), false, account);
+        const by = starterOf(caller);
+        const { attempt } = payload;
+        if (
+          attempt !== undefined &&
+          (!isAttempt(attempt) ||
+            dismissed.has(JSON.stringify([by, attempt])) ||
+            attemptOf(by, attempt))
+        )
+          return { refused: "Name a new sign-in attempt." };
+        const answer = await signIn(target, { by, attempt }, false, account);
         return closed ? CLOSING : { value: answer };
       },
       // Untraced and never kept: the code is in this frame and in one write to the program.
@@ -2610,15 +2627,28 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         away.codeSent = true;
         return { value: { result: "sent" } };
       },
-      // Its starter's, or the owner's: `agent.sign-in.stop` stays the owner's alone.
       async "agent.sign-in.away.stop"(payload, _signal, caller) {
         if (closed) return CLOSING;
         if (setUp === undefined) return notAvailable;
+        const by = starterOf(caller);
+        const { attempt } = payload;
+        if (attempt !== undefined) {
+          // An older engine must refuse this stop, never apply it to the next sign-in.
+          if (!isAttempt(attempt) || Object.keys(payload).length !== 1) return NOT_YOURS;
+          const key = JSON.stringify([by, attempt]);
+          dismissed.delete(key);
+          dismissed.add(key);
+          if (dismissed.size > 64) dismissed.delete(dismissed.values().next().value!);
+          const going = attemptOf(by, attempt);
+          if (going === undefined) return { value: { result: "none" } };
+          endSignIn(going.target, going, "not-finished", false, "stopped");
+          return { value: { result: "stopped" } };
+        }
+        // By agent or subscription the owner may also stop a device's sign-in.
         const target = signInTarget(payload);
         if (typeof target === "string") return { refused: target };
         const going = activeOf(target.id);
         if (going === undefined) return { value: { result: "none" } };
-        const by = starterOf(caller);
         if (going.away === undefined || (by !== null && going.away.by !== by)) return NOT_YOURS;
         endSignIn(target, going, "not-finished", false, "stopped");
         return { value: { result: "stopped" } };
