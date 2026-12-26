@@ -3,6 +3,7 @@
 import type { Bot } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { RULES_ENFORCED } from "../../agents/src/rules.ts";
+import { askStatus } from "../../engine/src/bots/can-ask.ts";
 import { engineLineWords } from "../src/engine-lines.ts";
 import {
   allowedLead,
@@ -635,12 +636,12 @@ describe("#4320: the tools a bot asks about first", () => {
   const holds = (
     pattern: string,
     status: string | undefined,
-    bot: Pick<Bot, "rules" | "askFirst"> = {},
+    bot: Pick<Bot, "rules" | "askStatus"> = {},
     [agent, offer]: [string, AskOffer] = ["claude", claude],
   ) => {
-    const askStatus = status === undefined ? {} : { askStatus: { [pattern]: status } };
+    const askStatus = { ...bot.askStatus, ...(status !== undefined && { [pattern]: status }) };
     const row = askRows([pattern], [], offer.held)[0]!;
-    return askHolds(row, agent, { askFirst: [pattern], ...bot, ...askStatus }, offer, "Ada");
+    return askHolds(row, agent, { ...bot, askStatus }, offer, "Ada");
   };
   const EACH = ["shell", "web", "mcp__mail__send", "mcp__mail", own("message_bot")];
 
@@ -651,21 +652,17 @@ describe("#4320: the tools a bot asks about first", () => {
       expect(holds(pattern, "enforced")).toEqual({ word: "Enforced", tone: "ok", line: null });
       // Also with all set that would make it hold.
       for (const status of ["unknown", "newer-word", undefined])
-        expect(holds(pattern, status, { rules: files, askFirst: [pattern, "shell"] })).toEqual(
-          unknown,
-        );
+        expect(holds(pattern, status, { rules: files })).toEqual(unknown);
     }
     // The routines are one row, and one of them turned off has no status.
     const routines = ["pause_routine", "remove_routine"].map(own);
     const [row] = askRows(routines, [routines[0]!]);
     const askStatus = { [routines[1]!]: "enforced" };
-    expect(askHolds(row!, "claude", { askFirst: routines, askStatus }, claude, "Ada").word).toBe(
-      "Enforced",
-    );
+    expect(askHolds(row!, "claude", { askStatus }, claude, "Ada").word).toBe("Enforced");
   });
 
   it("#5080: a bypassable row says what makes it hold, for Clawtrate's own tools too", () => {
-    const line = (pattern: string, bot?: Pick<Bot, "rules" | "askFirst">) => {
+    const line = (pattern: string, bot?: Pick<Bot, "rules" | "askStatus">) => {
       const said = holds(pattern, "bypassable", bot);
       expect(said).toMatchObject({ word: "Bypassable", tone: "warn" });
       return said.line;
@@ -677,12 +674,69 @@ describe("#4320: the tools a bot asks about first", () => {
       expect(line(pattern)).toBe(
         "Holds once Ada has Only these files and asks before running programs.",
       );
-      expect(line(pattern, { askFirst: [pattern, "shell"] })).toBe(
+      expect(line(pattern, { askStatus: { shell: "bypassable" } })).toBe(
         "Holds once Ada has Only these files.",
       );
       expect(line(pattern, { rules: off })).toBe("Holds once Ada has Only these files.");
       expect(line(pattern, { rules: files })).toBe("Holds once Ada asks before running programs.");
     }
+  });
+
+  const NOTES: NonNullable<Bot["rules"]> = {
+    deny: [],
+    writeOnly: ["notes.md"],
+    status: { deny: {}, writeOnly: "bypassable" },
+  };
+  const ASKED = [own("message_bot"), "mcp__mail__send", "web", "shell"];
+  type Says = ReturnType<Parameters<typeof askStatus>[0]["here"]>;
+  /** The rows of a bot on Claude Code, as the engine answers for a program that says `says`. */
+  const rowsOf = (askFirst: string[], rules: NonNullable<Bot["rules"]>, says: Says) => {
+    const status = askStatus({ here: () => says, there: () => says })();
+    const askStatusOf = status({ id: "ada", agent: "claude", rules, askFirst })!;
+    return askRows(askFirst, rules.deny, claude.held).map((row) => ({
+      pattern: row.patterns[0]!,
+      ...askHolds(row, "claude", { askStatus: askStatusOf, rules }, claude, "Ada"),
+    }));
+  };
+  const ASKS = { askFirst: true, asksShellAndWeb: true } as const;
+  const TOO_OLD: Says = { ...ASKS, asksEveryTime: "needs-update" };
+  const UNREADABLE: Says = { ...ASKS, asksEveryTime: false };
+  const OLDER_ENGINE: Says = { askFirst: true, asksEveryTime: true };
+
+  it.each([
+    ["Clawtrate's own tool, with Claude Code too old", own("message_bot"), TOO_OLD],
+    ["Clawtrate's own tool, with a version that can't be read", own("message_bot"), UNREADABLE],
+    ["Clawtrate's own tool, with an older engine there", own("message_bot"), OLDER_ENGINE],
+    ["a connected tool, with an older engine there", "mcp__mail__send", OLDER_ENGINE],
+  ])(
+    "#4320: with Only these files and programs on the list but not asked about yet, %s is bypassable and says what makes it hold",
+    (_, pattern, says) => {
+      expect(rowsOf(ASKED, NOTES, says).find((row) => row.pattern === pattern)).toMatchObject({
+        word: "Bypassable",
+        line: "Holds once Ada asks before running programs.",
+      });
+    },
+  );
+
+  it("#4320: no row reads Bypassable without what makes it hold, whatever the bot's rules, its list and its program", () => {
+    const file = ["Write", "Edit", "MultiEdit", "NotebookEdit"];
+    const programs: Says[] = [true, false, "needs-update", "unknown"].flatMap((asksEveryTime) => {
+      const says = { askFirst: true, asksEveryTime } as NonNullable<Says>;
+      return [says, { ...says, asksShellAndWeb: true }];
+    });
+    let bypassable = 0;
+    for (const deny of [[], ["shell"], file, [...file, "shell"]])
+      for (const files of [undefined, ["notes.md"]])
+        for (const list of [ASKED, ASKED.slice(0, 3)])
+          for (const says of [undefined, ...programs]) {
+            const rules = { deny, ...(files && { writeOnly: files }), status: { deny: {} } };
+            for (const row of rowsOf(list, rules, says)) {
+              if (row.word !== "Bypassable") continue;
+              bypassable += 1;
+              expect(row.line, JSON.stringify([rules, list, says])).toMatch(/^Holds once Ada /u);
+            }
+          }
+    expect(bypassable).toBeGreaterThan(50);
   });
 
   it("#4320: on Codex and OpenCode a bypassable row names no step, as none would make it hold", () => {

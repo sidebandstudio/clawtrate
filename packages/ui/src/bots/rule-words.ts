@@ -615,7 +615,7 @@ export const NOT_KNOWN_YET = "Not known yet";
 export function askHolds(
   row: ToolLine,
   agent: string | null,
-  bot: Pick<Bot, "rules" | "askFirst" | "askStatus" | "worksOn">,
+  bot: Pick<Bot, "rules" | "askStatus" | "worksOn">,
   offer: AskOffer,
   name: string,
 ): { word: string | null; tone: RuleTone | null; line: string | null } {
@@ -627,9 +627,11 @@ export function askHolds(
   if (stops !== null) return { word: null, tone: "bad", line: stops };
   if (status === "enforced") return { word: statusWord(status, agent), tone: "ok", line: null };
   if (status !== "bypassable") return { word: NOT_KNOWN_YET, tone: null, line: null };
+  // Programs on the list count only once the engine says that asking before them works.
+  const asksPrograms = ["enforced", "bypassable"].includes(bot.askStatus?.shell ?? "");
   const line = cantLimitFiles(agent)
     ? gotAround(agent, name)
-    : holdsOnce(row.patterns[0]!, bot.rules, bot.askFirst ?? [], name);
+    : holdsOnce(row.patterns[0]!, bot.rules, asksPrograms, name);
   return { word: statusWord(status, agent), tone: "warn", line };
 }
 

@@ -193,16 +193,17 @@ type Rules = { readonly deny: readonly string[]; readonly writeOnly?: unknown } 
 /**
  * What something on the list still needs to hold on Claude Code (`askStatuses` in
  * `packages/agents/src/rules.ts`): Only these files, asking before programs, or both. Null with both.
+ * `asksPrograms`: whether the bot is asked before running programs, not only set to be.
  */
 function stillNeeds(
   pattern: string,
   rules: Rules,
-  askFirst: readonly string[],
+  asksPrograms: boolean,
 ): "files" | "programs" | "files-and-programs" | null {
   const deny = rules?.deny ?? [];
   const writesHeld =
     rules?.writeOnly !== undefined || FILE_TOOLS.every((tool) => deny.includes(tool));
-  const shellHeld = pattern === "shell" || deny.includes("shell") || askFirst.includes("shell");
+  const shellHeld = pattern === "shell" || deny.includes("shell") || asksPrograms;
   if (writesHeld) return shellHeld ? null : "programs";
   return shellHeld ? "files" : "files-and-programs";
 }
@@ -211,10 +212,10 @@ function stillNeeds(
 export function holdsOnce(
   pattern: string,
   rules: Rules,
-  askFirst: readonly string[],
+  asksPrograms: boolean,
   name: string,
 ): string | null {
-  const needs = stillNeeds(pattern, rules, askFirst);
+  const needs = stillNeeds(pattern, rules, asksPrograms);
   if (needs === null) return null;
   if (needs === "programs") return `Holds once ${name} asks before running programs.`;
   return `Holds once ${name} has ${ONLY_FILES_LABEL}${needs === "files" ? "" : " and asks before running programs"}.`;
@@ -224,10 +225,10 @@ export function holdsOnce(
 export function setToHold(
   pattern: string,
   rules: Rules,
-  askFirst: readonly string[],
+  asksPrograms: boolean,
   name: string,
 ): string | null {
-  const needs = stillNeeds(pattern, rules, askFirst);
+  const needs = stillNeeds(pattern, rules, asksPrograms);
   if (needs === null) return null;
   if (needs === "programs") return `For this to hold, have ${name} ask before running programs.`;
   return `For this to hold, set ${ONLY_FILES_LABEL} in ${name}'s Rules${needs === "files" ? "" : ", and have it ask before running programs"}.`;

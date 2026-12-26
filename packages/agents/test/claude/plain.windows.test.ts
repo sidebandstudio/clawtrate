@@ -2126,6 +2126,20 @@ describe("a skill's commands for a bot with rules", () => {
     expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
   });
 
+  it.each([
+    ["2.1.337", true],
+    ["2.1.357", true],
+    ["2.1.358", false],
+  ])(
+    "#5080: are turned off for a bot in full access that asks before each command, on version %j: %s",
+    async (version, off) => {
+      const more = { permissionMode: "full-access", askFirst: ["shell"] } as const;
+      const e = await session({}, { version: () => version, more });
+      expect(SWITCH in (e.opened[0]!.settings as object)).toBe(off);
+      expect(e.opened[0]!.hooks!.PreSkillShellCommand).toHaveLength(1);
+    },
+  );
+
   it("#5080: go by the version said at each session's start, never by one said before", async () => {
     const at = bot({});
     const opened: Options[] = [];

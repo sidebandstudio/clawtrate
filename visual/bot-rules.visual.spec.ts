@@ -718,7 +718,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
           }));
         }, status);
         await expect(states).toHaveText(Array(4).fill("Not known yet"));
-        await expect(tab.getByText("Holds once")).toHaveCount(0);
+        await expect(tab.getByTestId("bot-ask-first-tools").getByText("Holds once")).toHaveCount(0);
       }
     });
 
