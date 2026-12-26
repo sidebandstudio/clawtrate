@@ -270,7 +270,7 @@ export interface ChatOptions {
   onlyAnswers: (agent: string) => boolean;
   /**
    * Whether one can do real work from here (`AgentCapabilities.asksEveryTime`, `ownFolderOnly`).
-   * None when left out.
+   * When left out, none does, and nothing offers it (`ChatServiceConfig.work`).
    */
   works?: (agent: string) => ChatWorks;
   post: ChatPost;
@@ -359,6 +359,24 @@ const chatIn = ({ service, audience }: ChatPlace, threadId: string | null): stri
 
 /** Where the record keeps when a link's switch for real work last changed. */
 const usedAt = (linkId: string): string => `chat_use_at:${linkId}`;
+
+/** A link's work goes on or off, and the next message in each of its threads begins a chat. */
+function flipWork(db: DatabaseSync, linkId: string, now: number): void {
+  transaction(db, () => {
+    db.prepare("UPDATE chat_links SET work = work + 1 WHERE id = ?").run(linkId);
+    writeMeta(db, usedAt(linkId), now);
+    db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
+  });
+}
+
+/**
+ * Ends the work an earlier build was allowed, for one that offers none. Before any run starts, and
+ * also with no channel service: a message goes by its link's number, so none left over does work.
+ */
+export function endWork(db: DatabaseSync, now: number): void {
+  for (const { id } of db.prepare("SELECT id FROM chat_links WHERE work % 2 = 1").all())
+    flipWork(db, String(id), now);
+}
 
 /** Who sees the reply to a message, or undefined when its place isn't one the link hears. */
 function heardAs(link: ChatLink, message: ChatMessage): ChatLink["audience"] | undefined {
@@ -597,7 +615,8 @@ export class Chat {
       return "gone";
     if (on) {
       const bot = this.#state.bot(link.botId);
-      if (!this.#on() || !this.#mayLink(personId) || bot?.status !== "ready") return "gone";
+      if (!this.#options.works || !this.#on() || !this.#mayLink(personId)) return "gone";
+      if (bot?.status !== "ready") return "gone";
       if (link.audience !== "private") return "shared";
       if (bot.worksOn !== null) return "elsewhere";
       const can = this.#works(bot.agent);
@@ -607,20 +626,17 @@ export class Chat {
     if (link.work === on) return undefined;
     // First, so what ends by this is known to. What only answers goes on.
     this.#endChanged(linkId, "AND message_id IN (SELECT id FROM messages WHERE work IS NOT NULL)");
-    transaction(this.#db, () => {
-      this.#db.prepare("UPDATE chat_links SET work = work + 1 WHERE id = ?").run(linkId);
-      writeMeta(this.#db, usedAt(linkId), this.#options.clock.now());
-      this.#db.prepare("DELETE FROM chat_threads WHERE link_id = ?").run(linkId);
-    });
+    flipWork(this.#db, linkId, this.#options.clock.now());
     this.sweep();
     return undefined;
   }
 
   /**
-   * What the link's switch shows; null where there is none: a shared place, or a bot elsewhere or
-   * whose agent can't. One that is on stays there to turn off.
+   * What the link's switch shows; null where there is none: a shared place, a bot elsewhere or
+   * whose agent can't, or an engine that offers none. One that is on stays there to turn off.
    */
   useOf({ audience, botId, work }: ChatLink): ChatUse | null {
+    if (!this.#options.works) return null;
     const bot = this.#state.bot(botId);
     if (audience !== "private" || bot?.status !== "ready" || bot.worksOn !== null) return null;
     if (this.#works(bot.agent) === false) {
