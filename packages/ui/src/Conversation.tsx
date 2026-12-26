@@ -156,6 +156,7 @@ import {
   composerFor,
   currentRun,
   folderExplains,
+  folderNotice,
   heldByEngine,
   earlierPlace,
   historyEnding,
@@ -2356,21 +2357,21 @@ function MissingFolder({
   const online = connection.status === "connected";
   const check = async () => {
     setChecking(true);
-    setError(null);
     try {
       await bridge.invoke({ type: "readBotInstructions", botId, stamp: gatewayStamp(connection) });
     } catch (error) {
       const line = error instanceof Error ? error.message : String(error);
-      if (!folderExplains(words, line)) setError(line);
+      setError(folderExplains(words, line) ? null : line);
     } finally {
       setChecking(false);
     }
   };
+  const notice = folderNotice(words, error);
   return (
     <div className="card fr-notice" role="alert" data-testid="missing-folder">
-      <p className="fr-name">{words.title}</p>
-      <p className="fr-line">{words.reason}</p>
-      {error && <p className="fr-line">{error}</p>}
+      <p className="fr-name">{notice.title}</p>
+      <p className="fr-line">{notice.reason}</p>
+      {notice.error && <p className="fr-line">{notice.error}</p>}
       <div className="fr-acts">
         <button
           type="button"
@@ -3046,6 +3047,12 @@ export function Conversation({
   useEffect(() => {
     const gone = lastFocus.current;
     if (!gone || gone.isConnected) return;
+    // Search handles focus in the press. Forget the old chat's control even if
+    // the result opened later, once its history loaded.
+    if (revealing) {
+      lastFocus.current = null;
+      return;
+    }
     const active = document.activeElement;
     if (active && active !== document.body) return;
     lastFocus.current = null;
@@ -3352,6 +3359,7 @@ export function Conversation({
           </ServiceWaitsContext.Provider>
           {folder && (
             <MissingFolder
+              key={bot.id}
               botId={bot.id}
               words={folder}
               onRemove={onDeleteBot && connection.canManage ? () => onDeleteBot(bot) : null}

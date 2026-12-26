@@ -83,13 +83,20 @@ export type { FolderWords };
 export const refusalWords = (message: string) =>
   message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
 
+const folderMessage = (message: string | null | undefined) => message && refusalWords(message);
+
+/** A folder can be back while the engine still has to leave it alone. */
+export function folderNotice(words: FolderWords, error: string | null) {
+  const title = "The folder is back.";
+  const reason = "Clawtrate couldn't check its skill links yet.";
+  return folderMessage(error) === `${title} ${reason}`
+    ? { title, reason, error: null }
+    : { ...words, error };
+}
+
 /** A refusal the bot's one missing-folder card already explains. */
 export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
-  return (
-    words !== undefined &&
-    typeof message === "string" &&
-    refusalWords(message) === `${words.title} ${words.reason}`
-  );
+  return words !== undefined && folderMessage(message) === `${words.title} ${words.reason}`;
 }
 
 /**

@@ -2,8 +2,8 @@
 // in this task, newest first, each opening in the reader. Pictures dark at 1440
 // and phone width, and one light: the group above the tab's others; its rows
 // with a picture, a document and files that can't be opened; the reader opened
-// from it. Then its behaviour. The scene is apps/desktop/src/fixture/bot-kinds.ts
-// and bot-files.ts, all of it made up. A file not handed over is only a gateway's,
+// from it. Then its behaviour. The scenes use apps/desktop/src/fixture/bot-kinds.ts,
+// bot-files.ts and bot-compare.ts, all made up. A file not handed over is only a gateway's,
 // so the rows that show one open on one (`gateway=on`).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
@@ -143,6 +143,65 @@ for (const size of [WIDE, PHONE]) {
       await expect(reader(page)).toHaveAttribute("data-body", "json");
       await rest(page);
       await expect(page).toHaveScreenshot(`sent-in-chat-reader-dark-${size.name}.png`);
+    });
+
+    test("#1583: Compare offers earlier notes of the same name before their message loads", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=artifact-compare&${OTTO_DISK}&panel=open&tab=files&files=loaded`,
+        "dark",
+      );
+      const name = "trail-notes.md";
+      // The engine lists all three copies, but the conversation only holds the last two.
+      const reads = await page.evaluateHandle(
+        async ({ task, name }) => {
+          const fixture = (window as unknown as Fixture).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          const list = await invoke({ type: "listHandedFiles", key: task });
+          const asked: string[] = [];
+          fixture.invoke = async (command) => {
+            if (command.type === "listHandedFiles" || command.type === "readChatFile")
+              asked.push(command.type);
+            return command.type === "listHandedFiles" ? list : invoke(command);
+          };
+          fixture.setState((state) => {
+            type Item = { files?: { name: string }[] };
+            const transcripts = state.transcripts as Record<string, { items: Item[] }>;
+            const current = transcripts[task]!;
+            const first = current.items.findIndex((item) =>
+              item.files?.some((file) => file.name === name),
+            );
+            const items = current.items.slice(first + 1);
+            return {
+              ...state,
+              transcripts: { ...transcripts, [task]: { ...current, items, hasMore: true } },
+            };
+          });
+          return asked;
+        },
+        { task: TASK, name },
+      );
+      await expect(page.getByRole("button", { name: /^\d+ earlier files?$/ })).toBeVisible();
+      await row(page, name).click();
+      const file = reader(page);
+      await expect(file.locator(".reader-preview")).toBeVisible();
+      // At phone width the Markdown preview's Outline leaves Compare in More.
+      if (size.phone) {
+        await file.getByTestId("reader-more").click();
+        await page.getByRole("menuitem", { name: "Compare with…" }).click();
+      } else await file.getByTestId("reader-compare").click();
+      const copies = file.locator(".compare-choice").filter({ hasText: name });
+      await expect(copies).toHaveCount(2);
+      await rest(page);
+      await expect(file).toHaveScreenshot(`sent-in-chat-compare-dark-${size.name}.png`);
+      expect(await reads.jsonValue()).toEqual(["listHandedFiles", "readChatFile"]);
+      await copies.last().click();
+      await expect(
+        file.locator('.diff-line[data-kind="del"]', { hasText: "Start before 7:00" }),
+      ).toHaveCount(1);
+      expect(await reads.jsonValue()).toEqual(["listHandedFiles", "readChatFile", "readChatFile"]);
     });
   });
 }

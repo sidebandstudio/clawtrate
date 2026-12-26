@@ -18,7 +18,7 @@ import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { createDrafts } from "../src/drafts.ts";
 import { homeWork } from "../src/lists.ts";
-import type { Picked, Pickers } from "../src/host/pickers.ts";
+import type { Pasted, Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
 import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
@@ -40,6 +40,7 @@ vi.mock("react-native", async () => {
     ...motion,
     View: "View",
     Text: "Text",
+    Image: "Image",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
     Switch: "Switch",
@@ -168,9 +169,18 @@ function fakePickers() {
     camera: async (): Promise<Picked> => (pickers.asked.push("camera"), { status: "cancelled" }),
     read: async () => toBase64(NOTES),
     write: async () => "file:///cache/Edited/notes",
-    remove: () => {},
+    keep: (uri: string) => uri,
+    kept: () => [],
+    keptFolders: () => {},
+    removed: [] as string[],
+    remove: (uri: string) => void pickers.removed.push(uri),
     sweep: () => {},
-    pasted: () => () => {},
+    /** Who listens for pasted images now: the field, while it is focused. */
+    pasting: [] as Array<(paste: Pasted) => void>,
+    pasted: (listener: (paste: Pasted) => void) => {
+      pickers.pasting.push(listener);
+      return () => void (pickers.pasting = pickers.pasting.filter((each) => each !== listener));
+    },
   };
   return pickers;
 }
@@ -1012,7 +1022,11 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
       runtime,
       createNodeMock,
     });
-    await settle(() => one(again, "composer-field").props.value === TYPED);
+    // The chat is read again first: its question is open all along, never said to be closed.
+    expect(one(again, "composer-field").props.value).toBe(TYPED);
+    expect(all(again, "secret-closed")).toHaveLength(0);
+    await settle(() => one(again, "composer-field").props.placeholder === "Your answer");
+    expect(all(again, "secret-closed")).toHaveLength(0);
     await press(one(again, "send"));
     await settle(() => transcript().questions[0]?.status === "answered");
     expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
@@ -1161,6 +1175,34 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
         .map(textOf),
     ).toEqual(["Couldn't confirm this message.", "It comes back to the box after your answer."]);
     expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+  });
+
+  it("#5923: an image pasted beside words typed for a secret adds nothing and says so, before and after its question closes", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, pickers } = drawn;
+    const image = {
+      uri: "file:///cache/Pasted/shot.png",
+      name: "shot.png",
+      mimeType: "image/png",
+      bytes: 2048,
+    };
+    const paste = () =>
+      act(async () =>
+        pickers.pasting.forEach((listener) => listener({ files: [image], unread: 0 })),
+      );
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onFocus({}));
+    await paste();
+    expect(textOf(one(renderer, "attach-line"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "attached-remove")).toHaveLength(0);
+    await press(one(renderer, "question-option-A"));
+    await settle(() => all(renderer, "secret-closed").length === 1);
+    await paste();
+    expect(textOf(one(renderer, "attach-line"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "attached-remove")).toHaveLength(0);
+    expect(pickers.removed).toEqual([image.uri, image.uri]);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(transcript().questions[0]?.status).toBe("answered");
   });
 
   it("#5923: words written before a question arrives go as a message, not as its answer", async () => {

@@ -73,7 +73,7 @@ import {
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { followAtChat } from "./at-chat.ts";
+import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -664,6 +664,9 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
+    // Windows can leave a window in front as it is minimized or hidden, with nobody at its chat.
+    win.on("minimize", () => atChat?.look());
+    win.on("hide", () => atChat?.look());
   }
   win.on("closed", () => {
     if (window !== win) return;
@@ -888,6 +891,24 @@ function lockDownSession(): void {
   ses.setPermissionCheckHandler((_contents, permission) => allowedPermission(permission));
 }
 
+/** A Mac close ends a dialog or a pending rename. Only a real quit stops an accepted stream. */
+let saveWindow = new AbortController();
+const quitSaves = new AbortController();
+/** Only writes count towards a quit, never an unanswered save dialog. */
+let writing = 0;
+const writesEnded = Promise.withResolvers<void>();
+
+async function finishSave(signal: AbortSignal, write: Promise<SaveResult>): Promise<SaveResult> {
+  writing++;
+  try {
+    const result = await write;
+    return signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
+  } finally {
+    writing--;
+    if (quitting && writing === 0) writesEnded.resolve();
+  }
+}
+
 /**
  * Show the save dialog for the bytes `saves` holds under `ticket` and
  * write exactly those bytes where the person chooses. They are released when
@@ -900,7 +921,12 @@ async function saveHeld(
   contents: WebContents,
   name: string,
 ): Promise<SaveResult> {
-  const drop = () => saves.release(ticket);
+  const gone = new AbortController();
+  const signal = AbortSignal.any([gone.signal, saveWindow.signal, quitSaves.signal]);
+  const drop = () => {
+    gone.abort();
+    saves.release(ticket);
+  };
   const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) drop();
   };
@@ -910,13 +936,16 @@ async function saveHeld(
   try {
     const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
-    if (chosen.canceled || !chosen.filePath || !data) return { status: "cancelled" };
-    return await writeExactly(
+    if (chosen.canceled || !chosen.filePath || !data || signal.aborted)
+      return { status: "cancelled" };
+    const write = writeExactly(
       { readFile, writeFile, rename, rm, stat },
       chosen.filePath,
       new Uint8Array(data),
       markDownloaded,
+      signal,
     );
+    return await finishSave(signal, write);
   } finally {
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
@@ -948,6 +977,8 @@ async function saveHanded(
   file: { size: number; pieces(): AsyncGenerator<Uint8Array> },
 ): Promise<SaveResult> {
   const gone = new AbortController();
+  const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
+  const dialog = saveWindow.signal;
   const drop = () => gone.abort();
   const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) drop();
@@ -957,24 +988,26 @@ async function saveHanded(
   contents.on("did-start-navigation", navigated);
   try {
     const chosen = await askWhere(contents, name);
-    if (chosen.canceled || !chosen.filePath || gone.signal.aborted) return { status: "cancelled" };
-    const result = await writePieces(
+    if (chosen.canceled || !chosen.filePath || signal.aborted || dialog.aborted)
+      return { status: "cancelled" };
+    const write = writePieces(
       { readFile, writeFile, rename, rm, stat, open },
       chosen.filePath,
       file.size,
-      untilStopped(file.pieces(), gone.signal),
-      // A page that went while the file was marked stops the save too.
+      untilStopped(file.pieces(), signal),
       async (path) => {
         await markDownloaded(path);
-        gone.signal.throwIfAborted();
+        // A close while the bytes arrived left the save running. A close from here stops retries.
+        saveWindow.signal.addEventListener("abort", drop, { once: true, signal });
       },
+      signal,
     );
-    // A page that went is answered as one whose dialog was closed: nothing is said there.
-    return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
+    return await finishSave(signal, write);
   } finally {
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
     contents.removeListener("did-start-navigation", navigated);
+    drop();
   }
 }
 
@@ -2078,12 +2111,18 @@ async function startInterface(): Promise<void> {
     on: (channel, listen) => void ipcMain.on(channel, listen),
   });
   // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
-  // build that isn't told when a bot has the Mac.
-  if (process.platform === "darwin" && macMode !== "local") {
+  // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC.
+  const windows = process.platform === "win32";
+  if (windows || (process.platform === "darwin" && macMode !== "local")) {
     const following = followAtChat({
       app,
       power: powerMonitor,
-      inFront: () => !saver && inFront(),
+      inFront: () =>
+        !saver && inFront() && !(windows && (window!.isMinimized() || !window!.isVisible())),
+      // Windows also says when it was locked before the app started, and that its screen saver is on.
+      ...(windows && {
+        inUse: () => powerMonitor.getSystemIdleState(AT_CHAT_MS / 1000) === "active",
+      }),
       driven: () => macDriven,
       tell: (chat) => {
         if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.present?.(chat);
@@ -2310,8 +2349,11 @@ function stayOpen(choice: "keep" | "cancel"): void {
   if (!menuItem.present) void app.dock?.show();
 }
 
-/** Set once the engine has closed and its process has ended: quitting then goes ahead. */
-let engineStopped = false;
+/** One shutdown, even when another quit comes while it waits. */
+let stopping = false;
+let stopped = false;
+/** Give cancelled writes time to remove their temporary files, even with no local engine. */
+const SAVE_CLEANUP_MS = 500;
 /** The longest a quit waits for a machine's forward to close. */
 const MACHINES_CLOSE_MS = 5_000;
 app.on("before-quit", (event) => {
@@ -2329,25 +2371,35 @@ app.on("before-quit", (event) => {
   dictation?.hide();
   callChecks.abort();
   calling?.stop(null);
+  if (stopped) return;
+  quitSaves.abort();
+  if (!engineProcess && !writing && !stopping) return;
+  event.preventDefault();
+  if (stopping) return;
+  stopping = true;
+  const cleanup = writing
+    ? Promise.race([
+        writesEnded.promise,
+        new Promise<void>((done) => setTimeout(done, SAVE_CLEANUP_MS)),
+      ])
+    : undefined;
   // The engine stops with the app: asked first, its process ended only past the deadline. A
   // machine's forward, an `ssh` of its own, closes before it, waited for at most 5 seconds (past
   // the transport's own grace before it kills one), and so does a wait for a yes on this Mac.
-  if (!engineStopped && engineProcess) {
-    event.preventDefault();
-    thisMacPhone?.stop();
-    const stopping = engineProcess;
-    void Promise.race([
+  const local = engineProcess;
+  if (local) thisMacPhone?.stop();
+  const close =
+    local &&
+    Promise.race([
       Promise.all([engine?.close(), backgroundEngine?.quit()]).catch(() => {}),
       new Promise<void>((done) => setTimeout(done, MACHINES_CLOSE_MS)),
-    ])
-      .then(() => stopping.stop())
-      .finally(() => {
-        engineStopped = true;
-        // Never within this event, where an engine already down would bring it: Electron forgets a
-        // quit asked for before it has this one's answer, and the app stays with no window.
-        setImmediate(() => app.quit());
-      });
-  }
+    ]).then(() => local.stop());
+  void Promise.allSettled([cleanup, close]).then(() => {
+    stopped = true;
+    // Never within this event, where an engine already down would bring it: Electron forgets a
+    // quit asked for before it has this one's answer, and the app stays with no window.
+    setImmediate(() => app.quit());
+  });
 });
 
 /** Bring the window forward, for a second launch or a link. */
@@ -2365,6 +2417,8 @@ function bringForward(): void {
  */
 function putAwayWindow(win: BrowserWindow): void {
   putAway = true;
+  saveWindow.abort();
+  saveWindow = new AbortController();
   calling?.stop(null);
   windowAway?.(true);
   // Hidden in full screen, the window would leave its empty space behind.
