@@ -76,6 +76,7 @@ import type { Deck } from "./pptx/pptx.ts";
 import type { Workbook } from "./xlsx/xlsx.ts";
 import type { DocxDocument } from "./docx/docx.ts";
 import { DOCX_WORDS } from "./docx/words.ts";
+import { PPTX_WORDS } from "./pptx/words.ts";
 import { XLSX_WORDS } from "./xlsx/words.ts";
 import { foldHead } from "./head-fold.ts";
 import { MediaPlayer, type MediaPlace } from "./MediaPlayer.tsx";
@@ -214,7 +215,7 @@ export function contentPhase(
       json?.status === "too-deep",
     table: body === "table" ? table : null,
     layout: json?.status === "formatted" ? json.preview : null,
-    // A Word document or a spreadsheet whose bytes are no zip, or a damaged picture of a previewed
+    // An Office file whose bytes are no zip, or a damaged picture of a previewed
     // kind, says so in its own words instead of blaming its kind.
     ...(body === "none"
       ? unreadableWhy(file.name, type, kindOf(file.name, type), kindOf(file.name, null))
@@ -271,6 +272,7 @@ function unreadableWhy(
   kind: Kind,
   named: Kind,
 ): { why: string } | Record<string, never> {
+  if (kind === "deck") return { why: PPTX_WORDS.unreadable };
   for (const candidate of [kind, named]) {
     if (candidate === "word") return { why: DOCX_WORDS.unreadable };
     if (candidate === "sheet") return { why: XLSX_WORDS.unreadable };

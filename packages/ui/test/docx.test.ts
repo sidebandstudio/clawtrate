@@ -30,6 +30,7 @@ import {
 import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
 import { openZip, ZipRefused } from "../src/work/docx/zip.ts";
+import { PPTX_WORDS } from "../src/work/pptx/words.ts";
 import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
 import {
   annotatedDocx,
@@ -961,10 +962,11 @@ describe("a Word document in the reader", () => {
     expect(other.status === "content" && other.why).toBeFalsy();
   });
 
-  it("#1558: an unreadable workbook or Word document uses its served type before its name", () => {
+  it("#1558: an unreadable Office file uses its served type before its name", () => {
     const notZip = new TextEncoder().encode("not a zip");
     const sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     const word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    const deck = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
     expect(contentPhase(file("budget.docx"), sheet, notZip)).toMatchObject({
       body: "none",
       why: XLSX_WORDS.unreadable,
@@ -972,6 +974,10 @@ describe("a Word document in the reader", () => {
     expect(contentPhase(file("minutes.xlsx"), word, notZip)).toMatchObject({
       body: "none",
       why: DOCX_WORDS.unreadable,
+    });
+    expect(contentPhase(file("slides.docx"), deck, notZip)).toMatchObject({
+      body: "none",
+      why: PPTX_WORDS.unreadable,
     });
   });
 
