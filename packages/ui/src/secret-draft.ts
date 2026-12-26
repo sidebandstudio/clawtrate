@@ -122,6 +122,24 @@ function wentOut(key: string, words: string): void {
   setAside(key, there.endsWith(`\n${words}`) ? there.slice(0, -words.length - 1) : there);
 }
 
+/** Whether the message `words`, which began the draft of `key`, is there still: in its box, or set aside. */
+export function stillHolds(key: string, words: string): boolean {
+  if (words === "") return true;
+  const beside = `\n${earlierWords(key)}\n`;
+  if ([words, words.trim()].some((each) => beside.includes(`\n${each}\n`))) return true;
+  return !secretAt(key) && readDraft(key).startsWith(words);
+}
+/** The box of `key` without the message `words` at its start. A secret answer there stays whole. */
+export function withoutSent(key: string, words: string): string {
+  const box = readDraft(key);
+  if (!box.startsWith(words)) return box;
+  const rest = box.slice(words.length);
+  const stood = secretAt(key)?.stood;
+  // Beside one, only what is the message for certain is taken out.
+  if (stood && (stood.slice(0, words.length).includes(false) || /^\S/.test(rest))) return box;
+  return rest.replace(/^\s+/, "");
+}
+
 /** What the browser keeps for `key` that isn't this page's own: another window's words. */
 export function othersWords(key: string): string {
   const kept = keptDraft(key);
