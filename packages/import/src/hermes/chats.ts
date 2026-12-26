@@ -58,15 +58,23 @@ function shownSql(have: Set<string>, row: string): string {
   return parts.join(" AND ");
 }
 
-/** Hermes's `not_a_later_tool_copy_sql`: a tool row whose archived original holds an earlier slot. */
+/**
+ * Hermes's `not_a_later_tool_copy_sql`: a tool row whose archived original holds an earlier slot.
+ * The first slot of each original is found once for the chat, not again for each tool row.
+ */
 const laterToolCopy = (have: Set<string>) =>
   have.has("message_uid") && have.has("compacted")
-    ? ` AND NOT (m.role = 'tool' AND m.message_uid IS NOT NULL AND EXISTS (
-          SELECT 1 FROM messages AS original WHERE original.session_id = m.session_id
-            AND original.timestamp = m.timestamp AND original.message_uid = m.message_uid
-            AND original.role = 'tool' AND original.active = 0 AND original.compacted = 1
-            AND original.display_order < m.display_order${have.has("display_metadata") ? ` AND ${modelOnly("original")}` : ""}))`
-    : "";
+    ? {
+        originals: `WITH originals AS MATERIALIZED (
+          SELECT original.timestamp AS at, original.message_uid AS uid, MIN(original.display_order) AS slot
+            FROM messages AS original WHERE original.session_id = $chat
+             AND original.role = 'tool' AND original.active = 0 AND original.compacted = 1
+             AND original.message_uid IS NOT NULL${have.has("display_metadata") ? ` AND ${modelOnly("original")}` : ""}
+           GROUP BY original.timestamp, original.message_uid)`,
+        join: "LEFT JOIN originals ON m.role = 'tool' AND originals.at = m.timestamp AND originals.uid = m.message_uid",
+        where: " AND (originals.slot IS NULL OR originals.slot >= m.display_order)",
+      }
+    : { originals: "", join: "", where: "" };
 
 /**
  * The chats in the profile's `state.db`; their messages are read later, page by page. `gaveUp`:
@@ -169,12 +177,12 @@ type Reading = {
 };
 
 /** One page of rows on a fresh connection; one that can't be read throws `ReadFailed`. */
-function page(reading: Reading, sql: string, ...params: (string | number)[]): Row[] {
+function page(reading: Reading, sql: string, params: Record<string, string> = {}): Row[] {
   const rows = withDatabase(
     reading.profile,
     DB,
     "hermes",
-    (db) => db.prepare(sql).all(...params),
+    (db) => db.prepare(sql).all({ $chat: reading.key, ...params }),
     reading.gaveUp,
   );
   if (!("why" in rows)) return rows;
@@ -182,24 +190,28 @@ function page(reading: Reading, sql: string, ...params: (string | number)[]): Ro
 }
 
 /**
- * The ids of the rows Hermes shows, one per display slot or per run of identical rows, with their
- * order and the group's first id. A copy Hermes writes later joins its group, so the first id
+ * The ids of the rows Hermes shows, one per display slot or per run of identical rows, in their
+ * order, with the group's first id. A copy Hermes writes later joins its group, so the first id
  * names the message on every read; the id of the row shown can change.
  */
 function shownRows(reading: Reading, indexed: boolean): string {
   const { have } = reading;
   const shown = shownSql(have, "m");
   const preferred = `${have.has("active") ? "active DESC, " : ""}id DESC`;
-  if (indexed)
-    return `SELECT id, display_order AS sort_key, MIN(id) OVER slot AS first_id,
+  const picked = (sql: string) =>
+    `SELECT id, first_id FROM (${sql}) WHERE pick = 1 ORDER BY sort_key`;
+  if (indexed) {
+    const { originals, join: joined, where } = laterToolCopy(have);
+    return `${originals} ${picked(`SELECT id, display_order AS sort_key, MIN(id) OVER slot AS first_id,
               ROW_NUMBER() OVER (slot ORDER BY ${preferred}) AS pick
-         FROM messages m WHERE m.session_id = ? AND ${shown}${laterToolCopy(have)}
-       WINDOW slot AS (PARTITION BY display_order)`;
+         FROM messages m ${joined} WHERE m.session_id = $chat AND ${shown}${where}
+       WINDOW slot AS (PARTITION BY display_order)`)}`;
+  }
   const identity = ["role", "content", "timestamp", "tool_call_id", "tool_calls", "tool_name"];
-  return `SELECT id, MIN(id) OVER same AS sort_key, MIN(id) OVER same AS first_id,
+  return picked(`SELECT id, MIN(id) OVER same AS sort_key, MIN(id) OVER same AS first_id,
               ROW_NUMBER() OVER (same ORDER BY ${preferred}) AS pick
-       FROM messages m WHERE m.session_id = ? AND ${shown}
-       WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`;
+       FROM messages m WHERE m.session_id = $chat AND ${shown}
+       WINDOW same AS (PARTITION BY ${identity.filter((name) => have.has(name)).join(", ")})`);
 }
 
 /**
@@ -224,41 +236,38 @@ async function* readPages(reading: Reading): AsyncGenerator<OpenClawMessage> {
   if (indexed) {
     const unslotted = page(
       reading,
-      `SELECT 1 FROM messages m WHERE m.session_id = ? AND ${shownSql(have, "m")}
+      `SELECT 1 FROM messages m WHERE m.session_id = $chat AND ${shownSql(have, "m")}
           AND (m.display_order IS NULL OR m.display_identity IS NULL) LIMIT 1`,
-      reading.key,
     );
     indexed = unslotted.length === 0;
   }
-  let after = Number.MIN_SAFE_INTEGER;
+  const total = page(reading, "SELECT count(*) AS n FROM messages WHERE session_id = $chat");
+  // Put in order once, for the chat as it is now; what is written meanwhile comes the next time.
+  const shown = page(reading, shownRows(reading, indexed));
   let yielded = 0;
-  for (;;) {
+  for (let at = 0; at < shown.length; at += PAGE) {
+    const part = shown.slice(at, at + PAGE);
     const rows = page(
       reading,
-      `WITH ranked AS (${shownRows(reading, indexed)})
-       SELECT ranked.sort_key, ranked.first_id, m.id, m.role, CAST(m.content AS BLOB) AS content, m.timestamp, ${reading.columns}
-         FROM ranked JOIN messages m ON m.id = ranked.id
-        WHERE ranked.pick = 1 AND ranked.sort_key > ? ORDER BY ranked.sort_key LIMIT ${PAGE}`,
-      reading.key,
-      after,
+      `SELECT m.id, m.role, CAST(m.content AS BLOB) AS content, m.timestamp, ${reading.columns}
+         FROM messages m WHERE m.id IN (SELECT value FROM json_each($ids))
+          AND m.session_id = $chat AND ${shownSql(have, "m")}`,
+      { $ids: JSON.stringify(part.map(({ id }) => id)) },
     );
-    for (const row of rows) {
-      after = Number(row.sort_key);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    for (const { id, first_id } of part) {
+      const row = byId.get(id);
+      // Taken back in Hermes since.
+      if (row === undefined) continue;
       yielded += 1;
-      const source = { ...reading.owner, session: reading.key, seq: Number(row.first_id) };
+      const source = { ...reading.owner, session: reading.key, seq: Number(first_id) };
       const message = toMessage(row, source);
       let writer = row.role === "user" ? reading.writer?.(row) : undefined;
       // One with no words of its own isn't brought over.
       if (writer && marked && message.text.trim() !== "") writer = marked(writer);
       yield { ...message, ...(writer && { writer }) };
     }
-    if (rows.length < PAGE) break;
   }
-  const total = page(
-    reading,
-    "SELECT count(*) AS n FROM messages WHERE session_id = ?",
-    reading.key,
-  );
   const count = Number(total[0]?.n ?? 0) - yielded;
   if (count > 0)
     reading.skipped.push({
