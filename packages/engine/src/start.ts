@@ -611,7 +611,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       namer?.close();
       // So do questions asked of an agent outside a task.
       asker?.close();
-      // Looks and sign-ins end with the engine; an install runs on to its end.
+      // Looks and sign-ins end with the engine; an install runs on to its end, except on Windows.
       const programsClosed = programs?.close();
       // All begin at once, so nothing new starts once the close has begun.
       const accountsClosed = accounts?.close();

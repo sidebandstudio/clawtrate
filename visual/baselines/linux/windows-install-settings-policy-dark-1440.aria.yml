@@ -1,0 +1,90 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 11 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - button "Otto. Show details.": Otto
+  - button "Show work panel"
+  - heading "Otto" [level=1]
+  - heading "Nothing here yet" [level=2]
+  - paragraph: Ask Otto anything. Bigger work can go in its own task.
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on an agent on your computer, with your own plan or free models.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Your Claude plan
+      - status: Ready
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Step 1 of 2
+      - list:
+        - listitem:
+          - paragraph: A security setting on this PC stopped the installer.
+          - paragraph: Run OpenAI's command in PowerShell, then press Check again.
+          - code: $env:CODEX_NON_INTERACTIVE='1'; irm https://chatgpt.com/codex/install.ps1 | iex
+          - button "Copy"
+          - button "Check again"
+          - button "Try again"
+        - listitem:
+          - paragraph: Sign in
+  - button "Done"
+- status

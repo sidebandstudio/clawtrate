@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - status
+- dialog "Welcome to Clawtrate":
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots run on your own Claude or ChatGPT plan. Set up the one you have.
+  - heading "What your bots run on" [level=3]
+  - list:
+    - listitem:
+      - paragraph: Claude Code
+      - paragraph: Needs a paid Claude plan. Not on this PC. Set up downloads and runs Anthropic's own installer from https://claude.ai/install.ps1.
+      - button "Set up"
+    - listitem:
+      - paragraph: Codex
+      - paragraph: Step 2 of 2
+      - list:
+        - listitem:
+          - paragraph: Installed
+        - listitem:
+          - paragraph: Sign in
+          - paragraph: Codex opens its sign-in page in your browser. Clawtrate never sees your sign-in.
+          - button "Sign in"
+  - button "Skip for now"
+  - button "Start" [disabled]
+- status

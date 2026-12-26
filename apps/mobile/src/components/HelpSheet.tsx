@@ -51,6 +51,7 @@ import {
   DEVICE_LINE,
   FIRST_RUN_WORDS as W,
   INSTALL_ENDS,
+  installerNote,
 } from "../../../../packages/ui/src/setup/first-run-words.ts";
 import { refusalWords } from "../presentation/composer.ts";
 import { useClawtrateState, useRuntime } from "../runtime.ts";
@@ -97,6 +98,11 @@ export function HelpSheet({
   const help = state.help ?? null;
   const busy = !help || help.status !== "ready";
   const bot = state.bots.find((each) => each.id === subject.botId);
+  /**
+   * What an install said of the person's PATH. Kept until the sheet closes, whatever the checks say
+   * next: one that finds the program ready has no repair to say it under.
+   */
+  const [pathChanged, setPathChanged] = useState<string | null>(null);
   const [choosing, setChoosing] = useState(false);
   const field = useNativeState("");
   const [typed, setTyped] = useState("");
@@ -151,13 +157,17 @@ export function HelpSheet({
     if (fix === "install") {
       setDoing({ key, step: "busy", words: W.installing(name) });
       void send({ type: "installAgent", agent }).then((end) => {
-        if (end.result !== "failed") {
-          setDoing(null);
-          return checkAgain();
+        if (end.result === "failed") {
+          const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
+          const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
+          said(key, why ? `${title} ${why}` : title);
+        } else setDoing(null);
+        if (end.pathChanged) {
+          const words = W.pathChanged(name);
+          setPathChanged(words);
+          AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
         }
-        const title = end.reason === "busy" ? W.beingInstalled(name) : W.didntInstall(name);
-        const why = INSTALL_ENDS[end.reason]?.(name, machineName(state.connection));
-        said(key, why ? `${title} ${why}` : title);
+        if (end.result !== "failed") checkAgain();
       }, refused);
       return;
     }
@@ -336,6 +346,11 @@ export function HelpSheet({
                 const { account } = check;
                 const held = doing !== null && doing.key === account ? doing : null;
                 const offered = offeredFix(check);
+                const installs =
+                  offered === "install" && account !== undefined
+                    ? state.engineAgents?.find((each) => each.agent === signInOf(account).agent)
+                    : undefined;
+                const before = installs && installerNote("Install", installs);
                 const spoken = [check.line, check.instead, check.reason, from].filter(Boolean);
                 return (
                   // The engine checks each of its programs under one id.
@@ -369,6 +384,7 @@ export function HelpSheet({
                         spacing={8}
                         modifiers={[padding({ leading: MARK_WIDTH + MARK_GAP })]}
                       >
+                        {before === undefined ? null : note(before)}
                         {held?.step === "device" || held?.step === "paste"
                           ? null
                           : bordered(
@@ -383,6 +399,9 @@ export function HelpSheet({
                   </VStack>
                 );
               })}
+              {pathChanged === null ? null : (
+                <UIText modifiers={[foregroundStyle(c.text)]}>{pathChanged}</UIText>
+              )}
             </Section>
             {taker === null ? null : (
               <Section modifiers={[listRowBackground(c["bg-bubble"])]}>

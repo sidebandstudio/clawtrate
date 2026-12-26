@@ -1,6 +1,7 @@
 // The engine's look at the agents' programs, their install and the start of their sign-in. No
 // program is ever started: each test gives its own stand-in starters, and the programs it finds
 // are files in temporary folders that nothing runs.
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import {
   chmodSync,
@@ -15,6 +16,7 @@ import {
   statSync,
   symlinkSync,
   writeFileSync,
+  writeSync as writeSyncOf,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -34,6 +36,7 @@ import {
   type StartProgram,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   fetchInstaller,
@@ -46,10 +49,23 @@ import {
   installLockFile,
   LOCK_BUSY,
   ownRuntime,
+  prepareAttempt,
   startRecord,
   type InstallerGet,
   type InstallerResponse,
 } from "../src/agents/install.ts";
+import {
+  WINDOWS_INSTALLERS,
+  holderCode,
+  installerSum,
+  INTERNET_ZONE,
+  settlePathLaunch,
+  WINDOWS_PATH_KEPT,
+  WINDOWS_SCRIPT,
+  windowsInstallCheck,
+  windowsInstaller,
+  windowsInstallLaunch,
+} from "../src/agents/install-windows.ts";
 import {
   createAgentWork,
   setUpStarter,
@@ -60,12 +76,14 @@ import {
   type SetUpEnd,
 } from "../src/agents/setup.ts";
 import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
+import { installAgent } from "../src/tools/install-agent.ts";
 import { runEngine } from "../src/bin.ts";
 import {
   FOLLOW_LOOK_MS,
   MODELS_EMPTY_KEEP_MS,
   MODELS_KEEP_MS,
   INSTALL_HOLD_MS,
+  PATH_SETTLE_MS,
   LOCK_TRY_MS,
   INSTALL_LIMIT_MS,
   LOOK_AGAIN_MS,
@@ -265,11 +283,18 @@ function setUpStand() {
     stalled: [] as Child[],
     waits: [] as (Child & { launch: ProgramLaunch })[],
   };
+  /** Windows' tool that closes an attempt's folder: how each run of it ends, well by default. */
+  const icacls = {
+    launches: [] as ProgramLaunch[],
+    says: (_folder: string): number | null | "stalls" => 0,
+    stalled: [] as Child[],
+  };
   const start = (launch: ProgramLaunch) => {
     const { command, args } = launch;
     const onlyLock = args.slice(-2).join(" ") === "-c exit 0";
     const waits = args[0] === "-w";
-    if (!onlyLock) launches.push(launch);
+    const closes = command.endsWith("\\icacls.exe");
+    if (!onlyLock && !closes) launches.push(launch);
     let ended!: (end: SetUpEnd) => void;
     const exited = new Promise<SetUpEnd>((resolve) => (ended = resolve));
     const child = {
@@ -281,7 +306,12 @@ function setUpStand() {
         ended({ code: null, signal: "SIGTERM", started: true });
       },
     };
-    if (!onlyLock) children.push(child);
+    if (closes) {
+      icacls.launches.push(launch);
+      const code = icacls.says(args[0]!);
+      if (code === "stalls") icacls.stalled.push(child);
+      else child.exit(code);
+    } else if (!onlyLock) children.push(child);
     else if (waits) lock.waits.push(Object.assign(child, { launch }));
     else {
       lock.tries.push(launch);
@@ -291,7 +321,7 @@ function setUpStand() {
     }
     return child;
   };
-  return { launches, children, start, lock };
+  return { launches, children, start, lock, icacls };
 }
 
 /** What the stand-in installer is: never run. */
@@ -1890,22 +1920,16 @@ describe("an install", () => {
     expect(said()).toBe(false);
   });
 
-  it("#5429: is not offered on Windows, or on a Linux without flock or bash, which still show the maker's line", async () => {
+  it("#5429: is not offered on a Linux without flock or bash, which still shows the maker's line", async () => {
     for (const options of [
-      { platform: "win32" },
       { platform: "linux", without: ["/usr/bin/flock"] },
       { platform: "linux", without: ["/bin/bash"] },
     ] as const) {
-      const { platform } = options;
       const { stand, fetcher, call, entry } = setUpWork(options);
       expect(await call("agent.install", { agent: "claude" })).toEqual({
         value: { result: "failed", reason: "not-supported" },
       });
-      // A sign-in's command is checked exactly where it is started as is: not on Windows.
-      expect(entry("claude")).toMatchObject({
-        canInstall: false,
-        canSignIn: platform !== "win32",
-      });
+      expect(entry("claude")).toMatchObject({ canInstall: false, canSignIn: true });
       expect(entry("claude").installCommand).toContain("https://claude.ai/install.");
       expect(fetcher.asked).toEqual([]);
       expect(stand.launches).toEqual([]);
@@ -3572,5 +3596,700 @@ describe("agents.look asked again at once", () => {
     await call("agents.look", { subscription: work.id });
     await call("agents.look", { subscription: work.id, fresh: true });
     expect(claude.state.calls).toHaveLength(calls + 6);
+  });
+});
+
+/** A made-up Windows computer's own folders, as its environment names them. */
+const WINDOWS_ENV = {
+  Path: "C:\\Windows\\System32",
+  SystemRoot: "C:\\Windows",
+  USERPROFILE: PROFILE.slice(0, -1),
+  LOCALAPPDATA: `${PROFILE}AppData\\Local`,
+  [MARKER]: "from-the-engine",
+};
+const POWERSHELL = "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe";
+const ICACLS = "C:\\Windows\\System32\\icacls.exe";
+/** What every Windows installer runs with, and nothing else of the engine's. */
+const WINDOWS_FIXED = {
+  SYSTEMROOT: "C:\\Windows",
+  WINDIR: "C:\\Windows",
+  SYSTEMDRIVE: "C:",
+  USERPROFILE: PROFILE.slice(0, -1),
+  HOMEDRIVE: "C:",
+  HOMEPATH: PROFILE.slice(2, -1),
+  USERNAME: "",
+  USERDOMAIN: "",
+  LOGONSERVER: "",
+  APPDATA: `${PROFILE}AppData\\Roaming`,
+  LOCALAPPDATA: `${PROFILE}AppData\\Local`,
+  TEMP: `${PROFILE}AppData\\Local\\Temp`,
+  TMP: `${PROFILE}AppData\\Local\\Temp`,
+  PATH: "C:\\Windows\\System32;C:\\Windows\\System32\\WindowsPowerShell\\v1.0",
+  PATHEXT: ".COM;.EXE;.BAT;.CMD",
+  PSModulePath: "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\Modules",
+  COMSPEC: "C:\\Windows\\System32\\cmd.exe",
+  OS: "Windows_NT",
+  PROCESSOR_ARCHITECTURE: process.arch === "arm64" ? "ARM64" : "AMD64",
+};
+
+/**
+ * Both agents on a made-up Windows computer with PowerShell, neither installed until the test puts
+ * one there: then a look finds it signed out, and a session would start its `.exe`.
+ */
+function windowsInstallWork(options: Parameters<typeof setUpWork>[0] = {}) {
+  const there = new Set<"claude" | "codex">();
+  /** Each look answers what was there as it began, once `gate` settles. */
+  const looks = { gate: undefined as Promise<void> | undefined, begun: 0 };
+  const windows: WindowsPrograms = {
+    find: async (agent, env) =>
+      there.has(agent as "claude" | "codex")
+        ? { path: { claude: CLAUDE_EXE, codex: CODEX_EXE }[agent as "claude"], env: { ...env } }
+        : undefined,
+    realpath: async (path) => path,
+  };
+  const agent = (kind: "claude" | "codex"): AgentAdapter => ({
+    ...windowsAgent(kind, windows),
+    look: async () => {
+      const found = there.has(kind);
+      looks.begun += 1;
+      await looks.gate;
+      return found ? { found, signedIn: false } : { found };
+    },
+  });
+  const agents = new Map([
+    ["claude", agent("claude")],
+    ["codex", agent("codex")],
+  ]);
+  const set = setUpWork({ platform: "win32", env: WINDOWS_ENV, windows, agents, ...options });
+  /** The installer's stand-in puts the program in place. */
+  const install = (kind: "claude" | "codex") => there.add(kind);
+  return { ...set, install, looks };
+}
+
+describe("an install on Windows", () => {
+  it("#2109: saves the maker's Windows script in a new folder of its own, marked as from the internet, and starts only PowerShell with a small fixed environment and the hash of what was fetched", async () => {
+    const { cwd, stand, fetcher, call, entry, attempts, install } = windowsInstallWork();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const launch = stand.launches[0]!;
+    const script = launch.env.CLAWTRATE_INSTALLER!;
+    expect(fetcher.asked).toEqual(["https://claude.ai/install.ps1"]);
+    expect(launch).toStrictEqual({
+      command: POWERSHELL,
+      args: ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", holderCode("claude")],
+      env: {
+        ...WINDOWS_FIXED,
+        CLAWTRATE_INSTALLER: script,
+        CLAWTRATE_INSTALLER_SHA256: createHash("sha256").update(SCRIPT).digest("hex"),
+      },
+      cwd: dirname(script),
+    });
+    // The attempt's own folder in the engine's, the script as fetched, and its internet mark.
+    expect(dirname(dirname(script))).toBe(join(cwd, "installs"));
+    expect(basename(dirname(script))).toMatch(/^attempt-claude-/u);
+    expect(new Uint8Array(readFileSync(script))).toEqual(SCRIPT);
+    expect(readFileSync(`${script}:Zone.Identifier`, "utf8")).toBe(INTERNET_ZONE);
+    expect(entry("claude")).toMatchObject({ canInstall: true, installing: true });
+    install("claude");
+    stand.children[0]!.exit(0);
+    expect(await installing).toEqual({ value: { result: "installed" } });
+    // Found without a restart, and offered its sign-in.
+    expect(entry("claude")).toMatchObject({
+      installing: false,
+      state: "not-signed-in",
+      canSignIn: true,
+    });
+    expect(attempts()).toEqual([]);
+  });
+
+  it("#2109: marks the saved script as from the internet before a byte of it is written", async () => {
+    const root = tempDir("installs-");
+    const seen: string[] = [];
+    const write = (fd: number, bytes: Uint8Array, offset: number, length: number) => {
+      const [folder] = readdirSync(root);
+      const file = join(root, folder!, WINDOWS_SCRIPT);
+      seen.push(`${readFileSync(file).length}:${readFileSync(`${file}:Zone.Identifier`, "utf8")}`);
+      return writeSyncOf(fd, bytes, offset, length);
+    };
+    const script = await prepareAttempt(root, "codex", SCRIPT, write, {
+      name: WINDOWS_SCRIPT,
+      zone: INTERNET_ZONE,
+    });
+    expect(seen).toEqual([`0:${INTERNET_ZONE}`]);
+    expect(new Uint8Array(readFileSync(script))).toEqual(SCRIPT);
+  });
+
+  it("#2109: closes the attempt's folder to everyone but the person before anything is written in it, and one that can't be closed runs nothing", async () => {
+    const { cwd, stand, call } = windowsInstallWork();
+    const inside: string[][] = [];
+    stand.icacls.says = (folder) => {
+      inside.push(readdirSync(folder));
+      return 0;
+    };
+    void call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    const folder = dirname(stand.launches[0]!.env.CLAWTRATE_INSTALLER!);
+    expect(stand.icacls.launches).toStrictEqual([
+      {
+        command: ICACLS,
+        // Nothing from the folder above; all to its owner, who is the person; the system reads.
+        args: [
+          folder,
+          "/inheritance:r",
+          "/grant:r",
+          "*S-1-3-4:(OI)(CI)F",
+          "*S-1-5-18:(OI)(CI)RX",
+          "/q",
+        ],
+        env: WINDOWS_FIXED,
+        cwd: join(cwd, "installs"),
+      },
+    ]);
+    expect(inside).toEqual([[]]);
+    stand.children[0]!.exit(0);
+
+    for (const code of [5, null] as const) {
+      const refused = windowsInstallWork();
+      refused.stand.icacls.says = () => code;
+      expect(await refused.call("agent.install", { agent: "claude" })).toEqual({
+        value: { result: "failed", reason: "cannot-start" },
+      });
+      expect(refused.stand.launches).toEqual([]);
+      expect(refused.attempts()).toEqual([]);
+    }
+    // One that never ends is ended, and one under way ends with the engine.
+    const slow = windowsInstallWork();
+    slow.stand.icacls.says = () => "stalls";
+    const waiting = slow.call("agent.install", { agent: "claude" });
+    await until(() => expect(slow.stand.icacls.stalled).toHaveLength(1));
+    slow.clock.advance(LOCK_TRY_MS);
+    expect(await waiting).toEqual({ value: { result: "failed", reason: "cannot-start" } });
+    void slow.call("agent.install", { agent: "claude" });
+    await until(() => expect(slow.stand.icacls.stalled).toHaveLength(2));
+    await slow.work.close();
+    expect(slow.stand.icacls.stalled[1]!.ends).toBe(1);
+    expect(slow.stand.launches).toEqual([]);
+  });
+
+  it("#2109: gives only its own PowerShell a policy, only where every scope is unset, only after Windows' other blocks let the file through, and never tries one policy after another", () => {
+    for (const agent of ["claude", "codex"] as const) {
+      const code = holderCode(agent);
+      const launch = windowsInstallLaunch(
+        windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!,
+        agent,
+        "C:\\x\\install.ps1",
+        installerSum(SCRIPT),
+      );
+      // No policy comes with the start: neither an argument nor the variable PowerShell reads.
+      expect(launch.args.slice(0, 4)).toEqual([
+        "-NoLogo",
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+      ]);
+      expect(Object.keys(launch.env).join().toLowerCase()).not.toContain("executionpolicy");
+      // One policy, set once, for this process alone.
+      expect(code.match(/Set-ExecutionPolicy[^}]*/gu)).toEqual([
+        "Set-ExecutionPolicy Bypass -Scope Process -Force",
+      ]);
+      expect(code.match(/Bypass/gu)).toHaveLength(1);
+      expect(code.match(/& \$file/gu)).toHaveLength(1);
+      for (const never of [
+        ...["RemoteSigned", "Unrestricted", "AllSigned", "Unblock", "Zone.Identifier", "RunAs"],
+        ...["CreateSubKey", "New-ItemProperty", "Set-ItemProperty", "reg add", '"'],
+        ...(agent === "claude" ? ["SetValue", "DeleteValue", "'Path'"] : []),
+      ])
+        expect(code).not.toContain(never);
+      // Each refusal whole, in its order: any other answer of Windows' is a refusal too.
+      const order = [
+        "if ($ExecutionContext.SessionState.LanguageMode -ne 'FullLanguage') {exit 77}",
+        "IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {exit 80}",
+        "try {$open=[IO.File]::Open($file,'Open','Read','Read')} catch {exit 77}",
+        "if ($found -ne $sum) {exit 78}",
+        "if ('None','Audit' -notcontains [string][Management.Automation.Security.SystemPolicy]::GetLockdownPolicy($file,$null)) {exit 77}",
+        "if (!$k::SaferIdentifyLevel(1,$code,[ref]$level,'SCRIPT') -or !$k::SaferComputeTokenFromLevel($level,[IntPtr]::Zero,[ref]$token,1,[IntPtr]::Zero) -or $token -ne [IntPtr]::Zero) {exit 77}",
+        "$scopes=@(Get-ExecutionPolicy -List)",
+        "-ne 'MachinePolicy UserPolicy Process CurrentUser LocalMachine') {exit 77}",
+        "$unset=@($scopes | Where-Object {[string]$_.ExecutionPolicy -ne 'Undefined'}).Count -eq 0",
+        "foreach ($hive in -2147483646,-2147483647) {",
+        "foreach ($at in 'Software\\Policies\\Microsoft\\Windows\\PowerShell','Software\\Microsoft\\PowerShell\\1\\ShellIds\\Microsoft.PowerShell') {",
+        "if (2,3 -contains $opened) {continue}",
+        "if ($opened -ne 0) {exit 77}",
+        "{'EnableScripts','ExecutionPolicy' -contains $_}).Count -gt 0) {$unset=$false}",
+        "if ($unset) {Set-ExecutionPolicy Bypass -Scope Process -Force}\n} catch {exit 77}",
+        // Gone before a line of the installer, so nothing it starts is given it.
+        "& {begin {\nif ($unset) {Remove-Item Env:PSExecutionPolicyPreference}\n",
+        "}} | & $file",
+      ].map((step) => code.indexOf(step));
+      expect(order).toEqual([...order].toSorted((a, b) => a - b));
+      expect(order).not.toContain(-1);
+      // Never 1, which is PowerShell's own end where it runs none of this.
+      expect(code).toContain("if ($LASTEXITCODE -ne 0) {exit 79}");
+      expect(code.trimEnd().endsWith("exit 79\n}")).toBe(true);
+      expect(code).not.toMatch(/exit 1\b/u);
+    }
+  });
+
+  it("#2109: only Codex's installer is preceded by a change to the PATH: the person's own, read as it is stored, its folder put in front of it, and only once the script may run", () => {
+    const code = holderCode("codex");
+    const right = settlePathLaunch(
+      windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!,
+      "C:\\x\\path.txt",
+    );
+    for (const each of [code, right.args.at(-1)!]) {
+      expect(each).toContain(
+        "$bin=$env:LOCALAPPDATA.TrimEnd('\\')+'\\Programs\\OpenAI\\Codex\\bin'",
+      );
+      expect(each).toContain(
+        "[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true)",
+      );
+      expect(each).toContain("$key.GetValue('Path','','DoNotExpandEnvironmentNames')");
+      // One place writes it, as the kind it had, and none writes the PC's.
+      expect(each.match(/SetValue\(/gu)).toHaveLength(1);
+      expect(each).toContain("$key.SetValue('Path',$to.Text,$to.Kind)");
+      for (const never of ["LocalMachine.", "'Machine'", "SetEnvironmentVariable('Path'", '"'])
+        expect(each).not.toContain(never);
+    }
+    const order = [
+      "Set-ExecutionPolicy Bypass -Scope Process",
+      "& {begin {",
+      "[IO.File]::WriteAllText($kept,$text,[Text.Encoding]::Unicode)",
+      // Read again with nothing in between: what another program wrote isn't lost.
+      "if (Test-Same (Read-Path) $was) {break}\n}\nif (!$there) {Write-Path $ours}\n} catch {",
+      // Nothing was added then, and nothing says so afterwards.
+      "try {[IO.File]::Delete($kept)} catch {}; exit 81}\n}} | & $file",
+    ].map((step) => code.indexOf(step));
+    expect(order).toEqual([...order].toSorted((a, b) => a - b));
+    expect(order).not.toContain(-1);
+    expect(right.args.at(-1)).toContain("$now=Read-Path\nif (");
+    // The step after it takes the very lock an install holds, before it reads anything.
+    const lock = /'Global\\Clawtrate\.install\.codex\.'/u;
+    expect(code).toMatch(lock);
+    expect(right.args.at(-1)!.search(lock)).toBeGreaterThan(-1);
+    expect(right.args.at(-1)!.search(lock)).toBeLessThan(right.args.at(-1)!.indexOf("ReadAllText"));
+    // Put back only from what the holder wrote or exactly what the script would: every other text
+    // or kind is an edit, also one that comes to the same folders.
+    expect(right.args.at(-1)).toContain(
+      "if ((Test-Same $now $ours) -or ($now.Kind -eq 'String' -and (Test-Text $now.Text (Get-Filled $ours)))) {Write-Path $want; exit 0}\n",
+    );
+  });
+
+  it("#2109: however Codex's installer ended, the engine puts the person's PATH right before the attempt's folder goes, and says when something else changed it", async () => {
+    /** An install of Codex whose holder kept the PATH it found, as `PATH_ADD` does. */
+    const begun = async () => {
+      const e = windowsInstallWork();
+      const installing = e.call("agent.install", { agent: "codex" });
+      await until(() => expect(e.stand.children).toHaveLength(1));
+      const folder = dirname(e.stand.launches[0]!.env.CLAWTRATE_INSTALLER!);
+      writeFileSync(join(folder, WINDOWS_PATH_KEPT), "1|ExpandString|%A%");
+      /** The PowerShell that puts it right, once it has started. */
+      const settling = async () => {
+        await until(() => expect(e.stand.children).toHaveLength(2));
+        expect(e.stand.launches[1]).toStrictEqual(
+          settlePathLaunch(
+            windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!,
+            join(folder, WINDOWS_PATH_KEPT),
+          ),
+        );
+        expect(existsSync(join(folder, WINDOWS_PATH_KEPT))).toBe(true);
+        return e.stand.children[1]!;
+      };
+      return { ...e, installing, settling };
+    };
+    for (const [code, answer] of [
+      [0, { result: "installed" }],
+      [79, { result: "failed", reason: "installer-failed" }],
+      [81, { result: "failed", reason: "path-refused" }],
+      [77, { result: "failed", reason: "blocked-by-policy" }],
+    ] as const)
+      for (const [settled, more] of [
+        [0, {}],
+        [82, { pathChanged: true }],
+      ] as const) {
+        const e = await begun();
+        if (code === 0) e.install("codex");
+        e.stand.children[0]!.exit(code);
+        (await e.settling()).exit(settled);
+        expect(await e.installing).toEqual({ value: { ...answer, ...more } });
+        expect(e.attempts()).toEqual([]);
+      }
+    // At the time limit the engine ends the installer first.
+    const late = await begun();
+    late.clock.advance(INSTALL_LIMIT_MS);
+    const after = await late.settling();
+    expect(late.stand.children[0]!.ends).toBe(1);
+    after.exit(82);
+    expect(await late.installing).toEqual({
+      value: { result: "failed", reason: "too-long", pathChanged: true },
+    });
+    // As the engine closes, too: the close waits for it.
+    const closing = await begun();
+    let closed = false;
+    const close = closing.work.close().then(() => (closed = true));
+    const last = await closing.settling();
+    expect(closing.stand.children[0]!.ends).toBeGreaterThan(0);
+    await settle();
+    expect(closed).toBe(false);
+    last.exit(0);
+    await close;
+    expect(closing.attempts()).toEqual([]);
+    // One that never ends is ended.
+    const slow = await begun();
+    slow.stand.children[0]!.exit(79);
+    const stuck = await slow.settling();
+    await settle();
+    slow.clock.advance(PATH_SETTLE_MS);
+    expect(await slow.installing).toEqual({
+      value: { result: "failed", reason: "installer-failed" },
+    });
+    expect(stuck.ends).toBe(1);
+  });
+
+  it("#2109: an engine started under a PowerShell policy has one set: it says so and fetches nothing", async () => {
+    for (const name of ["PSExecutionPolicyPreference", "psexecutionpolicypreference"]) {
+      const { stand, fetcher, call } = windowsInstallWork({
+        env: { ...WINDOWS_ENV, [name]: "RemoteSigned" },
+      });
+      expect(await call("agent.install", { agent: "claude" })).toEqual({
+        value: { result: "failed", reason: "blocked-by-policy" },
+      });
+      expect(fetcher.asked).toEqual([]);
+      expect(stand.launches).toEqual([]);
+    }
+  });
+
+  it("#2109: an engine that starts removes the scripts one before it left, and nothing that isn't as an install makes it", () => {
+    const cwd = tempDir("engine-home-");
+    const left = (folder: string, ...files: string[]) => {
+      mkdirSync(join(cwd, "installs", folder), { recursive: true });
+      for (const file of files) writeFileSync(join(cwd, "installs", folder, file), "");
+    };
+    left("attempt-claude-AbC123", WINDOWS_SCRIPT);
+    left("attempt-codex-AbC123");
+    left("attempt-codex-DeF456", WINDOWS_SCRIPT, WINDOWS_PATH_KEPT);
+    left("attempt-codex-XyZ789", WINDOWS_SCRIPT, "notes.txt");
+    left("other", WINDOWS_SCRIPT);
+    const { attempts } = windowsInstallWork({ cwd });
+    expect(attempts().toSorted()).toEqual(["attempt-codex-XyZ789", "other"]);
+  });
+
+  it("#2109: installs only Claude Code and Codex on Windows: the others' rows show their maker's line", async () => {
+    offerUnreleased(true);
+    onTestFinished(() => offerUnreleased(false));
+    const others = ["kiro", "copilot", "opencode"] as const;
+    const look = async () => ({ found: false }) as const;
+    const agents = new Map<string, AgentAdapter>(
+      others.map((kind) => [
+        kind,
+        {
+          ...windowsAgent("codex", { find: async () => undefined, realpath: async (at) => at }),
+          look,
+        },
+      ]),
+    );
+    const { work, stand, fetcher, call, entry } = windowsInstallWork({ agents });
+    await work.lookAll();
+    for (const agent of others) {
+      expect(entry(agent)).toMatchObject({ state: "not-found", canInstall: false });
+      expect(await call("agent.install", { agent })).toEqual({
+        value: { result: "failed", reason: "not-supported" },
+      });
+    }
+    expect(fetcher.asked).toEqual([]);
+    expect(stand.launches).toEqual([]);
+    expect(stand.icacls.launches).toEqual([]);
+  });
+
+  it("#2109: an old OpenCode is offered no update on Windows, and no way to install or update it or another starts anything there, also beside an install", async () => {
+    const windows = { find: async () => undefined, realpath: async (at: string) => at };
+    const agents = new Map<string, AgentAdapter>([
+      [
+        "opencode",
+        {
+          ...windowsAgent("codex", windows),
+          look: async () => ({ found: true, signedIn: true, needs: "runs", tooOld: "1.1.0" }),
+        },
+      ],
+      ["claude", { ...windowsAgent("claude", windows), look: async () => ({ found: false }) }],
+    ]);
+    const { work, stand, fetcher, call, entry } = windowsInstallWork({ agents });
+    await work.lookAll();
+    const refused = { value: { result: "failed", reason: "not-supported" } };
+    const asksAll = async () => {
+      for (const kind of ["agent.install", "agent.update"])
+        expect(await call(kind, { agent: "opencode" })).toEqual(refused);
+      expect(
+        await work.installUnlessStopped("opencode", new AbortController().signal, () => {}),
+      ).toEqual(refused);
+      // Nor does an update reach the installer of an agent that has one.
+      expect(await call("agent.update", { agent: "claude" })).toEqual(refused);
+    };
+    await asksAll();
+    const row = entry("opencode");
+    expect(row).toMatchObject({ programNeeds: "runs", canInstall: false, installing: false });
+    // Neither a button nor another way that the page would show.
+    expect(Object.keys(row).filter((name) => /update|homebrew/iu.test(name))).toEqual([]);
+    expect([fetcher.asked, stand.launches, stand.icacls.launches]).toEqual([[], [], []]);
+
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    await asksAll();
+    expect(stand.launches).toHaveLength(1);
+    expect(entry("claude")).toMatchObject({ installing: true });
+    expect(entry("claude")).not.toHaveProperty("updating");
+    stand.children[0]!.exit(0);
+    expect(await installing).toEqual({ value: { result: "failed", reason: "still-not-found" } });
+
+    // The PowerShell that may be given a policy is only ever started for these two makers.
+    expect(Object.keys(WINDOWS_INSTALLERS)).toEqual(["claude", "codex"]);
+    expect(z.object(installAgent.input).safeParse({ agent: "opencode" }).success).toBe(false);
+  });
+
+  it("#2109: gives Codex's installer its own address, the host it is served from, and its one variable", async () => {
+    const { stand, fetcher, call } = windowsInstallWork();
+    fetcher.answer = (url) =>
+      url.hostname === "chatgpt.com"
+        ? answer(302, [], "https://releases.openai.com/codex/install.ps1")
+        : answer(200, [SCRIPT]);
+    void call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    expect(fetcher.asked).toEqual([
+      "https://chatgpt.com/codex/install.ps1",
+      "https://releases.openai.com/codex/install.ps1",
+    ]);
+    const launch = stand.launches[0]!;
+    expect(launch.args.at(-1)).toBe(holderCode("codex"));
+    expect(launch.env).toStrictEqual({
+      ...WINDOWS_FIXED,
+      CODEX_NON_INTERACTIVE: "1",
+      CLAWTRATE_INSTALLER: launch.env.CLAWTRATE_INSTALLER,
+      CLAWTRATE_INSTALLER_SHA256: installerSum(SCRIPT),
+    });
+    expect(holderCode("codex")).not.toBe(holderCode("claude"));
+    stand.children[0]!.exit(0);
+  });
+
+  it("#2109: follows a redirect only to the maker's own hosts, and takes no installer past the cap: nothing is saved or run", async () => {
+    for (const given of [
+      (url: URL) =>
+        url.hostname === "claude.ai"
+          ? answer(302, [], "https://elsewhere.example/install.ps1")
+          : answer(200, [SCRIPT]),
+      () => answer(200, [new Uint8Array(INSTALLER_MAX_BYTES + 1)]),
+    ]) {
+      const { stand, fetcher, call, attempts } = windowsInstallWork();
+      fetcher.answer = given;
+      expect(await call("agent.install", { agent: "claude" })).toEqual({
+        value: { result: "failed", reason: "download-failed" },
+      });
+      expect(fetcher.asked[0]).toBe("https://claude.ai/install.ps1");
+      expect(stand.launches).toEqual([]);
+      expect(attempts()).toEqual([]);
+    }
+  });
+
+  it("#2109: says how it ended from the holder's own end, keeps nothing on record, and a press after it starts again", async () => {
+    for (const [code, reason] of [
+      [77, "blocked-by-policy"],
+      [75, "busy"],
+      [78, "cannot-start"],
+      [80, "as-administrator"],
+      [81, "path-refused"],
+      [79, "installer-failed"],
+      // PowerShell's own, where it ran none of the holder.
+      [1, "cannot-start"],
+      [0, "still-not-found"],
+      [null, "installer-failed"],
+    ] as const) {
+      const { stand, call, attempts } = windowsInstallWork();
+      const installing = call("agent.install", { agent: "codex" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      stand.children[0]!.exit(code);
+      expect(await installing, String(code)).toEqual({ value: { result: "failed", reason } });
+      expect(attempts()).toEqual([]);
+      void call("agent.install", { agent: "codex" });
+      await until(() => expect(stand.children).toHaveLength(2));
+      stand.children[1]!.exit(0);
+    }
+  });
+
+  it("#2109: ends its installer at the time limit, by the installer's own handle, and says it took too long", async () => {
+    const { stand, clock, call, entry, attempts } = windowsInstallWork();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    clock.advance(INSTALL_LIMIT_MS - 1);
+    await settle();
+    expect(stand.children[0]!.ends).toBe(0);
+    clock.advance(1);
+    expect(await installing).toEqual({ value: { result: "failed", reason: "too-long" } });
+    expect(stand.children[0]!.ends).toBe(1);
+    expect(entry("claude")).toMatchObject({ installing: false, state: "not-found" });
+    expect(attempts()).toEqual([]);
+  });
+
+  it("#2109: a look that began before the Windows installer's end never answers for the time after it", async () => {
+    // Its end, and none in time.
+    for (const [late, value] of [
+      [false, { result: "installed" }],
+      [true, { result: "failed", reason: "too-long" }],
+    ] as const) {
+      const { looks, stand, clock, call, entry, install } = windowsInstallWork();
+      const installing = call("agent.install", { agent: "claude" });
+      await until(() => expect(stand.children).toHaveLength(1));
+      if (late) clock.advance(INSTALL_LIMIT_MS - 1);
+      // Someone presses Check again while the installer runs: that look finds nothing yet.
+      const gate = Promise.withResolvers<void>();
+      looks.gate = gate.promise;
+      const before = call("agents.look", { subscription: "claude", fresh: true });
+      await until(() => expect(looks.begun).toBe(3));
+      looks.gate = undefined;
+      install("claude");
+      if (late) clock.advance(1);
+      else stand.children[0]!.exit(0);
+      await until(() => expect(entry("claude").installing).toBe(false));
+      gate.resolve();
+      expect(await before).toMatchObject({ value: { state: "not-found" } });
+      expect(await installing).toEqual({ value });
+      expect(looks.begun).toBe(4);
+      expect(entry("claude").state).toBe("not-signed-in");
+    }
+  });
+
+  it("#2109: ends its installer as the engine closes", async () => {
+    const { work, stand, call, attempts } = windowsInstallWork();
+    const installing = call("agent.install", { agent: "claude" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    // An end that takes its time: the close waits for it.
+    const child = stand.children[0]!;
+    const end = child.end;
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    child.end = async () => {
+      await released;
+      await end();
+    };
+    let closed = false;
+    const closing = work.close().then(() => (closed = true));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(closed).toBe(false);
+    release();
+    await closing;
+    expect(child.ends).toBeGreaterThan(0);
+    expect(await installing).toEqual({ refused: "The engine is closing." });
+    expect(attempts()).toEqual([]);
+  });
+
+  it("#2109: starts nothing for a program that is there, one at a time, and nothing for a bot's run stopped before the start", async () => {
+    const there = windowsInstallWork();
+    there.install("claude");
+    expect(await there.call("agent.install", { agent: "claude" })).toEqual({
+      value: { result: "already" },
+    });
+    expect(there.fetcher.asked).toEqual([]);
+    const { stand, call, work, fetcher, attempts } = windowsInstallWork();
+    const first = call("agent.install", { agent: "codex" });
+    const second = call("agent.install", { agent: "codex" });
+    await until(() => expect(stand.children).toHaveLength(1));
+    stand.children[0]!.exit(1);
+    expect(await second).toEqual(await first);
+    expect(stand.launches).toHaveLength(1);
+    const stop = new AbortController();
+    stop.abort();
+    expect(await work.installUnlessStopped("claude", stop.signal, () => {})).toEqual({
+      value: { result: "failed", reason: "cannot-start" },
+    });
+    expect(fetcher.asked).toHaveLength(2);
+    expect(stand.launches).toHaveLength(1);
+    expect(attempts()).toEqual([]);
+  });
+
+  it("#2109: is offered only where PowerShell and icacls can be run and Windows' folder, the profile and its local folder are plain paths on a drive", async () => {
+    const refused: Parameters<typeof setUpWork>[0][] = [
+      { without: [POWERSHELL] },
+      { without: [ICACLS] },
+      { env: { ...WINDOWS_ENV, USERPROFILE: "Users\\someone" } },
+      { env: { ...WINDOWS_ENV, USERPROFILE: "\\\\server\\share\\someone" } },
+      { env: { ...WINDOWS_ENV, LOCALAPPDATA: "C:\\Users\\a;b\\AppData\\Local" } },
+      { env: { ...WINDOWS_ENV, LOCALAPPDATA: "C:\\Users\\someone\\..\\other" } },
+      { env: { ...WINDOWS_ENV, SystemRoot: "D:Windows" } },
+      { env: { ...WINDOWS_ENV, USERPROFILE: "C:\\Users\\some\none" } },
+    ];
+    for (const options of refused) {
+      const { stand, fetcher, call, entry, work } = windowsInstallWork(options);
+      await work.lookAll();
+      expect(entry("claude"), JSON.stringify(options)).toMatchObject({
+        state: "not-found",
+        canInstall: false,
+        installCommand: "irm https://claude.ai/install.ps1 | iex",
+      });
+      expect(await call("agent.install", { agent: "claude" })).toEqual({
+        value: { result: "failed", reason: "not-supported" },
+      });
+      expect(fetcher.asked).toEqual([]);
+      expect(stand.launches).toEqual([]);
+    }
+    const { work, entry } = windowsInstallWork();
+    await work.lookAll();
+    expect(entry("claude")).toMatchObject({ state: "not-found", canInstall: true });
+    // An engine not started to set agents up offers none on Windows either.
+    const unset = windowsInstallWork({ setUp: false });
+    await unset.work.lookAll();
+    expect(unset.entry("codex")).toMatchObject({ canInstall: false });
+  });
+
+  it("#2109: refuses at the start anything but the command built for the attempt", () => {
+    const installer = windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!;
+    const root = join(tempDir("engine-"), "installs");
+    const script = join(root, "attempt-claude-AbC123", WINDOWS_SCRIPT);
+    const sum = installerSum(SCRIPT);
+    const built = windowsInstallLaunch(installer, "claude", script, sum);
+    const check = windowsInstallCheck(installer, "claude", root, SCRIPT);
+    expect(() => check(built)).not.toThrow();
+    const env = built.env;
+    for (const changed of [
+      { ...built, command: "C:\\Windows\\System32\\cmd.exe" },
+      { ...built, command: "C:\\Program Files\\PowerShell\\7\\pwsh.exe" },
+      { ...built, args: ["-ExecutionPolicy", "Bypass", ...built.args] },
+      { ...built, args: [...built.args.slice(0, 4), `& '${script}'`] },
+      { ...built, args: [...built.args.slice(0, 4), holderCode("codex")] },
+      { ...built, env: { ...env, [MARKER]: "1" } },
+      { ...built, env: { ...env, PSExecutionPolicyPreference: "Bypass" } },
+      { ...built, env: { ...env, PATH: `C:\\Tools;${env.PATH}` } },
+      { ...built, env: { ...env, USERNAME: "someone" } },
+      { ...built, cwd: root },
+      { ...built, windowsVerbatimArguments: true as const },
+      // A sum that isn't that of the bytes fetched.
+      windowsInstallLaunch(installer, "claude", script, installerSum(new Uint8Array([1]))),
+      // Another attempt's script, another agent's, and one outside the engine's folder.
+      windowsInstallLaunch(
+        installer,
+        "claude",
+        join(root, "attempt-claude-XyZ789", "other.ps1"),
+        sum,
+      ),
+      windowsInstallLaunch(
+        installer,
+        "claude",
+        join(root, "attempt-codex-AbC123", WINDOWS_SCRIPT),
+        sum,
+      ),
+      windowsInstallLaunch(
+        installer,
+        "claude",
+        join(tempDir("else-"), "attempt-claude-AbC123", WINDOWS_SCRIPT),
+        sum,
+      ),
+    ])
+      expect(() => check(changed)).toThrow(/refusing/u);
+  });
+
+  it("#2109: gives an installer the very profile and local folder that the agents' PATH takes the installers' folders from", () => {
+    const installer = windowsInstaller(WINDOWS_ENV, "C:\\elsewhere", () => true)!;
+    const path = ownEnvironment(WINDOWS_ENV, "win32", "C:\\elsewhere").Path!.split(";");
+    expect(path).toEqual([
+      "C:\\Windows\\System32",
+      `${installer.env.USERPROFILE}\\.local\\bin`,
+      `${installer.env.LOCALAPPDATA}\\Programs\\OpenAI\\Codex\\bin`,
+    ]);
   });
 });
