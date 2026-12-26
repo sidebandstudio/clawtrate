@@ -34,7 +34,8 @@ export const ALREADY_WAITING = "That is already waiting for the engine's answer.
  * it `linkState` when that task is archived or gone; `kind` when the engine said what the refusal
  * is about (`RefusalKind` for a command or an Undo, or `AskEndKind` for a question);
  * `connectionId` with a Google sign-in's `already-connected`, the account row the engine already
- * keeps; `weekLimit` when it was new work, refused at its bot's weekly limit.
+ * keeps; `weekLimit` when it was new work, refused at its bot's weekly limit; `oldest` with a page
+ * of a task's history too large to send, the id of its oldest message.
  */
 export class EngineRefusal extends Error {
   readonly reason: string;
@@ -44,6 +45,7 @@ export class EngineRefusal extends Error {
   readonly kind: RefusalKind | AskEndKind | undefined;
   readonly connectionId: string | undefined;
   readonly weekLimit: WeekLimitRefused | undefined;
+  readonly oldest: string | undefined;
 
   constructor(
     reason: string,
@@ -52,6 +54,7 @@ export class EngineRefusal extends Error {
     kind?: RefusalKind | AskEndKind,
     connectionId?: string,
     weekLimit?: WeekLimitRefused,
+    oldest?: string,
   ) {
     super(reason);
     this.name = "EngineRefusal";
@@ -61,6 +64,7 @@ export class EngineRefusal extends Error {
     this.kind = kind;
     this.connectionId = kind === "already-connected" ? connectionId : undefined;
     this.weekLimit = weekLimit;
+    this.oldest = oldest;
   }
 }
 
@@ -365,6 +369,8 @@ export function createRequests(prefix: string, support: () => Support = () => ({
           frame.t === "answer" && typeof frame.connectionId === "string"
             ? frame.connectionId
             : undefined;
+        const oldest =
+          frame.t === "answer" && typeof frame.oldest === "string" ? frame.oldest : undefined;
         const weekLimit =
           frame.t === "result" && frame.kind === "week-limit" ? refusedWeekLimit(frame) : null;
         return entry.reject(
@@ -375,6 +381,7 @@ export function createRequests(prefix: string, support: () => Support = () => ({
             kind,
             connectionId,
             weekLimit ?? undefined,
+            oldest,
           ),
         );
       }

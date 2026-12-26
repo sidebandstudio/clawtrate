@@ -62,7 +62,7 @@ import {
   settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
-import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
+import { earlierFrom, onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
 import { type Messaged, recoveryReplies, type ReplyInfo, runOf } from "./runs.ts";
 
 /** The words a transcript has for a task the engine does not have. */
@@ -1274,6 +1274,7 @@ type StaticFold = {
   requests: TaskRecord["requests"];
   task: TaskRecord["task"];
   earlier: boolean;
+  skipped: TaskRecord["skipped"];
   begun: TaskRecord["begun"];
   bots: readonly Named[];
   tasks: Listed;
@@ -1298,6 +1299,21 @@ type StaticFold = {
   /** Each turn's replies, its bot messages in order, for what a restart did to it. */
   repliesByTurn: Map<string, { id: string; ordinal: number }[]>;
 };
+
+/** What stands in place of messages too large to show, and above a run whose steps are. */
+const TOO_LARGE = {
+  messages: "This part of the chat is too large to show here.",
+  steps: "The steps of this run are too large to show here.",
+};
+
+/** That line, by the message it stands at: an id of its own each time it stands somewhere else. */
+const tooLargeHere = (what: keyof typeof TOO_LARGE, at: string): TranscriptItem => ({
+  id: `too-large-${what}:${at}`,
+  role: "system",
+  timestamp: null,
+  blocks: [{ kind: "text", text: TOO_LARGE[what] }],
+  model: null,
+});
 
 const staticFoldCache = new WeakMap<readonly Message[], StaticFold>();
 
@@ -1347,6 +1363,7 @@ function staticFoldOf(
     cached.requests === held.requests &&
     cached.task === held.task &&
     cached.earlier === held.earlier &&
+    cached.skipped === held.skipped &&
     cached.begun === held.begun &&
     cached.bots === bots &&
     cached.tasks === tasks &&
@@ -1361,10 +1378,20 @@ function staticFoldOf(
   const listedIndex = listedIndexOf(tasks);
 
   const waiting = new Map<string, Turn>();
+  // The runs here without their steps, by their id and by the message that started each.
+  const stepless = new Map<string, string>();
+  const steplessTold = new Set<string>();
   for (let i = 0; i < record.turns.length; i += 1) {
     const turn = record.turns[i]!;
     if (turn.status === "queued") waiting.set(turn.messageId, turn);
+    if (turn.stepsLeftOut) stepless.set(turn.id, turn.id).set(turn.messageId, turn.id);
   }
+  // An engine that names none of them ends the chat there, which `earlierLimit` says.
+  const passedOver = new Map(
+    record.skipped?.flatMap(({ below, from, tooLarge }) =>
+      tooLarge && from !== undefined ? [[below, from] as const] : [],
+    ),
+  );
 
   const outbox: OutgoingMessage[] = [];
   const shown: TranscriptItem[] = [];
@@ -1382,6 +1409,14 @@ function staticFoldOf(
   for (let i = 0; i < record.messages.length; i += 1) {
     const message = record.messages[i]!;
     if (!messageFirstIndex.has(message.id)) messageFirstIndex.set(message.id, i);
+    const passed = passedOver.get(message.id);
+    const run = stepless.get(message.turnId ?? "") ?? stepless.get(message.id);
+    if (passed !== undefined) shown.push(tooLargeHere("messages", passed));
+    // Once a run, above the first of its messages here.
+    if (run !== undefined && !steplessTold.has(run)) {
+      steplessTold.add(run);
+      shown.push(tooLargeHere("steps", message.id));
+    }
     // The engine's word that the bot's run didn't finish is no reply of the bot's.
     if (message.fromTask !== undefined && message.unfinished === undefined)
       repliedFrom.add(message.fromTask);
@@ -1452,7 +1487,9 @@ function staticFoldOf(
       messageFirstIndex,
     );
     const limit = turn.stopReason === "limit" ? turnLimitMinutes : undefined;
-    const gave = gaveBack(record, lastSteerByTurn.get(turn.id), work, reqs);
+    // Without its steps, whether it gave something back isn't known: it isn't said that it didn't.
+    const gave =
+      turn.stepsLeftOut === true || gaveBack(record, lastSteerByTurn.get(turn.id), work, reqs);
     const messagedList = work.map(messaged);
     const startedList = work.map(started);
     gaveBackByTurn.push(gave);
@@ -1503,6 +1540,7 @@ function staticFoldOf(
     requests: held.requests,
     task: held.task,
     earlier: held.earlier,
+    skipped: held.skipped,
     begun: held.begun,
     bots,
     tasks,
@@ -1622,8 +1660,10 @@ export function transcriptOf(
     items: sf.finalItems,
     error: record.task === null ? NO_SUCH_TASK : null,
     hasMore: record.earlier,
-    // Older messages there are, but no room to keep them: the screen stops asking and says so.
-    ...(record.earlier && record.messages.length >= MAX_HISTORY_ITEMS
+    // Older messages there are, but no room to keep them, or no way to them: the screen stops
+    // asking and says so.
+    ...(record.earlier &&
+    (record.messages.length >= MAX_HISTORY_ITEMS || earlierFrom(record) === null)
       ? { earlierLimit: true as const }
       : {}),
     live: active === undefined ? null : { runId: active.id, text: active.text },

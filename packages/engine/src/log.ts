@@ -109,7 +109,7 @@ export function broughtSince(
  * The newest `limit` messages of the task before the message at ordinal `before` (or the newest of
  * all), oldest first, with the turns they belong to and those turns' items and requests. With
  * `atWork`, also every turn queued or running and every turn with an open request, whatever page
- * their messages are on.
+ * their messages are on. With `steps` false no items, and each turn that has some says so.
  */
 /**
  * The opening of a part of the task: its first message a bot's agent program was given, never a
@@ -137,9 +137,11 @@ export function page(
     before?: number;
     atWork?: boolean;
     given?: boolean | keyof typeof PARTS;
+    steps?: boolean;
   },
 ): Page {
   const { limit, before = Number.MAX_SAFE_INTEGER, atWork = false, given = false } = options;
+  const { steps = true } = options;
   // With `given`, only what a bot's agent program was given: no message of a person's (sent here,
   // not imported) that has no handover mark. With a part's name, of that only the part.
   const ungiven = typeof given === "string" ? `${GIVEN} ${PARTS[given]}` : given ? GIVEN : "";
@@ -167,10 +169,15 @@ export function page(
       JSON.stringify(turns.map((turn) => turn.id)),
     );
   const earlier = rows.length > limit;
+  const leftOut = new Set(
+    steps ? [] : ofTurns("SELECT turn_id FROM items").map((row) => String(row.turn_id)),
+  );
   return {
     messages,
-    turns,
-    items: ofTurns(ITEMS).map(toItem),
+    turns: steps
+      ? turns
+      : turns.map((turn) => (leftOut.has(turn.id) ? { ...turn, stepsLeftOut: true } : turn)),
+    items: steps ? ofTurns(ITEMS).map(toItem) : [],
     requests: ofTurns("SELECT * FROM requests").map(toRequest),
     earlier,
     // A bot's agent reads no calls: only what is served.

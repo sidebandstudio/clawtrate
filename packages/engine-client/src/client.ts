@@ -23,6 +23,7 @@ import {
 import { shownComputer as nameBeside } from "@clawtrate/engine/computer-name";
 import { PEOPLE } from "@clawtrate/engine/people";
 import {
+  ANSWER_TOO_LARGE,
   ENGINE_PROTOCOL,
   isDeviceName,
   isOffered,
@@ -62,13 +63,16 @@ import {
 import {
   applyEvents,
   applyLive,
+  earlierFrom,
   fromSnapshot,
   excerptWithoutOwn,
   hiddenIn,
   runningTurn,
   shownQuotes,
   shownRecord,
+  newestRun,
   withEarlier,
+  withSkipped,
   withoutOwn,
   type EarlierPage,
   type TaskRecord,
@@ -621,6 +625,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   const toldUnseen = new Set<string>();
   const records = new Map<string, TaskRecord>();
   const cachedRecords = new Map<string, TaskRecord>();
+  /** The most messages an open task's next earlier page asks for, once one was too large. */
+  const earlierLimits = new Map<string, number>();
   const cacheRecord = (taskId: string, record: TaskRecord) => {
     if (cacheClosedTasks <= 0 || record.task === null) return;
     // Empty chats already render without a loading view (#3220); tasks with extra loaded pages or
@@ -2146,6 +2152,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const kept = records.get(taskId);
       if (kept !== undefined) cacheRecord(taskId, kept);
       records.delete(taskId);
+      earlierLimits.delete(taskId);
       // What is on its way stays on its way: a send whose answer is lost after its task is closed
       // is still never given back, or its Try again freed, to be sent twice.
       if (ready) send({ t: "unfollow", stream: "task", taskId });
@@ -2164,20 +2171,57 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       if (ready) send(followFrame(taskId));
     },
     async loadEarlier(taskId) {
-      const shown = records.get(taskId);
-      const oldest = shown?.messages[0];
-      // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
-      const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
-      if (!ready || shown?.earlier !== true || oldest === undefined || room <= 0) return;
-      const before = oldest.id;
-      const page = (await client.read("task.history", {
-        taskId,
-        before,
-        limit: room,
-      })) as EarlierPage;
-      // Joined once, and only to the record it was read before.
-      const held = records.get(taskId);
-      if (held?.messages[0]?.id === before) setRecord(taskId, withEarlier(held, page));
+      let refused = false;
+      // Once one message alone is too large: how many to ask for without their runs' steps.
+      let bare: number | undefined;
+      // Each try reads what the task shows now: it can be closed or loaded again meanwhile.
+      for (;;) {
+        const shown = records.get(taskId);
+        const before = shown && earlierFrom(shown);
+        // A transcript keeps at most `MAX_HISTORY_ITEMS` messages: past them nothing is read.
+        const room = MAX_HISTORY_ITEMS - (shown?.messages.length ?? 0);
+        if (!ready || shown?.earlier !== true || typeof before !== "string" || room <= 0) return;
+        const limit = Math.min(room, bare ?? earlierLimits.get(taskId) ?? room);
+        const steps = bare === undefined ? {} : { steps: false };
+        let page: EarlierPage;
+        try {
+          const payload = { taskId, before, limit, ...steps };
+          page = (await client.read("task.history", payload)) as EarlierPage;
+        } catch (error) {
+          if (!(error instanceof EngineRefusal) || error.reason !== ANSWER_TOO_LARGE) throw error;
+          refused = true;
+          const held = records.get(taskId);
+          if (held === undefined || earlierFrom(held) !== before) return;
+          if (limit > 1) {
+            if (bare === undefined) earlierLimits.set(taskId, Math.floor(limit / 2));
+            else bare = Math.floor(limit / 2);
+          } else if (bare === undefined && error.oldest !== undefined) bare = room;
+          else {
+            // Too large without its steps too, or from an engine that can't leave them out, which
+            // names no message to go on from either.
+            setRecord(taskId, withSkipped(held, error.oldest, true));
+            bare = undefined;
+          }
+          continue;
+        }
+        // A size that fit at once is doubled for the next page; one just found is kept for it, so
+        // a stretch of large messages isn't refused at every page.
+        const small = earlierLimits.get(taskId);
+        if (!refused && small !== undefined) {
+          if (small * 2 < MAX_HISTORY_ITEMS) earlierLimits.set(taskId, small * 2);
+          else earlierLimits.delete(taskId);
+        }
+        // Joined once, and only to the record it was read before.
+        const held = records.get(taskId);
+        if (held === undefined || earlierFrom(held) !== before) return;
+        if (page.messages.length > 0 || !page.earlier) {
+          const { oldest: _, ...rows } = bare === undefined ? page : newestRun(page);
+          return setRecord(taskId, withEarlier(held, rows));
+        }
+        // Only lines this person isn't sent: what is above them is read at once.
+        setRecord(taskId, withSkipped(held, page.oldest, false));
+        bare = undefined;
+      }
     },
     record: (taskId) => records.get(taskId),
     get hideOwn() {

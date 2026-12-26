@@ -150,6 +150,7 @@ import {
 import type { FollowResult, Payload, Snapshot, StateView, StoredEvent } from "./types.ts";
 import {
   AGENTS,
+  ANSWER_TOO_LARGE,
   CALL_DROP_MS,
   callSettleIdOf,
   isCallSettleId,
@@ -1723,6 +1724,15 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       })),
     );
     return { ...held, messages, requests: named };
+  };
+  /**
+   * A page of a task's history as `heldFor` leaves it. One it leaves no message of names its oldest,
+   * as a page too large to send does, so the page before it can still be read.
+   */
+  const historyFor = (page: { turns: Turn[]; messages: Message[] }, to: Connection) => {
+    const held = heldFor(page, to);
+    const oldest = held.messages.length === 0 ? page.messages[0]?.id : undefined;
+    return oldest === undefined ? held : { ...held, oldest };
   };
   /** What a search of the messages found, with who sent each. */
   const foundFor = <T extends { hits: Parameters<typeof hitsFor>[1] }>(
@@ -3668,7 +3678,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         const viewed = (answer: ServerFrame): ServerFrame => {
           if (answer.t !== "answer" || !answer.ok) return answer;
           const value = history
-            ? heldFor(answer.value as { turns: Turn[]; messages: Message[] }, connection)
+            ? historyFor(answer.value as Parameters<typeof historyFor>[0], connection)
             : teamChat
               ? teamChatFor(answer.value as TeamChat, connection)
               : frame.kind === "task.item" && accountsClosed(connection)
@@ -3698,7 +3708,17 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             ),
           );
           if (Buffer.byteLength(text) <= MAX_ANSWER_BYTES) return sendText(connection, text);
-          send(connection, { t: "answer", id: frame.id, ok: false, reason: "too large" });
+          const oldest =
+            history && answer.t === "answer" && answer.ok
+              ? (answer.value as { messages: Message[] }).messages[0]?.id
+              : undefined;
+          send(connection, {
+            t: "answer",
+            id: frame.id,
+            ok: false,
+            reason: ANSWER_TOO_LARGE,
+            ...(oldest !== undefined && { oldest }),
+          });
         };
         const deviceName =
           deviceId && frame.kind === "computer.view" ? devices.name(deviceId) : undefined;
