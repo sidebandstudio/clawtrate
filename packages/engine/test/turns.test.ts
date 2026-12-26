@@ -11,6 +11,7 @@ import {
   createTurnRunner,
   Live,
   MAX_LANES,
+  SESSION_IDLE_MS,
   STREAM_WRITE_MS,
   type BotSetup,
   type EngineRecord,
@@ -160,6 +161,75 @@ function pausing(
 }
 
 describe("turns", () => {
+  it.each(["goes on", "is stopped", "is deleted", "waits no more as the engine closes"])(
+    "#3024: a message sent while the task's idle program still ends waits for that, then %s",
+    async (then) => {
+      const agent = new ScriptedAgent({
+        sessionId: "conversation-1",
+        capabilities: { canResumeAfterRestart: true },
+        turns: [[{ type: "say", pieces: ["First answer"] }]],
+      });
+      // The first program ends only when the test says so.
+      const exit = Promise.withResolvers<void>();
+      onTestFinished(() => exit.resolve());
+      const open = agent.openSession.bind(agent);
+      agent.openSession = async (input) => {
+        const session = await open(input);
+        if (agent.opened.length === 1) {
+          const close = session.close.bind(session);
+          session.close = async () => {
+            await close();
+            await exit.promise;
+          };
+        }
+        return session;
+      };
+      const { record, worker, clock, runner } = engine(agent);
+      const taskId = taskIdOf(createTask(record));
+      const other = taskIdOf(createTask(record, "other"));
+      send(record, taskId, "First");
+      await worker.drain();
+      clock.advance(SESSION_IDLE_MS);
+      const began = until(record, (e) => e.taskId === taskId && e.kind === "turn.began");
+      const turnId = turnOf(send(record, taskId, "Second"));
+      await began;
+      // Another task's message doesn't wait for it.
+      const done = until(record, (e) => e.taskId === other && e.kind === "turn.ended");
+      send(record, other, "Unrelated");
+      await done;
+      expect(agent.prompts).toEqual(["First", "Unrelated"]);
+      expect(agent.opened).toHaveLength(2);
+      if (then === "is stopped") {
+        // The Stop doesn't wait for the program.
+        const stopped = until(record, (e) => e.taskId === taskId && e.kind === "turn.ended");
+        command(record, "turn.stop", { turnId });
+        await stopped;
+      }
+      if (then === "is deleted") command(record, "task.delete", { taskId });
+      if (then === "waits no more as the engine closes") {
+        // The engine's own close waits for the program.
+        let closed = false;
+        const closing = runner.close().then(() => (closed = true));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(closed).toBe(false);
+        exit.resolve();
+        await closing;
+        return expect(agent.opened).toHaveLength(2);
+      }
+      exit.resolve();
+      await worker.drain();
+      if (then === "goes on") {
+        expect(agent.opened[2]?.resumeSessionId).toBe("conversation-1");
+        expect(agent.prompts.at(-1)).toBe("Second");
+        return;
+      }
+      expect(agent.opened).toHaveLength(2);
+      const { task, turns } = record.snapshot(taskId);
+      if (then === "is stopped") expect(turns.at(-1)?.status).toBe("stopped");
+      else expect(task).toBeUndefined();
+    },
+  );
+
   it("answers a message once, whole, with its pieces live in order and a bounded log", async () => {
     const pieces = Array.from({ length: 500 }, (_, index) => `word${index} `);
     const { record, live, clock, worker } = engine(

@@ -19,6 +19,14 @@
         - paragraph: Studio
         - text: Not connected
     - paragraph: "Start the move on that computer first: it shows as connected here while it waits. Its bots join your list as they arrive."
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - heading "Phones and other computers" [level=4]
   - text: Connecting a phone isn't available yet.
   - region "Paired devices":

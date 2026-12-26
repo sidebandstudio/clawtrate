@@ -8,10 +8,15 @@
 import {
   DRAFT_DISCARD_EMOJI,
   drawsDraftCard,
+  HostReplyLost,
   MAX_OUTBOX,
   namesOutgoing,
+  newSendId,
   refusedWeekLimit,
   saidErrorRows,
+  takenBackSend,
+  unansweredSend,
+  unsureSend,
   type MessageReaction,
   type OutgoingMessage,
   type Transcript,
@@ -42,8 +47,18 @@ import { htmlOfMarkdown } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
-import { ShelfRow } from "./Composer.tsx";
+import { cameBack } from "./came-back.ts";
+import {
+  CAME_BACK,
+  ShelfRow,
+  TAKEN_BACK,
+  UNCONFIRMED,
+  useWhyBack,
+  whyCameBack,
+} from "./Composer.tsx";
+import { endWhy, sayWhy, type Why } from "./draft-why.ts";
 import { readDraft, writeDraft } from "./kept-drafts.ts";
+import { keepSend, recoverSends, type Became, type KeptSend } from "./kept-sends.ts";
 import { currentRun, questionPending, shelfMessages } from "./live.ts";
 import { OutgoingBubble } from "./LiveTurn.tsx";
 import { Menu, type MenuEntry } from "./Menu.tsx";
@@ -419,8 +434,6 @@ export function MessageActions({
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
-  /** A finger opened the bar, which keeps its buttons where a touch reaches them. */
-  const touched = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
   const reactRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -476,8 +489,8 @@ export function MessageActions({
     const height = toolbar.offsetHeight;
     // A mouse on a touch screen still gets the larger hit areas. Leave another 2 px because
     // the browser can give a touch within a pixel of an edge to what lies past it.
-    const scroller =
-      touched.current || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
+    const touched = turn.dataset.touchActions === "true";
+    const scroller = touched || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
     const shown = scroller ? shownOf(scroller) : null;
     const reach = scroller ? reachPast(toolbar) : 0;
     const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
@@ -530,14 +543,14 @@ export function MessageActions({
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
     // takenIn, only one whose touch area can reach where the transcript shows has its style read.
     let under = box.bottom;
-    if (touched.current && shown)
+    if (touched && shown)
       for (const each of turn.querySelectorAll(CONTROLS)) {
         const at = each.getBoundingClientRect();
         if (toolbar.contains(each) || at.top < box.bottom || !meets(at, shown, TOUCH_REACH))
           continue;
         under = Math.max(under, touchArea(each).bottom);
       }
-    const lowest = under - turnBox.top + (touched.current ? reach + 2 : 0);
+    const lowest = under - turnBox.top + (touched ? reach + 2 : 0);
     const kept = Number.parseFloat(turn.style.paddingBottom) || 0;
     const below = { top: Math.max(lowest, turnBox.height - kept), left: corner };
     const places = [
@@ -720,7 +733,8 @@ export function MessageActions({
       stop();
       // The transcript can scroll before its scroll event comes: a message that moved opens nothing.
       if (moved()) return;
-      touched.current = true;
+      // Size the bar for the finger before measuring it, even on a laptop with a mouse.
+      turn.dataset.touchActions = "true";
       measure();
       setHeld(true);
       if (!filesOnly) return;
@@ -821,8 +835,9 @@ export function MessageActions({
 
   useEffect(() => {
     if (!held) {
-      if (!touched.current) return;
-      touched.current = false;
+      const turn = turnRef.current;
+      if (!turn?.dataset.touchActions) return;
+      delete turn.dataset.touchActions;
       // A mouse still over the message, or focus in the bar, keeps it shown: at its usual place.
       if (bar.current && getComputedStyle(bar.current).pointerEvents !== "none") measure();
       return;
@@ -1302,6 +1317,30 @@ export function ThreadView({
     writeDraft(draftKey, typeof next === "string" ? next : next(readDraft(draftKey)));
     threadListeners.forEach((listener) => listener());
   };
+  // As the message box does (#5864): on an engine a reply is kept until it is there, and asked for
+  // as its thread is opened after the app ended.
+  const engine = draftKey.startsWith('["engine:');
+  const why = useWhyBack(draftKey);
+  /** A reply that didn't go is ahead of anything typed since, as it was pressed `at`, with why. */
+  const putBack = useCallback(
+    (at: number, words: string, said: Omit<Why, "id"> | null) => {
+      writeDraft(draftKey, cameBack(draftKey, { at, text: words }, readDraft(draftKey)).text);
+      threadListeners.forEach((listener) => listener());
+      if (said) sayWhy(draftKey, said);
+    },
+    [draftKey],
+  );
+  const [taskKey, online] = [env?.taskKey, env?.connected === true];
+  useEffect(() => {
+    if (!engine || taskKey === undefined) return;
+    const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
+    const settle = (send: KeptSend, became: Became) => {
+      if (became.found !== "sent") putBack(send.at, send.text, whyCameBack(became));
+      return null;
+    };
+    const stored = () => writeDraft(draftKey, readDraft(draftKey));
+    return recoverSends([draftKey], ask, settle, stored);
+  }, [engine, online, taskKey, draftKey, bridge, putBack]);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const error = errors[draftKey];
   const setError = (next: string | null) => setErrors((all) => ({ ...all, [draftKey]: next }));
@@ -1396,7 +1435,14 @@ export function ThreadView({
   const send = async (pastWeek = false) => {
     const body = text.trim();
     if (!body) return;
+    const [sendId, pressed] = [newSendId(), Date.now()];
+    const none = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+    const kept = engine
+      ? keepSend(draftKey, { id: sendId, at: pressed, text: body, ...none })
+      : null;
+    endWhy(draftKey);
     setText("");
+    kept?.emptied();
     setError(null);
     setAtLimit(null);
     // The reply sent goes to the end, wherever the reader was, and the end is followed from there.
@@ -1410,17 +1456,29 @@ export function ThreadView({
         mode: "auto",
         attachmentIds: [],
         replyToId: messageId,
+        ...(engine && { sendId }),
+        ...(kept?.kept() && { kept: true as const }),
         ...(pastWeek && { pastWeekLimit: true as const }),
       });
       sent.current.set(answer.messageId, { id: answer.messageId, mode: "new", runId: null });
       setAdded((count) => count + 1);
     } catch (failure) {
-      // The refused words come back, ahead of anything typed since.
-      setText((current) => (current.trim() ? `${body}\n${current}` : body));
+      // The engine took it, or its chat was deleted meanwhile: nothing comes back.
+      if (unansweredSend(failure) || kept?.dropped()) return;
+      // The browser lost its host, which may have it: it is asked for once that is back.
+      const cut = failure instanceof HostReplyLost;
+      if (cut && kept?.leaves()) return;
       const reason = failure instanceof Error ? failure.message : String(failure);
       const refused = refusedWeekLimit(failure);
+      const title = unsureSend(failure)
+        ? UNCONFIRMED
+        : takenBackSend(failure)
+          ? TAKEN_BACK
+          : "Couldn't send this reply:";
+      putBack(pressed, body, refused ? null : cut ? CAME_BACK.unsure : { title, reason });
       if (refused) setAtLimit({ refused, reason });
-      else setError(reason);
+    } finally {
+      kept?.settled();
     }
   };
   const line = (
@@ -1548,6 +1606,11 @@ export function ThreadView({
               Couldn't send this reply: {error}
             </p>
           )}
+          {why.map(({ id, title, reason }) => (
+            <p className="thread-error" role="alert" key={id}>
+              {title} {reason}
+            </p>
+          ))}
           {atLimit && (
             <WeekLimitRefusal
               key={draftKey}

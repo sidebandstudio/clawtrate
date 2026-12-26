@@ -645,10 +645,6 @@ function ActionDetail({ call }: { call: ActionCall }) {
       raw.load();
     }
   }, [view, raw]);
-  const choose = (next: string, focus: boolean) => {
-    setView(next);
-    if (focus) requestAnimationFrame(() => document.getElementById(`${id}-tab-${next}`)?.focus());
-  };
   const onKey = (event: KeyboardEvent) => {
     const order = ["readable", "raw"];
     const at = order.indexOf(view);
@@ -664,7 +660,9 @@ function ActionDetail({ call }: { call: ActionCall }) {
               : null;
     if (!next) return;
     event.preventDefault();
-    choose(next, true);
+    setView(next);
+    // Both tabs are already here. A Tab pressed straight after moves on from the chosen one.
+    document.getElementById(`${id}-tab-${next}`)?.focus();
   };
   // Without commands shown there is no Raw: the readable view alone (7.11).
   if (env.ctx.quiet)
@@ -686,7 +684,7 @@ function ActionDetail({ call }: { call: ActionCall }) {
       aria-selected={view === key}
       tabIndex={view === key ? 0 : -1}
       data-view-button={key}
-      onClick={() => choose(key, false)}
+      onClick={() => setView(key)}
     >
       {label}
     </button>

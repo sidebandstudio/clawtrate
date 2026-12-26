@@ -2835,7 +2835,9 @@ button.b-open > .icon {
   }
 
   .b-nav-head {
-    margin: 0 0 14px -3px;
+    flex-direction: column;
+    align-items: flex-start;
+    margin: 0 0 14px;
   }
 
   .b-nav h2 {

@@ -4,6 +4,14 @@
   - heading "This PC Your bots" [level=3]
   - text: Bots work while Clawtrate is open and this PC is awake. Running
   - button "Bring your bots over None found on this PC yet"
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - heading "Phones and other computers" [level=4]
   - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
