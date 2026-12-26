@@ -684,7 +684,7 @@ export class ChatServices {
         if (what.press === "see") return this.#see(linkId, place, what.card, reply);
         const taken = this.chat.press(place, linkId, what.card, what.press === "post", eventId);
         this.#settle();
-        return taken ? "running" : "duplicate";
+        return taken;
       }
       case "message":
       case "ask": {
@@ -1019,7 +1019,7 @@ export class ChatServices {
     const shown =
       asked &&
       this.#db.prepare("SELECT 1 FROM chat_cards WHERE seq = ? AND gone = 0").get(asked.seq);
-    if (asked === undefined || shown === undefined) return "duplicate";
+    if (asked === undefined || shown === undefined) return this.chat.stale(linkId, card);
     if (reply === undefined || reply.until <= this.#options.clock.now()) return "refused";
     const { link, seq } = asked;
     this.#copies.set(seq, [...(this.#copies.get(seq) ?? []), reply]);
