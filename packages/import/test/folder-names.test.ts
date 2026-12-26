@@ -11,6 +11,7 @@ import {
   homeIds,
   readOpenClawHome,
 } from "../src/index.ts";
+import { lastingPath } from "../src/home-ids.ts";
 import { foldersOf, isWithin } from "../src/same-folder.ts";
 import { write } from "./make-home.ts";
 
@@ -148,6 +149,33 @@ describe("on a disk that ignores capitals", () => {
     expect(chosenHomeKind(inCapitals(home), [home])).toBeUndefined();
     expect(chosenHomeKind(inCapitals(home), [root])).toBeUndefined();
   });
+});
+
+it("#2112: a new home's id is from the path as the disk writes it, unless that is another path altogether", () => {
+  const disk = "C:\\Users\\Ada Lovelace\\.openclaw";
+  const long = "\\\\?\\";
+  for (const own of [
+    disk,
+    disk.toUpperCase(),
+    disk.replace("C:", "c:"),
+    "C:\\Users\\ADALOV~1\\OPENCL~1",
+    long + disk,
+    `${long}c:\\users\\ADALOV~1\\.openclaw`,
+  ])
+    expect(lastingPath(own, disk), own).toBe(disk);
+  // A letter for a folder on another computer or on another drive, another computer's own name, and
+  // paths of another system.
+  for (const [own, onDisk] of [
+    ["Z:\\.openclaw", "\\\\server\\people\\.openclaw"],
+    [`${long}Z:\\.openclaw`, "\\\\server\\people\\.openclaw"],
+    [`${long}UNC\\server\\people\\.openclaw`, "\\\\server\\people\\.openclaw"],
+    ["S:\\.openclaw", disk],
+    ["/people/ada/.openclaw", "/disks/people/ada/.openclaw"],
+  ] as const)
+    expect(lastingPath(own, onDisk), own).toBe(own);
+  expect(lastingPath("/people/ada/.OpenClaw", "/people/ada/.openclaw")).toBe(
+    "/people/ada/.openclaw",
+  );
 });
 
 it("#2112: a folder kept out by its path stays out when it is made after that", () => {
