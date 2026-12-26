@@ -10,6 +10,8 @@ import {
   gatewayStamp,
   MAX_ERROR_JSON_CHARS,
   sameStamp,
+  takenBackSend,
+  unsureSend,
   type ClawtrateState,
   type ConnectionState,
   type GatewayStamp,
@@ -31,6 +33,10 @@ export const COMPOSER_WORDS = {
   returned: "This may already have been sent. Look before you send it again.",
   notSent: "Couldn't send this message.",
   notStarted: "Couldn't start this task.",
+  /** Over a send that came back, though its task may hold it (`unsureSend`). */
+  unsure: "Couldn't confirm this message.",
+  /** Over a send the person took back while it waited for the connection (`takenBackSend`). */
+  takenBack: "Message taken back.",
   stopNow: "Couldn't ask for Stop.",
   stopNowWhy: "The current turn isn't available to stop here.",
   /** A Send pressed while it waits (`sendWait`): the words stay. */
@@ -142,6 +148,14 @@ export function elsewhere(opened: GatewayStamp, now: GatewayStamp): boolean {
     (opened.gatewayId !== null && now.gatewayId !== null && opened.gatewayId !== now.gatewayId)
   );
 }
+
+/** The title over a send that came back to the field: `otherwise` when the engine refused it. */
+export const backTitle = (error: unknown, otherwise: string) =>
+  unsureSend(error)
+    ? COMPOSER_WORDS.unsure
+    : takenBackSend(error)
+      ? COMPOSER_WORDS.takenBack
+      : otherwise;
 
 /**
  * Why core refused, with every credential this host holds scrubbed out first (`redact`), then cut

@@ -94,6 +94,7 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import {
+  backTitle,
   COMPOSER_WORDS as W,
   composerView,
   fieldMaxHeight,
@@ -1044,7 +1045,7 @@ export function Composer({
           if (mounted.current)
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
-            title: taskKey ? W.notSent : W.notStarted,
+            title: backTitle(error, taskKey ? W.notSent : W.notStarted),
             reason: refusalWords(error, redact),
           });
         }
@@ -1165,7 +1166,7 @@ export function Composer({
         held.back();
         if (mounted.current)
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
+        setNotice({ title: backTitle(error, M.notStarted), reason: refusalWords(error, redact) });
       } else {
         // Its answer didn't come: core checks whether it was made, and the words wait with it, so
         // the line says where they are until it knows (`checking`). Forgotten or dropped since,

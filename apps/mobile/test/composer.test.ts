@@ -21,6 +21,8 @@ import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
+import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { BACK, SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
 import { REDACTED } from "../src/host/secrets.ts";
@@ -957,5 +959,81 @@ describe("a new task on the engine (F-282)", () => {
     expect(chat.sent("task.create")).toHaveLength(made);
     expect(sentOn(chat)).toEqual([]);
     expect(drawn.created).toEqual([]);
+  });
+});
+
+describe("a message waiting for the connection on the engine (#5864)", () => {
+  /**
+   * The connection in use dies but still looks open: what the phone writes reaches nothing, though
+   * it is recorded as sent, and nothing comes back.
+   */
+  function goDead(chat: EngineChat) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    return socket;
+  }
+  /** A notice's title and the reason under it, in order. */
+  const notice = (drawn: Drawn) =>
+    one(drawn, "composer-notice")
+      .findAll((node) => node.type === ("Text" as never))
+      .map(textOf);
+
+  it("#5864: Take back puts its words back in the box once, nothing goes once the phone reconnects, and a relaunch brings no second copy", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(chat, {}, createDrafts(storage, chat.me.client.store));
+    const dead = goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    chat.held.drop();
+    dead.terminate();
+    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
+    expect(texts(drawn, "outgoing-caption")).toEqual([OUTBOX_WORDS.reconnect]);
+    expect(texts(drawn, "outgoing-cancelQueued")).toEqual(["Take back"]);
+    await press(one(drawn, "outgoing-cancelQueued"));
+    await settle(() => outboxOf(chat).length === 0);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    expect(notice(drawn)).toEqual(["Message taken back.", BACK.taken]);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await act(() => sleep(50));
+    expect(sentOn(chat)).toEqual(["Check the disk"]);
+    expect(yours(drawn)).toEqual([]);
+    expect(field(drawn).props.value).toBe("Check the disk");
+    // iOS ends the app: the next launch has the words once, as a draft.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    await next.apply({ type: "openSession", key: chat.key });
+    await settle(() => next.client.state.transcripts[chat.key]?.status === "ready");
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: next.client,
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { live: chat.key }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    expect(field(back).props.value).toBe("Check the disk");
+    expect(all(back, "composer-returned")).toHaveLength(0);
+  });
+
+  it("#5864: a send that comes back unsure says Couldn't confirm this message, above why", async () => {
+    const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
+    const drawn = await drawOn(chat);
+    goDead(chat);
+    await sendText(drawn, "Check the disk");
+    await settle(() => outboxOf(chat).length === 1);
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => all(drawn, "composer-notice").length === 1);
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
+    expect(field(drawn).props.value).toBe("Check the disk");
   });
 });
