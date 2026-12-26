@@ -12,8 +12,11 @@ import type { EngineClock } from "./clock.ts";
 import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
 import { EngineRefusal } from "./requests.ts";
 
-/** How long a restarting engine has to welcome this client again; then it is said not to run. */
-export const RESTART_WAIT_MS = 5 * 60_000;
+/**
+ * How long a restarting engine has to welcome this client again; then it is said not to run. Past
+ * the longest its update waits for a start that changes a long history (`UPDATE_WAITS.start`).
+ */
+export const RESTART_WAIT_MS = 25 * 60_000;
 /** How long the engine's update waits for its bots before it restarts all the same (`update.ts`). */
 export const TURNS_WAIT_MS = 10 * 60_000;
 /**

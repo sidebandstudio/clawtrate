@@ -163,13 +163,8 @@ async function retryNotRun(command: NotRun, viewer: Viewer): Promise<void> {
   if (retried.failed !== undefined) throw retried.failed;
 }
 
-/** The message that never ran removed, with its files and links. */
-async function dismissNotRun(command: NotRun, viewer: Viewer): Promise<void> {
-  if (command.stamp !== undefined) heldTo(viewer.client, command.stamp);
-  const key = viewer.mine(command.key);
-  const message = endedTurnsMessage(viewer, key, command.runId);
-  await viewer.client.command("message.delete", { messageId: message.id });
-}
+/** Its card put away on this device: the message stays, with its files and links. */
+async function dismissNotRun(): Promise<void> {}
 
 export const RETRY_COMMANDS = {
   async sendAgain(command, viewer) {

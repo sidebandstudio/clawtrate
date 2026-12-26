@@ -1,4 +1,5 @@
 // Puts the engine together in its home: the record, the bots, the turns, the worker and the socket.
+import { endWork } from "./chat/chat.ts";
 import { limitedInput } from "./chat/limited.ts";
 import type { ChatServiceConfig } from "./chat/service-config.ts";
 import { chatCallers, ChatServices } from "./chat/service.ts";
@@ -1275,6 +1276,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       } catch {
         log?.(ANEW_LEFT_LINE);
       }
+      if (!options.chat?.work) endWork(opened.db, clock.now());
       worker = record.startWorker({
         wakes: runner.wakes,
         handlers: {
@@ -1338,10 +1340,12 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           db: opened.db,
           clock,
           onlyAnswers: (agent) => agents.get(agent)?.capabilities().answersOnly === true,
-          works: (agent) => {
-            const can = agents.get(agent)?.capabilities();
-            return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
-          },
+          ...(chat.work && {
+            works: (agent) => {
+              const can = agents.get(agent)?.capabilities();
+              return can?.ownFolderOnly === true && (can.asksEveryTime ?? false);
+            },
+          }),
           uploads: uploads!,
           bytes: fileBytes,
           // What waits for a yes, or an answer that is in Clawtrate alone.
