@@ -4,6 +4,7 @@
 // connection that can send. The scene is the Work pane's (apps/desktop/src/fixture/bot-files.ts).
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import { onEngine, type Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -124,6 +125,70 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("ask about this behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  const passage = "disk-report.mdThe volume is 82% full. The largest folders:";
+  async function quoteDuringRun(page: Page) {
+    const field = page.getByTestId("composer-input");
+    await field.fill("Check the disk report");
+    await field.press("Enter");
+    await expect(page.getByTestId("stop")).toBeVisible();
+    await show(page, "disk-report.md", "markdown");
+    await selectParagraph(page);
+    await action(page).click();
+    await expect(chips(page)).toHaveText(passage);
+    await expect(field).toBeFocused();
+    return field;
+  }
+
+  test("#1513: Stop now stops the run without sending the words or the passage held for the next message", async ({
+    page,
+  }) => {
+    await open(page);
+    const field = await quoteDuringRun(page);
+    await field.fill("Stop now");
+    await field.press("Enter");
+    await expect(field).toHaveValue("");
+    const commands = await page.evaluate(() => {
+      const { sent } = (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture;
+      return sent.filter(({ type }) => type === "sendMessage" || type === "stopRun");
+    });
+    expect(commands).toMatchObject([
+      { type: "sendMessage", text: "Check the disk report" },
+      { type: "stopRun" },
+    ]);
+    await expect(page.getByTestId("stop-note")).toBeVisible();
+    await expect(chips(page)).toHaveText(passage);
+  });
+
+  test("#1513: Stop now with a passage and a missing task leaves the draft for correction", async ({
+    page,
+  }) => {
+    await open(page);
+    await onEngine(page);
+    const field = await quoteDuringRun(page);
+    await page.keyboard.type("@weekly");
+    const title = "Weekly backup check";
+    await page.getByRole("option").filter({ hasText: title }).click();
+    const linked = page.getByTestId("thread-chip");
+    await expect(linked).toHaveText(title);
+    await page.evaluate((title) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        tasksByBot: {
+          ...state.tasksByBot,
+          otto: state.tasksByBot.otto!.filter((task) => task.title !== title),
+        },
+      }));
+    }, title);
+    await expect(linked).toContainText("No longer available");
+    await field.fill("Stop now");
+    await field.press("Enter");
+    await expect(linked).toContainText("No longer there");
+    await expect(field).toHaveValue("Stop now");
+    await expect(chips(page)).toHaveText(passage);
+    await expect(page.getByTestId("stop")).toBeVisible();
+  });
 
   test("#1370: ⌘L with the selection in the reader quotes it; read-only, nothing is offered", async ({
     page,
