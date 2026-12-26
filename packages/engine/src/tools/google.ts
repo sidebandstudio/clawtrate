@@ -477,7 +477,7 @@ export function calendarAsked(
   const address = id && state.connection(id)?.address;
   if (!address) return undefined;
   const read = (what: string) => `Read calendar: ${address}. ${what}`;
-  if (input.event_id !== undefined) return read("One event, with its description and guests.");
+  if (input.event_id !== undefined) return `Read calendar: ${address}`;
   const range = calendarRange(input);
   if (range === undefined) return undefined;
   const events = `Events from ${dayAndTime(range.from)} to ${dayAndTime(range.to)}.`;
