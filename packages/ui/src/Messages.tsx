@@ -988,11 +988,11 @@ export function MessageActions({
     ...(message
       ? [
           more("Copy text", () => void copyWhole(message)),
+          ...(forRoutine !== undefined && makeRoutine
+            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]
+            : []),
           more("Copy message ID", () => void copy(messageId, "message ID")),
         ]
-      : []),
-    ...(forRoutine !== undefined && makeRoutine
-      ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]
       : []),
     ...(files ? [more(saveFilesWord(files.count), files.save)] : []),
   ];

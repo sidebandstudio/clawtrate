@@ -180,7 +180,12 @@ describe("#5961: Make routine from your own message on the Mac", () => {
   it("#5961: only your own plain message offers Make routine, and only where you may make routines", async () => {
     await mount(stateFor(true));
     const offered: Record<string, boolean> = {};
-    for (const { id } of ITEMS) offered[id] = labels(await more(id)).includes("Make routine");
+    const words: Record<string, string[]> = {};
+    for (const { id } of ITEMS) {
+      const said = labels(await more(id));
+      words[id] = said;
+      offered[id] = said.includes("Make routine");
+    }
     expect(offered).toEqual({
       mine: true,
       unmarked: false,
@@ -189,6 +194,8 @@ describe("#5961: Make routine from your own message on the Mac", () => {
       linked: false,
       theirs: false,
     });
+    // The technical item stays last.
+    expect(words.mine).toEqual(["Copy text", "Make routine", "Copy message ID"]);
     await mount(stateFor(false));
     expect(labels(await more("mine"))).not.toContain("Make routine");
   });

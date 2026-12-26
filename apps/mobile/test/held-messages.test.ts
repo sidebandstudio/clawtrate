@@ -377,7 +377,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, yours(drawn));
     expect(sheet()).toEqual({
       title: fullDate(itemOf(chat, "user").timestamp!),
-      choices: ["Reply", "React", "Copy", "Select Text", "Make routine"],
+      choices: ["Reply", "React", "Copy", "Select Text", "Make Routine"],
     });
     await hold(drawn, theirs(drawn));
     expect(sheet()).toEqual({
@@ -700,7 +700,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     ];
     expect(yours(drawn).props).toMatchObject({
       accessible: true,
-      accessibilityActions: [...offered, { name: "routine", label: "Make routine" }],
+      accessibilityActions: [...offered, { name: "routine", label: "Make Routine" }],
     });
     // The bot's bubble is not one element: its parts keep their own, links among them.
     expect(theirs(drawn).props.accessible).toBe(false);
@@ -1619,16 +1619,16 @@ describe("#5961: making a routine from your own message on iPhone", () => {
     const chat = await onEngine({ you: ASK });
     const drawn = await drawEngine(chat);
     await hold(drawn, yours(drawn));
-    expect(sheet().choices).toContain("Make routine");
+    expect(sheet().choices).toContain("Make Routine");
     await hold(drawn, theirs(drawn));
-    expect(sheet().choices).not.toContain("Make routine");
+    expect(sheet().choices).not.toContain("Make Routine");
     const manages = (canManage: boolean) => (state: ClawtrateState) => ({
       ...state,
       connection: { ...state.connection, canManage },
     });
     await drawn.update({ state: manages(false) });
     await hold(drawn, yours(drawn));
-    expect(sheet().choices).not.toContain("Make routine");
+    expect(sheet().choices).not.toContain("Make Routine");
     expect(yours(drawn).props.accessibilityActions).not.toContainEqual(
       expect.objectContaining({ name: "routine" }),
     );
@@ -1646,7 +1646,7 @@ describe("#5961: making a routine from your own message on iPhone", () => {
     const drawn = await drawEngine(chat);
     await type(drawn, "Half a thought");
     await hold(drawn, yours(drawn));
-    await choose("Make routine");
+    await choose("Make Routine");
     expect(editor(drawn)).toHaveLength(1);
     expect(one(drawn, "routine-instruction").props.text.value).toBe(ASK);
     expect(one(drawn, "routine-name").props.text.value).toBe("");
@@ -1663,7 +1663,7 @@ describe("#5961: making a routine from your own message on iPhone", () => {
     const drawn = await drawEngine(chat);
     const sends = sentOn(chat).length;
     await hold(drawn, yours(drawn));
-    await choose("Make routine");
+    await choose("Make Routine");
     await typeIn(drawn, "routine-name", "Tomato check");
     await press(one(drawn, "routine-editor-save"));
     await settle(() => native.announced.includes("Routine created"));

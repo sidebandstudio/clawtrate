@@ -11,7 +11,6 @@
 import type { MessageReaction, ReplyReference, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
 import {
-  MAKE_ROUTINE,
   messageOf,
   REACTIONS,
   replyQuoteWords,
@@ -24,7 +23,7 @@ export const MESSAGE_ACTION_WORDS = {
   react: "React",
   copy: "Copy",
   select: "Select Text",
-  routine: MAKE_ROUTINE,
+  routine: "Make Routine",
   reading: "Reading…",
   tryAgain: "Try again",
   copyShown: "Copy shown text",
