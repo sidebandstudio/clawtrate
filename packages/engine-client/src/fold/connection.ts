@@ -91,6 +91,7 @@ export function welcomed(
     scopes: [...frame.scopes],
     canOperate: operate,
     replyQuotes: frame.replyQuotes === true,
+    signInAttempts: frame.signInAttempts === true,
     pushKinds: frame.pushKinds === true,
     botTeams: frame.botTeams !== undefined,
     botTeamProposals: frame.botTeams?.proposals === true,

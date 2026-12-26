@@ -1065,6 +1065,7 @@ export type BridgeCommand =
    * and the device way's code, come in the answer alone, for the screen that asked. `profileId`:
    * the named subscription of `agent` to sign in, as its account; absent, the agent's own.
    * `account`: the kind of account chosen, for an agent whose row has `signInAccounts`.
+   * `ref`: the screen's own reference, so leaving it can stop only its own start.
    */
   | {
       type: "signInAgent";
@@ -1072,8 +1073,15 @@ export type BridgeCommand =
       away?: true;
       profileId?: string;
       account?: SignInAccount;
+      ref?: string;
     }
-  | { type: "stopAgentSignIn"; agent: EngineAgentKind; away?: true; profileId?: string }
+  | {
+      type: "stopAgentSignIn";
+      agent: EngineAgentKind;
+      away?: true;
+      profileId?: string;
+      ref?: string;
+    }
   /** The code an away sign-in's page showed, for that sign-in alone: kept nowhere. */
   | { type: "sendAgentSignInCode"; agent: EngineAgentKind; code: string; profileId?: string }
   /**
@@ -4369,13 +4377,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       if (command.type === "sendAgentSignInCode")
         return { type: command.type, agent, code: secretText(command.code), ...named };
       if (command.away !== true) return { type: command.type, agent, ...named };
+      const ref = command.ref === undefined ? {} : { ref: id(command.ref, "sign-in reference") };
       if (command.type === "signInAgent" && command.account !== undefined) {
         const kind = command.account;
         if (kind !== "google" && kind !== "github" && kind !== "builder-id")
           throw new Error("invalid sign-in account");
-        return { type: command.type, agent, away: true, ...named, account: kind };
+        return { type: command.type, agent, away: true, ...named, ...ref, account: kind };
       }
-      return { type: command.type, agent, away: true, ...named };
+      return { type: command.type, agent, away: true, ...named, ...ref };
     }
     case "checkEngineUpdate":
     case "dismissEngineUpdate":

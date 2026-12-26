@@ -5,6 +5,7 @@
 // is open at a time; after Set up both, the next opens once the first is Ready.
 import {
   defaultAvatar,
+  randomId,
   type AgentInstallEnd,
   type AgentSignInStart,
   type ClawtrateBridge,
@@ -519,8 +520,8 @@ function NoKeyStore({
  * agent's sign-in runs there; its address, and the device way's code, come in the answer to this
  * step alone. Claude Code's page opens here and its code is pasted back; the others' code is entered
  * on the page it is for (`DEVICE_LINE`).
- * The code goes to that sign-in and nowhere else. After a reconnect the sign-in is stopped and
- * another started; leaving the step stops it.
+ * The code goes to that sign-in and nowhere else. A reconnect replaces it only where the engine
+ * can stop that exact attempt. Leaving the step stops it.
  */
 export function AwaySignIn({
   row,
@@ -528,6 +529,7 @@ export function AwaySignIn({
   primary,
   hello,
   pressed,
+  onTaken,
   checkAgain,
   profileId,
   step = 2,
@@ -538,6 +540,7 @@ export function AwaySignIn({
   hello: number;
   /** Raised by each press of the row's Sign in: the sign-in starts, and Claude Code's page opens. */
   pressed: number;
+  onTaken?: () => void;
   checkAgain: () => void;
   /** A named subscription of the agent, by its account: its sign-in, and not the agent's own. */
   profileId?: string;
@@ -556,6 +559,13 @@ export function AwaySignIn({
   const [code, setCode] = useState("");
   /** Whether a sign-in this step started may still run there. */
   const live = useRef(false);
+  const page = useRef<{ ref?: string }>({});
+  const origin = useRef<string | undefined>(undefined);
+  const here = () => {
+    const connection = bridge.getState().connection;
+    if (connection?.clientId && connection.signInAttempts)
+      return `${connection.clientId}:${connection.gatewayId}:${connection.target}`;
+  };
   /** Set the moment a code goes: a second submit in the same frame sends nothing. */
   const sending = useRef(false);
   /** The kind of account chosen, for an agent that has to be told: a start again keeps it. */
@@ -582,7 +592,9 @@ export function AwaySignIn({
   const shown = useRef(false);
   const stop = () => {
     live.current = false;
-    return bridge.invoke({ type: "stopAgentSignIn", agent, away: true, ...named }).catch(() => {});
+    return bridge
+      .invoke({ type: "stopAgentSignIn", agent, away: true, ...named, ...page.current })
+      .catch(() => {});
   };
   /** Ends what is held: what was typed goes with it. */
   const drop = () => {
@@ -608,7 +620,10 @@ export function AwaySignIn({
       setStarting(false);
       return true;
     };
-    const chosen = account.current === undefined ? {} : { account: account.current };
+    origin.current = here();
+    page.current = bridge.getState().connection?.clientId ? { ref: randomId() } : {};
+    const chosen =
+      account.current === undefined ? page.current : { ...page.current, account: account.current };
     bridge.invoke({ type: "signInAgent", agent, away: true, ...named, ...chosen }).then(
       (answer) => {
         if (!own()) return;
@@ -662,11 +677,13 @@ export function AwaySignIn({
       if (tries.current === mine) setStarting(false);
     });
   };
-  // Each press starts it once, an effect run again for the same press included.
+  // A look can unmount this step. Consume the press on its row before starting.
   const taken = useRef(0);
   useEffect(() => {
-    if (pressed <= taken.current) return;
+    if (pressed === taken.current) return;
     taken.current = pressed;
+    if (!pressed) return;
+    onTaken?.();
     // One that has to be told an account starts once it is chosen, below.
     if (row.signInAccounts === undefined) start(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a press only
@@ -683,10 +700,15 @@ export function AwaySignIn({
     replacing.current = hello;
     setStarting(false);
     drop();
+    if (!origin.current) {
+      live.current = false;
+      replacing.current = null;
+      return;
+    }
     void stop().then(() => {
       if (!shown.current || tries.current !== mine) return;
       replacing.current = null;
-      start(false);
+      if (origin.current === here()) start(false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- on a new connection only
   }, [hello]);
@@ -1579,6 +1601,7 @@ export function FirstRun({
           primary={primary}
           hello={hello}
           pressed={mine.awayPress ?? 0}
+          onTaken={() => mark(agent, { awayPress: 0 })}
           checkAgain={() => checkAgain(agent)}
         />
       );
