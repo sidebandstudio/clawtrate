@@ -14,7 +14,7 @@ import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.t
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
-import { composerFor } from "../src/live.ts";
+import { composerFor, secretAsked } from "../src/live.ts";
 import { addQuote, type QuotePlace } from "../src/quotes.ts";
 import { ThreadLinksContext } from "../src/ThreadLink.tsx";
 import { act, create, setUpRailWorld } from "./rail-harness.ts";
@@ -94,6 +94,27 @@ it("#5356: typing an answer still counts once the run has ended, until the perso
   const secret = composerFor(chat(asks("q1", { secret: true }), ends("stopped")), HERE);
   expect(secret).toMatchObject(ANSWERS);
   expect(secret.answers?.questions[0]?.secret).toBe(true);
+});
+
+it("#4124: words typed where a secret is asked for are its answer, however they begin and whatever is beside them", () => {
+  for (const told of [[], [ends("stopped")]]) {
+    const asks1 = chat(asks("q1", { secret: true }), ...told);
+    const { id } = asks1.questions[0]!;
+    // It may begin as a command does.
+    expect(composerFor(asks1, { ...HERE, command: true })).toMatchObject({
+      ...ANSWERS,
+      answers: { id },
+    });
+    for (const more of [{}, { command: true }, { wordsOnly: false }])
+      expect(secretAsked(asks1, { ...HERE, ...more })).toBe(id);
+    expect(secretAsked(asks1, { ...HERE, connected: false, canAnswer: false })).toBe(id);
+    // The person writes a message instead, or may not answer here.
+    expect(secretAsked(asks1, { ...HERE, queueSends: true, queueFor: id })).toBeNull();
+    expect(secretAsked(asks1, { ...HERE, canAnswer: false })).toBeNull();
+  }
+  expect(secretAsked(chat(asks("q1")), HERE)).toBeNull();
+  const passed = chat(asks("q1", { secret: true }), ends("stopped"), person("m2", 2));
+  expect(secretAsked(passed, HERE)).toBeNull();
 });
 
 it.each<[string, Told[], object?]>([

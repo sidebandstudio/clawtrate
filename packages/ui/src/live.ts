@@ -919,6 +919,29 @@ function lastInChat(card: QuestionCard, transcript: Transcript): boolean {
 }
 
 /**
+ * The question, if any, that asks for a secret in the message box now, by id: words typed there are
+ * its answer, also offline, and beside a file or a chip, which only keep them from answering. None
+ * once the person chose to write a message instead (`queueFor`).
+ */
+export function secretAsked(
+  transcript: Transcript | undefined,
+  options: Parameters<typeof composerFor>[1],
+): string | null {
+  // Offline nobody may answer, and the words are there again once connected.
+  const may = options.canAnswer || !options.connected;
+  const card = may ? openQuestion(transcript, options.engine === true) : null;
+  const [asked, more] = card?.questions ?? [];
+  if (!transcript || !card || !asked?.secret || !asked.allowsOther || more) return null;
+  const run = currentRun(transcript);
+  if (card.id === options.queueFor && (!run?.steerable || options.queueSends)) return null;
+  if (!run) return options.engine && lastInChat(card, transcript) ? card.id : null;
+  const waits = options.engine
+    ? run.pendingCards.some(({ kind }) => kind === "question")
+    : questionPending(transcript, run);
+  return waits && run.state !== "stopping" ? card.id : null;
+}
+
+/**
  * The composer during a run, by the table in section 15. `chosen` is the mode
  * the person picked from the menu for this run, if any.
  */
@@ -969,7 +992,9 @@ export function composerFor(
       ? `Message ${options.bot}`
       : `Answer above, or message ${options.bot}`;
   const holdWord = answers ? "Answer" : "Wait";
-  const message = options.wordsOnly === false || options.command === true;
+  // A secret may begin as a command does.
+  const command = options.command === true && first?.questions[0]?.secret !== true;
+  const message = options.wordsOnly === false || command;
   if (!run && transcript && options.engine && first && !message) {
     // Its run has ended, which the person can't see: words typed under the card still answer it.
     const takesWords = first.questions.length === 1 && first.questions[0]!.allowsOther;

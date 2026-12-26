@@ -1,17 +1,39 @@
 // The answer to a question its program marks as a secret (#4124), typed in the message box: never in the
-// browser's storage, through the real composer. No engine; the bridge is a stand-in.
-import { initialState, type ClawtrateBridge, type ClawtrateState } from "@clawtrate/core";
+// browser's storage, and never sent as anything else, through the real composer. No engine; the bridge is a stand-in.
+import {
+  initialState,
+  scriptedSpeech,
+  type BridgeCommand,
+  type ClawtrateBridge,
+  type ClawtrateState,
+} from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer } from "../src/Composer.tsx";
-import { act, create, setUpRailWorld, storage } from "./rail-harness.ts";
+import { sayWhy, whyBack } from "../src/draft-why.ts";
+import { readDraft } from "../src/kept-drafts.ts";
+import { earlierWords, SECRET_WORDS, secretAnswerTo, writeWords } from "../src/secret-draft.ts";
+import { ThreadLinksContext, type ThreadLinks } from "../src/ThreadLink.tsx";
+import { act, create, setUpRailWorld, storage, textOf } from "./rail-harness.ts";
 
 setUpRailWorld();
 const KEY = "made-up-gate-key";
+const CLOSED = `${SECRET_WORDS.closed.title} ${SECRET_WORDS.closed.text}`;
+const OPEN = `${SECRET_WORDS.open.title} ${SECRET_WORDS.open.text}`;
 const kept = () => [...storage.values()].join();
+/** The words kept as a draft, and those of messages that are on their way or wait for the box. */
+const under = (start: string) =>
+  [...storage].flatMap(([name, value]) => (name.startsWith(start) ? [value] : [])).join();
+const draft = () => under("clawtrate.draft.");
+const sends = () => under("clawtrate.draft-sending.");
+/** Another chat of the engine's, which a message can link. */
+const LISTED: ThreadLinks = {
+  ...{ engine: true, gatewayId: "e1", open() {}, bot: () => null },
+  tasks: [{ key: "t2", botId: "ada", title: "Beds", updatedAt: 1 }],
+};
 const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 5))));
 
 const event = (sequence: number, kind: string, payload: object) =>
@@ -24,12 +46,15 @@ const empty = fromSnapshot({
   task: { id: "t1", botId: "ada", title: "Garden", status: "waiting", waitingFor: "question" },
   ...{ messages: [], turns: [], items: [], requests: [] },
 } as never);
+/** The bot at work, before it asks. */
+const working = applyEvents(empty, [
+  event(1, "message.sent", {
+    ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u1" },
+  }),
+  event(2, "turn.began", { turnId: "u1", canSteer: false }),
+]);
 const asked = (secret: boolean) =>
-  applyEvents(empty, [
-    event(1, "message.sent", {
-      ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u1" },
-    }),
-    event(2, "turn.began", { turnId: "u1", canSteer: false }),
+  applyEvents(working, [
     event(3, "request.changed", {
       ...{ turnId: "u1", requestId: "q1", kind: "question", prompt: "Which key?" },
       ...{ options: [], status: "open", ...(secret && { secret }) },
@@ -39,9 +64,28 @@ const elsewhere = event(4, "request.answered", {
   ...{ turnId: "u1", requestId: "q1", answer: { text: "Another one" } },
 });
 
+const skipped = event(4, "request.skipped", { turnId: "u1", requestId: "q1" });
+/** The bot asks once more, a question of its own. */
+const again = (secret: boolean) =>
+  event(5, "request.changed", {
+    ...{ turnId: "u1", requestId: "q2", kind: "question", prompt: "Which bed?" },
+    ...{ options: [], status: "open", ...(secret && { secret }) },
+  });
+
 let boxes = 0;
-/** One composer over the question of `record`, whose answer is refused once `refuse` is called. */
-async function box(record: ReturnType<typeof asked>) {
+/**
+ * One composer over the question of `record`. What it sends is refused once `refuse` is called.
+ * `beside`: what is kept beside its draft, by part. `words`: what the browser kept of its draft.
+ */
+async function box(
+  record: ReturnType<typeof asked>,
+  beside: Record<string, unknown> = {},
+  words = "",
+) {
+  storage.clear();
+  const sent: BridgeCommand[] = [];
+  const notices: { title: string; reason: string | null }[] = [];
+  let connected = true;
   const on = { gatewayId: "e1", target: 1, connectedAt: 9 };
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
   const connection = { ...initialState.connection, ...on, ...may };
@@ -49,43 +93,110 @@ async function box(record: ReturnType<typeof asked>) {
   let refuse = (_: Error) => {};
   const bridge = {
     ...{ getState: () => state, subscribe: () => () => {}, info: { kind: "desktop" } },
-    invoke: ({ type }: { type: string }) =>
-      type === "answerQuestion"
-        ? new Promise((_, no) => (refuse = no))
-        : Promise.resolve(type === "listArchived" ? { tasks: [], more: false } : null),
+    speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
+      onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
+    }),
+    invoke: (command: BridgeCommand) => {
+      const { type } = command;
+      if (type === "linkTasks")
+        return Promise.resolve(
+          command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
+        );
+      if (type !== "answerQuestion" && type !== "sendMessage" && type !== "createTask")
+        return Promise.resolve(type === "listArchived" ? { tasks: [], more: false } : null);
+      sent.push(command);
+      return new Promise((_, no) => (refuse = no));
+    },
   } as unknown as ClawtrateBridge;
   const gateway = `engine:box-${++boxes}`;
+  const home = `${gateway}|t1`;
+  for (const [part, value] of Object.entries(beside))
+    storage.set(`clawtrate.draft-${part}.${gateway}|t1`, JSON.stringify(value));
+  if (words) storage.set(`clawtrate.draft.${home}`, words);
   const none = () => {};
-  const draw = (now: typeof record) =>
-    createElement(BridgeProvider, {
-      bridge,
-      children: createElement(Composer, {
-        ...{ bot: { id: "ada", name: "Ada" }, gateway, gatewayId: "e1", taskKey: "t1" },
-        ...{ transcript: transcriptOf("t1", now, 50), connected: true, canAnswer: true },
-        ...{
-          notesHost: {},
-          notices: [],
-          needsYou: null,
-          limits: null,
-          focusRef: { current: null },
-        },
-        ...{ onReview: none, onNotice: none, onDismissNotice: none, onClearNotices: none },
-        onAnnounce: none,
-      } as unknown as ComponentProps<typeof Composer>),
-    });
+  const draw = (now: typeof record) => {
+    const composer = createElement(Composer, {
+      ...{ bot: { id: "ada", name: "Ada" }, gateway, gatewayId: "e1", taskKey: "t1" },
+      ...{ transcript: transcriptOf("t1", now, 50), connected, canAnswer: connected },
+      ...{
+        notesHost: {},
+        notices: [],
+        needsYou: null,
+        limits: null,
+        focusRef: { current: null },
+      },
+      // As the conversation does with what is said of words that came back.
+      onNotice: ({ back, ...notice }: (typeof notices)[number] & { back?: true }) => {
+        notices.push(notice);
+        if (back) sayWhy(home, notice);
+      },
+      ...{ onReview: none, onDismissNotice: none, onClearNotices: none },
+      onAnnounce: none,
+    } as unknown as ComponentProps<typeof Composer>);
+    const children = createElement(ThreadLinksContext.Provider, { value: LISTED }, composer);
+    return createElement(BridgeProvider, { bridge, children });
+  };
   let tree!: ReturnType<typeof create>;
   await act(() => void (tree = create(draw(record))));
-  type Field = { value: string; onChange(event: unknown): void; onKeyDown(event: unknown): void };
-  const field = () =>
-    tree.root.findAllByProps({ "data-testid": "composer-input" })[0]!.props as unknown as Field;
+  type Field = Record<"onChange" | "onSelect" | "onKeyDown", (event: unknown) => void> & {
+    value: string;
+  };
+  const found = (testId: string) =>
+    tree.root.findAll(
+      (node) => typeof node.type === "string" && node.props["data-testid"] === testId,
+    )[0];
+  const field = () => found("composer-input")!.props as unknown as Field;
   return {
+    sent: () => sent.splice(0),
+    /** What is said over the box of the words in it. */
+    why: () => whyBack(home).map(({ title }) => title),
+    /** Picks `label` from the menu beside Send. */
+    async pick(label: string) {
+      const [chip] = tree.root.findAll(
+        ({ type, props }) =>
+          type === "button" && String(props["aria-label"]).startsWith("How to send:"),
+      );
+      await act(() => (chip!.props.onClick as () => void)());
+      const [menu] = tree.root.findAllByProps({ label: "How to send" });
+      const rows = menu!.props.entries as { label: string; onSelect(): void }[];
+      await act(() => rows.find((row) => row.label === label)!.onSelect());
+    },
+    notices: () => notices.splice(0).map(({ title, reason }) => `${title} ${reason}`),
+    /** What the box says of words that stay in it, and whether Send can be pressed. */
+    says: () => {
+      const line = found("secret-stays");
+      return line ? textOf(line.findAllByProps({ className: "shelf-text" })[0]!) : null;
+    },
+    async clear() {
+      const { onClick } = found("secret-stays")!.findAll(({ type }) => type === "button")[0]!.props;
+      await act(() => (onClick as () => void)());
+    },
+    canSend: () => found("send")!.props.disabled === false,
+    async press(testId: string) {
+      await act(() => (found(testId)!.props.onClick as (event: object) => void)({ detail: 0 }));
+      await settle();
+    },
+    connect: (now: boolean, record: Parameters<typeof draw>[0]) =>
+      act(() => {
+        connected = now;
+        tree.update(draw(record));
+      }),
     value: () => field().value,
     type: (value: string) =>
       act(() => field().onChange({ target: { value, selectionStart: value.length } })),
-    async send() {
+    /** Typed or pasted over all that is in the box. */
+    async typeOver(value: string) {
+      await this.selectAll();
+      await this.type(value);
+    },
+    selectAll: () => {
+      const all = { value: field().value, selectionStart: 0, selectionEnd: field().value.length };
+      return act(() => field().onSelect({ currentTarget: all }));
+    },
+    async send(keys: object = {}) {
       const currentTarget = { selectionStart: 0, selectionEnd: 0, setSelectionRange: none };
       const at = { preventDefault: none, stopPropagation: none, currentTarget };
-      await act(() => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {} }));
+      await act(() => field().onKeyDown({ ...at, key: "Enter", nativeEvent: {}, ...keys }));
       await settle();
     },
     show: (now: typeof record) => act(() => tree.update(draw(now))),
@@ -126,4 +237,334 @@ it("#4124: the answer to any other question is there after a restart, also once 
   await on.refuse();
   expect(kept()).toContain("Coast path");
   await on.end();
+});
+
+type Box = Awaited<ReturnType<typeof box>>;
+/** The keys that send: Enter, as it would after the run, and as a new task. */
+const KEYS = [{}, { altKey: true }, { shiftKey: true, metaKey: true, ctrlKey: true }];
+
+it("#4124: a secret answer whose question was answered elsewhere or skipped stays in the box until that is empty, and nothing sends it", async () => {
+  for (const [ends, next] of [
+    [elsewhere, []],
+    [skipped, []],
+    [elsewhere, [again(false)]],
+    [elsewhere, [again(true)]],
+  ] as const) {
+    const record = asked(true);
+    const on = await box(record);
+    await on.type(KEY);
+    expect([on.says(), on.canSend()]).toEqual([null, true]);
+    await on.show(applyEvents(record, [ends, ...next]));
+    expect([on.says(), on.canSend()]).toEqual([CLOSED, false]);
+    for (const keys of KEYS) await on.send(keys);
+    await on.press("send");
+    // Typed on, it is still one.
+    await on.type(`${KEY}s`);
+    for (const keys of KEYS) await on.send(keys);
+    expect(on.sent()).toEqual([]);
+    expect(on.value()).toBe(`${KEY}s`);
+    expect(kept()).not.toContain(KEY);
+    await on.type("");
+    expect(on.says()).toBeNull();
+    await on.end();
+  }
+});
+
+it("#4124: once the box was emptied, by hand or with Clear, what is typed next is a message like any other", async () => {
+  for (const empties of [(on: Box) => on.type(""), (on: Box) => on.clear()]) {
+    const record = asked(true);
+    const on = await box(record);
+    await on.type(KEY);
+    await on.show(applyEvents(record, [elsewhere]));
+    expect(on.says()).toBe(CLOSED);
+    await empties(on);
+    expect([on.value(), on.says()]).toEqual(["", null]);
+    await on.type("Water the beds");
+    expect(on.says()).toBeNull();
+    expect(kept()).toContain("Water the beds");
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
+    await on.end();
+  }
+});
+
+it("#4124: while its question is open, a secret answer goes to it alone, not as a message, to another bot or with a linked chat", async () => {
+  const open = await box(asked(true));
+  await open.type(KEY);
+  for (const keys of KEYS.slice(1)) await open.send(keys);
+  expect(open.sent()).toEqual([]);
+  expect(open.notices()).toEqual([OPEN, OPEN]);
+  await open.send();
+  expect(open.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+  await open.end();
+  for (const beside of [
+    { tasks: ["t2"] },
+    { "hand-to": { botId: "bo", name: "Bo", insert: "@Bo" } },
+  ]) {
+    const on = await box(asked(true), beside);
+    await on.type(KEY);
+    expect(on.says()).toBe(OPEN);
+    for (const keys of KEYS) await on.send(keys);
+    expect(on.sent()).toEqual([]);
+    expect(on.value()).toBe(KEY);
+    expect(kept()).not.toContain(KEY);
+    await on.end();
+  }
+});
+
+it("#4124: a refused secret answer is never stored, and stays one once its question is gone", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  await on.type(KEY);
+  for (const _ of [1, 2]) {
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "answerQuestion" }]);
+    await on.refuse();
+    expect(on.value()).toBe(KEY);
+    expect(kept()).not.toContain(KEY);
+  }
+  await on.send();
+  await on.show(applyEvents(record, [elsewhere]));
+  await on.refuse();
+  on.sent();
+  for (const keys of KEYS) await on.send(keys);
+  expect(on.sent()).toEqual([]);
+  expect(on.value()).toBe(KEY);
+  expect(kept()).not.toContain(KEY);
+  await on.end();
+});
+
+it("#4124: a message refused while a secret is asked for waits beside the box, and is back in it once that is free", async () => {
+  for (const typed of [false, true]) {
+    const on = await box(applyEvents(empty, []));
+    await on.type("Water the beds");
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage" }]);
+    await on.show(asked(true));
+    if (typed) await on.type(KEY);
+    await on.refuse();
+    // Never in with a secret, nor in its place.
+    expect([on.value(), on.says(), on.canSend()]).toEqual([typed ? KEY : "", null, typed]);
+    expect([draft(), sends()]).toEqual(["", expect.stringContaining("Water the beds")]);
+    await on.show(applyEvents(asked(true), [elsewhere]));
+    await settle();
+    if (typed) {
+      expect([on.value(), on.says()]).toEqual([KEY, CLOSED]);
+      await on.clear();
+      await settle();
+    }
+    expect([on.value(), on.says(), draft(), sends()]).toEqual([
+      ...["Water the beds", null, "Water the beds", ""],
+    ]);
+    expect(kept()).not.toContain(KEY);
+    await on.end();
+  }
+});
+
+it("#4124: a secret answer refused, or sent again, once its question closed is in no stored value", async () => {
+  const record = asked(true);
+  const gone = applyEvents(record, [elsewhere]);
+  for (const refused of [false, true]) {
+    const on = await box(record);
+    await on.type(KEY);
+    if (refused) await on.send();
+    await on.show(gone);
+    if (refused) await on.refuse();
+    expect(on.why()).toEqual(refused ? ["Couldn't send this answer."] : []);
+    on.sent();
+    for (const keys of KEYS) await on.send(keys);
+    await on.press("send");
+    expect(on.sent()).toEqual([]);
+    expect([on.value(), on.says()]).toEqual([KEY, CLOSED]);
+    // Not as a draft, with why it is back, or as a message on its way.
+    expect(kept()).not.toContain(KEY);
+    expect([draft(), sends(), under("clawtrate.draft-why.")]).toEqual(["", "", ""]);
+    await on.end();
+    expect(kept()).not.toContain(KEY);
+  }
+});
+
+it("#4124: a message queued beside an open question for a secret is kept until it went, and the answer typed before isn't", async () => {
+  const on = await box(asked(true));
+  await on.type(KEY);
+  await on.pick("Send when it's done");
+  // Typed as the answer, it is no message by that.
+  await on.send();
+  expect([on.sent(), on.value()]).toEqual([[], KEY]);
+  await on.clear();
+  await on.type("Water the beds");
+  expect(on.says()).toBeNull();
+  expect(draft()).toBe("Water the beds");
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
+  expect(on.value()).toBe("");
+  // The app ends before the engine has it.
+  await on.end();
+  expect([draft(), sends()]).toEqual(["", expect.stringContaining("Water the beds")]);
+  expect(kept()).not.toContain(KEY);
+});
+
+it("#4124: a secret answer typed while the computer can't be reached is one too", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  await on.connect(false, record);
+  await on.type(KEY);
+  expect(kept()).not.toContain(KEY);
+  expect(on.says()).toBeNull();
+  const gone = applyEvents(record, [elsewhere]);
+  await on.connect(true, gone);
+  expect(on.says()).toBe(CLOSED);
+  // It stands until the box is empty, also while the computer is away again.
+  await on.connect(false, gone);
+  expect(on.says()).toBe(CLOSED);
+  await on.connect(true, gone);
+  expect(on.says()).toBe(CLOSED);
+  await on.send();
+  expect(on.sent()).toEqual([]);
+  await on.end();
+});
+
+it("#4124: a secret answer said to Dictate is one, also when its question went before the words came", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  await on.press("dictate");
+  await on.show(applyEvents(record, [elsewhere]));
+  await on.press("dictation-done");
+  await settle();
+  expect(on.value()).toBe(KEY);
+  expect(kept()).not.toContain(KEY);
+  for (const keys of KEYS) await on.send(keys);
+  expect(on.sent()).toEqual([]);
+  await on.end();
+});
+
+const BEGUN = "Water the beds";
+/** A box with a message half typed when the bot asks for a secret. */
+const begun = async () => {
+  const on = await box(working);
+  await on.type(BEGUN);
+  await on.show(asked(true));
+  return on;
+};
+
+it("#4124: a message half typed when a secret is asked for is never its answer: Enter sends it as the message it is", async () => {
+  const on = await begun();
+  expect([on.value(), on.says()]).toEqual([BEGUN, null]);
+  expect(kept()).toContain(BEGUN);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+  // Kept until it went, as any message is.
+  expect(sends()).toContain(BEGUN);
+  await on.end();
+});
+
+it("#4124: typed on after a secret is asked for, nothing goes: only what was there before is kept, and Clear brings that back", async () => {
+  for (const closes of [false, true]) {
+    const on = await begun();
+    for (const text of [`${BEGUN} ${KEY}`, `Water ${KEY} the beds`, `${KEY} the be`]) {
+      await on.type(text);
+      expect(on.says()).toBe(OPEN);
+      for (const keys of KEYS) await on.send(keys);
+      expect(on.sent()).toEqual([]);
+      // As it stood, also after a restart, whatever became of it in the box.
+      expect(kept()).toContain(BEGUN);
+      expect(kept()).not.toContain(KEY);
+    }
+    if (closes) await on.show(applyEvents(asked(true), [elsewhere]));
+    if (closes) expect(on.says()).toBe(CLOSED);
+    // What was selected before says nothing of the message that is back.
+    await on.selectAll();
+    await on.clear();
+    expect([on.value(), on.says()]).toEqual([BEGUN, null]);
+    expect(kept()).toContain(BEGUN);
+    if (!closes) {
+      await on.type(`${BEGUN} ${KEY}`);
+      expect(on.says()).toBe(OPEN);
+      await on.clear();
+    }
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+    await on.end();
+  }
+});
+
+it("#4124: with the message taken out of the box the answer goes alone, and the message is back", async () => {
+  // Typed over all of it, also with letters both share, or typed beside it and the message removed.
+  for (const answer of [KEY, `Wa${KEY}ds`]) {
+    for (const over of [true, false]) {
+      const on = await begun();
+      if (over) await on.typeOver(answer);
+      else for (const text of [`${BEGUN}${KEY}`, `ds${KEY}`, KEY]) await on.type(text);
+      expect(on.says()).toBeNull();
+      await on.send();
+      const text = over ? answer : KEY;
+      expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      expect([on.value(), on.says()]).toEqual(["", null]);
+      expect(kept()).toContain(BEGUN);
+      // Refused, it is in the box again, and the message is still kept.
+      await on.refuse();
+      expect([on.value(), on.says()]).toEqual([text, null]);
+      expect(kept()).toContain(BEGUN);
+      expect(kept()).not.toContain(KEY);
+      await on.send();
+      expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      await on.show(applyEvents(asked(true), [elsewhere]));
+      expect([on.value(), on.says()]).toEqual([BEGUN, null]);
+      expect(draft()).toBe(BEGUN);
+      await on.end();
+    }
+  }
+});
+
+it("#4124: a message set aside for a secret outlives the box emptied by hand, and is back once the question went or after a restart", async () => {
+  // Typed on first, or taken out at once.
+  for (const texts of [[`${BEGUN} ${KEY}`, ""], [""]]) {
+    for (const ends of [elsewhere, skipped, null]) {
+      const on = await begun();
+      for (const text of texts) await on.type(text);
+      // Not back while the question stands: the answer would land behind it.
+      expect([on.value(), on.says(), draft()]).toEqual(["", null, BEGUN]);
+      await on.type(KEY);
+      expect([on.says(), on.canSend(), draft()]).toEqual([null, true, BEGUN]);
+      await on.type("");
+      expect([on.value(), draft()]).toEqual(["", BEGUN]);
+      if (ends) await on.show(applyEvents(asked(true), [ends]));
+      const now = ends ? on : await box(asked(true), {}, draft());
+      expect([now.value(), now.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
+      await now.send();
+      expect(now.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+      expect([now.value(), draft()]).toEqual(["", ""]);
+      await on.end();
+    }
+  }
+});
+
+it("#4124: a message set aside never comes back into a secret answer, only once that is gone too", async () => {
+  for (const empties of [(on: Box) => on.type(""), (on: Box) => on.clear()]) {
+    const on = await begun();
+    await on.typeOver(KEY);
+    await on.show(applyEvents(asked(true), [elsewhere]));
+    expect([on.value(), on.says(), draft()]).toEqual([KEY, CLOSED, BEGUN]);
+    await empties(on);
+    expect([on.value(), on.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
+    await on.end();
+  }
+});
+
+it("#4124: a secret answer typed on while the message before it goes out leaves nothing of that set aside", () => {
+  storage.clear();
+  for (const [key, first] of [
+    ["sent-1", ""],
+    ["sent-2", "Mow the lawn"],
+  ] as const) {
+    // One set aside earlier stays so.
+    if (first) writeWords(key, first, { answers: null });
+    if (first) writeWords(key, "", { answers: "q0" });
+    writeWords(key, BEGUN, { answers: null });
+    writeWords(key, `${BEGUN} ${KEY}`, { answers: "q1" });
+    writeWords(key, KEY, { answers: null, sent: BEGUN });
+    expect([readDraft(key), secretAnswerTo(key), earlierWords(key)]).toEqual([KEY, "q1", first]);
+    expect(draft()).toBe(first);
+    expect(kept()).not.toContain(KEY);
+  }
 });

@@ -31,20 +31,25 @@ export function draftKeys(start: string): string[] {
   }
   return [...keys].filter((key) => key.startsWith(start));
 }
+/** Two drafts for one box, one under the other. */
+export const both = (first: string, then: string): string =>
+  first && then ? `${first}\n${then}` : first || then;
 /**
  * `secret`: for this page alone, never in the browser's storage, such as a key. A draft once
- * written so stays so until it is empty: part of the key may still be in it.
+ * written so stays so until it is empty: part of the key may still be in it. `earlier`: a message
+ * set aside from this draft, which the browser keeps meanwhile, ahead of what else it keeps.
  */
-export function writeDraft(key: string, text: string, secret = false): void {
+export function writeDraft(key: string, text: string, secret = false, earlier = ""): void {
   drafts.set(key, text);
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
-    if (text && !memoryOnly) storage().setItem(`clawtrate.draft.${key}`, text);
+    const kept = memoryOnly ? earlier : both(earlier, text);
+    if (kept) storage().setItem(`clawtrate.draft.${key}`, kept);
     else storage().removeItem(`clawtrate.draft.${key}`);
   } catch {
     // Storage may be full or unavailable; the draft still lives for this page.
-    if (text && !memoryOnly) since = Infinity;
+    if (!since && (text || earlier)) since = Infinity;
   }
   if (since === (unkept.get(key) ?? 0)) return;
   if (since) unkept.set(key, since);

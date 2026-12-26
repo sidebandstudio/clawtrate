@@ -1,0 +1,145 @@
+// Words typed in the message box as the answer to a question that asks for a secret (#4124), by
+// draft key. They are that question's alone: nothing sends them anywhere else, whatever becomes of
+// it, and they are for this page alone (`isSecretDraft`), until the box is empty. A message begun
+// before the question came is none of it: it is set aside, kept as it stood, until nothing asks for
+// a secret any more or the box is cleared.
+import { both, isSecretDraft, keptDraft, onDropped, readDraft, writeDraft } from "./kept-drafts.ts";
+import type { SendMode } from "./live.ts";
+
+/** Over words typed as a secret answer that can't go to their question: it closed, or stands open. */
+export const SECRET_WORDS = {
+  closed: {
+    title: "That question has closed.",
+    text: "What you typed was only meant as its answer, so it won't be sent as a message.",
+  },
+  open: {
+    title: "That question is still open.",
+    text: "To answer it, remove what you added beside your answer. What you typed won't be sent as a message.",
+  },
+  clear: "Clear",
+};
+
+interface Secret {
+  /** The question it answers. */
+  to: string;
+  /** Of each character in the box, whether it is of the message that stood there before. */
+  stood: boolean[];
+}
+const secrets = new Map<string, Secret>();
+/** The message set aside from the box of `key`, as it stood, until it is put back. */
+const aside = new Map<string, string>();
+onDropped((which) => {
+  for (const key of [...aside.keys()]) if (which(key)) aside.delete(key);
+});
+const secretAt = (key: string) => (isSecretDraft(key) ? secrets.get(key) : undefined);
+
+/** What is known of the words a draft is written with. */
+export interface Written {
+  /** The question that what is new in them answers with a secret; null for none. */
+  answers: string | null;
+  /** What is new in them is a message that came back, whatever the box holds. */
+  message?: true;
+  /** Where what is new stands, when known: around it all is as it was. */
+  at?: { from: number; to: number } | undefined;
+  /** The words of the message that has just gone out of them. */
+  sent?: string;
+}
+
+/** Where `now` is new against `was`: as `at` says (`sure`), where that fits, else between what both share. */
+function changed(was: string, now: string, at: Written["at"]) {
+  if (at) {
+    const until = was.length - (now.length - at.to);
+    const around = was.slice(0, at.from) + was.slice(until);
+    if (until >= at.from && around === now.slice(0, at.from) + now.slice(at.to))
+      return { ...at, sure: true };
+  }
+  const most = Math.min(was.length, now.length);
+  let from = 0;
+  while (from < most && was[from] === now[from]) from += 1;
+  let tail = 0;
+  while (tail < most - from && was.at(-1 - tail) === now.at(-1 - tail)) tail += 1;
+  return { from, to: now.length - tail, sure: false };
+}
+
+/** Writes the words of `key`. A secret answer stays one until they are empty. */
+export function writeWords(key: string, words: string, how: Written): void {
+  const { answers, message, sent } = how;
+  const held = secretAt(key);
+  const was = readDraft(key);
+  const to = held?.to ?? answers;
+  if (sent !== undefined) wentOut(key, sent);
+  // Where a secret is asked for, a message in the box is set aside as that is changed or emptied.
+  else if (to !== null && !held && words !== was && was.trim()) setAside(key, was);
+  if (words === "" || to === null || (!held && words === was)) {
+    secrets.delete(key);
+    return writeDraft(key, words, false, earlierWords(key));
+  }
+  const { from, to: until, sure } = changed(was, words, how.at);
+  const stood = held?.stood ?? Array.from({ length: was.length }, () => true);
+  const rest = was.length - (words.length - until);
+  // Where some of the message was changed and nothing says to what, it may still be there.
+  const unsure = !sure && stood.slice(from, rest).includes(true);
+  if (message) setAside(key, words.slice(from, until).trim(), true);
+  secrets.set(key, {
+    to,
+    stood: [
+      ...stood.slice(0, from),
+      ...Array.from({ length: until - from }, () => message === true || unsure),
+      ...stood.slice(rest),
+    ],
+  });
+  writeDraft(key, words, true, earlierWords(key));
+}
+
+/** The question the words of `key` are the secret answer to; null for any other words. */
+export const secretAnswerTo = (key: string): string | null => secretAt(key)?.to ?? null;
+
+/** The message set aside from the box of `key`; "" for none. */
+export const earlierWords = (key: string): string => aside.get(key) ?? "";
+function setAside(key: string, words: string, first = false): void {
+  const there = earlierWords(key);
+  const all = first ? both(words, there) : both(there, words);
+  if (all) aside.set(key, all);
+}
+/** Ends what is set aside for `key`, to be put in a box in the same step: the browser still keeps it. */
+export function takeEarlier(key: string): string {
+  const words = earlierWords(key);
+  aside.delete(key);
+  return words;
+}
+/** `words` were sent: they are set aside no longer, and anything else is. */
+function wentOut(key: string, words: string): void {
+  const there = takeEarlier(key);
+  if (there.trim() === words.trim()) return;
+  setAside(key, there.endsWith(`\n${words}`) ? there.slice(0, -words.length - 1) : there);
+}
+
+/** What the browser keeps for `key` that isn't this page's own: another window's words. */
+export function othersWords(key: string): string {
+  const kept = keptDraft(key);
+  const own = isSecretDraft(key) ? "" : readDraft(key);
+  return kept === both(earlierWords(key), own) ? "" : kept;
+}
+/** What is set aside for `from` is set aside for `to`: its draft goes there. */
+export function moveEarlier(from: string, to: string): void {
+  setAside(to, takeEarlier(from));
+}
+
+/**
+ * Whether the words of `key` may go out as `how`: a secret answer only as one, to its own question,
+ * and with nothing of an earlier message in it.
+ */
+export function mayGo(
+  key: string,
+  how: SendMode | "new-task",
+  answered: { id: string } | null,
+): boolean {
+  const secret = secretAt(key);
+  if (!secret) return true;
+  const words = readDraft(key);
+  return (
+    how === "hold" &&
+    answered?.id === secret.to &&
+    !secret.stood.some((stood, at) => stood && words[at]?.trim())
+  );
+}
