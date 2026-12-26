@@ -7321,6 +7321,46 @@ describe("the iOS app", () => {
   );
 
   it(
+    "on the engine: #5848: on iPhone, a long draft tucks into one line and opens again on its blank, which typing fills",
+    { tags: ["engine"] },
+    async () => {
+      const engine = env.engine;
+      if (!engine) throw new Error("This check runs on the engine pnpm mobile:check starts.");
+      const { url, credential } = engine;
+      onTestFinished(() => engineRemoveBots(url, credential, ["Yarrow"]));
+      const [yarrow] = await engineBots(url, credential, ["Yarrow"], ENGINE_NOTER);
+      const start = "Write to the printer and confirm the paper and the binding. Ask for";
+      const end = "copies on Thursday, and say the proof of the cover comes with me.";
+      launch({ fresh: true, engine: true });
+      await steps("engine-tuck", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${yarrow}` }),
+        tap({ id: `bot-${yarrow}` }),
+        waitFor({ id: "composer-field" }, 60_000),
+        typeInto("composer-field", `${start} ___ ${end}`),
+        waitFor({ id: "draft-tuck" }, 10_000),
+        still,
+      ]);
+      await shoot("engine-tuck-open");
+      await steps("engine-tuck-away", [
+        tap({ id: "draft-tuck" }),
+        waitFor({ id: "draft-tucked" }, 10_000),
+        notSee({ id: "composer-field" }),
+        still,
+      ]);
+      await shoot("engine-tuck-away");
+      await steps("engine-tuck-back", [
+        tap({ id: "draft-tucked" }),
+        waitFor({ id: "composer-field" }, 10_000),
+        still,
+        // Into whatever has the focus: the field took it, with the blank selected.
+        { inputText: "250" },
+        waitFor({ id: "composer-field", text: lit(`${start} 250 ${end}`) }, 10_000),
+      ]);
+    },
+  );
+
+  it(
     "on the engine: F-067: on iPhone, a reply opens its thread and a swipe down returns to the chat",
     { tags: ["engine"] },
     async () => {
