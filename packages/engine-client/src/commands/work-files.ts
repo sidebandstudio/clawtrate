@@ -356,7 +356,11 @@ async function readFile(
           error.reason === FILE_GONE ||
           error.reason === FILE_UNREADABLE)
       ) {
-        return { status: "failed", message: error.reason, retryable: false };
+        return {
+          status: "failed",
+          message: error.reason,
+          retryable: error.reason === FILE_UNREADABLE,
+        };
       }
       throw error;
     }

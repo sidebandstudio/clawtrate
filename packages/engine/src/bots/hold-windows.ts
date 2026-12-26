@@ -366,6 +366,7 @@ export function verifyPaths(path: string, top: Seen) {
 function pathRequest(
   folders: readonly Folder[],
   file?: { name: string; entry: Seen },
+  operation: "file" | "check" = "file",
 ): Request | undefined {
   const top = folders[0] as Folder;
   if (!top.whole) return undefined;
@@ -379,7 +380,7 @@ function pathRequest(
     entries.push(file.entry);
     names.push(file.name);
   }
-  return request(file ? "file" : "folder", top.path, top.whole, names, entries);
+  return request(file ? operation : "folder", top.path, top.whole, names, entries);
 }
 
 /** Release in finally. A lost holder invalidates the whole read. */
@@ -399,25 +400,37 @@ export function holdPath(
   };
 }
 
+async function waitForReply({ worker, id, line }: Request): Promise<boolean> {
+  if (worker !== pipe) return false;
+  const slot = send(worker, id, line);
+  const reply = Promise.resolve(Atomics.waitAsync(slot, 0, 0, WAIT_MS).value);
+  pending = reply;
+  try {
+    await reply;
+    return answered(worker, slot);
+  } finally {
+    if (pending === reply) pending = undefined;
+  }
+}
+
+/** While the folder is held, check one candidate as task.files does, without blocking the engine. */
+export async function checkFolderFile(
+  folders: readonly Folder[],
+  name: string,
+  entry: Seen,
+): Promise<boolean> {
+  if (!pipe) return false;
+  const check = pathRequest(folders, { name, entry }, "check");
+  return check ? waitForReply(check).catch(() => false) : false;
+}
+
 /** Neither starting the helper nor waiting for a folder to close blocks other engine work. */
 export async function holdFolder(
   folders: readonly Folder[],
 ): Promise<(() => Promise<boolean>) | undefined> {
   const open = pathRequest(folders);
   if (!open) return undefined;
-  const { worker, id, line } = open;
-  const wait = async (message: string) => {
-    if (worker !== pipe) return false;
-    const slot = send(worker, id, message);
-    const reply = Promise.resolve(Atomics.waitAsync(slot, 0, 0, WAIT_MS).value);
-    pending = reply;
-    try {
-      await reply;
-      return answered(worker, slot);
-    } finally {
-      if (pending === reply) pending = undefined;
-    }
-  };
+  const { worker, id } = open;
   // Count the pending request too. A synchronous read can finish while we wait.
   worker.ref();
   held++;
@@ -428,9 +441,9 @@ export async function holdFolder(
   };
   let opened = false;
   try {
-    opened = await wait(line);
+    opened = await waitForReply(open);
     if (!opened) return undefined;
-    return () => wait("end " + id).finally(done);
+    return () => waitForReply({ worker, id, line: "end " + id }).finally(done);
   } finally {
     if (!opened) done();
   }

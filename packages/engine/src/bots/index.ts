@@ -18,7 +18,7 @@ import {
 import { opendir } from "node:fs/promises";
 import { join } from "node:path";
 import { steadyPathFacts, type PathFacts } from "@clawtrate/agents";
-import { holdFolder, verifyPaths } from "./hold-windows.ts";
+import { checkFolderFile, holdFolder, verifyPaths } from "./hold-windows.ts";
 import {
   AGENTS,
   BOT_FOLDER,
@@ -1512,7 +1512,10 @@ export async function listBotFolder(
     } finally {
       if (release) await release();
     }
-    if (page !== undefined) return page;
+    if (page && "entries" in page) return page;
+    // If Windows could check none of these files, use the one retry for the next page.
+    // Only a name we actually return can become the caller's cursor.
+    if (page) after = page.skipThrough;
     if (tries === FOLDER_PAGE_TRIES) {
       throw new BotError("invalid", "a folder changed while it was in use");
     }
@@ -1536,14 +1539,14 @@ async function holdFolders(id: string, folders: readonly Folder[]): Promise<() =
   };
 }
 
-/** One read of `listBotFolder`'s page; undefined when every name on it is gone, with more after. */
+/** One page, a private mark past unchecked files, or undefined if the names disappeared. */
 async function folderPage(
   id: string,
   folders: readonly Folder[],
   parts: readonly string[],
   after: string | null,
   limit: number,
-): Promise<{ entries: FolderEntry[]; next: string | null } | undefined> {
+): Promise<{ entries: FolderEntry[]; next: string | null } | { skipThrough: string } | undefined> {
   const at = folders.at(-1)?.path as string;
   // The smallest names after the mark, in order, one more than a page to tell there are more.
   const kept: string[] = [];
@@ -1566,15 +1569,29 @@ async function folderPage(
   await readNames(id, at, (name) => {
     if (page.has(name)) held.add(name);
   });
-  return guard(label(id), () => {
+  const found = guard(label(id), () => {
     confirmFolders(folders);
-    const found = new Map<string, BigIntStats>();
+    const candidates = new Map<string, BigIntStats>();
     for (const name of page) {
       // Not held by this very name, as one found by another case; or gone since it was read.
       const entry = held.has(name) ? idAt(join(at, name)) : undefined;
-      if (entry !== undefined) found.set(name, entry);
+      if (entry !== undefined) candidates.set(name, entry);
     }
     confirmFolders(folders);
+    return candidates;
+  });
+  if (process.platform === "win32") {
+    const allPresent = found.size === limit;
+    // The same page supplies @ suggestions. Check only this page, one file at a time.
+    for (const [name, entry] of found) {
+      if (entry.isFile() && !(await checkFolderFile(folders, name, entry))) found.delete(name);
+    }
+    guard(label(id), () => confirmFolders(folders));
+    if (!found.size && allPresent && kept.length > limit) {
+      return { skipThrough: kept[limit - 1]! };
+    }
+  }
+  return guard(label(id), () => {
     const entries: FolderEntry[] = [];
     let last: string | undefined;
     for (const [name, first] of found) {
@@ -1621,13 +1638,13 @@ export const WORKSPACE_SEARCH_MAX_DEPTH = 32;
 export const WORKSPACE_SEARCH_SKIPPED = [".git", "node_modules"] as const;
 const SKIPPED = new Set<string>(WORKSPACE_SEARCH_SKIPPED);
 
-/** Whether the entry at `path` is a plain file with no other name; false when it cannot be told. */
-function isOnlyName(path: string): boolean {
+/** A plain file with no other name, with its exact ID for the Windows check. */
+function onlyName(path: string): BigIntStats | undefined {
   try {
-    const entry = lstatSync(path);
-    return entry.isFile() && entry.nlink === 1;
+    const entry = idAt(path);
+    return entry?.isFile() && entry.nlink === 1n ? entry : undefined;
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -1647,7 +1664,8 @@ const fold = (text: string): string => {
  * `WORKSPACE_SEARCH_MAX_DEPTH` folders below the bot's folder, and leaves out the
  * engine's own files. `complete` is false when it stopped first: at `limit` with more to find, or
  * past `WORKSPACE_SEARCH_MAX_ENTRIES` entries (`maxEntries` in a test) or `WORKSPACE_SEARCH_MAX_MS`
- * by `now`, with a folder left out past the depth limit or when Windows cannot hold a folder.
+ * by `now`, with a folder left out past the depth limit or when Windows cannot hold a folder
+ * or check a matching file.
  * The walk's clock starts once the root is held. A folder that cannot be read, or
  * changes as it is read, is passed over, as is every one once the bot's folder is not the very one
  * its `bot.json` was read from.
@@ -1735,7 +1753,12 @@ export async function searchBotFolder(
           const engine = parts.length === 0 && ENGINE_FILES.has(entry.name);
           if (!entry.isFile() || engine || !fold(entry.name).includes(folded)) continue;
           // A file with a name elsewhere too is listed as another kind and never read: no hit.
-          if (!isOnlyName(join(at, entry.name))) continue;
+          const file = onlyName(join(at, entry.name));
+          if (!file) continue;
+          if (process.platform === "win32" && !(await checkFolderFile(folders, entry.name, file))) {
+            complete = false;
+            continue;
+          }
           if (hits.length + found.length === limit) {
             full = true;
             break;

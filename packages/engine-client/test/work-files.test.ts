@@ -97,8 +97,27 @@ describe("the files a bot changed in a task, on the engine", () => {
     expect(await me.apply({ type: "readTaskFile", key, path: "held.md" })).toEqual({
       status: "failed",
       message: FILE_UNREADABLE,
-      retryable: false,
+      retryable: true,
     });
+  });
+
+  it("#2111: a temporary read failure from an older engine keeps its message and allows another try", async () => {
+    const { me, botId, write } = await botWith([]);
+    write("plan.md", "Plan");
+    const read = me.client.read.bind(me.client);
+    me.client.read = async (kind, payload) => {
+      if (kind !== "bot.workspace.file") return read(kind, payload);
+      me.client.read = read;
+      throw new EngineRefusal(FILE_UNREADABLE);
+    };
+    const preview = () =>
+      me.apply({ type: "readWorkspaceFile", botId, path: "plan.md", size: null, key: null });
+    expect(await preview()).toEqual({
+      status: "failed",
+      message: FILE_UNREADABLE,
+      retryable: true,
+    });
+    expect(text(await preview())).toBe("Plan");
   });
 
   it("lists each by its name, reads its bytes, and lists again when the list moves", async () => {

@@ -187,6 +187,55 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     }
   });
 
+  it("#2111: the workspace page used for @ suggestions and search omit files the helper cannot check", async () => {
+    const root = tempDir("engine-checked-");
+    const skipped = "first.txt";
+    const kept = "second.txt";
+    useFolderHelper(`
+      [Console]::Out.WriteLine('ready')
+      while ($null -ne ($line = [Console]::In.ReadLine())) {
+        $words = $line.Split(' ')
+        $result = 1
+        if ($words[0] -eq 'check' -and $words[-1] -eq '${Buffer.from(skipped, "utf16le").toString("base64")}') { $result = 0 }
+        [Console]::Out.WriteLine("$($words[1]) $result")
+      }
+    `);
+    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    const { botPathFacts, createBot, listBotFolder, searchBotFolder } =
+      await import("../src/bots/index.ts");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const folder = join(root, id, "notes");
+    mkdirSync(folder);
+    for (const file of [skipped, kept]) writeFileSync(join(folder, file), "plan");
+    const close = await prepareFolderReads();
+    try {
+      expect(botPathFacts(root, id, [`notes/${skipped}`, `notes/${kept}`])).toMatchObject([
+        { unsure: true },
+        { size: 4 },
+      ]);
+      const wait = vi.spyOn(Atomics, "wait");
+      try {
+        expect(await listBotFolder(root, id, "notes", null, 10)).toMatchObject({
+          entries: [{ name: kept, kind: "file" }],
+          next: null,
+        });
+        expect(await listBotFolder(root, id, "notes", null, 1)).toMatchObject({
+          entries: [{ name: kept, kind: "file" }],
+          next: null,
+        });
+        expect(await searchBotFolder(root, id, ".txt", 1)).toEqual({
+          hits: [{ path: `notes/${kept}`, name: kept }],
+          complete: false,
+        });
+        expect(wait).not.toHaveBeenCalled();
+      } finally {
+        wait.mockRestore();
+      }
+    } finally {
+      await close();
+    }
+  });
+
   it("#2111: the first preview after an idle stop waits for a slow startup off the engine thread", async () => {
     const root = realpathSync.native(tempDir("engine-idle-"));
     const resume = join(root, "resume");
@@ -294,6 +343,8 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         $n = 0
         while ($null -ne ($line = [Console]::In.ReadLine())) {
           $op, $key = $line.Split(' ')[0,1]
+          # Only count folder holds and releases when choosing which reply to delay.
+          if ($op -eq 'check') { [Console]::Out.WriteLine("$key 1"); continue }
           if ($op -eq 'folder') {
             $held = [IO.File]::Create('${held.replaceAll("'", "''")}')
             $opened = $key
