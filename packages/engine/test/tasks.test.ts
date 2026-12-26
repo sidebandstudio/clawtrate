@@ -942,6 +942,11 @@ describe("text cut short", () => {
     return hit;
   };
 
+  it("#5887: Search keeps the tags a person typed in the excerpt", () => {
+    const message = "What does <Button> do?<br><!-- explain -->";
+    expect(found(message, "Button")).toMatchObject({ excerpt: message, excerptPlain: true });
+  });
+
   it("#3972: a search excerpt keeps code as it is written, and drops its fences and language", () => {
     const fence = "```";
     expect(

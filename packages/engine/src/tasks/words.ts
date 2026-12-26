@@ -36,7 +36,7 @@ function lostUnderscores(markdown: string, words: string): boolean {
  * it is written, and no Markdown marks, list bullets, link addresses or name of a code block's
  * language. Null when the parser can't read it, or read emphasis into a long token.
  */
-export function drawnWords(markdown: string): string | null {
+export function drawnWords(markdown: string, person: boolean): string | null {
   const stack: Nodes[] = [];
   try {
     stack.push(
@@ -52,13 +52,14 @@ export function drawnWords(markdown: string): string | null {
     if (APART.has(node.type)) words += " ";
     if (node.type === "text" || node.type === "inlineCode" || node.type === "code")
       words += node.value;
+    else if (node.type === "html" && person) words += node.value;
     else if (node.type === "break" || node.type === "html") words += " ";
     else if (node.type === "image" || node.type === "imageReference") words += node.alt ?? "";
     if (!("children" in node)) continue;
     const blocks = HOLDS_BLOCKS.has(node.type);
     for (let i = node.children.length - 1; i >= 0; i--) {
       const child = node.children[i]!;
-      const page = blocks && child.type === "html" && !NOT_SHOWN.test(child.value);
+      const page = blocks && child.type === "html" && (person || !NOT_SHOWN.test(child.value));
       stack.push(page ? { type: "code", value: child.value } : child);
     }
   }
