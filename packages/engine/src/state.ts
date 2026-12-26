@@ -35,6 +35,7 @@ import { T3_PROJECTORS, t3View } from "./t3code/record.ts";
 import { SUBSCRIPTION_PROJECTORS, subscriptionView } from "./subscriptions/record.ts";
 import { atRest } from "./tasks/at-rest.ts";
 import { chainOf } from "./tasks/chain.ts";
+import { chatRevision } from "./tasks/delete-review.ts";
 import {
   giverOf,
   type KeptReaction,
@@ -597,6 +598,8 @@ export function stateView(
       const row = stmt(db, SQL_TASK_BY_ID).get(id);
       return row === undefined ? undefined : toTask(row);
     },
+    taskDeleteRevision: (task) =>
+      chatRevision(db, task.id, task.archivedAt, turns.waitingMessages(task.id)),
     chain(taskId) {
       return chainOf(stmt(db, SQL_TASK_CHAIN).get(taskId)?.chain_json);
     },

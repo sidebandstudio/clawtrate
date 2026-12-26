@@ -295,6 +295,16 @@ export const TASK_DECIDERS: Record<string, Decider> = {
     const task = taskOf(state, command);
     if (task === undefined) return { refused: "That task does not exist." };
     if (task.isMain) return { refused: MAIN_TASK_STAYS };
+    // Older apps omit the field. A question from an older engine has null and must be asked again.
+    if (
+      "ifRevision" in command.payload &&
+      command.payload.ifRevision !== state.taskDeleteRevision(task)
+    )
+      return {
+        refused: "This chat has new messages.",
+        refusedKind: "task-changed",
+        refusedFor: task.id,
+      };
     const { events, effects } = stopTurns(state, task.id);
     // Its bot, for what the engine keeps of the task outside the record: its notes.
     const deleted: NewEvent = {

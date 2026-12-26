@@ -14,11 +14,12 @@ import {
   type MessageSearch,
   type SearchedTo,
   type PersonShown,
+  type TaskDeleteRead,
   type TaskNameOutcome,
 } from "@clawtrate/core";
 import type { Payload, Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED, type Committed } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { randomHex } from "../start-recovery.ts";
@@ -211,9 +212,23 @@ export const TASK_LIST_COMMANDS = {
       }
     return restored;
   },
-  async deleteTask(command, { client }) {
+  async readTaskDelete(command, { client }) {
     heldTo(client, command.stamp);
-    await client.command("task.delete", { taskId: command.key });
+    if (!client.state.connection.taskDeleteGuards) return null;
+    const read = client.readNow("task.delete.review", { taskId: command.key });
+    if (read === null) throw new Error(NOT_CONNECTED);
+    const review = (await read) as TaskDeleteRead;
+    heldTo(client, command.stamp);
+    if (typeof review.revision !== "string" || !review.revision) throw new NotAvailable();
+    return { ...review, title: titleOf(review.title) };
+  },
+  async deleteTask({ key, stamp, ifRevision }, { client }) {
+    heldTo(client, stamp);
+    if (ifRevision != null && !client.state.connection.taskDeleteGuards) throw new NotAvailable();
+    await client.command("task.delete", {
+      taskId: key,
+      ...(ifRevision !== undefined && { ifRevision }),
+    });
   },
   async listArchived({ botId, after }, { client }) {
     const { tasks, next } = (await client.read("tasks.archived", {

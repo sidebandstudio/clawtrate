@@ -731,6 +731,19 @@ function itemForWire(item: WorkItem): { item: WorkItem; cut: boolean } {
 
 /** Each read kind, by name. Each is in the scope table. */
 export const TASK_READERS: Record<string, Reader> = {
+  "task.delete.review"(_db, { taskId }, state) {
+    const task = typeof taskId === "string" && state.task(taskId);
+    if (!task) return { refused: "That task does not exist." };
+    return {
+      value: {
+        revision: state.taskDeleteRevision(task),
+        title: task.title,
+        active: AT_WORK.includes(task.status),
+        archivedAt: task.archivedAt,
+      },
+    };
+  },
+
   /** One bot's archived tasks, the last archived first, or with `text` those named so of any bot. */
   "tasks.archived"(db, payload) {
     const botId = optionalText(payload, "botId");

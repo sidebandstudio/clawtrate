@@ -191,6 +191,8 @@ export interface StateView
   readonly engineId: string;
   modelsThere: ModelsThere;
   task(id: string): Task | undefined;
+  /** The chat as a Delete question sees it, in this read or write. */
+  taskDeleteRevision(task: Task): string;
   /**
    * The tasks above `taskId` in its chain of starts, each with its bot, nearest first, as its own
    * row kept them when it started: none for a task nobody's task started (#3871).

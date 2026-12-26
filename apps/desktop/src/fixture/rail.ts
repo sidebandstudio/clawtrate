@@ -418,6 +418,8 @@ export function railCommands(
             );
           }
         });
+      case "readTaskDelete":
+        return later(() => null);
       case "deleteTask":
         return later(() => {
           let removedArchived = false;

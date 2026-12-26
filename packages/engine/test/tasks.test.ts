@@ -217,6 +217,154 @@ describe("the task list", () => {
   });
 });
 
+describe("the chat reviewed for Delete", () => {
+  function revision(record: EngineRecord, taskId: string): string | null {
+    const read = record.readers()["task.delete.review"]?.({ taskId });
+    if (!read || !("value" in read)) return null;
+    return (read.value as { revision: string }).revision;
+  }
+
+  function working() {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    const reply = (text: string, messageId = "reply") =>
+      run(record, "turn.message", { turnId, messageId, text });
+    return { record, taskId, turnId, reply };
+  }
+
+  it("#5911: a waiting message survives Delete even while the same run is still working", () => {
+    const { record, taskId } = working();
+    const ifRevision = revision(record, taskId);
+    say(record, taskId, "Next");
+    const before = record.snapshot(taskId);
+    expect(before.turns.map((turn) => turn.status)).toEqual(["running", "queued"]);
+    expect(run(record, "task.delete", { taskId, ifRevision })).toMatchObject({
+      events: [],
+      receipt: { status: "refused", refusedKind: "task-changed" },
+    });
+    expect(record.snapshot(taskId)).toEqual(before);
+  });
+
+  it("#5911: the first words of another reply need a fresh Delete even in the same run", () => {
+    const { record, taskId, reply } = working();
+    reply("First");
+    const ifRevision = revision(record, taskId);
+    reply("Second", "another");
+    const payload = { taskId, ifRevision };
+    const command = { id: "delete", kind: "task.delete", payload, at: 3000 };
+    for (let attempt = 0; attempt < 2; attempt++)
+      expect(record.commit(command).receipt.refusedKind).toBe("task-changed");
+    expect(record.snapshot(taskId).messages.map(({ text }) => text)).toEqual([
+      "Hi",
+      "First",
+      "Second",
+    ]);
+  });
+
+  it("#5911: a reply growing under the same message id leaves Delete good", () => {
+    const { record, taskId, reply } = working();
+    const ifRevision = revision(record, taskId);
+    reply("One");
+    expect(revision(record, taskId)).toBe(ifRevision);
+    reply("One more word");
+    expect(record.snapshot(taskId).messages.at(-1)?.text).toBe("One more word");
+    expect(revision(record, taskId)).toBe(ifRevision);
+    expect(run(record, "task.delete", { taskId, ifRevision }).receipt.status).toBe("accepted");
+    expect(listed(record, taskId)).toBeUndefined();
+    expect(ifRevision).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it("#5911: a run starting after the question leaves its message and work alone", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const turnId = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
+    const ifRevision = revision(record, taskId);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    expect(run(record, "task.delete", { taskId, ifRevision }).receipt.refusedKind).toBe(
+      "task-changed",
+    );
+    expect(record.snapshot(taskId).turns).toMatchObject([
+      { status: "running", stopRequested: false },
+    ]);
+  });
+
+  it("#5911: a new question in the same run prevents Delete from closing it", () => {
+    const { record, taskId, turnId } = working();
+    const ifRevision = revision(record, taskId);
+    run(record, "turn.request", {
+      turnId,
+      requestId: "one",
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+    });
+    expect(run(record, "task.delete", { taskId, ifRevision }).receipt.refusedKind).toBe(
+      "task-changed",
+    );
+    expect(record.snapshot(taskId).requests).toMatchObject([{ id: "one", status: "open" }]);
+  });
+
+  it("#5911: Delete still works after settling and reopening without adding anything", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const ifRevision = revision(record, taskId);
+    run(record, "task.archive", { taskId });
+    run(record, "task.restore", { taskId });
+    expect(record.prune(1_000_000_000_000)).toBeGreaterThan(0);
+    expect(revision(record, taskId)).toBe(ifRevision);
+    expect(run(record, "task.delete", { taskId, ifRevision }).receipt.status).toBe("accepted");
+    expect(ifRevision).toEqual(expect.any(String));
+  });
+
+  it("#5911: Delete on an earlier settlement leaves a later settlement alone", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    run(record, "task.archive", { taskId }, 2000);
+    const ifRevision = revision(record, taskId);
+    run(record, "task.restore", { taskId }, 3000);
+    run(record, "task.archive", { taskId }, 4000);
+    expect(run(record, "task.delete", { taskId, ifRevision }).receipt.refusedKind).toBe(
+      "task-changed",
+    );
+    expect(record.snapshot(taskId).task?.archivedAt).toBe(4000);
+  });
+
+  it("#5911: an older app can delete by id and a new app with an older list asks again", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    expect(run(record, "task.delete", { taskId, ifRevision: null }).receipt.refusedKind).toBe(
+      "task-changed",
+    );
+    expect(run(record, "task.delete", { taskId }).receipt.status).toBe("accepted");
+    expect(listed(record, taskId)).toBeUndefined();
+  });
+
+  it("#5911: Delete reads a short revision even after forty thousand messages", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    const taskId = newTask(record);
+    const db = new DatabaseSync(path);
+    try {
+      db.prepare(
+        `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM n WHERE i < 40000)
+         INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+         SELECT 'note-' || i, ?, 'bot', 'Note ' || i, 'whole', i, i FROM n`,
+      ).run(taskId);
+      const ifRevision = revision(record, taskId);
+      expect(ifRevision).toMatch(/^[a-f0-9]{64}$/);
+      db.prepare("UPDATE messages SET id = 'new' WHERE id = 'note-40000'").run();
+      expect(run(record, "task.delete", { taskId, ifRevision }).receipt.refusedKind).toBe(
+        "task-changed",
+      );
+    } finally {
+      db.close();
+    }
+  });
+});
+
 describe("archiving and deleting", () => {
   it("refuses to archive a task with a running turn unless told to stop it", () => {
     const record = testRecord();

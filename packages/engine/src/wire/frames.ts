@@ -4648,6 +4648,7 @@ export type RefusedReason = "protocol" | "credential" | "malformed" | "revoked";
 /**
  * What a refusal is about, beside its sentence, for a client to act on: `active-run`, a task that
  * has a turn running or a question open, which `task.archive` without `stop` leaves alone;
+ * `task-changed`, a Delete that needs a new decision on the chat as it is now;
  * `undo-blocked`, an Undo on a bot's routine line that something made since is in the way of, which
  * works again once that is deleted, so the line keeps its Undo; `undo-unfinished`, an Undo of a
  * bot's own setting whose file or record failed, which may work when pressed again, so its line
@@ -4665,6 +4666,7 @@ export type ConnectionRefusal =
   | "nothing-granted";
 export type RefusalKind =
   | "active-run"
+  | "task-changed"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -4744,6 +4746,8 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /** `task.delete.review` gives the revision checked by `task.delete`. */
+      taskDeleteGuards?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
        * `on` says for a bot on each agent program whether it can ask about those (`own`), the

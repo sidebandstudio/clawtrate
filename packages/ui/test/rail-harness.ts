@@ -41,6 +41,10 @@ export function setUpRailWorld() {
   const hadFrame = "requestAnimationFrame" in globalThis;
   const prevLocalStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   const localStorageStub = {
+    get length() {
+      return storage.size;
+    },
+    key: (at: number) => [...storage.keys()][at] ?? null,
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => {
       storage.set(key, value);

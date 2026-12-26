@@ -230,7 +230,7 @@ export function roleRefusal(
   if (kind === "checkin.run") return RUN_REFUSED;
   if (kind === "usage.buckets" || kind === "bot.week") return USAGE_REFUSED;
   if (kind === "task.main.new") return NEW_MAIN_REFUSED;
-  return kind === "task.delete" ? DELETE_REFUSED : undefined;
+  return kind === "task.delete" || kind === "task.delete.review" ? DELETE_REFUSED : undefined;
 }
 
 /**

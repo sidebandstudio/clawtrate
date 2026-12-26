@@ -158,6 +158,7 @@ import {
   type ArchivedPlace,
   type ArchivedTogether,
   type ArchiveResult,
+  type TaskDeleteRead,
 } from "./task-actions.ts";
 import {
   MAX_FILES_READ_PER_RUN,
@@ -1724,8 +1725,10 @@ export type BridgeCommand =
    */
   | { type: "archiveTasks"; keys: string[]; stamp: GatewayStamp }
   | { type: "restoreTasks"; archived: ArchivedTogether[]; stamp: GatewayStamp }
-  /** Delete a task and its transcript, stopping an active run first. `stamp` as for archiving. */
-  | { type: "deleteTask"; key: string; stamp: GatewayStamp }
+  /** Read what Delete would take now. Null on an engine from before the read. */
+  | { type: "readTaskDelete"; key: string; stamp: GatewayStamp }
+  /** Delete the chat as reviewed. Older callers omit the revision. */
+  | { type: "deleteTask"; key: string; stamp: GatewayStamp; ifRevision?: string | null }
   /** A bot's archived tasks, read now, the newest first; with `after`, those archived before it. */
   | { type: "listArchived"; botId: string; after?: ArchivedPlace }
   /**
@@ -2388,6 +2391,7 @@ export type BridgeResultByType = {
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
+  readTaskDelete: TaskDeleteRead | null;
   deleteTask: void;
   listArchived: ArchivedList;
   changeSidebar: void;
@@ -2773,6 +2777,13 @@ export function refusedActiveRun(error: unknown): boolean {
   );
 }
 
+/** Delete needs a new decision on the chat as it is now. */
+export function refusedTaskChanged(error: unknown): boolean {
+  return (
+    typeof error === "object" && error !== null && "kind" in error && error.kind === "task-changed"
+  );
+}
+
 /**
  * An Undo on a bot's routine line refused while something made since is in the way of it: deleting
  * that lets Undo work, so the line keeps its Undo. Said by the error's own field (an engine's
@@ -2860,6 +2871,7 @@ export function refusedWeekLimit(error: unknown): WeekLimitRefused | null {
 /** What a refusal is about, as a field that crosses a host with it. */
 export type RefusedKind =
   | "active-run"
+  | "task-changed"
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
@@ -2957,7 +2969,9 @@ export function refusalFields(error: unknown): {
               ? "send-unsure"
               : takenBackSend(error)
                 ? "send-taken-back"
-                : null;
+                : refusedTaskChanged(error)
+                  ? "task-changed"
+                  : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -6055,11 +6069,20 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stop: flag(command.stop),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "readTaskDelete":
+      return {
+        type: "readTaskDelete",
+        key: sessionKey(command.key),
+        stamp: gatewayStampOf(command.stamp),
+      };
     case "deleteTask":
       return {
         type: "deleteTask",
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
+        ...(command.ifRevision !== undefined && {
+          ifRevision: command.ifRevision === null ? null : id(command.ifRevision, "task revision"),
+        }),
       };
     case "archiveTasks":
       return {

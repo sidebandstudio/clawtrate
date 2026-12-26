@@ -1642,6 +1642,7 @@ const connection = object<ConnectionState>()({
   unknownAccounts: FLAG,
   pageRevisions: FLAG,
   botEdits: FLAG,
+  taskDeleteGuards: FLAG,
   askFirst: json(2_048),
   queueSends: FLAG,
   handTo: FLAG,

@@ -8,6 +8,7 @@ import type {
   RoutineGroup,
   SidebarState,
   Task,
+  TaskDeleteRead,
 } from "@clawtrate/core";
 import {
   ACTIVE_RUN_MESSAGE,
@@ -21,6 +22,7 @@ import {
   namedInAutoLabel,
   pastFailures,
   refusedActiveRun,
+  refusedTaskChanged,
   routinesUnder,
   taskLinkMarkdown,
   threadLinkMarkdown,
@@ -1684,7 +1686,12 @@ export const Rail = memo(function Rail({
   };
 
   /** After a task left the list: F-424's Main when it was the last, then focus where it was. */
-  const afterRemoval = async (bot: Bot, task: Task, remaining: Task[], next: string | null) => {
+  const afterRemoval = async (
+    bot: Bot,
+    task: Pick<Task, "key">,
+    remaining: Task[],
+    next: string | null,
+  ) => {
     if (bridge.getState().botHomeId !== botHomeId) return;
     if (remaining.length === 0 && !bot.cantStartMain) {
       const { key } = await bridge.invoke({ type: "newMainTask", botId: bot.id });
@@ -1810,47 +1817,56 @@ export const Rail = memo(function Rail({
 
   const remove = (
     bot: Bot,
-    task: { key: string; title: string; status?: Task["status"]; archivedAt?: number | null },
+    task: Task | ArchivedTask,
     trigger: HTMLElement | null,
-    listed: boolean,
     // Where the row was read; a menu that holds its task passes the stamp it opened with.
     shown: ShownStamp = listedOn(),
   ) => {
-    const tasks = tasksByBot[bot.id] ?? [];
-    const remaining = tasks.filter((other) => other.key !== task.key);
-    // The row focus moves to: a task listed under the bot, never its main conversation, which has
-    // no row (the bot's own row takes focus then).
-    const next = neighbour(tasksBeside(tasks, task.key), task.key);
-    const question = deleteQuestion(
-      task.title,
-      bot.name,
-      task.status !== undefined && isActive({ status: task.status }),
-      engineMachine(connection),
-    );
-    setDialog({
-      botId: bot.id,
-      title: question.title,
-      body: question.body.map((line) => <p key={line}>{line}</p>),
-      confirm: { label: question.confirm, tone: "danger" },
-      onConfirm: async () => {
-        await bridge.invoke({
-          type: "deleteTask",
-          key: task.key,
-          stamp: await screenStamp(bridge, shown),
-        });
-        // Its passages quoted with "Ask about this" go with it, and what was typed in it.
-        dropQuotes(shown.gatewayId, task.key);
-        forgetWords(shown.gatewayId, task.key);
-        taskDeleted(shown.gatewayId, task.key);
-        setAnnouncement(TASK_SAID.deleted(task.title));
-        if (listed) await afterRemoval(bot, task as Task, remaining, next);
-        else {
-          goneFromArchive(task);
-          setFocusTask({ key: null, bot: bot.id });
-        }
-      },
-      returnTo: trigger,
-    });
+    const { key } = task;
+    const read = async () =>
+      bridge.invoke({ type: "readTaskDelete", key, stamp: await screenStamp(bridge, shown) });
+    const ask = (review: TaskDeleteRead | null, changed = false): DialogSpec => {
+      const title = review?.title ?? task.title;
+      const active = review?.active ?? ("status" in task && isActive(task));
+      const question = deleteQuestion(title, bot.name, active, engineMachine(connection));
+      if (changed) question.body.unshift("This chat has new messages.");
+      // Freeze this question's revision even while the list changes underneath it.
+      const ifRevision = review?.revision ?? null;
+      const settled = review ? review.archivedAt !== null : "archivedAt" in task;
+      return {
+        botId: bot.id,
+        title: question.title,
+        body: question.body.map((line) => <p key={line}>{line}</p>),
+        confirm: { label: question.confirm, tone: "danger" },
+        onConfirm: async () => {
+          const stamp = await screenStamp(bridge, shown);
+          const tasks = bridge.getState().tasksByBot[bot.id] ?? [];
+          try {
+            await bridge.invoke({ type: "deleteTask", key, stamp, ifRevision });
+          } catch (error) {
+            if (!refusedTaskChanged(error)) throw error;
+            const fresh = await read();
+            if (!fresh) throw error;
+            return ask(fresh, true);
+          }
+          // Only a deletion takes its quotes and draft with it.
+          dropQuotes(shown.gatewayId, key);
+          forgetWords(shown.gatewayId, key);
+          taskDeleted(shown.gatewayId, key);
+          setAnnouncement(TASK_SAID.deleted(title));
+          if (!settled) {
+            const remaining = tasks.filter((other) => other.key !== key);
+            await afterRemoval(bot, task, remaining, neighbour(tasksBeside(tasks, key), key));
+          } else {
+            if (review) goneFromArchive({ key, archivedAt: review.archivedAt });
+            else if ("archivedAt" in task) goneFromArchive(task);
+            setFocusTask({ key: null, bot: bot.id });
+          }
+        },
+        returnTo: trigger,
+      };
+    };
+    setDialog({ ...ask(null), prepare: async () => ask(await read()) });
   };
 
   /** Reopen a settled task (the engine's restore): `open` opens its conversation too. */
@@ -2771,7 +2787,7 @@ export const Rail = memo(function Rail({
               onSelect: () => {
                 const trigger = menu?.trigger ?? null;
                 setMenu(null);
-                remove(bot, only, trigger, true);
+                remove(bot, only, trigger);
               },
             },
           ]
@@ -2962,7 +2978,7 @@ export const Rail = memo(function Rail({
               tone: "danger" as const,
               onSelect: () => {
                 close();
-                remove(bot, task, trigger, true);
+                remove(bot, task, trigger);
               },
             },
           ]
@@ -3001,7 +3017,7 @@ export const Rail = memo(function Rail({
               tone: "danger" as const,
               onSelect: () => {
                 setMenu(null);
-                remove(bot, task, trigger, false, shown);
+                remove(bot, task, trigger, shown);
               },
             },
           ]

@@ -2,13 +2,22 @@
 // engine in this process.
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { ActiveRunError, MAX_HISTORY_ITEMS, tasksUnderBot, type Task } from "@clawtrate/core";
+import {
+  ActiveRunError,
+  MAX_HISTORY_ITEMS,
+  bridgeError,
+  parseBridgeCommand,
+  refusalFields,
+  tasksUnderBot,
+  type Task,
+} from "@clawtrate/core";
 import { SEARCH_SCAN_ROWS } from "@clawtrate/engine";
 import { describe, expect, it, vi } from "vitest";
 import type { EngineClient } from "../src/client.ts";
 import { TASK_LIST_COMMANDS } from "../src/commands/task-list.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { NO_SUCH_TASK } from "../src/fold/transcript.ts";
+import { RETRY_FIRST_MS } from "../src/index.ts";
 import { EngineRefusal } from "../src/requests.ts";
 import { bot, connected, engine, peer, SECRET, stamp, until, type Peer } from "./engine.ts";
 
@@ -129,6 +138,57 @@ describe("the task list on the engine", () => {
     expect([gone.items, gone.runs, gone.error]).toEqual([[], [], NO_SUCH_TASK]);
     expect((await me.apply({ type: "listArchived", botId })).tasks).toEqual([]);
   });
+
+  it.each([false, true])(
+    "#5911: a lost Delete keeps its original revision on reconnect, older engine = %s",
+    async (older) => {
+      const { address } = await engine([[{ type: "say", pieces: ["Done."] }]]);
+      const writer = await peer(address);
+      const botId = await bot(writer);
+      const { key } = await writer.apply({ type: "newTask", botId, label: "Plan" });
+      let lost = true;
+      const me = await peer(address, {
+        withhold: (frame) => lost && frame.kind === "task.delete",
+        reshape(frame) {
+          if (!lost && older && frame.t === "welcome") delete frame.taskDeleteGuards;
+          // What a refusal says is immaterial.
+          if (frame.kind === "task-changed") frame.reason = "Changed elsewhere.";
+        },
+      });
+      await until(me.client, () => row(me, botId, key));
+      const shown = await me.apply({ type: "readTaskDelete", key, stamp: stamp(me.client) });
+      const command = parseBridgeCommand({
+        type: "deleteTask",
+        key,
+        stamp: stamp(me.client),
+        ifRevision: shown?.revision ?? null,
+      });
+      const sent = () =>
+        me.sockets.flatMap(({ sent }) => sent).filter((frame) => frame.kind === "task.delete");
+      const result = me.apply(command).catch((error: unknown) => error);
+      await expect.poll(() => sent().length).toBe(1);
+      me.sockets.at(-1)!.socket.terminate();
+      await until(me.client, (state) => state.connection.status === "reconnecting");
+      await writer.apply({ type: "openSession", key });
+      await sendAll(writer, key, ["Keep this"]);
+      await settled(writer, botId, [key]);
+      lost = false;
+      me.clock.advance(RETRY_FIRST_MS);
+      if (older) {
+        expect(await result).toBeInstanceOf(OutcomeUnknownError);
+        expect(sent()).toHaveLength(1);
+      } else {
+        const fields = refusalFields(await result);
+        expect(fields).toEqual({ kind: "task-changed", taskId: key });
+        const error = bridgeError("Changed", key, undefined, false, false, fields.kind);
+        expect(error).toMatchObject(fields);
+        expect(sent()).toEqual([sent()[0], sent()[0]]);
+      }
+      expect(shown?.revision).toEqual(expect.any(String));
+      expect(sent()[0]?.payload).toEqual({ taskId: key, ifRevision: shown?.revision });
+      expect(row(writer, botId, key)?.status).toBe("done");
+    },
+  );
 
   it("finds a sent message and its reply, in the shape the palette reads", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["Tomatoes like ", "sun."] }]]);

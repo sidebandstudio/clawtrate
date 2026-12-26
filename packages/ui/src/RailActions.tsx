@@ -37,6 +37,8 @@ export type DialogSpec = {
   body: ReactNode;
   /** The confirming action. */
   confirm: { label: string; tone?: "danger" };
+  /** Delete can't be confirmed until the engine has answered this read. */
+  prepare?: () => Promise<DialogSpec>;
   /**
    * A name to type (a new section). `initial` fills it, selected; `optional`
    * lets it be confirmed empty; `hint` is said under it.
@@ -49,8 +51,8 @@ export type DialogSpec = {
     optional?: boolean;
     hint?: string;
   };
-  /** Runs the action; a refusal stays in the dialog as its error. */
-  onConfirm: (value: string) => Promise<void>;
+  /** A changed chat needs a fresh decision. Other failures stay in the dialog as its error. */
+  onConfirm: (value: string) => Promise<void | DialogSpec>;
   /** Where focus goes when the dialog closes without acting. */
   returnTo: HTMLElement | null;
 };
@@ -62,23 +64,42 @@ export type DialogSpec = {
  * While its action runs, the buttons wait and say so.
  */
 export function RailDialog({
-  spec,
+  spec: initial,
   onClose,
 }: {
   spec: DialogSpec;
   onClose: (acted: boolean) => void;
 }) {
   const ref = useRef<HTMLElement>(null);
+  const [again, setAgain] = useState<DialogSpec | null>(null);
+  const spec = again ?? initial;
   const [value, setValue] = useState(spec.field?.initial ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const reading = spec.prepare !== undefined;
+
+  useEffect(() => {
+    if (!spec.prepare) return;
+    let live = true;
+    void spec.prepare().then(
+      (ready) => {
+        if (live) setAgain(ready);
+      },
+      (failure: unknown) => {
+        if (live) setError(failure instanceof Error ? failure.message : String(failure));
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [spec]);
 
   useEffect(() => {
     const dialog = ref.current;
     const field = dialog?.querySelector<HTMLInputElement>(".rail-dialog-field input");
     (field ?? dialog?.querySelector<HTMLElement>('[data-role="cancel"]'))?.focus();
     field?.select();
-  }, []);
+  }, [spec]);
 
   const cancel = () => {
     if (busy) return;
@@ -87,7 +108,7 @@ export function RailDialog({
   };
 
   const confirm = async () => {
-    if (busy) return;
+    if (busy || reading) return;
     if (spec.field && !spec.field.optional && !value.trim()) {
       setError(`${spec.field.label} is empty.`);
       return;
@@ -95,8 +116,11 @@ export function RailDialog({
     setBusy(true);
     setError(null);
     try {
-      await spec.onConfirm(value);
-      onClose(true);
+      const next = await spec.onConfirm(value);
+      if (next) {
+        setAgain(next);
+        setBusy(false);
+      } else onClose(true);
     } catch (failure) {
       setBusy(false);
       setError(failure instanceof Error ? failure.message : String(failure));
@@ -149,7 +173,7 @@ export function RailDialog({
         aria-modal="true"
         aria-labelledby="rail-dialog-title"
         aria-describedby="rail-dialog-body"
-        aria-busy={busy || undefined}
+        aria-busy={busy || (reading && !error) || undefined}
         data-testid="rail-dialog"
         onKeyDown={onKey}
       >
@@ -199,10 +223,10 @@ export function RailDialog({
             className="button"
             data-variant={spec.confirm.tone === "danger" ? "danger" : "primary"}
             data-role="confirm"
-            disabled={busy}
+            disabled={busy || reading}
             onClick={() => void confirm()}
           >
-            {busy ? "Working…" : spec.confirm.label}
+            {busy || (reading && !error) ? "Working…" : spec.confirm.label}
           </button>
         </div>
       </section>

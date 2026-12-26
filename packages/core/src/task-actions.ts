@@ -26,6 +26,14 @@ export function mainTaskKey(botId: string): string {
 /** What an archive did beyond archiving: a run that had just started was stopped by it. */
 export type ArchiveResult = { stoppedRun: boolean };
 
+/** What the engine saw when the Delete question opened. */
+export type TaskDeleteRead = {
+  revision: string;
+  title: string;
+  active: boolean;
+  archivedAt: number | null;
+};
+
 /** An archived task, as the Archived group shows it. */
 export type ArchivedTask = {
   key: string;

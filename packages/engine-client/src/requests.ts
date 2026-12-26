@@ -67,6 +67,7 @@ export class EngineRefusal extends Error {
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "active-run" ||
+  kind === "task-changed" ||
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
@@ -114,6 +115,7 @@ type Support = Pick<
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
+  | "taskDeleteGuards"
   | "queueSends"
 >;
 
@@ -132,6 +134,7 @@ export function canRepeat(
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
+  if (kind === "task.delete" && payload.ifRevision != null) return now.taskDeleteGuards === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&
     payload.ifChange !== undefined &&
