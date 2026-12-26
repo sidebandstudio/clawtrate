@@ -1,0 +1,43 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "Computers":
+  - heading "Computers" [level=3]
+  - button "Add computer"
+  - status: This device wasn't removed yet. Clawtrate tries again when it next connects to Studio. You can also remove it on Studio, in its list of devices.
+  - group "Where your bots live":
+    - heading "Where your bots live" [level=4]
+    - button "This Mac Your bots This device · main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands"
+    - text: Running
+  - group "Paired with this Mac":
+    - heading "Paired with this Mac" [level=4]
+    - button "Phones and other computers Paired": Phones and other computers iPhone Paired
+    - paragraph: Open a computer to check its connection or switch to it.
+  - link "Get the iPhone app on TestFlight":
+    - /url: https://testflight.apple.com/join/eHGeScRV
+  - button "Show QR code"
+  - status
+- status
