@@ -232,5 +232,27 @@ export function modelChangeWords(
   return `${EFFORT_LABEL} changed to ${effortWord}${next}`;
 }
 
+/** Whether a change's answer never came, or no read after it showed it: nobody knows if it took. */
+export const unsure = (error: unknown): boolean =>
+  error instanceof Error &&
+  (error.name === "OutcomeUnknownError" || /didn't confirm|^Couldn't confirm/.test(error.message));
+
+/**
+ * The grey line of a change that didn't go through, for a person who has left the place it was made
+ * in: the chat's messages go on under the old model, so the chat says it. `reason` is the refusal's
+ * words as they may be shown.
+ */
+export function modelChangeFailed(patch: TaskModelPatch, error: unknown, reason: string): string {
+  const what =
+    patch.fastMode !== undefined
+      ? "fast mode"
+      : patch.model !== undefined
+        ? "the model"
+        : "how hard it thinks";
+  return unsure(error)
+    ? `Couldn't confirm the change to ${what}`
+    : `Couldn't change ${what}: ${reason}`;
+}
+
 /** The changes kept now (for tests). */
 export const keptModelChanges = current;

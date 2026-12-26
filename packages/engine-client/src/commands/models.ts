@@ -157,12 +157,14 @@ export const MODEL_COMMANDS = {
           : model;
     const own = id === null || id === DEFAULT_MODEL || (id === bot.model && !needsModel(bot));
     const before = client.state.tasksByBot[botId]?.find((each) => each.key === key);
-    await client.command("task.model.set", {
+    const { at } = await client.command("task.model.set", {
       taskId: key,
       ...(model === undefined ? {} : { model: own ? null : id }),
       ...(thinkingLevel === undefined ? {} : { effort: thinkingLevel }),
       ...(fastMode === undefined ? {} : { fast: fastMode }),
     });
-    return { at: Date.now(), patch: command.patch, previousEffort: before?.effort ?? null };
+    // The engine's time, as its messages': this device's clock may be off, and the chat's line of
+    // the change stands by it.
+    return { at: at ?? Date.now(), patch: command.patch, previousEffort: before?.effort ?? null };
   },
 } satisfies Handlers;
