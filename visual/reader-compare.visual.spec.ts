@@ -90,6 +90,40 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`compare-lines-unwrapped-dark-${size.name}.png`);
     });
 
+    test("#1583: closing Compare with Find open keeps the reading place until Next", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: size.width, height: 560 });
+      await openNotes(page);
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      const count = reader(page).locator(".find-count");
+      await field.fill("yourselves");
+      await expect(count).toHaveText("1 of 1");
+      const pane = page.locator(".work-sections");
+      await pane.evaluate((element) => (element.scrollTop = element.scrollHeight));
+      await settle(page);
+      const read = await pane.evaluate((element) => element.scrollTop);
+      expect(read).toBeGreaterThan(300);
+
+      await compareWith(page);
+      await choice(page, 1).click();
+      await expect(count).toHaveText("1 of 2");
+      await reader(page).getByTestId("compare-close").click();
+      await expect(count).toHaveText("1 of 1");
+      await settle(page);
+      expect(
+        Math.abs((await pane.evaluate((element) => element.scrollTop)) - read),
+      ).toBeLessThanOrEqual(1);
+      const match = reader(page).getByText(/Start before 6:30/);
+      await expect(match).not.toBeInViewport();
+      await expect(pane).toHaveScreenshot(`compare-return-dark-${size.name}.png`);
+
+      // Next still brings the only match back into view.
+      await field.press("Enter");
+      await expect(match).toBeInViewport();
+    });
+
     test("F-638: two files that are the same, and two too long to compare, say so and match their baselines", async ({
       page,
     }) => {
