@@ -57,6 +57,7 @@ async function rest(page: Page) {
 type Item = { id: string; files?: Array<{ name: string }> };
 type Fixture = {
   clawtrateFixture: {
+    invoke(command: { type: string; artifactId?: string }): Promise<unknown>;
     setState(change: (state: { transcripts: Record<string, { items: Item[] }> }) => unknown): void;
   };
 };
@@ -181,6 +182,33 @@ test.describe("reader steps light", () => {
 
 test.describe("reader steps behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1501: leaving a gone file announces the position shown on the new file", async ({
+    page,
+  }) => {
+    await open(page);
+    await page.evaluate(() => {
+      const bridge = (window as unknown as Fixture).clawtrateFixture;
+      const invoke = bridge.invoke.bind(bridge);
+      const report = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
+      bridge.invoke = (command) =>
+        command.type === "readChatFile" && command.artifactId === report
+          ? Promise.resolve({ status: "failed", message: "This file is gone.", gone: true })
+          : invoke(command);
+    });
+    const announcement = page.getByTestId("work-announcer");
+    await show(page, "disk-report.md");
+    await expect(reader(page).getByTestId("artifact-failed")).toContainText("This file is gone.");
+    await next(page).click();
+    await expect(place(page)).toHaveText("File 5 of 7");
+    await expect(announcement).toHaveText("disk_sizes.py, File 5 of 7");
+    await show(page, "disk-report.md");
+    await previous(page).click();
+    await expect(place(page)).toHaveText("File 4 of 7");
+    await expect(announcement).toHaveText("route.csv, File 4 of 7");
+    await next(page).click();
+    await expect(heading(page)).toHaveText("disk_sizes.py");
+  });
 
   test("F-633: Next opens the file below in the conversation and the place reads File 2 of 8, passing by files that can't be opened; focus stays on Next and the new file and place are announced", async ({
     page,

@@ -415,6 +415,7 @@ export function FilesTab({
         )
       : [];
   const stepFocus = useRef<Step | null>(null);
+  const announceStep = useRef<ArtifactRequest | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
     // A file the group opened, or one restored with its task, has no request in the pane.
@@ -423,11 +424,17 @@ export function FilesTab({
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
     stepFocus.current = to;
+    announceStep.current = moved;
     focusNext.current = null;
     setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));
-    const at = from.at + (to === "previous" ? -1 : 1);
-    announce(`${target.file.name}, ${placeWords({ at, count: from.count })}`);
   };
+  // Announce the place the new reader shows. A gone file drops out of the count as we leave it.
+  useEffect(() => {
+    if (level.kind !== "artifact" || level.request !== announceStep.current) return;
+    announceStep.current = null;
+    const name = level.request.file.name;
+    announce(place ? `${name}, ${placeWords(place)}` : name);
+  }, [level, place, announce]);
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
