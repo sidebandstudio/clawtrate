@@ -1973,8 +1973,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           const lost = went.sends > 0 && error instanceof OutcomeUnknownError;
           // Its answer came, and only the shell's catching up to it was lost: the engine took it.
           const answered = lost && error.made !== undefined;
+          // An answer that doesn't come in time leaves it unknown too.
           const found =
-            lost && took !== null && !going.arrived ? await took(taskId, id, after) : null;
+            lost && took !== null && !going.arrived
+              ? await took(taskId, id, after).catch(() => null)
+              : null;
           if (found === true) {
             going.arrived = true;
             sendings.delete(id);
@@ -2070,14 +2073,21 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         stop = store.subscribe(check);
         check();
       });
-      const record = await Promise.race([read, stopped]);
-      stop();
-      client.unfollow(taskId, true);
+      let cancel = () => {};
+      const late = new Promise<never>((_resolve, fail) => {
+        cancel = clock.after(LAST_LOOK_MS, () => fail(new OutcomeUnknownError()));
+      });
+      const record = await Promise.race([read, stopped, late]).finally(() => {
+        cancel();
+        stop();
+        client.unfollow(taskId, true);
+      });
       if (record === null) return null;
       const { messages, earlier } = record;
       if (messages.some((message) => message.commandId === id)) return true;
       const whole = !earlier || messages.some((message) => message.id === after);
-      return namesCommands && whole ? false : null;
+      // No task: it is gone, or this device may not see it, which looks the same.
+      return namesCommands && whole && record.task !== null ? false : null;
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);

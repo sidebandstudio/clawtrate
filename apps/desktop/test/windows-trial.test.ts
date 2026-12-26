@@ -43,9 +43,11 @@ import {
   type Look,
   type Walk,
 } from "../../../e2e-packaged/windows-beta/first-window.ts";
+import { feedReadBy, TWO_FILES_CASE } from "../../../e2e-packaged/windows-beta/staging.ts";
 import { restartNoteOf } from "../../../packages/ui/src/live.ts";
 import { sha512Base64 } from "../packaging/feed.ts";
 import { OUTCOMES, type Outcome, type ResultRecord } from "../packaging/windows-beta.ts";
+import { checkTrialRecord, TRIAL_RECORD_NAME, TRIAL_WORKFLOW } from "../packaging/trial-record.ts";
 import { signWindowsFeed, WINDOWS_BETA_FEED_URL } from "../packaging/windows-feed.ts";
 import {
   bundle,
@@ -55,6 +57,7 @@ import {
   caseResults,
   checkStagingFeeds,
   INPUTS_JOB,
+  ONE_FILE_CASES,
   trialRecord,
   type CaseResult,
   main,
@@ -65,6 +68,7 @@ import {
   unbundle,
   type Signed,
   type TrialBuilds,
+  type TrialRecord,
 } from "../packaging/windows-trial.ts";
 
 function keyPair() {
@@ -366,6 +370,104 @@ describe("the trial's result record", () => {
     expect(base(passed, "failure").verdict).toBe("failed");
   });
 
+  /** Each case's file as trial.ts writes it, where the predecessor runs `from` and all pass. */
+  const reading = (from: string, spoil: (name: Outcome) => object = () => ({})) =>
+    base(
+      caseResults(attempts(1), rows(1), 202, 1, (id) => {
+        const name = OUTCOMES[id % 100]!;
+        const version = name === "older-version-refused" ? "0.3.1" : from;
+        const one = "/updates/channel/beta/windows/feed.signed";
+        const two = [one.replace("signed", "json"), one.replace("signed", "json.sig")];
+        const read = version === "0.2.232" ? two : name === TWO_FILES_CASE ? [one, ...two] : [one];
+        const { seen } = feedReadBy(name, version, read);
+        return { case: name, outcome: "passed", feedRead: seen, ...spoil(name) };
+      }),
+    );
+
+  it("#5499: the record says the one feed file is proven when both builds read it in every case that serves it", () => {
+    expect([...ONE_FILE_CASES]).toEqual(OUTCOMES.filter((name) => name !== TWO_FILES_CASE));
+    const all = reading("0.3.0");
+    expect(all.verdict).toBe("passed");
+    expect(all.oneFeedFile).toEqual({
+      proven: true,
+      cases: {
+        "idle-upgrade": { version: "0.3.0", proven: true },
+        "changed-installer-refused": { version: "0.3.0", proven: true },
+        "bad-signature-refused": { version: "0.3.0", proven: true },
+        "older-version-refused": { version: "0.3.1", proven: true },
+      },
+    });
+    // The site takes the record as the trial writes it.
+    const { tag, version, installer } = all.candidate;
+    expect(() =>
+      checkTrialRecord(Buffer.from(JSON.stringify(all)), { tag, version, installer }),
+    ).not.toThrow();
+  });
+
+  it("#5499: a trial from an older build passes and proves nothing of the one feed file", () => {
+    const old = reading("0.2.232");
+    expect(old.verdict).toBe("passed");
+    expect(old.oneFeedFile.proven).toBe(false);
+    expect(old.oneFeedFile.cases["idle-upgrade"]).toEqual({ version: "0.2.232", proven: false });
+    expect(old.oneFeedFile.cases["older-version-refused"].proven).toBe(true);
+  });
+
+  it.each(ONE_FILE_CASES)(
+    "#5499: a %s case whose file does not say what its app read proves nothing",
+    (missing) => {
+      const record = reading("0.3.0", (name) => (name === missing ? { feedRead: undefined } : {}));
+      expect(record.verdict).toBe("passed");
+      expect(record.oneFeedFile.proven).toBe(false);
+      expect(record.oneFeedFile.cases[missing]).toEqual({ version: null, proven: false });
+    },
+  );
+
+  it("#5499: a case that failed proves nothing, also when its app read the one feed file", () => {
+    const failed = reading("0.3.0", () => ({})).cases.map((each) =>
+      each.case === "idle-upgrade" ? { ...each, outcome: "failed" as const } : each,
+    );
+    const { oneFeedFile } = base(failed);
+    expect(oneFeedFile.proven).toBe(false);
+    expect(oneFeedFile.cases["idle-upgrade"]).toEqual({ version: "0.3.0", proven: false });
+  });
+
+  it("#5499: writing the record of a failed trial ends with an error, so nothing attests it", () => {
+    const write = (conclusion: string) => {
+      const busy = (name: string) => (name === "busy-upgrade" ? conclusion : "success");
+      for (const { id } of rows(1)) {
+        const name = OUTCOMES[id % 100]!;
+        mkdirSync(join(dir, String(id)), { recursive: true });
+        writeFileSync(
+          join(dir, String(id), "result.json"),
+          JSON.stringify({ case: name, outcome: busy(name) === "success" ? "passed" : "failed" }),
+        );
+      }
+      const { candidate, predecessor, feeds } = base([]);
+      const [cases] = Object.values(attempts(1, busy));
+      const out = join(dir, TRIAL_RECORD_NAME);
+      const code = main(
+        ["record", out],
+        {
+          GITHUB_REPOSITORY: "sidebandstudio/clawtrate",
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_RUN_ID: "202",
+          GITHUB_RUN_ATTEMPT: "1",
+          INPUTS_ATTEMPT: "1",
+          CASES_DIR: dir,
+          CANDIDATE: JSON.stringify(candidate),
+          PREDECESSOR: JSON.stringify(predecessor),
+          FEED_DIGESTS: JSON.stringify(feeds),
+          JOBS_BY_ATTEMPT: JSON.stringify({ "1": [job(INPUTS_JOB, 1), ...cases!] }),
+          ARTIFACT_ROWS: JSON.stringify(rows(1)),
+        },
+        () => {},
+      );
+      return { code, verdict: (JSON.parse(readFileSync(out, "utf8")) as TrialRecord).verdict };
+    };
+    expect(write("success")).toEqual({ code: 0, verdict: "passed" });
+    expect(write("failure")).toEqual({ code: 1, verdict: "failed" });
+  });
+
   it("#4005: a rerun with no result cannot reuse a previous pass", () => {
     const jobs = {
       ...attempts(1),
@@ -457,15 +559,19 @@ describe("the trial workflow", () => {
     "utf8",
   );
   interface Step {
+    id?: string;
     name?: string;
     uses?: string;
     run?: string;
+    env?: Record<string, string>;
     with?: Record<string, unknown>;
   }
   interface Job {
     name: string;
     "runs-on": string;
     needs?: string[] | string;
+    if?: string;
+    outputs?: Record<string, string>;
     permissions?: Record<string, string>;
     strategy?: { matrix: { case: string[] } };
     steps: Step[];
@@ -478,7 +584,7 @@ describe("the trial workflow", () => {
     expect(Object.keys(flow.on)).toEqual(["workflow_dispatch"]);
     expect(flow.permissions).toEqual({ contents: "read" });
     expect(raw).not.toMatch(
-      /gh release (create|upload|edit|delete)|--method (POST|PATCH|PUT|DELETE)|secrets\.|id-token|private\.pem|--key|windows-feed\.ts sign/,
+      /gh release (create|upload|edit|delete)|--method (POST|PATCH|PUT|DELETE)|secrets\.|private\.pem|--key|windows-feed\.ts sign/,
     );
     for (const job of Object.values(flow.jobs)) {
       expect(["ubuntu-latest", "windows-2025"]).toContain(job["runs-on"]);
@@ -513,6 +619,46 @@ describe("the trial workflow", () => {
     expect(feeds?.run).toMatch(/windows-trial\.ts check "\$RUNNER_TEMP\/inputs" \\\n/);
     // The inputs are checked before any request names them.
     expect(flow.jobs.inputs!.steps[2]!.name).toBe("Check the inputs before any request names them");
+  });
+
+  it("#5499: only a job that runs no code of the repository can attest, and only a passed record", () => {
+    const { attest, record, ...others } = flow.jobs as Record<string, Job>;
+    for (const job of [record!, ...Object.values(others)])
+      for (const access of Object.values(job.permissions ?? {})) expect(access).toBe("read");
+    expect(attest!.permissions).toEqual({
+      "id-token": "write",
+      attestations: "write",
+    });
+    // No condition of its own: it runs only when the record's job, which fails for a failed trial, passed.
+    expect(attest!.needs).toBe("record");
+    expect(attest!.if).toBeUndefined();
+    expect(attest!.steps.map((step) => step.uses?.replace(/@.*/, "") ?? "run")).toEqual([
+      "actions/download-artifact",
+      "run",
+      "actions/attest-build-provenance",
+    ]);
+    expect(attest!.steps[1]!.run).not.toMatch(/\b(node|pnpm|npm|npx|git|gh)\b/);
+    // The exact bytes the record's job wrote, by the ID of the artifact it uploaded.
+    expect(record!.outputs).toEqual({
+      sha256: "${{ steps.record.outputs.sha256 }}",
+      "artifact-id": "${{ steps.upload.outputs.artifact-id }}",
+    });
+    const written = record!.steps.find((step) => step.id === "record")!.run!;
+    expect(written.indexOf(`windows-trial.ts record ${TRIAL_RECORD_NAME}\n`)).toBeGreaterThan(0);
+    expect(written.indexOf(`sha256sum ${TRIAL_RECORD_NAME}`)).toBeGreaterThan(
+      written.indexOf("windows-trial.ts record"),
+    );
+    expect(record!.steps.find((step) => step.id === "upload")?.with?.path).toBe(TRIAL_RECORD_NAME);
+    expect(attest!.steps[0]!.with?.["artifact-ids"]).toBe(
+      "${{ needs.record.outputs.artifact-id }}",
+    );
+    expect(attest!.steps[1]!.env).toEqual({ SHA256: "${{ needs.record.outputs.sha256 }}" });
+    expect(attest!.steps[1]!.run).toContain(
+      `test "$(sha256sum "$file" | cut -d' ' -f1)" = "$SHA256"`,
+    );
+    expect(attest!.steps[2]!.with).toEqual({ "subject-path": "${{ env.SUBJECT }}" });
+    // The site's check names this file.
+    expect(TRIAL_WORKFLOW).toBe(".github/workflows/windows-beta-trial.yml");
   });
 
   it("#4005: runs each of the five cases on a runner of its own and records each by attempt", () => {

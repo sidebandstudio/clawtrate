@@ -89,11 +89,7 @@ import {
 } from "../../../packages/ui/src/live.ts";
 import { STATE_WORDS } from "./presentation/summary.ts";
 
-import {
-  modelChangeWords,
-  requestedTaskEffort,
-  type ModelChange,
-} from "./presentation/task-model.ts";
+import { modelChangeWords, type ModelChange } from "./presentation/task-model.ts";
 
 /** In the transcript a gateway image keeps its description and dimensions for the inline view. */
 export type BotAttachment = ChatFile & { picture?: ChatPicture };
@@ -760,9 +756,6 @@ export function chatRows(
 ): ChatRow[] {
   const rows: ChatRow[] = [];
   const changes = ends.modelChanges ?? [];
-  const effortChanges = changes.filter(
-    ({ patch }) => patch.model !== undefined || patch.thinkingLevel !== undefined,
-  );
   let changeIndex = 0;
   const changesBefore = (at: number) => {
     while (changeIndex < changes.length && changes[changeIndex]!.at <= at) {
@@ -777,19 +770,7 @@ export function chatRows(
   const places = endPlaces(transcript);
   const ended = (runs: readonly Run[] | undefined) =>
     (runs ?? []).flatMap((run) =>
-      endingRows(
-        run,
-        transcript,
-        botName,
-        ends.writes ?? false,
-        ends.bots,
-        ends.on,
-        ends.machines,
-      ).map((row) =>
-        row.kind === "run-line" && effortChanges.length > 0
-          ? { ...row, effort: requestedTaskEffort(effortChanges, run.startedAt, task.effort) }
-          : row,
-      ),
+      endingRows(run, transcript, botName, ends.writes ?? false, ends.bots, ends.on, ends.machines),
     );
   // Earlier messages the chat can read come as the reader nears the top: the line is only for those
   // it keeps no more of, or a run whose start wasn't read.

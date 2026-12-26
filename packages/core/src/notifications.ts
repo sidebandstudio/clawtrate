@@ -134,8 +134,8 @@ export type NoticeView = {
   calling?: string | null;
 };
 
-/** The system's answer for Clawtrate: not asked yet (or not known), showing them, or off. */
-export type SystemNotifications = "unknown" | "on" | "off";
+/** A failed Windows notification says nothing about the system's notification setting. */
+export type SystemNotifications = "unknown" | "on" | "off" | "failed";
 
 export type NotificationsSnapshot = {
   /** Notifications on this device as a whole: on by default; false silences every event here. */

@@ -1,4 +1,10 @@
-import { loopbackHost, type Bot, type BotHome, type ConnectionState } from "@clawtrate/core";
+import {
+  computerOn,
+  loopbackHost,
+  type Bot,
+  type BotHome,
+  type ConnectionState,
+} from "@clawtrate/core";
 import { BOTS_COMPUTER } from "./bots-computer.ts";
 
 const MINUTE = 60_000;
@@ -99,13 +105,13 @@ export function machineName(connection: { computer?: string | undefined }, start
 }
 
 /**
- * This computer as Settings › Computers names it: "this Mac", "this PC"; with no name, by the
- * host's platform.
+ * This computer as Settings › Computers names it: "this Mac", "this PC"; by the host's
+ * platform while its engine hasn't said, which the host passes on as "this computer".
  */
-export const hereOf = (connection: ConnectionState, platform?: string): string =>
-  connection.otherComputer?.here ??
-  connection.computer ??
-  (platform === "darwin" ? "this Mac" : "this computer");
+export const hereOf = (connection: ConnectionState, platform?: string): string => {
+  const said = connection.otherComputer?.here ?? connection.computer;
+  return said === undefined || said === "this computer" ? computerOn(platform) : said;
+};
 
 /** The computer as the sidebar names it, including the local fallback. */
 export const computerLabel = (computer: string | undefined): string =>

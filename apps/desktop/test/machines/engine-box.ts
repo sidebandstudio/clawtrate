@@ -306,6 +306,7 @@ export async function engineBox(
     | "markTerminal"
     | "markAdministrator"
     | "markProgram"
+    | "people"
   > & { home?: string; port?: number } = {},
   runs = agents(),
 ) {

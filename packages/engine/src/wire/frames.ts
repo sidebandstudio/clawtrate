@@ -18,6 +18,7 @@ import { NOT_ONE_LINE } from "@clawtrate/agents/text";
 import type {
   AllowedAction,
   AskKind,
+  AskStatuses,
   BotRules,
   NamedAllowed,
   RuleStatuses,
@@ -35,6 +36,7 @@ export {
 export type {
   AllowedAction,
   AskKind,
+  AskStatuses,
   BotRules,
   RuleStatus,
   RuleStatuses,
@@ -2945,6 +2947,12 @@ export interface ShellBot {
    * none); there only when it has any. They never let it do more than its other settings.
    */
   askFirst?: string[];
+  /**
+   * With `askFirst`: how well asking before each of them holds now, by the measure of `ruleStatus`,
+   * and "unknown" while its program hasn't been looked at or the computer it works on isn't
+   * connected. What its rules turn off isn't in it. Absent from an older engine.
+   */
+  askStatus?: AskStatuses;
   /** What can go on that list now, to a connection with `manage`; absent from an older engine. */
   canAsk?: CanAsk;
   /**

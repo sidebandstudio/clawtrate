@@ -82,6 +82,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
         },
       }),
     ...(bot.askFirst !== undefined && { askFirst: [...bot.askFirst] }),
+    ...(bot.askStatus !== undefined && { askStatus: { ...bot.askStatus } }),
     ...(bot.asksWithout !== undefined && { asksWithout: bot.asksWithout }),
     ...(bot.canAsk !== undefined && {
       canAsk: {

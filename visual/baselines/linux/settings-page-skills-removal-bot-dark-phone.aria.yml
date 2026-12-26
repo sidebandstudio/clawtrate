@@ -1,0 +1,25 @@
+- status
+- region "tide-table":
+  - button "Back to Skills": Skills
+  - heading "tide-table" [level=3]
+  - group "On these bots":
+    - heading "On these bots" [level=4]
+    - text: Juniper
+    - switch "Juniper"
+    - text: Marlow
+    - switch "Marlow"
+    - text: Otto Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.
+    - switch "Otto"
+    - text: Pip
+    - switch "Pip"
+    - text: Quartermaster of the Family Calendar and Errands
+    - switch "Quartermaster of the Family Calendar and Errands"
+    - paragraph: Turn on a bot and it follows this text.
+  - group "What it says":
+    - heading "What it says" [level=4]
+    - button "Edit tide-table": Edit
+    - paragraph: Reads the tide table of a harbor
+    - paragraph: Ask which harbor.
+  - button "Delete skill"
+  - status
+- status

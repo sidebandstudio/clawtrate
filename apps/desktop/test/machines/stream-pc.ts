@@ -10,7 +10,7 @@ import { WebSocket } from "ws";
 
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { keyedSocket } from "../../src/host/key-way.ts";
-import { sealedMachineStore, withMachines } from "../../src/host/machines.ts";
+import { sealedMachineStore, withMachines, type MachineStore } from "../../src/host/machines.ts";
 import { withOtherComputer } from "../../src/host/other-computer.ts";
 import { startHostRuntime } from "../../src/host/runtime.ts";
 import { agents, boxTransport, engineBox, PKG, seedBox, until, type Say } from "./engine-box.ts";
@@ -24,12 +24,24 @@ const plainBox: SecretBox = {
 /** The app on a Windows PC, and a computer with one bot, Ada, that it can reach. */
 export async function pc(
   say: Say = {},
-  more: { joinWaitMs?: number; forward?: Transport["forward"] } = {},
+  more: {
+    joinWaitMs?: number;
+    store?: { path: string; box: SecretBox; cancelled?: MachineStore["cancelled"] };
+    remote?: Awaited<ReturnType<typeof engineBox>>;
+    forward?: Transport["forward"];
+    /** How that computer's engine is started. */
+    boxed?: Parameters<typeof engineBox>[0];
+  } = {},
 ) {
-  const box = await engineBox();
-  await seedBox(box.owner);
+  const box = more.remote ?? (await engineBox(more.boxed));
+  if (!more.remote) await seedBox(box.owner);
   const fake = boxTransport(box, { streams: true, key: box.owner.engineKey!, ...say });
-  const path = join(tempDir("kept-"), "machine");
+  const { path, box: seal } = more.store ?? {
+    path: join(tempDir("kept-"), "machine"),
+    box: plainBox,
+  };
+  const store = sealedMachineStore(path, seal);
+  if (more.store?.cancelled) store.cancelled = more.store.cancelled;
   const local = await startHostRuntime({
     kind: "desktop",
     displayName: "Clawtrate Desktop",
@@ -46,8 +58,8 @@ export async function pc(
         keyedSocket(new WebSocket("ws://127.0.0.1:1/key") as unknown as EngineSocket, key ?? ""),
       deviceName: "Study PC",
     }),
-    transport: { ...fake.transport, ...(more.forward && { forward: more.forward }) },
-    store: sealedMachineStore(path, plainBox),
+    transport: more.forward ? { ...fake.transport, forward: more.forward } : fake.transport,
+    store,
     pkg: PKG,
     deviceName: "Study PC",
     revokeWaitMs: 2_000,
@@ -63,7 +75,7 @@ export async function pc(
     fake,
     runtime,
     shows,
-    kept: () => sealedMachineStore(path, plainBox).load(),
+    kept: () => sealedMachineStore(path, seal).load(),
     /** Presses, and how that run ends. */
     async run(press: () => unknown) {
       const before = runtime.client.state.connection.machine?.run;

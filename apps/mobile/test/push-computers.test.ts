@@ -31,6 +31,7 @@ function phone(briefs: Briefs | null = null) {
       registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
     },
     briefs,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
   };
   const settings = new Map<string, string>();
   const kept = {
@@ -91,7 +92,8 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
     let forgot = Promise.withResolvers<void>();
     const briefs = {
       key: vi.fn(async () => KEY),
-      names: vi.fn(async (_json: string) => {}),
+      names: vi.fn(async (_engineId: string, _json: string) => {}),
+      forgetNames: vi.fn(async (_engineId: string) => {}),
       forget: vi.fn(() => forgot.promise),
     };
     const { sender, computer } = phone(briefs);

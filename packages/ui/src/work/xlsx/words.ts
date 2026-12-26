@@ -2,6 +2,7 @@
 // only what this workbook has, and the sentences for an empty sheet, more sheets than it shows,
 // and a workbook that can't be read.
 
+import { MAX_TABLE_ROWS } from "@clawtrate/core";
 import type { XlsxLeft } from "./xlsx.ts";
 
 const LEFT_OUT: Partial<Record<XlsxLeft, string>> = {
@@ -30,6 +31,7 @@ export const XLSX_WORDS = {
   sheetsCut: (shown: number, total: number) =>
     `This preview shows the first ${shown} of ${total} sheets.`,
   empty: "This sheet is empty.",
+  blankPreview: `The first ${MAX_TABLE_ROWS} rows have no values to show. Save gives the whole file.`,
   unreadable: "This spreadsheet can't be shown here. Save gives the file as it is.",
   sheets: "Sheets",
 };

@@ -69,6 +69,11 @@ export interface Answer {
   readonly timedOut: boolean;
   /** An output went past `ANSWER_LIMIT_BYTES`. Never said by a code. */
   readonly cut: boolean;
+  /**
+   * On Windows only: the program is in none of the places the transport looks in. Never set for one
+   * that is there and couldn't be started.
+   */
+  readonly missing?: true;
 }
 
 // The options the transport gives `ssh`, in four lists, so there is one place they are written.
@@ -172,6 +177,13 @@ export const SSH_QUIET_OPTIONS = [
  * `SSH_QUIET_OPTIONS`.
  */
 export const SSH_CHECK_OPTIONS = ["-o", "LogLevel=INFO"] as const;
+
+/**
+ * Not shown; first of all, on `triedKeys` only. `LogLevel=DEBUG3`: `ssh` says what became of each
+ * key. Below it, a key whose file is gone from its usual place looks like one that needs its
+ * passphrase: `ssh` passes over both in silence.
+ */
+export const SSH_KEYS_OPTIONS = ["-o", "LogLevel=DEBUG3"] as const;
 
 /**
  * Not shown; on `run` only. `ClearAllForwardings=yes`: no forward the settings name is opened. It
@@ -302,6 +314,11 @@ export interface Transport {
    * and known hosts. It answers no prompt, uses no password and adds no key.
    */
   run(name: string, command: string, options: RunOptions): Promise<Answer>;
+  /**
+   * On Windows only: `run` with `SSH_KEYS_OPTIONS` before the rest, once a sign-in was refused. Its
+   * `stderr` names the person's key files and account: the package reads one yes or no from it.
+   */
+  triedKeys?(name: string, command: string, options: RunOptions): Promise<Answer>;
   /**
    * `ssh -G -- <name>`: what the person's SSH settings resolve `name` to, one `key value` a line
    * (`hostname`, `user`, `port`, `hostkeyalias`, `userknownhostsfile`, `globalknownhostsfile` and
@@ -439,14 +456,16 @@ export interface Reached {
  *   `/dev/null` or `none`, or the host is `localhost` or a loopback address, reached directly (no
  *   `ProxyJump` or `ProxyCommand`), with no host key alias, and the person's settings say
  *   `NoHostAuthenticationForLocalhost yes`. No command.
- * - `sign-in-failed`: the box refused the sign-in.
+ * - `sign-in-failed`: the box refused the sign-in. `passphrase`, on Windows only: it takes a key of
+ *   the person's that `ssh` couldn't open, as the key has a passphrase and no agent holds it. Without
+ *   it, that isn't ruled out.
  * - `unreachable`: the box could not be reached (its name included: one that does not resolve), or
  *   did not answer in time.
  * - `ssh-failed`: any other failure, including an answer that could not be read. `hostKey`: `ssh`
  *   refused the key of a host it knows, as when that key changed, so only the person can go on.
  *   `revoked`: that key was taken back. `forget`: the line that removes the known key, for a person
  *   who knows why it changed. `jump`: the
- *   key is that of a computer on the way.
+ *   key is that of a computer on the way. `no-ssh`, on Windows only: this computer has no `ssh`.
  */
 /** `Transport.newKey`'s: the line `ssh` wrote of a key, and `ssh-keygen`'s own of the same file. */
 export interface ShownText {
@@ -470,14 +489,14 @@ export type ReachFailure =
       readonly via?: string;
     }
   | { readonly state: "key-not-kept" }
-  | { readonly state: "sign-in-failed" }
+  | { readonly state: "sign-in-failed"; readonly why?: "passphrase" }
   | { readonly state: "unreachable" }
   | {
       readonly state: "ssh-failed";
       readonly hostKey?: true;
       readonly forget?: string;
       readonly revoked?: true;
-      readonly why?: "jump";
+      readonly why?: "jump" | "no-ssh";
       readonly via?: string;
     };
 

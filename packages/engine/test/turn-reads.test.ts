@@ -160,6 +160,22 @@ async function engine({
   onTestFinished(() => new Promise<void>((resolve) => http.close(() => resolve())));
   const url = `http://127.0.0.1:${(http.address() as AddressInfo).port}/mcp`;
   endpoint.listening(url);
+  /** The chat of each card a calendar read put up, as each does with a team. The owner allows it. */
+  const asked: string[] = [];
+  onTestFinished(
+    record.subscribe(({ kind, taskId, payload }) => {
+      const { turnId, requestId, prompt, status } = payload as Frame;
+      if (kind !== "request.changed" || status !== "open") return;
+      if (!String(prompt).startsWith("Read calendar")) return;
+      asked.push(String(taskId));
+      const answer = { optionId: "allow_once" };
+      queueMicrotask(() => {
+        commit("request.answer", { turnId, requestId, answer }, OWNERS);
+        // As the runner hands it to the call that waits.
+        endpoint.answer(String(turnId), String(requestId), answer);
+      });
+    }),
+  );
 
   const chat = () => taskIdOf(createTask(record, randomUUID(), ++at));
   const send = (taskId: string, from: From) =>
@@ -290,6 +306,7 @@ async function engine({
     begin,
     end,
     wrote,
+    asked,
     service,
     linked,
     mine,
@@ -332,10 +349,13 @@ it("#3617: a turn that read a chat someone else wrote in can't use the owner's a
   // Still so once it read another's.
   expect(await mine.read(e.wrote(KITS))).toMatchObject(OK);
   expect(await mine.calendar()).toEqual(refused(readBy("sam")));
+  // A read that is refused asks nobody.
+  expect(e.asked).toEqual([]);
 
   e.end(mine.turnId);
   e.begin(e.send(mine.taskId, OWNERS));
   expect(await mine.calendar()).toMatchObject(OK);
+  expect(e.asked).toEqual([mine.taskId]);
 });
 
 it("#3617: a turn that used the owner's accounts can't read a chat someone else wrote in, and the next message can", async () => {

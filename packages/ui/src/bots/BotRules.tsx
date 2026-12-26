@@ -24,7 +24,7 @@ import {
   ASK_FIRST_GROUP,
   askFirstAround,
   askFirstLead,
-  askHoldsLine,
+  askHolds,
   type AskOffer,
   askRows,
   cantAskNote,
@@ -39,8 +39,6 @@ import {
   ruleChoices,
   ruleRows,
   rulesLead,
-  statusWord,
-  stopsLine,
   toolChoices,
   takenIn,
   toolsLater,
@@ -302,22 +300,18 @@ export function BotRules({
             data-testid="bot-ask-first-tools"
           >
             {asked.map((row) => {
-              const stops = stopsLine(row, agent, bot, ask.offer, name);
-              const holds = stops === null ? askHoldsLine(row, bot, name) : null;
+              const { word, tone, line } = askHolds(row, agent, bot, ask.offer, name);
               return (
                 <li key={row.key} className="b-row">
                   <span className="b-row-main">
                     <span>{row.title}</span>
                     {row.detail && <small>{row.detail}</small>}
-                    {stops && <small>{stops}</small>}
-                    {holds && (
-                      <>
-                        <span className="b-rule-status">
-                          <StateDot tone={TONES.warn} word={statusWord("bypassable", agent)} />
-                        </span>
-                        <small>{holds}</small>
-                      </>
+                    {word && (
+                      <span className="b-rule-status">
+                        <StateDot tone={tone && TONES[tone]} word={word} />
+                      </span>
                     )}
+                    {line && <small>{line}</small>}
                   </span>
                   <button
                     type="button"

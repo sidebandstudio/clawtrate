@@ -136,7 +136,7 @@ import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Forgotten, type Chip } from "../attached.ts";
-import { questionKey } from "../question-drafts.ts";
+import { CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { bodyOf, named, type Drafts } from "../drafts.ts";
 import { ThreadLinksContext } from "../thread-links.ts";
 import type { ReplyTarget } from "../presentation/message-actions.ts";
@@ -280,7 +280,7 @@ const aheadIn = new WeakMap<Drafts, Map<string, readonly Ahead[]>>();
 /** What the composer says above its field of a send or a Stop that didn't go as asked. */
 export type ComposerNotice = {
   title: string;
-  reason: string;
+  reason: string | null;
   answer?: { id: string; words: string };
   /** Of the person's own doing (`takenBackSend`): a plain note, not an error. */
   quiet?: true;
@@ -298,6 +298,7 @@ export function Composer({
   draft,
   answersHere = false,
   answer = null,
+  asMessage = null,
   onSeparate,
   autoFocus = false,
   replyToId = null,
@@ -352,6 +353,8 @@ export function Composer({
   /** The chat draws a question this phone can answer: a held message says to answer it there. */
   answersHere?: boolean;
   answer?: QuestionCard | null;
+  /** The open question the box's words go past as a message (#5923); they may go to it instead. */
+  asMessage?: QuestionCard | null;
   onSeparate?: (() => void) | undefined;
   autoFocus?: boolean;
   /** The message the next one sent replies to (`MessageActions`); the field takes the focus. */
@@ -413,8 +416,17 @@ export function Composer({
     () => connection.engine && drafts.questionId(draftKey),
   );
   const questionId = answer?.id ?? savedAnswer;
+  const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
   const setText = (next: string) =>
-    drafts.set(draftKey, next, undefined, undefined, questionId || undefined);
+    drafts.set(
+      draftKey,
+      next,
+      undefined,
+      undefined,
+      questionId && answer?.questions.some((each) => each.secret)
+        ? { answer: questionId, secret: true }
+        : questionId || undefined,
+    );
   const entryKey = questionKey(draftKey, answer?.id ?? "");
   const answering = useSyncExternalStore(
     answer ? questions.subscribe : drafts.subscribe,
@@ -508,7 +520,8 @@ export function Composer({
     draftKey,
     { taskKey, text: previewBody, steer: view.mode === "steer", replyToId: replyTo },
     connection.sendLimits,
-    focused && attaches && !answering,
+    // Beside words typed for a secret it listens too, to say a pasted image can't go with them.
+    focused && attaches && (!answering || secret),
   );
   // How tall the attachments area is: the "/" and "@" menus leave it room.
   const [attachmentsHeight, setAttachmentsHeight] = useState(0);
@@ -523,6 +536,7 @@ export function Composer({
   };
   const quotes = useQuotes(quotePlace);
   const attachmentsShown =
+    !!asMessage ||
     !!reply ||
     attach.view.rows.length > 0 ||
     attach.line !== null ||
@@ -776,7 +790,9 @@ export function Composer({
   const sendReason =
     firstMessage?.disabled ??
     (questionId && !answer
-      ? "This question is unavailable. Close the preview to send a message."
+      ? secret
+        ? CLOSED_SECRET.text
+        : "This question is unavailable. Close the preview to send a message."
       : answer
         ? answering || answer.submitting
           ? "Sending…"
@@ -791,6 +807,7 @@ export function Composer({
               ? redact(WORKS_ON_WORDS.needsSubscription(bot.name, machineName(connection)))
               : (commandRefusal ?? attach.view.sendReason));
   const sendAnswer = async (card: QuestionCard) => {
+    const entryKey = questionKey(draftKey, card.id);
     const state = client.store.get();
     if (!state.connection.canAnswer || sendWait(opened, state) !== null) return;
     if (!taskKey || questions.get(entryKey).sending || drafts.questionId(draftKey) !== card.id)
@@ -828,6 +845,25 @@ export function Composer({
         questions.update(entryKey, (now) => ({ ...now, sending: false }));
     }
   };
+  const shownReply = asMessage ? (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}>
+      <Txt testID="as-message" size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>
+        This goes as a message, not as the answer.
+      </Txt>
+      <Button
+        testID="send-as-answer"
+        small
+        label="Send as the answer"
+        disabled={asMessage.submitting}
+        onPress={() => {
+          drafts.set(draftKey, drafts.get(draftKey), undefined, undefined, asMessage.id);
+          void sendAnswer(asMessage);
+        }}
+      />
+    </View>
+  ) : (
+    reply
+  );
   const submit = (as: SendAs = pressedAs) => {
     if (!hasContent || sending.current || sendReason !== null) return;
     setClosed(true);
@@ -942,7 +978,8 @@ export function Composer({
       return setNotice({ title: W.notSent, reason: M.stillSending });
     }
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
-    // field and the chip empty, and how many files went with them is kept, in the same change.
+    // field and the chip empty in the same change. Their files stay kept with the draft until the
+    // engine has them, and then how many went (`drafts.ts`).
     const held = drafts.hold(
       where,
       words,
@@ -980,7 +1017,8 @@ export function Composer({
     // A task deleted since is not sent into: Send makes another.
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
       madeFor.delete(madeAt);
-    const makeThenSend = !taskKey && (attach.count > 0 || madeFor.has(madeAt));
+    // With any chip, even one only gone, so the chips leave the box with the message.
+    const makeThenSend = !taskKey && (attach.chips.length > 0 || madeFor.has(madeAt));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -1135,7 +1173,8 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            reason: refusalWords(error, redact),
+            // Set aside, not in the box, while the box holds words typed for a secret.
+            reason: drafts.secret(where) ? W.afterAnswer : refusalWords(error, redact) || null,
             ...(quiet && { quiet }),
           });
         }
@@ -1259,7 +1298,7 @@ export function Composer({
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
         setNotice({
           title: backTitle(error, M.notStarted),
-          reason: refusalWords(error, redact),
+          reason: refusalWords(error, redact) || null,
           ...(quiet && { quiet }),
         });
       } else {
@@ -1463,6 +1502,11 @@ export function Composer({
             {ATTACH_WORDS.filesNotKept}
           </Txt>
         )}
+        {attach.notKept !== null && (
+          <Txt testID="composer-files-gone" size={S["text-sm"]} color="text-muted">
+            {attach.notKept}
+          </Txt>
+        )}
         {notices.length > 0 && (
           <View
             testID="notices"
@@ -1578,7 +1622,7 @@ export function Composer({
           reply={
             quotes.length > 0 ? (
               <>
-                {reply}
+                {shownReply}
                 <ComposerQuotes
                   quotes={quotes}
                   onRemove={(id) => removeQuote(quotePlace, id)}
@@ -1586,7 +1630,7 @@ export function Composer({
                 />
               </>
             ) : (
-              reply
+              shownReply
             )
           }
           tasks={taskKeys.map((key) => (
@@ -1682,7 +1726,8 @@ export function Composer({
             >
               <AttachButton
                 menu={
-                  answering
+                  // Files would make words typed for a secret a message.
+                  answering || secret
                     ? { menu: { offer: 0, rows: [] }, choose: () => {} }
                     : attach.menu(() => {
                         setClosed(true);
@@ -1715,7 +1760,6 @@ export function Composer({
             // Return, on the screen's keyboard or a hardware one, adds a line.
             submitBehavior="newline"
             autoFocus={autoFocus}
-            keyboardAppearance={scheme}
             onFocus={() => {
               setFocused(true);
               // A tucked draft that was sent is over: the next one starts open.

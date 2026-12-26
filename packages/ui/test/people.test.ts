@@ -14,7 +14,7 @@ import { PEOPLE } from "@clawtrate/engine/people";
 import { createRequire } from "node:module";
 import type * as React from "react";
 import { createElement } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 type Instance = {
   type: unknown;
@@ -120,6 +120,7 @@ async function open(
   read: PeopleRead,
   more: typeof answers = {},
   status: ClawtrateState["connection"]["status"] = "connected",
+  info: Partial<HostInfo> = {},
 ) {
   asked = [];
   answers = { listPeople: read, listUnclaimedRoutines: { kind: "listed", routines: [] }, ...more };
@@ -137,7 +138,7 @@ async function open(
   };
   state = { ...initialState, connection, people: 1 };
   const bridge = {
-    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+    info: { kind: "desktop", version: "1.0.0", ...info } as HostInfo,
     getState: () => state,
     subscribe: (listener: () => void) => (
       listeners.add(listener),
@@ -630,6 +631,43 @@ it("#3617: opened while the engine is away, the page says who uses the bots can'
   expect(text()).not.toContain("Can't reach");
 });
 
+describe("#5951: opened before the engine has named its computer", () => {
+  const { computer: _, ...unnamed } = initialState.connection;
+  const line = (computer: string) =>
+    `Can't reach ${computer}, so who uses your bots can't be read now.`;
+  /** The page on `platform`, with what the host passes on. */
+  const on = async (
+    platform: "darwin" | "win32" | "linux",
+    more: Partial<ClawtrateState["connection"]> = {},
+  ) => {
+    const setup = { platform } as NonNullable<HostInfo["setup"]>;
+    await open(listed([OWNER, SAM]), {}, "connecting", { setup });
+    await set({ connection: { ...unnamed, status: "connecting", engine: true, ...more } });
+    const said = text();
+    await act(() => shown!.unmount());
+    return said;
+  };
+  // Another computer listed: the host then says this one's name too, as far as it knows it.
+  const listing = { otherComputer: { name: "office", host: "office", here: "this computer" } };
+  const beside = { otherComputer: { ...listing.otherComputer, current: false } };
+
+  it("#5951: a PC reads this PC, alone and with another computer listed", async () => {
+    expect(await on("win32")).toBe(line("this PC"));
+    expect(await on("win32", beside)).toBe(line("this PC"));
+  });
+
+  it("#5951: a Mac reads this Mac, alone and with another computer listed", async () => {
+    expect(await on("darwin")).toBe(line("this Mac"));
+    expect(await on("darwin", beside)).toBe(line("this Mac"));
+  });
+
+  it("#5951: another computer in use keeps its own name, and another system says this computer", async () => {
+    const current = { otherComputer: { ...listing.otherComputer, current: true } };
+    expect(await on("win32", { computer: "office", ...current })).toBe(line("office"));
+    expect(await on("linux")).toBe(line("this computer"));
+  });
+});
+
 it("#3617: a code the engine ended is shown as good no more, in its sheet or by its row", async () => {
   await open(listed([OWNER, SAM]), { personCode: made("sam") });
   const own = { codeId: "code-sam", personId: "sam", mine: true as const };
@@ -837,4 +875,48 @@ it("#3617: this Mac is named as elsewhere in the app, and by its network name on
   await press("Close");
   await set({ connection: { ...state.connection, status: "reconnecting" } });
   expect(text()).not.toContain("Studio");
+});
+
+it("#5752: a code for someone keeps Try again as the main button while the key can't be read, and says that it tried", async () => {
+  const unreadable = { kind: "no-key", why: "unreadable" } as const;
+  const words = "Clawtrate can't read the key your devices check.";
+  const AGAIN = `Tried again, with the same result. ${words}`;
+  await open(listed([OWNER, SAM]), { personCode: unreadable });
+  const main = () =>
+    all((node) => node.type === "button" && node.props["data-variant"] === "primary").map(nameOf);
+  await press("Add a device for Sam");
+  expect(text()).toContain(words);
+  expect(text()).not.toContain(AGAIN);
+  expect(main()).toEqual(["Try again"]);
+  // The button stays while it asks, so the keyboard does too, and asks for nothing more.
+  const again = Promise.withResolvers<unknown>();
+  answers.personCode = again.promise;
+  await press("Try again");
+  expect(main()).toEqual(["Making a code…"]);
+  await press("Making a code…");
+  expect(sent("personCode")).toHaveLength(2);
+  await act(async () => again.resolve(unreadable));
+  expect(text()).toContain(AGAIN);
+  expect(main()).toEqual(["Try again"]);
+  // Make a new key asks first.
+  await press("Make a new key");
+  expect(text()).toContain("Make a new key?");
+  expect(sent("engineKeyRenew")).toEqual([]);
+  await press("Cancel");
+  answers.personCode = made("sam");
+  await press("Try again");
+  expect(text()).toContain("Give this to Sam yourself.");
+  await press("Close");
+});
+
+it("#5752: an invite's code tried again while the key can't be read says so in its form", async () => {
+  await open(listed([OWNER]), { personCode: { kind: "no-key", why: "unreadable" } });
+  await press("Invite someoneThey can use your bots, with their own code.");
+  await type(0, "Sam");
+  await press("Make a code");
+  expect(text()).toContain("Clawtrate can't read the key your devices check.");
+  expect(text()).not.toContain("Tried again");
+  await press("Try again");
+  expect(text()).toContain("Tried again, with the same result.");
+  expect(sent("engineKeyRenew")).toEqual([]);
 });

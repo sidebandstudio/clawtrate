@@ -5,6 +5,7 @@ import type { UpdateInstaller } from "../../src/main/update/install.ts";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
+import { timePhase } from "./screen-test-phases.ts";
 import { timeStep } from "./screen-test-steps.ts";
 
 export async function startDesktopUpdates(
@@ -60,7 +61,16 @@ export async function startDesktopUpdates(
           if (existsSync(join(profile, "refuse-choice")))
             throw new Error("Fixture refused the preference write");
         }
-        await options.store.set(key, value);
+        // The fixture's hold and refusal above are not preference writes.
+        const save = () => options.store.set(key, value);
+        if (options.platform !== "win32") return save();
+        const phase =
+          key === "selectedTrack"
+            ? "save-track"
+            : key === "attempt"
+              ? "save-attempt"
+              : "save-preference";
+        await timePhase(profile, phase, save);
       },
     },
     packaged: true,

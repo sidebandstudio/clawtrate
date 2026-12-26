@@ -2,7 +2,12 @@
 // bot. A computer added over SSH has Clawtrate taken off it, which stops its bots; one added with a
 // code only leaves the app's list. Its line is written as an add's is (`computer-adds.ts`).
 import { removalNotBegun, removalStopped } from "./computer-stop-words.ts";
-import type { ComputerKind, ComputerOutcome, NotRemovedStop } from "./computer-requests.ts";
+import {
+  startClawtrateOn,
+  type ComputerKind,
+  type ComputerOutcome,
+  type NotRemovedStop,
+} from "./computer-requests.ts";
 
 /** What the id of a line that says a removal goes on starts with. */
 export const REMOVE_GOES_ON = "computer-remove:";
@@ -25,11 +30,11 @@ export const COMPUTER_REMOVE_WORDS = {
   /** Asked and made by an app on another computer, which doesn't say which of the two it did. */
   saidThere: (bot: string, name: string) => `${bot} removed ${name} from your computers.`,
   notDoneThere: (name: string, mac: string | undefined) =>
-    `Removing ${name} didn't finish. Clawtrate on ${mac ?? "your Mac"} said why.`,
+    `Removing ${name} didn't finish. ${startClawtrateOn(mac)} said why.`,
   goesOn: (name: string) => `${name}${STILL_REMOVED}`,
   /** The app's connection went first. */
   notKnown: (name: string, mac: string | undefined) =>
-    `Clawtrate on ${mac ?? "your Mac"} didn't say whether ${name} was removed. ` +
+    `${startClawtrateOn(mac)} didn't say whether ${name} was removed. ` +
     "Look in Settings › Computers.",
 } as const;
 

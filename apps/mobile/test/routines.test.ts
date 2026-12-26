@@ -246,6 +246,51 @@ it("#1691: a run the engine holds in its turn, with no running time, says it run
   expect(tree()).toContain("Running once. It stays paused.");
 });
 
+it("#1691: an active routine shows Starting only on the button and still announces it", async () => {
+  onEngine = true;
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(fixture(true));
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await press(labels("Run now")[0]!);
+  expect(labels("Starting…")).toHaveLength(1);
+  expect(
+    view!.root.findAllByType(nativeType("Text")).map((node) => node.props.children),
+  ).not.toContain("Starting…");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith("Starting…", {
+    queue: true,
+  });
+  await act(async () => pending.resolve({ status: "refused", error: "Busy." }));
+  expect(tree()).toContain("Couldn't start a run: Busy.");
+});
+
+it("#1691: confirming a lost start after reconnect refreshes history without saying Queued again", async () => {
+  onEngine = true;
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  send.mockResolvedValueOnce({ status: "unknown", error: "Reply lost." });
+  await press(labels("Run now")[0]!);
+  send.mockResolvedValue({ runs: [{ ...run(NOW), turn: "done" }], nextOffset: null });
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: {
+      ...state.routines,
+      listedOn: 4,
+      routines: [{ ...active, lastRunAt: NOW, lastStatus: "ok" }],
+    },
+  });
+  send.mockClear();
+  send.mockResolvedValueOnce({ status: "started", runId: null, retried: true });
+  await press(labels("Run now")[0]!);
+  expect(tree()).not.toContain("Queued");
+  expect(tree()).toContain("Done");
+  expect(send).toHaveBeenLastCalledWith({ type: "readRoutineRuns", id: active.id, offset: 0 });
+});
+
 it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
   const state = fixture(true);
   const pending = deferred<unknown>();
@@ -533,7 +578,8 @@ it("F-252: shows the scrubbed instruction, schedule and next run, and links only
   expect(spoken(unlisted!)).toContain("Succeeded");
   expect(view!.root.findAllByType(nativeType("Toggle"))).toHaveLength(0);
   await press(listed!);
-  expect(onTask).toHaveBeenCalledExactlyOnceWith(task);
+  // Off the engine a run has no turn to open the chat at.
+  expect(onTask).toHaveBeenCalledExactlyOnceWith(task, undefined);
   latest = { ...latest, tasksByBot: {} };
   await press(listed!);
   expect(onTask).toHaveBeenCalledTimes(1);
@@ -1046,6 +1092,27 @@ it("on the engine, a run that sent its message says it started, in no tone of it
   await render(fixture(), active.id);
   expect(tree()).toContain("Started");
   expect(tree()).not.toContain("Succeeded");
+});
+
+it("#5956: on the engine, a run opens its chat at that run, by the turn it started", async () => {
+  onEngine = true;
+  const older = { ...run(NOW - 60_000), sessionKey: KEY, turn: "done" as const, turnId: "turn-1" };
+  send.mockResolvedValue({
+    runs: [{ ...run(NOW), sessionKey: KEY, turn: "done" }, older],
+    nextOffset: null,
+  });
+  await render(fixture(), active.id);
+  await press(routineRows()[1]!);
+  expect(onTask).toHaveBeenCalledExactlyOnceWith(task, "turn-1");
+});
+
+it("#5956: on the engine, a run waiting for an answer says Waiting for you, not Running", async () => {
+  onEngine = true;
+  const waiting = { ...run(NOW), sessionKey: KEY, turn: "running" as const, waiting: true };
+  send.mockResolvedValue({ runs: [waiting], nextOffset: null });
+  await render(fixture(), active.id);
+  expect(spoken(routineRows()[0]!)).toContain("Waiting for you");
+  expect(tree()).not.toContain("Running");
 });
 
 const runReads = () =>

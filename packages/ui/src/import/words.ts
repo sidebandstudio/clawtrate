@@ -33,6 +33,10 @@ export function countsWords(
 const areHere = (n: number) =>
   n === 0 ? "No bots came over" : n === 1 ? "1 bot is here" : `${n} bots are here`;
 
+/** Which sign-ins and keys stay behind, those `kept` by the programs named, and which can come. */
+const keysStay = (kept: string) =>
+  `The sign-ins and keys that ${kept} keeps stay behind. A key saved in a chat, note, routine or skill can come along.`;
+
 export const BRING_WORDS = {
   title: "Bring your bots over",
   lede: "Bringing bots over copies them here. Nothing changes where they are now.",
@@ -41,16 +45,18 @@ export const BRING_WORDS = {
   onThisComputer: (n: number, where: string) => `${many(n, "bot")} on ${where}`,
   /** A source's line while its home is read again. */
   lookingAgain: "Looking…",
-  keysNever: "Sign-ins and keys never come over.",
+  keys: keysStay(`${PRODUCT_NAMES.openclaw} or ${PRODUCT_NAMES.hermes}`),
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
   footnote: (product: ImportProduct) =>
-    product === "hermes"
-      ? "Chats arrive as finished tasks. Routines arrive paused. Sign-ins and keys stay behind."
-      : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.",
+    `${
+      product === "hermes"
+        ? "Chats arrive as finished tasks."
+        : "Each bot's main chat arrives in its conversation; its other chats as finished tasks."
+    } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the agent signed in on ${where}.`,
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agent signed in on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -198,6 +204,8 @@ export const BRING_WORDS = {
   folderMissing: "There's no folder at that path.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
+  /** On Windows, whatever the folder: trying again can't help. */
+  folderWindows: "Bringing bots over from a folder you choose isn't available on Windows yet.",
   /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
   folderInterrupted: "That folder wasn't checked because the connection changed. Choose it again.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",
@@ -229,8 +237,8 @@ export const LEFT_GROUPS: readonly {
   codes: string[];
 }[] = [
   {
-    title: "Sign-ins and keys",
-    line: "Never opened. Your bots use the agent signed in here.",
+    title: "Skill files that look like keys",
+    line: "Clawtrate leaves the ones it recognizes where they are.",
     codes: ["skillSecretFiles"],
   },
   {
@@ -248,6 +256,16 @@ export const LEFT_GROUPS: readonly {
     line: (product) =>
       `${PRODUCT_NAMES[product]} was writing while they were read. Bring over again to fetch them.`,
     codes: ["messagesNotReadYet", "chatsCutShort"],
+  },
+  {
+    title: "Skills with what looks like a key in SKILL.md",
+    line: "Take the key out of that file, then bring the skill over again.",
+    codes: ["skillsWithKey"],
+  },
+  {
+    title: "Skill files that couldn't be checked for keys",
+    line: "They are locked or packed in a way that can't be checked, or take too long to check. Copy the ones your bot needs by hand.",
+    codes: ["skillFilesUnchecked", "skillsUnchecked"],
   },
   {
     title: "Skills not finished copying",
@@ -301,6 +319,50 @@ const unsupportedGroup = (count: number) => ({
   count,
 });
 
+/**
+ * Bots whose own folder isn't at its path, by the engine's codes: nothing is there (`…Missing`), or
+ * another folder is (`…Replaced`). `folder…` is one stopped part way, and what came before stays.
+ */
+const noFolder = ["botMissing", "folderMissing"];
+const otherFolder = ["botReplaced", "folderReplaced"];
+const missingFolderGroup = (
+  product: ImportProduct,
+  count: number,
+  isOther: boolean,
+  isPartWay: boolean,
+) => ({
+  title: count === 1 ? "A bot's folder is missing" : "Folders of some bots are missing",
+  line: [
+    isOther &&
+      `Nothing ${isPartWay ? "more " : ""}was changed in ${count === 1 ? "the" : "any"} folder that's there now.`,
+    count === 1
+      ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Put the bot's own folder back, then bring it over again.`
+      : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Put each bot's own folder back, then bring them over again.`,
+  ]
+    .filter(Boolean)
+    .join(" "),
+  count,
+  names: true as const,
+});
+
+/** Bots whose folder can't be told to be theirs; `isPartWay` when something came to one before. */
+const unconfirmed = ["botUnconfirmed", "folderUnconfirmed"];
+const unconfirmedGroup = (product: ImportProduct, count: number, isPartWay: boolean) => ({
+  title:
+    count === 1 ? "A bot's folder can't be confirmed" : "Folders of some bots can't be confirmed",
+  line: [
+    count === 1
+      ? "Clawtrate can't tell whether the folder is this bot's, because its settings file (bot.json) can't be read, or is damaged or missing."
+      : "Clawtrate can't tell whether the folders are these bots', because their settings files (bot.json) can't be read, or are damaged or missing.",
+    `Nothing ${isPartWay ? "more " : ""}was changed in ${count === 1 ? "it" : "them"}.`,
+    count === 1
+      ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Check that Clawtrate can open the folder. If it is this bot's folder and the file is damaged or missing, put back only that file from a backup. Then bring the bot over again.`
+      : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Check that Clawtrate can open the folders. If a folder is the bot's own and its file is damaged or missing, put back only that file from a backup. Then bring the bots over again.`,
+  ].join(" "),
+  count,
+  names: true as const,
+});
+
 /** The group every other code goes under, `unreadableChats` among them. */
 const unreadGroup = (product: ImportProduct) => ({
   title: "Couldn't be read",
@@ -317,13 +379,31 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
   const drawn = [...LEFT_GROUPS.slice(0, 2), newer, ...LEFT_GROUPS.slice(2)];
   const routines = ["scheduleKinds"];
   const unsupported = "botNotOffered";
-  const named = new Set([...drawn.flatMap((group) => group.codes), ...routines, unsupported]);
+  const named = new Set([
+    ...drawn.flatMap((group) => group.codes),
+    ...routines,
+    unsupported,
+    ...noFolder,
+    ...otherFolder,
+    ...unconfirmed,
+  ]);
   const sum = (codes: (code: string) => boolean) =>
     Object.entries(left).reduce((total, [code, n]) => (codes(code) ? total + n : total), 0);
   const holds = (has: (code: string) => boolean) => ({ has, count: sum(has) });
   const notOffered = holds((code) => code === unsupported);
   const kinds = holds((code) => routines.includes(code));
+  const missing = holds((code) => noFolder.includes(code) || otherFolder.includes(code));
+  const isOther = otherFolder.some((code) => (left[code] ?? 0) > 0);
+  const doubted = holds((code) => unconfirmed.includes(code));
   const groups = [
+    {
+      ...missingFolderGroup(product, missing.count, isOther, (left.folderReplaced ?? 0) > 0),
+      ...missing,
+    },
+    {
+      ...unconfirmedGroup(product, doubted.count, (left.folderUnconfirmed ?? 0) > 0),
+      ...doubted,
+    },
     ...drawn.map((group) => ({
       title: group.title,
       line: typeof group.line === "function" ? group.line(product) : group.line,

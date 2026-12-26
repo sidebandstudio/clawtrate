@@ -13,7 +13,11 @@
 // set for a key it doesn't know, and the phone would get nothing. A set the engine answers no to
 // goes again until one is taken, so a switch says what the engine does. The address and the key are
 // the phone's, whichever computer a screen is on: every computer it is paired with gets the same
-// address, and hears "Show what bots say".
+// address, and hears "Show what bots say". The phone keeps the address and gives it back at each
+// launch, so the sender keeps it, and a computer it can't reach then still holds a live one. A
+// computer removed without hearing it would keep sending to it, so the phone then moves to a new
+// address, which the computers left are given. The Keychain refuses the address while the phone is
+// locked: nothing registers then, and the app coming to the front tries again.
 
 import { createStore, QUIET_HOURS_DEFAULT, type QuietHours, type Store } from "@clawtrate/core";
 import { EngineRefusal, type EngineClient } from "@clawtrate/engine-client";
@@ -23,6 +27,7 @@ import type { ReadsStore } from "./reads.ts";
 
 const SHOW_WORDS = "clawtrate.push.words";
 const CHOICES = "clawtrate.push.choices";
+const ADDRESS = "clawtrate.push.address";
 
 /** How long a set the engine answered no to waits before it goes again: twice as long each time. */
 export const PUSH_RETRY_MS = 5_000;
@@ -54,12 +59,16 @@ export type Push = {
   ask(): void;
   /** What iOS said last; null until it has answered. */
   permission: Store<Permission | null>;
+  /** This engine was removed: its bots' names go from the extension, and none are written again. */
+  forget(engineId: string): void;
   /** "Show what bots say": null in a build without briefs. */
   showWords: { on: Store<boolean>; set(on: boolean): void } | null;
   choices: Store<PushChoices>;
   setKind(kind: PushKind, on: boolean): void;
   setBot(botId: string, on: boolean): void;
   setQuiet(quiet: QuietHours): void;
+  /** This computer was removed without hearing it: the phone moves to a new address. */
+  renew(): void;
 };
 
 const keptChoices = (json: string | null): PushChoices => {
@@ -77,9 +86,15 @@ const turned = <T>(list: readonly T[], item: T, on: boolean) =>
 // The sender keeps one address for this phone, and a registration replaces the last one, so every
 // computer is given the one address (#5925). The extension has one key, so "Show what bots say" is
 // one switch for every computer; `forgot` is that key going, which a computer waits for.
+// `moved` is the address the phone moved to once a computer was removed without hearing it.
 const phones = new WeakMap<
   PushHost,
-  { address: Promise<string> | null; words: Store<boolean>; forgot: Promise<void> }
+  {
+    address: Promise<string> | null;
+    words: Store<boolean>;
+    forgot: Promise<void>;
+    moved: Store<string | null>;
+  }
 >();
 
 export function createPush(
@@ -88,28 +103,32 @@ export function createPush(
   kept: Pick<ReadsStore, "get" | "set">,
   engineId?: string,
 ): Push {
-  const { sender, system, briefs } = host;
+  const { sender, system, briefs, keychain } = host;
   const choicesKey = engineId ? `${CHOICES}.${engineId}` : CHOICES;
   const phone = phones.get(host) ?? {
     address: null,
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
+    moved: createStore<string | null>(null),
   };
   phones.set(host, phone);
   const { words } = phone;
-  // shortcut: registers once per launch and keeps the address in memory; keep it across launches
-  // once the sender replaces a known address's token (design 2.3).
+  // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
+  // doesn't know gets a new one.
   const register = async () => {
     const registration = await system.registration();
+    const held = await keychain.get(ADDRESS);
     const response = await fetch(`${sender.replace(/\/$/, "")}/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(registration),
+      body: JSON.stringify({ ...registration, ...(held !== null && { address: held }) }),
     });
     if (!response.ok) throw new Error(`The sender answered ${response.status}.`);
     const { address } = (await response.json()) as { address?: unknown };
     if (typeof address !== "string" || address === "")
       throw new Error("The sender sent no address.");
+    // The sender already moved to it, so the computers are given it even if the Keychain refused.
+    if (address !== held) await keychain.set(ADDRESS, address).catch(() => {});
     return address;
   };
   const addressNow = () =>
@@ -149,11 +168,16 @@ export function createPush(
   const quietly = (work: Promise<unknown>) => void work.catch(() => {});
   let retry: ReturnType<typeof setTimeout> | undefined;
   let tells = 0;
+  // The last tell failed, so the app coming to the front tells again.
+  let missed = false;
   const told = (answer: Permission, wait = PUSH_RETRY_MS): Promise<void> => {
     clearTimeout(retry);
+    missed = false;
     const mine = ++tells;
     return tell(answer).catch((error: unknown) => {
-      if (mine === tells && error instanceof EngineRefusal) {
+      if (mine !== tells) throw error;
+      missed = true;
+      if (error instanceof EngineRefusal) {
         const next = Math.min(wait * 2, PUSH_RETRY_MAX_MS);
         retry = setTimeout(() => quietly(told(permission.get() ?? answer, next)), wait);
       }
@@ -162,15 +186,18 @@ export function createPush(
   };
   // The bots and engine last written, so a state change that leaves them as they were writes nothing.
   let named: [unknown, unknown] = [null, null];
+  let forgotten = false;
   const writeNames = () => {
     const { connection, bots } = engine.store.get();
     const engineId = connection.gatewayId;
-    if (!briefs || !words.get() || !engineId) return;
+    if (forgotten || !briefs || !words.get() || !engineId) return;
     if (named[0] === bots && named[1] === engineId) return;
     named = [bots, engineId];
     const names = Object.fromEntries(bots.map(({ id, name }) => [id, name]));
     // A failure is tried again at the next change.
-    void briefs.names(JSON.stringify({ engineId, names })).catch(() => (named = [null, null]));
+    void briefs
+      .names(engineId, JSON.stringify({ engineId, names }))
+      .catch(() => (named = [null, null]));
   };
   engine.store.subscribe(writeNames);
   writeNames();
@@ -192,6 +219,11 @@ export function createPush(
         .then(() => (permission.get() === "granted" ? told("granted") : writeNames())),
     );
   });
+  // A computer not connected now is given the new address with its next connection.
+  phone.moved.subscribe(() => {
+    if (permission.get() === "granted" && engine.store.get().connection.status === "connected")
+      quietly(told("granted"));
+  });
   // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
   engine.onShell(() => {
     const { off } = choices.get();
@@ -212,6 +244,10 @@ export function createPush(
       choose({ ...choices.get(), offKinds: turned(choices.get().offKinds, kind, on) }),
     setBot: (botId, on) => choose({ ...choices.get(), off: turned(choices.get().off, botId, on) }),
     setQuiet: (quiet) => choose({ ...choices.get(), quiet }),
+    forget: (engineId) => {
+      forgotten = true;
+      if (briefs) quietly(briefs.forgetNames(engineId));
+    },
     showWords: briefs && {
       on: words,
       set: (on) => {
@@ -228,10 +264,20 @@ export function createPush(
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(
         now().then((answer) =>
-          open && before !== null && (answer !== before || moved) ? told(answer) : undefined,
+          open && before !== null && (answer !== before || moved || missed)
+            ? told(answer)
+            : undefined,
         ),
       );
     },
     ask: () => quietly(ask()),
+    // The kept address goes first, so a registration that fails now still moves at the next one.
+    renew: () =>
+      quietly(
+        keychain.delete(ADDRESS).then(async () => {
+          phone.address = null;
+          if (permission.get() === "granted") phone.moved.set(await addressNow());
+        }),
+      ),
   };
 }

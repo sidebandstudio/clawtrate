@@ -284,7 +284,7 @@ describe("what came over", () => {
     expect(text(sheet({ run: listed, left: true }))).toContain("\nShow every item\n");
     const every = text(sheet({ run: listed, every: true }));
     expect(every).toContain(
-      "\nEvery item\nSign-ins and keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
+      "\nEvery item\nSkill files that look like keys\nworkspace/skills/brew/.env\nPictures and files inside messages\nMorning plans\n38\nCouldn't be read\nagents/main/sessions/old.jsonl\n",
     );
     // 45 counted, 40 of them listed; a person's own change kept here is neither.
     expect(every).toContain("\n5 more aren't listed.\n");
@@ -303,7 +303,7 @@ describe("what came over", () => {
     expect(
       leftGroups({ messagePictures: 38, skillSecretFiles: 6, mystery: 1 }, "openclaw").groups,
     ).toEqual([
-      expect.objectContaining({ title: "Sign-ins and keys", count: 6 }),
+      expect.objectContaining({ title: "Skill files that look like keys", count: 6 }),
       expect.objectContaining({ title: "Pictures and files inside messages", count: 38 }),
       expect.objectContaining({ title: "Couldn't be read", count: 1 }),
     ]);
@@ -623,10 +623,27 @@ describe("the desk's round 2", () => {
   it("the footnote's \"i\", with what comes and what doesn't", () => {
     const html = sheet({ choose: true });
     expect(text(html)).toContain(
-      "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.\n",
+      "\nEach bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. The sign-ins and keys that OpenClaw keeps stay behind. A key saved in a chat, note, routine or skill can come along.\n",
     );
     expect(html).toContain('aria-label="About Bring your bots over"');
-    expect(text(html)).toContain("bots here use the agent signed in on this Mac.");
+    expect(text(html)).toContain("Bots here use the agent signed in on this Mac.");
+  });
+
+  it("#2112: says which sign-ins and keys stay behind, and which keys can come along", () => {
+    const can = "A key saved in a chat, note, routine or skill can come along.";
+    const stay = (kept: string) => `The sign-ins and keys that ${kept} keeps stay behind. ${can}`;
+    // Before a source is chosen, both programs; after, the one chosen.
+    expect(text(sheet({}))).toContain(`\n${stay("OpenClaw or Hermes")}\n`);
+    expect(BRING_WORDS.footnote("openclaw")).toMatch(new RegExp(`paused\\. ${stay("OpenClaw")}$`));
+    expect(BRING_WORDS.footnote("hermes")).toMatch(new RegExp(`paused\\. ${stay("Hermes")}$`));
+    // Of what stayed, only the skills' own key files are counted.
+    expect(leftGroups({ skillSecretFiles: 1 }, "openclaw").groups).toMatchObject([
+      {
+        title: "Skill files that look like keys",
+        line: "Clawtrate leaves the ones it recognizes where they are.",
+        count: 1,
+      },
+    ]);
   });
 
   it("names two homes of one product apart", () => {
@@ -1162,6 +1179,16 @@ describe("the desk's round 3", () => {
     expect(note("missing", true)).toBe("There's no folder at that path.");
   });
 
+  it("#2112: a folder chosen on Windows says it isn't available there yet, never to try again", () => {
+    const note = (typed: boolean) =>
+      text(renderToStaticMarkup(createElement(FolderNote, { note: "windows", typed }))).trim();
+    expect(note(false)).toBe(
+      "Bringing bots over from a folder you choose isn't available on Windows yet.",
+    );
+    // Typed for a machine, which runs macOS or Linux, such a path is no folder there.
+    expect(note(true)).toBe("That folder isn't an OpenClaw or Hermes folder your user owns.");
+  });
+
   it("a folder with no bots says so in grey, and Choose folder stays", () => {
     const html = sheet({ folder: true, folderNote: "empty" });
     const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);
@@ -1373,6 +1400,91 @@ describe("bots on an agent this version can't run", () => {
     expect(text(sheet({ run: after, bots: listed }))).not.toContain("stayed behind");
     expect(text(sheet({ run: after, bots: listed, left: true }))).not.toContain(
       "unsupported agent",
+    );
+  });
+});
+
+describe("#2112: a bot whose folder is missing or can't be confirmed", () => {
+  const MISSING_OPENCLAW =
+    "The bot's chats are still in OpenClaw. Put the bot's own folder back, then bring it over again.";
+  const doubt =
+    "Clawtrate can't tell whether the folder is this bot's, because its settings file (bot.json) can't be read, or is damaged or missing.";
+  const backup =
+    "The bot's chats are still in OpenClaw. Check that Clawtrate can open the folder. If it is this bot's folder and the file is damaged or missing, put back only that file from a backup. Then bring the bot over again.";
+
+  it.each([
+    [{ botMissing: 1 }, "A bot's folder is missing", MISSING_OPENCLAW],
+    [
+      { botReplaced: 1 },
+      "A bot's folder is missing",
+      `Nothing was changed in the folder that's there now. ${MISSING_OPENCLAW}`,
+    ],
+    // Stopped part way: the folder can be the one that some of it came to.
+    [
+      { folderReplaced: 1 },
+      "A bot's folder is missing",
+      `Nothing more was changed in the folder that's there now. ${MISSING_OPENCLAW}`,
+    ],
+    [
+      { botReplaced: 2, folderReplaced: 1 },
+      "Folders of some bots are missing",
+      "Nothing more was changed in any folder that's there now. The bots' chats are still in OpenClaw. Put each bot's own folder back, then bring them over again.",
+    ],
+    [
+      { botUnconfirmed: 1 },
+      "A bot's folder can't be confirmed",
+      `${doubt} Nothing was changed in it. ${backup}`,
+    ],
+    // Stopped part way, when some of it had come.
+    [
+      { folderUnconfirmed: 1 },
+      "A bot's folder can't be confirmed",
+      `${doubt} Nothing more was changed in it. ${backup}`,
+    ],
+    [
+      { botMissing: 1, botReplaced: 1 },
+      "Folders of some bots are missing",
+      "Nothing was changed in any folder that's there now. The bots' chats are still in OpenClaw. Put each bot's own folder back, then bring them over again.",
+    ],
+    [
+      { botUnconfirmed: 2 },
+      "Folders of some bots can't be confirmed",
+      "Clawtrate can't tell whether the folders are these bots', because their settings files (bot.json) can't be read, or are damaged or missing. Nothing was changed in them. The bots' chats are still in OpenClaw. Check that Clawtrate can open the folders. If a folder is the bot's own and its file is damaged or missing, put back only that file from a backup. Then bring the bots over again.",
+    ],
+  ] as [Record<string, number>, string, string][])("says what helps: %j", (left, title, line) => {
+    const { groups, total } = leftGroups({ ...left, unreadableChats: 1 }, "openclaw");
+    expect(groups.map((group) => [group.title, group.count])).toEqual([
+      [title, total - 1],
+      ["Couldn't be read", 1],
+    ]);
+    expect(groups[0]!.line).toBe(line);
+    const hermes = leftGroups(left, "hermes").groups[0]!.line;
+    expect(hermes).toBe(line.replace("OpenClaw", "Hermes"));
+  });
+
+  it("names the bots, and one that got nothing isn't among the bots here", () => {
+    const wren = { ...OTTO, source: "oc:wren", name: "Wren", agent: "codex" as const };
+    const run: BringRun = {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...OTTO, agent: "codex" }, wren],
+      current: null,
+      stopped: false,
+      undoing: false,
+      result: {
+        id: "i1",
+        status: "done",
+        bots: [
+          { source: OTTO.source, botId: "otto", came: { files: 1 }, left: { folderReplaced: 1 } },
+          { source: wren.source, botId: null, came: {}, left: { botMissing: 1 } },
+        ],
+      },
+    };
+    const here = text(sheet({ run }));
+    expect(here).toContain("\n1 bot is here\n");
+    expect(here).not.toContain("Wren");
+    expect(text(sheet({ run, left: true }))).toContain(
+      "\nFolders of some bots are missing\nOtto, Wren\nNothing more was changed in any folder",
     );
   });
 });

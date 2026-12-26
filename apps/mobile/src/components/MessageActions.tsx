@@ -38,11 +38,13 @@ import {
   AppState,
   Keyboard,
   Pressable,
+  useWindowDimensions,
   View,
   type ViewStyle,
 } from "react-native";
 import { inlineText, sentThreadLinks, shownSource } from "../markdown.ts";
 import { draftKey } from "../drafts.ts";
+import { SECRET_IN_BOX } from "../question-drafts.ts";
 import type { ChatShownRow } from "../presentation/questions.ts";
 import {
   CUT_WORDS,
@@ -98,11 +100,11 @@ export { HeldContent } from "./Markdown.tsx";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 import { ChatMenuButton, HeldMenu } from "./ChatMenuButton.tsx";
 import type { MenuActions } from "../presentation/chat-menu.ts";
-import { InlineQuoteBar } from "./ReplyQuotes.tsx";
+import { InlineQuoteBar, passageFill } from "./ReplyQuotes.tsx";
 import { useRuntime } from "../runtime.ts";
 import { copyAndSay, SelectText } from "../screens/SelectText.tsx";
 import { dismissSheet, showSheet } from "../system-sheet.ts";
-import { S, TOUCH, useTheme } from "../theme/index.ts";
+import { S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { CheckIcon, ChevronIcon, CloseIcon, CopyIcon } from "./icons.tsx";
 import { Txt } from "./ui.tsx";
@@ -513,6 +515,14 @@ export function useMessageActions({
       comment,
       ...(passage.cut && { cut: true }),
     });
+    const add = (passage: Passage, comment: string) =>
+      addQuote(place, {
+        title: botName,
+        where: null,
+        text: passage.text,
+        cut: passage.cut,
+        reply: { messageId, at: passage.at, comment },
+      }) === "added";
     return {
       bot: redact(botName),
       offersSend: () =>
@@ -525,13 +535,15 @@ export function useMessageActions({
           replying: replying?.draft === draft,
         }),
       onAdd: (passage: Passage, comment: string) =>
-        addQuote(place, {
-          title: botName,
-          where: null,
-          text: passage.text,
-          cut: passage.cut,
-          reply: { messageId, at: passage.at, comment },
-        }) === "added",
+        drafts.secret(draft) ? SECRET_IN_BOX : add(passage, comment) ? null : QUOTE_WORDS.full,
+      // A quote left unsent waits in the box, or over an answer typed for a secret, with the words
+      // set aside for that question, to come back with them (#5864, #5923).
+      keep: (passage: Passage, comment: string) => {
+        const answer = drafts.questionId(draft);
+        if (!drafts.secret(draft) || !answer) return void add(passage, comment);
+        const aside = withQuote(drafts.aside(draft), passage.text) + comment;
+        drafts.set(draft, drafts.get(draft), undefined, undefined, { answer, aside });
+      },
       // Only the passage and its comment go: no words, files or links of the draft. `shown`: the
       // bar or sheet it was sent from is still there to say why it didn't go.
       onSend: async (passage: Passage, comment: string, shown: () => boolean) => {
@@ -708,6 +720,7 @@ export function useMessageActions({
         sends={openQuote.sends}
         canUse={() => !!messageAtPress(openQuote.messageId, openQuote.bubbleKey)}
         onAdd={(comment) => inlineOps.onAdd(openQuote.passage, comment)}
+        onKeep={(comment) => inlineOps.keep(openQuote.passage, comment)}
         onSend={(comment, shown) => inlineOps.onSend(openQuote.passage, comment, shown)}
         onCancel={() => setQuoting(null)}
       />
@@ -720,7 +733,11 @@ export function useMessageActions({
         onRetry={retry && (() => readSelection(open, retry))}
         onAddToChat={
           writes && composer
-            ? (words) => drafts.set(open.draft, withQuote(drafts.get(open.draft), words))
+            ? (words) => {
+                if (drafts.secret(open.draft)) return SECRET_IN_BOX;
+                drafts.set(open.draft, withQuote(drafts.get(open.draft), words));
+                return null;
+              }
             : null
         }
         quote={quoteIn(open)}
@@ -1279,7 +1296,15 @@ export function ReplyBar({
 ) & { onClear: () => void; disabled?: boolean }) {
   const shape = useContext(VerticalBarHost)?.shape;
   const folded = shape?.hasHinge && shape.sizeClass === "compact";
+  const { fontScale } = useWindowDimensions();
   const title = answer ? answer.title : replyingTo(target);
+  // On its one line at the largest text sizes there, "Replying to" left no room for the name.
+  const shown =
+    answer || !(folded && stacked(fontScale))
+      ? title
+      : target.writerUnknown
+        ? "Message"
+        : target.sender;
   const text = answer ? answer.text : target.text;
   const { c } = useTheme();
   return (
@@ -1295,29 +1320,25 @@ export function ReplyBar({
         accessible
         testID={answer ? "answer-bar" : undefined}
         accessibilityLabel={text === undefined ? title : `${title}: ${text}`}
-        style={{
-          flex: 1,
-          borderLeftWidth: answer ? 0 : 2,
-          borderLeftColor: c["accent-line"],
-          paddingLeft: answer ? 0 : S["space-2"],
-        }}
+        style={answer ? { flex: 1 } : { flex: 1, ...passageFill(c) }}
       >
         <Txt
           size={S["text-sm"]}
           weight="medium"
           color={answer ? "text" : "text-muted"}
           // At the largest text size on the folded Duo, a second line took the last of the chat
-          // above the keyboard, and with it the way to drag to the question's choices (#3824).
-          numberOfLines={answer && folded ? 1 : undefined}
+          // above the keyboard, and with it the way to drag to the question's choices (#3824). A
+          // reply's bar is as tall there, and its fill would be cut under the header.
+          numberOfLines={folded ? 1 : undefined}
         >
-          {title}
+          {shown}
         </Txt>
         {text !== undefined && (
           <Txt
             testID="reply-bar-text"
             size={S["text-sm"]}
             color={answer ? "text-muted" : "text-faint"}
-            numberOfLines={answer && folded ? 1 : 2}
+            numberOfLines={folded ? 1 : 2}
           >
             {text}
           </Txt>

@@ -61,6 +61,7 @@ export const SKILLS_WORDS = {
   see: "See what's different",
   different: "What's different",
   comparing: "Comparing…",
+  cantOpen: "This device can't open a bot's files, so it can't show what's different.",
   followsAgain: (bot: string) =>
     `${bot} follows the shared one from its next run. Its own goes to its archive.`,
   useEvery: "Use for every bot",
