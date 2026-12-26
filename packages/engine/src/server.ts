@@ -282,6 +282,7 @@ interface FileSave {
   keys?: Set<string>;
   archive?: string;
   sameBot?: () => boolean;
+  notesFor?: { id: string; createdAt: number };
   retries: number;
   cancel?: () => void;
 }
@@ -293,6 +294,16 @@ function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
       if (save.retries > 0) return save.sameBot?.() === true;
       save.sameBot = sameSaveBot(place, botId);
       return true;
+    },
+    notes(task) {
+      // A retry must not turn a deleted chat's edit into a new personal file.
+      if (!save.retries) {
+        if (task) save.notesFor = { id: task.id, createdAt: task.createdAt };
+      } else if (save.notesFor?.id !== task?.id || save.notesFor?.createdAt !== task?.createdAt) {
+        if (save.notesFor)
+          throw new BotError("not-found", "this chat was deleted. Your changes weren't saved");
+        throw new BotError("changed", "this file now belongs to a chat");
+      }
     },
     candidates(keys, archive) {
       if (!save.keys) {

@@ -121,6 +121,41 @@ describe("a bot's files on the engine", () => {
     expect(changed.outcome).toBe("changed");
   });
 
+  it("#6130: a personal file saved among chat notes stays listed and editable after a restart", async () => {
+    const first = await engine([]);
+    const me = await peer(first.address);
+    const botId = await bot(me, "Scout");
+    const path = "memory/tasks/plans.md";
+    const write = { type: "writeMemory", botId, path } as const;
+    const read = { type: "readMemory", botId, path } as const;
+    const content = "- Plant peas.";
+    await me.apply({ ...write, content, expectedHash: null, stamp: stamp(me.client) });
+    expect((await me.apply(read)).content).toBe(content);
+    await first.close();
+
+    const second = await engine([], { home: first.home });
+    const again = await peer(second.address);
+    const file = await again.apply(read);
+    expect(file.content).toBe(content);
+    const listed = await again.apply({
+      type: "listWorkspace",
+      botId,
+      path: "memory/tasks",
+      offset: 0,
+    });
+    expect(listed.entries).toContainEqual(expect.objectContaining({ path, kind: "file" }));
+    await again.apply({
+      ...write,
+      content: "- Plant beans.",
+      expectedHash: file.hash,
+      stamp: stamp(again.client),
+    });
+    await second.close();
+
+    const third = await peer((await engine([], { home: first.home })).address);
+    expect((await third.apply(read)).content).toBe("- Plant beans.");
+  });
+
   it("#5249: lists and opens notes and skills under names in any language, and saves, removes and puts back such a skill", async () => {
     const { address, home } = await engine([]);
     const me = await peer(address);
