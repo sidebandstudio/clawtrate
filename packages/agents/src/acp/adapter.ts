@@ -122,6 +122,10 @@ function takesOf(
   return version !== null && isFrom(version, agent.from!.runs) ? "local" : "none";
 }
 
+/** What a look says of the program's version (`AgentLook`): too old, too new, or not heard. */
+type VersionLook = Pick<Extract<AgentLook, { needs?: unknown }>, "needs" | "tooOld" | "untried">;
+const UNHEARD: VersionLook = { needs: "version" };
+
 /** A version the program said, and of which file (`fileOf`); none when that could not be read. */
 interface SaidVersion {
   readonly version: string;
@@ -343,6 +347,13 @@ export class AcpAdapter implements AgentAdapter {
               otherFolder: async (id: string) => {
                 const { path, read } = agent.otherFolder!;
                 return read(await askProgram(access, path(input.cwd, id)), input.cwd);
+              },
+            }),
+          ...(agent.gone !== undefined &&
+            takes !== "none" && {
+              gone: async (id: string) => {
+                const { path, read } = agent.gone!;
+                return read(await askProgram(access, path(input.cwd, id), undefined, false, 404));
               },
             }),
           ...(agent.openQuestion !== undefined &&
@@ -575,8 +586,8 @@ export class AcpAdapter implements AgentAdapter {
     const run = async (): Promise<AgentLook> => {
       try {
         // Before anything else of it runs: on a version not tried here, nothing else does.
-        const { version, asked } = await this.#lookVersion(program, input, host);
-        const early = version === undefined ? undefined : this.#cannot(version);
+        const { version, asked, unheard } = await this.#lookVersion(program, input, host);
+        const early = version === undefined ? unheard && UNHEARD : this.#cannot(version);
         if (early?.untried !== undefined) return { found: true, ...early };
         const before = this.#said;
         /** What its version keeps from it: as a start in this look read it since, if one did. */
@@ -653,13 +664,13 @@ export class AcpAdapter implements AgentAdapter {
    * file is as it was and that version runs every bot; else what the program says now, `asked` too
    * when it can be read. One that can't run every bot is asked again each time, as an update can
    * leave the file that was found as it was. When no answer comes in time, what was kept of the
-   * same file stands.
+   * same file stands; with nothing kept, it is `unheard`.
    */
   async #lookVersion(
     program: string,
     { cwd, env, signal }: LookInput,
     host: LaunchHost,
-  ): Promise<{ version?: string; asked?: string }> {
+  ): Promise<{ version?: string; asked?: string; unheard?: true }> {
     const { agent } = this.#options;
     if (agent.from === undefined) return {};
     const launch = launchWith(agent, program, { cwd, env, instructions: "" }, host);
@@ -671,16 +682,18 @@ export class AcpAdapter implements AgentAdapter {
     const asked = await this.#versionOf(launch, agent, signal, LOOK_VERSION_DEADLINE_MS);
     if (typeof asked === "string")
       return { version: asked, ...(majorOf(asked) !== undefined && { asked }) };
-    return kept === undefined ? {} : { version: kept };
+    if (kept !== undefined) return { version: kept };
+    // A scripted program has none to say.
+    return asked === undefined ? {} : { unheard: true };
   }
 
   /** What a program of `version` can't do here, as a look says it (`AgentLook`). */
-  #cannot(version: string): { untried?: number; needs?: "runs" | "asks" } {
+  #cannot(version: string): VersionLook {
     const { agent } = this.#options;
     const untried = agent.majors && untriedMajor(version, agent.majors);
     if (untried !== undefined) return { untried };
     const needs = needsOf(version, agent);
-    return needs === "runs" || needs === "asks" ? { needs } : {};
+    return needs === undefined ? {} : { needs, tooOld: version };
   }
 
   /**

@@ -54,6 +54,8 @@ export type DesktopHostApi = {
    * nowhere. A Mac's only: absent on other systems.
    */
   setUnsent?(unsent: boolean | number): void;
+  /** The page changed what it keeps in its storage, such as a draft: it goes to the disk soon. */
+  storageWritten(): void;
   /** The page's background, `#rrggbb`, for the window to show before the page draws. */
   setBackground(color: string): void;
   /** On Windows, leave F10 with the focused computer view while it handles keys. */
@@ -320,6 +322,7 @@ const api: DesktopHostApi = {
     return () => ipcRenderer.removeListener("clawtrate:state-patch", handler);
   },
   setBadge: (count) => ipcRenderer.send("clawtrate:badge", count),
+  storageWritten: () => ipcRenderer.send("clawtrate:storage-written"),
   setBackground: (color) => ipcRenderer.send("clawtrate:background", color),
   computerKeys: (focused) => ipcRenderer.send("clawtrate:computer-keys", focused),
   windowMenu: (at) => ipcRenderer.send("clawtrate:window-menu", at),

@@ -13,6 +13,7 @@ import {
   PictureSaveRefused,
   reviewOf,
 } from "@clawtrate/core";
+import { ScriptedAgent } from "@clawtrate/agents";
 import { mkdirSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -155,6 +156,45 @@ describe("a bot's files on the engine", () => {
     expect(await own()).toEqual([other]);
     await me.apply({ type: "restoreBotSkill", botId, archived, stamp: at });
     expect(await own()).toHaveLength(2);
+  });
+
+  it("#5080: names the skills a bot works without while it asks first, and none otherwise", async () => {
+    const agents = new Map([
+      ["claude", new ScriptedAgent({ turns: [] })],
+      ["codex", new ScriptedAgent({ turns: [] })],
+    ]);
+    const { address, home } = await engine([], { agents });
+    const me = await peer(address);
+    await connected(me.client);
+    const made = async (name: string, provider: string) => {
+      const { botId } = await me.apply({
+        ...{ type: "createBot", name, provider, job: "Helps.", permissions: "ask" },
+        ...{ avatar: null, account: null, model: "", effort: null, stamp: stamp(me.client) },
+      });
+      for (const [path, text] of [
+        [".claude/settings.json", '{"env":{}}'],
+        [".claude/skills/menus/SKILL.md", "Plan a menu."],
+        [".claude/skills/paths/SKILL.md", "Find a path."],
+        [".claude/skills/paths/bin/find", ""],
+      ] as const) {
+        const file = join(home, "bots", botId, path);
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, text);
+      }
+      return botId;
+    };
+    const ada = await made("Ada", "claude");
+    const unused = async (botId: string) =>
+      (await me.apply({ type: "listUnusedSkills", botId })).names;
+    expect(await unused(ada)).toEqual(["paths"]);
+    expect(await unused(await made("Bo", "codex"))).toEqual([]);
+    const at = stamp(me.client);
+    await me.apply({ type: "setBotPermissions", botId: ada, permissions: "full", stamp: at });
+    expect(await unused(ada)).toEqual([]);
+    await me.apply({ type: "setBotPermissions", botId: ada, permissions: "ask", stamp: at });
+    // A folder that can't be looked at says nothing.
+    writeFileSync(join(home, "bots", ada, ".claude/settings.json"), "{");
+    expect(await unused(ada)).toEqual([]);
   });
 
   it("#5249: a note is listed with when it was last written, and with no date by an older engine", async () => {

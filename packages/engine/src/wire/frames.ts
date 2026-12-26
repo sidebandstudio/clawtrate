@@ -439,8 +439,8 @@ export interface ShellServiceLinks {
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
   links: ServiceLink[];
-  /** Each bot that can't be linked: `codex`, its agent can't be held to only answering. */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
+  cannotLink: { botId: string; why: BotAgent | "other" }[];
   linking: ServiceLinking | null;
   /**
    * What waits for the person this shell is for, or is going out for them, with no word of it:
@@ -3355,6 +3355,29 @@ export interface ShellAgent {
    * Not there for one that runs both, or whose version isn't known.
    */
   programNeeds?: "runs" | "asks";
+  /** With `programNeeds`: `agent.update` can update the program where it is. */
+  canUpdate?: true;
+  /** With `canUpdate`: chats the person had in the program itself won't show there after it. */
+  updateLosesChats?: true;
+  /** With `programNeeds`: what a person runs to update it, where that is known. */
+  updateCommand?: string;
+  /**
+   * With `programNeeds`: Homebrew's own formula put it there, and that one now has only a version
+   * no bot runs on, so there is no command.
+   */
+  homebrewAhead?: true;
+  /**
+   * With `programNeeds` and none of those three: only the person can update the copy, the way they
+   * installed it, and this is the version it needs. An engine from before this field says nothing
+   * then.
+   */
+  updateTo?: string;
+  /** Update was pressed, and waits for the bots at work on the program here to finish. */
+  updateWaits?: true;
+  /** While that update runs, with `installing`, which an app from before this field goes by. */
+  updating?: true;
+  /** An update failed, and since then the program doesn't start. */
+  updateBroke?: true;
   /**
    * The first number of the program's version, when it is a later one than any tried: no bot runs
    * on it yet, and nothing else of the program was looked at. Not there for any other.

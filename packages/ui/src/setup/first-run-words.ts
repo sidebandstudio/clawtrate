@@ -113,6 +113,30 @@ export const FIRST_RUN_WORDS = {
   unchecked: (name: string) => `Couldn't check ${name}.`,
   untried: (name: string, version: number) => `${name} ${version} doesn't work with Clawtrate yet.`,
   updateFirst: (name: string, computer: string) => `Update ${name} on ${computer} to use it.`,
+  update: "Update",
+  /** Above Update, for a version whose chats the new one doesn't take over. */
+  losesChats: (name: string, computer: string) =>
+    `Any chats you had in ${name} itself won't show there after this update. Their files stay on ${computer}.`,
+  updating: (name: string) => `Updating ${name}…`,
+  /** While Update waits for bots at work on it, as the engine's own update says it. */
+  updatesOnce: (name: string, bots: { who: string; one: boolean } | null) =>
+    bots === null
+      ? `${name} updates once the bots finish.`
+      : `${name} updates once ${bots.who} ${bots.one ? "finishes" : "finish"}.`,
+  /** Then, for the ones that go on only once somebody answers. */
+  waitForAnswer: ({ who, one }: { who: string; one: boolean }) =>
+    `${who} ${one ? "is" : "are"} waiting for an answer.`,
+  didntUpdate: (name: string) => `${name} didn't update.`,
+  brokeUpdating: (name: string) => `${name} didn't update, and now it doesn't start.`,
+  updateByHand: "Run this command in Terminal, then press Check again.",
+  /**
+   * Once bots run on OpenCode 2, this becomes "Homebrew installed this copy, so it updates there."
+   * with `brew upgrade opencode` under Other ways.
+   */
+  homebrewAhead:
+    "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
+  updateYourself: (name: string, version: string) =>
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
   ready: "Ready",
   setUp: "Set up",
   signIn: "Sign in",

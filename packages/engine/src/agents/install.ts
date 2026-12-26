@@ -656,7 +656,7 @@ const same = (a: readonly string[], b: readonly string[]) =>
   a.length === b.length && a.every((value, index) => value === b[index]);
 
 /** `launch` in a scope of its own when `scoped`, with the one variable `systemd-run` needs. */
-const inScope = (
+export const inScope = (
   { scope }: InstallLock,
   scoped: boolean,
   { command, args, env, ...rest }: ProgramLaunch,

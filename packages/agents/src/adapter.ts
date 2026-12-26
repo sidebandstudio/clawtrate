@@ -1,6 +1,7 @@
 // What every agent adapter offers. Code above an adapter reads its capabilities and its events and
 // never asks which agent it is.
 
+import type { ProgramNeeds } from "./find.ts";
 import type { Blocked, BotRules } from "./rules.ts";
 import type { OwnSettings } from "./settings-files.ts";
 
@@ -405,12 +406,14 @@ export type AgentLook =
    * `signedIn` is left out when nothing the program gave says whether it is signed in.
    * `onlyFree`, only then: it has no sign-in, and every model it can run is one of its own free ones.
    * `needs` is what a newer version of the program is needed for: any bot (`runs`), or one that
-   * asks before changes (`asks`). `untried` is the first number of a version too new to have been
+   * asks before changes (`asks`), and `tooOld` is then the version it said; `version` when it
+   * should have said one and didn't. `untried` is the first number of a version too new to have been
    * tried here: no bot runs on it, and nothing else of the program was looked at.
    */
   | {
       readonly found: true;
-      readonly needs?: "runs" | "asks";
+      readonly needs?: ProgramNeeds;
+      readonly tooOld?: string;
       readonly untried?: number;
       readonly signedIn?: boolean;
       readonly signedOutBecause?: "unreachable";
@@ -798,6 +801,8 @@ export type TurnFailure =
    * `tooLong`: the program said its conversation no longer fits its model. A mark on `other`, not a
    * kind of its own, so an engine from before it takes a machine's failure as it always did.
    * `acted`, beside it: the program did something in the turn that none of the turn's events show.
+   * `conversationGone`: it doesn't have the conversation any more, and the session closes. `acted`,
+   * beside it: it had begun with the turn.
    * `rulesNotHeld`: the program can't be held to a rule of the bot's, or couldn't be asked, and
    * `message` is the line for the person (`RulesNotHeldError`). A mark for the same reason.
    * `rulesNotTaken`: the program doesn't say it runs by the rules of the bot's permission mode, so
@@ -819,6 +824,7 @@ export type TurnFailure =
       readonly message?: string;
       readonly requestLimit?: true;
       readonly tooLong?: true;
+      readonly conversationGone?: true;
       readonly acted?: true;
       readonly rulesNotHeld?: true;
       readonly rulesNotTaken?: true;

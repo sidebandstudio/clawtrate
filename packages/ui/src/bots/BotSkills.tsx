@@ -28,11 +28,42 @@ const message = (failure: unknown) =>
 export const notReported = (agent: string, bot: string) =>
   `${agent} hasn't listed its skills yet. They show here after ${bot}'s next run.`;
 
+/** Under a skill in a bot's folder that the bot works without while it asks first. */
+export const unusedLine = (bot: string) => `Not used while ${bot} asks first.`;
+
+/**
+ * The names of the skills in the bot's folder that it works without while it asks first, looked for
+ * again with each new `when`, and the way to look again. A look that fails says nothing.
+ */
+export function useUnusedSkills(
+  botId: string,
+  asksFirst: boolean,
+  when: string,
+): [names: readonly string[], lookAgain: () => void] {
+  const bridge = useBridge();
+  const [found, setFound] = useState<{ botId: string; names: readonly string[] } | null>(null);
+  const [looks, setLooks] = useState(0);
+  useEffect(() => {
+    if (!asksFirst) return;
+    let live = true;
+    bridge.invoke({ type: "listUnusedSkills", botId }).then(
+      ({ names }) => live && setFound({ botId, names }),
+      () => live && setFound(null),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bridge, botId, asksFirst, when, looks]);
+  const names = asksFirst && found?.botId === botId ? found.names : [];
+  return [names, () => setLooks((n) => n + 1)];
+}
+
 /** The Skills group: its rows, Add skill, and Undo of the last Remove. */
 export function SkillsSection({
   botId,
   name,
   agent,
+  unused,
   commandsRev,
   runs,
   admin,
@@ -43,12 +74,15 @@ export function SkillsSection({
   onAdd,
   onUndo,
   onUndone,
+  onReread,
   announce,
 }: {
   botId: string;
   name: string;
   /** The agent program's name, as the app shows it: "Claude Code". */
   agent: string;
+  /** The skills it works without while it asks first (`useUnusedSkills`). */
+  unused: readonly string[];
   /** The bot's `commandsRev`: the list is read again when its agent reports a new one. */
   commandsRev: number;
   /** The bot's running tasks: read again as one starts or ends, which is when shared skills come. */
@@ -62,6 +96,8 @@ export function SkillsSection({
   /** Undo was pressed. */
   onUndo: () => void;
   onUndone: () => void;
+  /** Try again was pressed: the list is read again. */
+  onReread: () => void;
   announce: (text: string) => void;
 }) {
   const bridge = useBridge();
@@ -126,6 +162,7 @@ export function SkillsSection({
                   <span className="b-row-main">
                     <span>{nameInWords(skill.name)}</span>
                     {whyOf(skill.name) && <small>{whyOf(skill.name)}</small>}
+                    {unused.includes(skill.name) && <small>{unusedLine(name)}</small>}
                     {changes.by("skill", skill.name) && (
                       <small>{changes.by("skill", skill.name)}</small>
                     )}
@@ -192,7 +229,7 @@ export function SkillsSection({
             type="button"
             className="button"
             data-size="sm"
-            onClick={() => setReads(reads + 1)}
+            onClick={() => (setReads(reads + 1), onReread())}
           >
             Try again
           </button>
@@ -233,6 +270,7 @@ export function SkillPage({
   name,
   agent,
   skill,
+  unused,
   admin,
   connection,
   announce,
@@ -243,6 +281,8 @@ export function SkillPage({
   name: string;
   agent: string;
   skill: string;
+  /** The bot works without it while it asks first. */
+  unused: boolean;
   admin: boolean;
   connection: ConnectionState;
   announce: (text: string) => void;
@@ -314,6 +354,7 @@ export function SkillPage({
       {!read && !error && <p role="status">Loading skill…</p>}
       {read && (
         <>
+          {unused && <p className="b-hint">{unusedLine(name)}</p>}
           {!read.editable && (
             <p className="b-hint">
               {`${name} wrote this skill where ${agent} keeps skills, so only ${name} changes it.`}

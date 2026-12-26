@@ -31,7 +31,7 @@ import { titleFrom } from "../tasks/commands.ts";
 import { whyTaskNotRunnable } from "../turns/commands.ts";
 import { accountsClosedIn, type From } from "../turns/speaker.ts";
 import type { CommitResult, Payload, StateView, StoredEvent } from "../types.ts";
-import type { ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
+import type { BotAgent, ChatService, ServiceLink, TaskFile, Turn } from "../wire/frames.ts";
 import type { ChatFiles } from "./service-files.ts";
 import { withoutMissing } from "./commands.ts";
 import type { FromChannel, NotRead } from "./reading.ts";
@@ -51,7 +51,7 @@ export const POST_MS = 60_000;
 
 /** The engine's own bounds on what a service hands it, so it needn't be trusted to hold back. */
 export const TEXT_MAX_BYTES = 8 * 1024;
-/** At most this many messages of a link, and of all its person's links, that aren't settled. */
+/** At most this many messages of a link, and of all its person's links, that wait, run or ask. */
 export const LINK_OPEN_MAX = 5;
 export const PERSON_OPEN_MAX = 20;
 /** At most this many messages of a link in any hour, however soon each is settled. */
@@ -149,6 +149,8 @@ export interface ChatMessage extends ChatPlace {
   sentAt?: number;
   /** With no exact time, the earliest the provider proves. With neither, it is refused. */
   sentAfter?: number;
+  /** How far the clock of these times is ahead of this computer's, which may be wrong. */
+  ahead?: number;
   /** When the reply's authority ends. A Discord command always has one, a plain message none. */
   replyUntil?: number;
   /** Its answer goes back by an address the service gave with it, which that person alone sees. */
@@ -194,9 +196,10 @@ export type ChatOutcome = "posted" | "failed" | "uncertain" | "ended" | "expired
 export type ChatReceived =
   /**
    * `full`: too many are open or came lately. Nothing is kept, so it can come again later. `gone`:
-   * there is no such link here. `waiting`, with no `seq`: it came before, and still waits for Start.
+   * there is no such link here. `changed`: it is from before the link was made or last changed.
+   * `waiting`, with no `seq`: it came before, and still waits for Start.
    */
-  | { result: "refused" | "duplicate" | "waiting" | "full" | "gone" }
+  | { result: "refused" | "changed" | "duplicate" | "waiting" | "full" | "gone" }
   /** `waiting`: it came late, and waits for Start. */
   | { result: "running" | "waiting"; seq: number };
 
@@ -469,6 +472,16 @@ export class Chat {
   linkable(botId: string): boolean {
     const bot = this.#state.bot(botId);
     return bot?.status === "ready" && bot.worksOn === null && this.#options.onlyAnswers(bot.agent);
+  }
+
+  /**
+   * Why no place can be linked to the bot: the id of its agent, when that can't be held to only
+   * answering, or `other`. Undefined when one can.
+   */
+  notLinkable(botId: string): BotAgent | "other" | undefined {
+    const bot = this.#state.bot(botId);
+    if (bot !== undefined && !this.#options.onlyAnswers(bot.agent)) return bot.agent;
+    return this.linkable(botId) ? undefined : "other";
   }
 
   /** Whether the person may have a link now: the original owner, or an Owner of the team. */
@@ -756,6 +769,19 @@ export class Chat {
     return this.#db.prepare("SELECT * FROM chat_links ORDER BY linked_at, id").all().map(toLink);
   }
 
+  /**
+   * No link was made or changed later than now. Such a time is from a clock that was ahead and has
+   * been set right, and would turn questions away until then.
+   */
+  setRight(): void {
+    const now = this.#options.clock.now();
+    for (const { id, linkedAt } of this.links()) {
+      if (linkedAt > now)
+        this.#db.prepare("UPDATE chat_links SET linked_at = ? WHERE id = ?").run(now, id);
+      if (Number(readMeta(this.#db, usedAt(id)) ?? 0) > now) writeMeta(this.#db, usedAt(id), now);
+    }
+  }
+
   /** The service says the link is over there. */
   ended(linkId: string): void {
     this.#drop("id = ?", linkId);
@@ -784,16 +810,18 @@ export class Chat {
 
   /**
    * Takes a message once, into its thread's task, or a new one when that has none. What isn't the
-   * link's own, is too long, or can't be proved to be from after it was linked, is refused with
-   * nothing kept. A late one, or one of no exact time, waits for Start.
+   * link's own, is too long, or can't be proved to be from after it was linked or last changed,
+   * leaves nothing. A late one, or one of no exact time, waits for Start.
    */
   receive(message: ChatMessage): ChatReceived {
     if (!this.#on()) return { result: "refused" };
     this.prune();
     const db = this.#db;
     const now = this.#options.clock.now();
-    const { sentAt } = message;
-    const provedAt = sentAt ?? message.sentAfter;
+    const { ahead = 0, sentAt } = message;
+    const given = sentAt ?? message.sentAfter;
+    // By this computer's clock, to compare. What is kept is the provider's own.
+    const provedAt = (given ?? Number.NaN) - ahead;
     const row = db.prepare("SELECT * FROM chat_links WHERE id = ?").get(message.linkId);
     if (row === undefined) return { result: "gone" };
     const link = toLink(row);
@@ -801,7 +829,7 @@ export class Chat {
     let { replyUntil } = message;
     // Never later than Discord takes one, whatever the service says.
     if (link.service === "discord" && replyUntil !== undefined)
-      replyUntil = Math.min(replyUntil, (provedAt ?? Number.NaN) + DISCORD_REPLY_MS);
+      replyUntil = Math.min(replyUntil, provedAt + DISCORD_REPLY_MS);
     if (
       audience === undefined ||
       (message.alone === true && replyUntil === undefined) ||
@@ -811,7 +839,7 @@ export class Chat {
       typeof message.text !== "string" ||
       (message.text.trim() === "" && !message.files?.length) ||
       Buffer.byteLength(message.text) > TEXT_MAX_BYTES ||
-      provedAt === undefined ||
+      given === undefined ||
       !Number.isSafeInteger(provedAt) ||
       provedAt <= now - EVENTS_KEPT_MS ||
       // A clock this far ahead proves nothing.
@@ -830,12 +858,12 @@ export class Chat {
     }
     // One that waited for this engine was asked under the old setting, or of another bot.
     if (provedAt < Math.max(link.linkedAt, Number(readMeta(db, usedAt(link.id)) ?? 0)))
-      return { result: "refused" };
+      return { result: "changed" };
     const open = db
       .prepare(
         `SELECT count(*) AS persons, count(*) FILTER (WHERE l.id = ?) AS links
          FROM chat_events e JOIN chat_links l ON l.id = e.link_id
-         WHERE e.state <> 'settled' AND l.person_id = ?`,
+         WHERE ${OPEN} AND l.person_id = ?`,
       )
       .get(link.id, link.personId)!;
     if (
@@ -844,7 +872,7 @@ export class Chat {
       this.hourFull(link.id)
     )
       return { result: "full" };
-    const waits = sentAt === undefined || now - sentAt > LATE_MS;
+    const waits = sentAt === undefined || now - provedAt > LATE_MS;
     const files = message.files ?? [];
     const { botId, personId: person, service: via } = link;
     const thread = chatIn(link, message.threadId);
@@ -895,7 +923,7 @@ export class Chat {
             link.workspaceId,
             message.eventId,
             now,
-            provedAt,
+            given,
             replyUntil ?? null,
             message.threadId,
             String(messageId),
@@ -1332,17 +1360,17 @@ export class Chat {
   /**
    * The person was told that this message won't run, as the engine's word came too late. One that
    * waited for Start and that they started goes on, and is given back. Of a press on Post or Don't
-   * post nothing is left.
+   * post nothing is left. `ahead` is the message's (`ChatMessage`).
    */
-  late(linkId: string, eventId: string): number | undefined {
+  late(linkId: string, eventId: string, ahead = 0): number | undefined {
     if (this.#unpress(linkId, eventId)) return undefined;
     const row = this.#db
       .prepare(
-        `SELECT seq, received_at - provider_at > ? AND (state <> 'waiting' OR begun = 1) AS started
+        `SELECT seq, received_at + ? - provider_at > ? AND (state <> 'waiting' OR begun = 1) AS started
          FROM chat_events LEFT JOIN chat_files USING (seq)
          WHERE link_id = ? AND event_id = ? AND ${OPEN}`,
       )
-      .get(LATE_MS, linkId, eventId);
+      .get(ahead, LATE_MS, linkId, eventId);
     if (row === undefined) return undefined;
     const seq = Number(row.seq);
     if (row.started === 1) return seq;

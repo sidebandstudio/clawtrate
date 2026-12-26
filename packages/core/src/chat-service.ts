@@ -8,7 +8,7 @@
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
 /** Raised with every change that one side alone would misread. An unknown one never signs in. */
-export const CHAT_PROTOCOL = 4;
+export const CHAT_PROTOCOL = 5;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -462,8 +462,11 @@ export interface ChatGot {
   t: "got";
   linkId: string;
   eventId: string;
-  /** `running` keeps the working line. Each other one is said in the service's fixed words. */
-  result: "running" | "waiting" | "refused" | "duplicate" | "full" | "gone";
+  /**
+   * `running` keeps the working line. Each other one is said in the service's fixed words.
+   * `changed`: it was asked before its person linked or changed the bot there, or what that may do.
+   */
+  result: "running" | "waiting" | "refused" | "changed" | "duplicate" | "full" | "gone";
 }
 /**
  * The answer to a `got` nobody waits for any more, because it took too long, its person took it back
@@ -557,6 +560,13 @@ export interface ChatSend {
    */
   eventId?: string;
   reply?: string;
+  /**
+   * The answer to `eventId` is there whole once this is posted. The engine may never hear that it
+   * was, so from then on the service says nothing more of that one: not that the engine is gone, nor
+   * that some of the answer is in Clawtrate alone. A file that Discord takes with its post has no
+   * such word, as what became of it comes beside the connection.
+   */
+  last?: true;
   what:
     /** To everyone in the place. For a shared one the engine has its person's yes. */
     | { as: "post"; text: string }

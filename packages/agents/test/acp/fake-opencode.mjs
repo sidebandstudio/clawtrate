@@ -13,7 +13,8 @@ if (argv[2] === "--version") {
 if (argv[2] !== "acp") process.exit(2);
 const given = (name) =>
   argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1] : undefined;
-const SESSION = "ses_fake";
+/** The one conversation it has. */
+const SESSION = env.FAKE_SESSION ?? "ses_fake";
 const send = (frame) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
 const say = (text) =>
   send({
@@ -27,6 +28,8 @@ const say = (text) =>
 /** What each conversation is doing, in the folder they were opened for. */
 let status = {};
 let folder;
+/** Whether its conversation was deleted. */
+let deleted = env.FAKE_DELETED !== undefined;
 /** The open question of a turn that wants to read a file. */
 let reading;
 const FREE = {
@@ -85,6 +88,7 @@ if (given("port") !== undefined) {
       "/experimental/tool/ids": ["bash", "read", ...(env.FAKE_TOOL ? [env.FAKE_TOOL] : [])],
       [`/session/${SESSION}`]: { id: SESSION, directory: folder },
     };
+    if (deleted) delete says[`/session/${SESSION}`];
     if (env.FAKE_ROOT) says["/path"] = { worktree: env.FAKE_ROOT, directory: folder };
     if (reading && url.pathname === "/permission")
       says[url.pathname] = [
@@ -99,6 +103,10 @@ if (given("port") !== undefined) {
       says[url.pathname] = true;
     }
     const said = says[url.pathname];
+    if (said === undefined && url.pathname.startsWith("/session/")) {
+      const none = { name: "NotFoundError", data: { message: "Session not found" } };
+      return response.writeHead(404).end(JSON.stringify(none));
+    }
     if (said === undefined || url.searchParams.get("directory") !== folder)
       return response.writeHead(404).end();
     response.writeHead(200, { "content-type": "application/json" });
@@ -123,6 +131,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         authMethods: [],
       },
     });
+  } else if (method === "session/load" && params.sessionId !== SESSION) {
+    send({ id, error: { code: -32603, message: "Internal error" } });
   } else if (method === "session/new" || method === "session/load") {
     folder = params.cwd;
     const bound = JSON.parse(env.OPENCODE_CONFIG_CONTENT ?? "{}").model ?? "unbound";
@@ -139,6 +149,9 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   } else if (method === "session/prompt") {
     if (env.FAKE_LOADING) appendFileSync(env.FAKE_LOADING, "sent\n");
     const words = params.prompt.map((block) => block.text).join(" ");
+    const refuse = () => send({ id, error: { code: -32603, message: "Internal error" } });
+    if (deleted)
+      return env.FAKE_SILENT ? send({ id, result: { stopReason: "end_turn" } }) : refuse();
     answers.set(id, true);
     const end = () => {
       status = {};
@@ -146,7 +159,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       if (answers.delete(id)) send({ id, result: { stopReason: "end_turn" } });
     };
     status = { [SESSION]: { type: "busy" } };
-    if (words.includes("used up until")) {
+    // First: what it was given can hold any of the others.
+    if (words.includes("say what you were given")) {
+      say(words);
+      end();
+    } else if (words.includes("used up until")) {
       status = { [SESSION]: waits(1, 5 * HOUR, FREE) };
       // Its own wait is over at once here, and it goes on: nobody is to hear it.
       if (words.includes("goes on")) process.on("SIGTERM", () => (end(), process.exit(0)));
@@ -166,6 +183,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       const options = [{ optionId: "reject", kind: "reject_once", name: "Reject" }];
       const asks = { sessionId: SESSION, toolCall, options };
       send({ id: "read", method: "session/request_permission", params: asks });
+    } else if (words.includes("is deleted after this")) {
+      end();
+      deleted = true;
+    } else if (words.includes("is deleted at work")) {
+      const sessionUpdate = "tool_call";
+      const call = { sessionUpdate, toolCallId: "call-1", title: "bash", kind: "execute" };
+      const params = { sessionId: SESSION, update: { ...call, status: "in_progress" } };
+      send({ method: "session/update", params });
+      deleted = true;
+      refuse();
     } else if (words.includes("works in silence")) setTimeout(end, 400);
     else end();
   }

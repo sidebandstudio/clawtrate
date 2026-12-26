@@ -32,6 +32,7 @@ import { createDrafts } from "../src/drafts.ts";
 import { REDACTED } from "../src/host/secrets.ts";
 import { MAX_READS } from "../../../packages/ui/src/cards/raw-reads.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
+import type { ConversationRow } from "../src/presentation/run-activity.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { DARK, FONTS, LIGHT } from "../src/theme/tokens.ts";
@@ -967,6 +968,26 @@ describe("an action's card in a task's chat on iPhone on the engine (#55)", () =
     expect(drawn.commands.filter((command) => command.type === "readStepRaw")).toEqual([
       { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: LATER },
       { type: "readStepRaw", key: task.key, stepId: "tool:c1", runId: TURN },
+    ]);
+  });
+
+  it("#5781 #5802: two turns that reuse a call id each draw their action as a row of its own, under its own turn", async () => {
+    const { client, task } = opened({
+      works: () => [HISTORY[0]!],
+      later: [{ ...HISTORY[3]!, id: HISTORY[0]!.id }],
+    });
+    const drawn = await draw(client, { task });
+    const list = one(drawn, "transcript");
+    const rows = list.props.data as ConversationRow[];
+    const keys = rows.map((row, index) => list.props.keyExtractor(row, index) as string);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(
+      rows.flatMap((row) =>
+        row.kind === "action" ? [[row.activityId, row.calls[0]!.runId, row.text]] : [],
+      ),
+    ).toEqual([
+      [TURN, TURN, expect.stringMatching(/^Ran cat/)],
+      [LATER, LATER, expect.stringMatching(/^Ran du/)],
     ]);
   });
 

@@ -112,6 +112,7 @@ import {
   type SuggestedBot,
   type UnsentDraft,
 } from "./first-request.ts";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import {
   ASK_FIRST_CHOICES,
@@ -1339,12 +1340,10 @@ export function NewBot({
     // Create stands where an account is to be chosen, off until one that can answer is: the line
     // under it says why.
     const offered = ready && canSubmitHere && admin;
+    const firstAccount =
+      firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
-      ? (engineCreateLine(
-          firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null,
-          candidates.length > 0,
-          computer,
-        ) ?? cantAsk)
+      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ?? cantAsk)
       : null;
     foot = (
       <>
@@ -1389,6 +1388,9 @@ export function NewBot({
           <p className="b-hint" role="status" style={{ textAlign: "center", margin: 0 }}>
             {line}
           </p>
+        )}
+        {line && !preparing && firstAccount?.programNeeds === "asks" && (
+          <AgentUpdate agent={firstAccount.provider} />
         )}
         {offered && candidates.length === 0 && !preparing && setUpAgents}
       </>
@@ -1651,6 +1653,7 @@ export function NewBot({
                 {cantAsk}
               </p>
             )}
+            {cantAsk !== null && <AgentUpdate agent={provider} />}
           </>
         )}
         {admin && !loading && accounts.accounts.length > 0 && (

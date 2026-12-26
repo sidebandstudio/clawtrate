@@ -1507,6 +1507,23 @@ export type EngineAgent = {
   version?: string;
   /** What the program is too old for: any bot (`runs`), or one that asks before changes. */
   programNeeds?: "runs" | "asks";
+  /**
+   * Then: the engine can update it where it is (`updateAgent`), that waits for the bots at work on
+   * it to finish, or that runs now.
+   */
+  canUpdate?: true;
+  updateWaits?: true;
+  updating?: true;
+  /** Chats the person had in the program itself won't show there after that update. */
+  updateLosesChats?: true;
+  /** An update failed, and since then the program doesn't start. */
+  updateBroke?: true;
+  /** What a person runs to update it themselves. */
+  updateCommand?: string;
+  /** Homebrew put it there and now has only a version no bot runs on, so there is no command. */
+  homebrewAhead?: true;
+  /** Only the person can update it, the way they installed it: the version it needs. */
+  updateTo?: string;
   /** The first number of the program's version, when that is a later one no bot runs on yet. */
   programUntried?: number;
   signingIn: boolean;
@@ -1678,7 +1695,7 @@ export type ImportResult = {
 /** One thing that stayed behind: its code in `left`, where it was, and how many it counts for. */
 export type ImportLeftItem = { code: string; where: string; count?: number };
 
-/** How `installAgent` ended: the engine's own answer. */
+/** How `installAgent` or `updateAgent` ended: the engine's own answer. */
 export type AgentInstallEnd = (
   | { result: "already" | "installed" }
   | {
@@ -2913,10 +2930,11 @@ export interface ServiceLinksState {
   reachable: boolean;
   links: ServiceLink[];
   /**
-   * The bots that can't be linked now, and why: `codex`, its agent can't be held to only
-   * answering; `other`, it isn't ready or works on another computer. Any other bot can be.
+   * The bots that can't be linked now, and why: the id of its agent, such as `codex`, when that
+   * can't be held to only answering; `other`, it isn't ready or works on another computer. Any
+   * other bot can be.
    */
-  cannotLink: { botId: string; why: "codex" | "other" }[];
+  cannotLink: { botId: string; why: string }[];
   /**
    * The one linking under way that this device started, or how it ended; null for none. The engine
    * sends it to that device alone: no other device of the person can finish it.

@@ -1,7 +1,7 @@
 // A new bot's chat opens on a stand-in at the bot's own key until the engine lists its main
 // conversation under its own id (#3784): the stand-in's draft follows it there, its words, files and
 // passages, and goes under a draft kept there already.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { followDraft } from "../src/Composer.tsx";
 import { readDraft, writeDraft } from "../src/kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf } from "../src/kept-files.ts";
@@ -79,6 +79,27 @@ describe("#3784: a new bot's stand-in draft follows its main conversation", () =
     ]);
     expect(readDraft(`${scope}|${STAND_IN}`)).toBe("");
     expect(keptFilesOf(scope, STAND_IN)).toEqual([]);
+  });
+
+  it("#5865: words kept at the stand-in follow also beside the mark of an earlier arrival", () => {
+    const { scope, gatewayId } = engine();
+    const kept = new Map([
+      [`clawtrate.draft-arrived.${scope}|${STAND_IN}`, "1"],
+      [`clawtrate.draft.${scope}|${STAND_IN}`, "Water the beds"],
+    ]);
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => void kept.set(key, value),
+      removeItem: (key: string) => void kept.delete(key),
+    });
+    try {
+      expect(followDraft(scope, gatewayId, STAND_IN, LISTED)).toBe(true);
+      expect(readDraft(`${scope}|${LISTED}`)).toBe("Water the beds");
+      expect(kept.get(`clawtrate.draft.${scope}|${LISTED}`)).toBe("Water the beds");
+      expect(kept.has(`clawtrate.draft.${scope}|${STAND_IN}`)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("moves nothing from an empty stand-in, or to the same key", () => {

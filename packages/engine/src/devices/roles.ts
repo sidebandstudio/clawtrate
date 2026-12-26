@@ -160,6 +160,7 @@ export const COMPUTER_KINDS: ReadonlySet<string> = new Set([
   "subscription.default.set",
   "subscription.removal",
   "agent.install",
+  "agent.update",
   "agent.sign-in.away",
   "agent.sign-in.code",
   "agent.sign-in.away.stop",

@@ -717,6 +717,9 @@ export function folderFile(
 /** Why `bot.skill` refuses a skill whose file is not in the bot's own folder, or a command. */
 const AGENTS_OWN_SKILL = "that skill is the agent's own; its text stays with the agent";
 
+/** How long `bot.skills.unused` waits for its look at a bot's folder. */
+export const UNUSED_LOOK_MS = 5000;
+
 /**
  * A read never writes in a bot's folder. A file read can change the record of whether it is there,
  * and a memory read who saved what. `profile`: the person's profile's folder, when kept.
@@ -727,8 +730,12 @@ export function botReaders(options: {
   profile?: string;
   /** The turn runner's preview of a task's next turn; without it `task.context` is refused. */
   preview?: TurnRunner["preview"];
+  /** `unusedSkills` of a bot's folder; without it no skill is said to be unused. */
+  unusedSkills?: (folder: string) => Promise<readonly string[]>;
 }): Record<string, DirectRequest | DirectCall> {
   const { record, botsRoot } = options;
+  /** The looks for unused skills under way, by bot. */
+  const looks = new Map<string, Promise<readonly string[]>>();
   /**
    * The list the record keeps, each entry with where it lives, worked out from the bot's folder
    * as it is now: `bot` for a skill of the folder's own `skills/`, `agent` for anything else.
@@ -763,6 +770,25 @@ export function botReaders(options: {
   });
   return {
     "bot.files": aboutReadyBot(record, (botId) => ({ files: listBotFiles(botsRoot, botId) })),
+    // None for a bot that doesn't ask first, works on another computer or has another agent, and none
+    // when the look fails or takes too long: the list of skills stands without it.
+    async "bot.skills.unused"({ botId }: Payload) {
+      if (typeof botId !== "string") return { refused: BAD_READ };
+      const bot = record.view((state) => state.bot(botId));
+      if (bot?.status !== "ready") return { refused: NO_SUCH_BOT };
+      const { agent, permissions, worksOn } = bot;
+      if (agent !== "claude" || permissions !== "ask" || worksOn !== null)
+        return { value: { names: [] } };
+      // One look at a time for a bot: one that takes too long is waited for again, not begun again.
+      const look =
+        looks.get(botId) ??
+        (options.unusedSkills?.(join(botsRoot, botId)) ?? Promise.resolve([]))
+          .catch(() => [])
+          .finally(() => looks.delete(botId));
+      looks.set(botId, look);
+      const late = new Promise<[]>((done) => setTimeout(done, UNUSED_LOOK_MS, []).unref());
+      return { value: { names: await Promise.race([look, late]) } };
+    },
     "bot.file"(payload: Payload) {
       const { botId } = payload;
       if (typeof botId !== "string") return { refused: BAD_READ };

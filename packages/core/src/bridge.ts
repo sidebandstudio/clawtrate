@@ -1048,6 +1048,8 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
+  /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
+  | { type: "updateAgent"; agent: EngineAgentKind }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels" }
   /**
@@ -1507,6 +1509,8 @@ export type BridgeCommand =
   | { type: "deletedBotsSaid"; ids: number[] }
   /** On the engine: the bot's own skills, from its folder, and its agent's, as last reported. */
   | { type: "listBotSkills"; botId: string }
+  /** On the engine: the names of the bot's skills it works without while it asks first. */
+  | { type: "listUnusedSkills"; botId: string }
   /** On the engine: one of the bot's own skills, its description and instructions apart. */
   | { type: "readBotSkill"; botId: string; name: string }
   /** On the engine: a new skill of the bot's own, `skills/<name>/SKILL.md`. */
@@ -2229,6 +2233,7 @@ export type BridgeResultByType = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  updateAgent: AgentInstallEnd;
   useFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
@@ -2339,6 +2344,7 @@ export type BridgeResultByType = {
   listDeletedBots: DeletedBots;
   deletedBotsSaid: void;
   listBotSkills: BotSkills;
+  listUnusedSkills: { names: string[] };
   readBotSkill: BotSkillRead;
   addBotSkill: void;
   listBotReferences: BotReferences;
@@ -2819,6 +2825,19 @@ export function refusedOwnSkill(error: unknown): boolean {
 }
 
 /**
+ * A message given back to the composer whose answer never came, so the task may hold it. Said by
+ * the error's own field, never by its words.
+ */
+export function unsureSend(error: unknown): boolean {
+  return (error as { kind?: unknown } | null | undefined)?.kind === "send-unsure";
+}
+
+/** A message the person took back while its answer was out. Said by the error's own field. */
+export function takenBackSend(error: unknown): boolean {
+  return (error as { kind?: unknown } | null | undefined)?.kind === "send-taken-back";
+}
+
+/**
  * New work refused because its bot has used its tokens for the week: whose limit, how many, until
  * when, and whether this person may change it. Said by the error's own field, never by its words;
  * null for any other error, and for one whose fields don't say all of it.
@@ -2844,7 +2863,9 @@ export type RefusedKind =
   | "undo-blocked"
   | "undo-unfinished"
   | "undo-unknown"
-  | "own-skill";
+  | "own-skill"
+  | "send-unsure"
+  | "send-taken-back";
 
 /**
  * A message the engine-client sent and never had an answer for: it is in its task, or still on its
@@ -2932,7 +2953,11 @@ export function refusalFields(error: unknown): {
           ? "undo-unfinished"
           : refusedOwnSkill(error)
             ? "own-skill"
-            : null;
+            : unsureSend(error)
+              ? "send-unsure"
+              : takenBackSend(error)
+                ? "send-taken-back"
+                : null;
   const files = refusedFiles(error);
   const weekLimit = refusedWeekLimit(error);
   const others = {
@@ -4317,7 +4342,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "recheckSignIn":
     case "useFreeModels":
       return { type: command.type };
-    case "installAgent": {
+    case "installAgent":
+    case "updateAgent": {
       const { agent } = command;
       if (
         agent !== "claude" &&
@@ -4693,6 +4719,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         throw new Error("Deleted bots go by their ids.");
       return { type: command.type, ids: command.ids };
     case "listBotSkills":
+    case "listUnusedSkills":
       return { type: command.type, botId: botId(command.botId) };
     case "readBotSkill":
       return { type: command.type, botId: botId(command.botId), name: ownSkillName(command.name) };

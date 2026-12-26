@@ -766,7 +766,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
   it('F-284 #3417: "+" at the left of the bar opens a system menu of Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
     const { drawn } = await onEngine();
     // "+" comes first in the bar, a round 40-point button with a 44-point target.
-    const bar = one(drawn, "composer");
+    const bar = one(drawn, "composer-row");
     const first = bar.findAll(
       (node) => typeof node.type === "string" && node !== bar && node.props.testID,
     )[0]!;

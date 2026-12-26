@@ -619,6 +619,11 @@ export const BOT_COMMANDS = {
     }));
     return { own: found, agent, ...(left.length > 0 && { left }) };
   },
+  async listUnusedSkills(command, { client }) {
+    return (await client.read("bot.skills.unused", { botId: command.botId })) as {
+      names: string[];
+    };
+  },
   async readBotSkill(command, { client }) {
     const { name, text, hash, file, made } = (await client.read("bot.skill", {
       botId: command.botId,

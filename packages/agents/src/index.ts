@@ -62,6 +62,7 @@ export {
   settingsRefusalOf,
   settingsRefusalText,
   type SettingsRefusal,
+  unusedSkills,
 } from "./claude/plain.ts";
 export {
   CantAnswerOnlyError,
@@ -77,7 +78,8 @@ export {
   programOnPath,
   SignInNeededError,
 } from "./find.ts";
-export { untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
+export { isFrom } from "./acp/protocol.ts";
+export { majorOf, untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
@@ -102,6 +104,8 @@ export {
   NAME_MAX_CHARS,
   type ProgramCall,
   type ProgramResult,
+  runProgram,
+  spawnProgram,
   type StartedProgram,
   type StartProgram,
 } from "./name.ts";

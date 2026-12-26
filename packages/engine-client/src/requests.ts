@@ -118,8 +118,13 @@ type Support = Pick<
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
-function canRepeat(
-  { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
+export function canRepeat(
+  {
+    frame: { kind, payload },
+    sentWithBriefRoutines,
+  }: Pick<Pending, "sentWithBriefRoutines"> & {
+    frame: Pick<Request, "kind" | "payload">;
+  },
   now: Support,
 ): boolean {
   // A message asked to wait would steer on an engine that ignores `queue`.
@@ -163,7 +168,7 @@ interface Pending {
   /** A read sent once: never kept for a later connection, and never sent again. */
   once: boolean;
   /**
-   * A command sent once under its caller's id (`addOnce`): never kept for a later connection and
+   * A command sent once under its caller's id (`addOnce`, `addMessage`): never kept for a later connection and
    * never sent again; once it went, any end of its connection leaves its outcome unknown.
    */
   oneShot?: true;
@@ -283,6 +288,33 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         }
       });
       return detach ? asked.finally(detach) : asked;
+    },
+    /**
+     * A person's message, under its own id: it goes now, and any end of its connection ends it here
+     * with its outcome unknown. Its sender sends the same command again, once it knows that it may.
+     */
+    addMessage(
+      kind: string,
+      payload: Payload,
+      went: { id: string; sends: number },
+      send: ((frame: Request) => boolean) | null,
+    ) {
+      return new Promise<unknown>((resolve, reject) => {
+        if (send === null) return reject(new Error(NOT_CONNECTED));
+        const frame: Request = { t: "command", id: went.id, kind, payload };
+        pending.set(frame.id, { frame, went, once: false, oneShot: true, resolve, reject });
+        let taken: boolean;
+        try {
+          taken = send(frame);
+        } catch {
+          taken = false;
+        }
+        if (taken) went.sends += 1;
+        else {
+          pending.delete(frame.id);
+          reject(new Error(NOT_CONNECTED));
+        }
+      });
     },
     /** On a new connection, repeat only requests that still mean the same thing. */
     resend(send: (frame: Request) => void, now: Support) {
