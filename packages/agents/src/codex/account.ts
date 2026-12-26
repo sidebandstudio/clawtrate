@@ -21,6 +21,8 @@ export interface CodexAccount {
   readonly limits: RateLimitSnapshot | null;
   /** Null when Codex gave no list: not signed in, an older Codex, an error, or none in time. */
   readonly models: AgentModel[] | null;
+  /** What Codex called itself, its version in it, as it said it. */
+  readonly userAgent: unknown;
 }
 
 /** The answer to `account/read` as Codex documents it; anything else is not an answer. */
@@ -47,7 +49,7 @@ export async function readCodexAccount(
 ): Promise<CodexAccount> {
   const rpc = new Rpc(transport, { notification() {}, request() {}, exit() {} }, clock);
   try {
-    await handshake(rpc, version);
+    const { userAgent } = (await handshake(rpc, version)) ?? {};
     const { account, requiresOpenaiAuth } = documented(
       await rpc.request<GetAccountResponse>("account/read", {}),
     );
@@ -73,7 +75,7 @@ export async function readCodexAccount(
           clock.sleep(MODELS_READ_MS).then(() => null),
         ])
       : null;
-    return { signedIn, account, limits, models };
+    return { signedIn, account, limits, models, userAgent };
   } finally {
     rpc.detach();
   }

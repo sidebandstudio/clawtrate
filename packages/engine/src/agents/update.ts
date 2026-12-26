@@ -1,31 +1,61 @@
 // Updating an agent's program that is there but too old for a bot, in place, by the way its copy
 // came. How it came is read from where its file is. Only for a copy from npm is something started:
-// npm itself, asked whether the person lets it run scripts (`runsScripts`). Two ways are known: its
-// maker's own script, which an install runs too, and npm, told the folder the copy is in, so that
-// an npm which would choose another folder puts nothing beside it. A copy from anywhere else
-// (Homebrew, pnpm, bun, another tool's own folders) is the person's to update: with the line given
-// for it, or where none would do, with the version to update it to.
+// npm itself, asked whether the person lets it run scripts (`runsScripts`). Three ways are known:
+// its maker's own script, which an install runs too; the program's own command for it; and npm,
+// told the folder the copy is in, so that an npm which would choose another folder puts nothing
+// beside it. A copy from anywhere else (Homebrew, pnpm, bun, another tool's own folders) is the
+// person's to update: with the line given for it, or where none would do, with the version to
+// update it to.
 import { constants } from "node:fs";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { isFrom, isProgram, majorOf, programOnPath, type ProgramLaunch } from "@clawtrate/agents";
+import {
+  ASKS_FIRST_FROM,
+  CODEX_ASKS_FROM,
+  isFrom,
+  isProgram,
+  majorOf,
+  programOnPath,
+  type ProgramLaunch,
+} from "@clawtrate/agents";
 import type { BotAgent } from "../wire/frames.ts";
-import { inScope, SYSTEM_PATH, type InstallLock } from "./install.ts";
-import { OPENCODE_LINES, OPENCODE_VERSION } from "./installers.ts";
+import {
+  INSTALLERS,
+  inScope,
+  installPath,
+  SYSTEM_PATH,
+  type InstallerSpec,
+  type InstallLock,
+} from "./install.ts";
+import { installLine, OPENCODE_VERSION } from "./installers.ts";
 
 /** How one agent's program can be updated here. */
 interface UpdateSpec {
   readonly program: string;
-  /** The version it goes to, the one an install puts there. */
+  /**
+   * The version it goes to, the one an install puts there; or, with `from`, a first number, whose
+   * newest version it goes to. The program's own update (`own`) isn't held to it.
+   */
   readonly version: string;
-  /** Where its maker's script puts it, under the person's home. */
-  readonly installed: string;
-  /** Its npm package. */
+  /** The oldest version every bot runs on, where any later one within `version` will do. */
+  readonly from?: string;
+  /**
+   * Where its maker's script puts it, under the person's home: the program itself, or `versions`,
+   * a folder for each version, with a link to the one in use at `link`.
+   */
+  readonly installed: string | { readonly versions: string; readonly link: string };
+  /** What the program itself is run with to update what that script put there, where it can. */
+  readonly own?: readonly string[];
+  /** Its npm package, and whether that has a script of its own that has to run. */
   readonly package: string;
-  /** Its maker's line for a person to run. */
+  readonly scripts: boolean;
+  /** Its maker's line for a person to run, and theirs for pnpm and bun, where they give one. */
   readonly line: string;
+  readonly others?: { readonly pnpm: string; readonly bun: string };
   /** Its maker's own Homebrew tap, whose formula stays within the first number of `version`. */
-  readonly tap: string;
+  readonly tap?: string;
+  /** The names Homebrew itself has it under, as programs with no formula (`casks`). */
+  readonly casks?: readonly string[];
   /** Its own chats of a version before this one aren't shown by `version`. */
   readonly chatsFrom?: string;
 }
@@ -37,12 +67,53 @@ export const UPDATES: Readonly<Partial<Record<BotAgent, UpdateSpec>>> = {
     version: OPENCODE_VERSION,
     installed: ".opencode/bin/opencode",
     package: "opencode-ai",
-    line: OPENCODE_LINES.posix,
+    scripts: true,
+    line: installLine("opencode", "darwin")!,
     tap: "anomalyco/tap",
     // Chats were files until then. 1.15.13 was the last to take them over.
     chatsFrom: "1.2.0",
   },
+  // Its own command keeps to the channel, the lowest and the highest version the person or their
+  // company chose, which the script doesn't.
+  claude: {
+    program: "claude",
+    version: "2",
+    from: ASKS_FIRST_FROM,
+    installed: { versions: ".local/share/claude/versions", link: ".local/bin/claude" },
+    own: ["update"],
+    package: "@anthropic-ai/claude-code",
+    scripts: true,
+    line: installLine("claude", "darwin")!,
+    casks: ["claude-code", "claude-code@latest"],
+  },
+  codex: {
+    program: "codex",
+    version: "0",
+    from: CODEX_ASKS_FROM,
+    installed: { versions: ".codex/packages/standalone/releases", link: ".local/bin/codex" },
+    package: "@openai/codex",
+    scripts: false,
+    line: installLine("codex", "darwin")!,
+    others: { pnpm: "pnpm add -g @openai/codex@0", bun: "bun install -g @openai/codex@0" },
+    casks: ["codex"],
+  },
 };
+
+/** How the program itself updates a copy: what is run, and the person's own say in it. */
+interface OwnUpdate {
+  readonly program: string;
+  readonly args: readonly string[];
+  /** The variables of a session's environment that it goes by. */
+  readonly settings: Readonly<Record<string, string>>;
+}
+
+/** Claude Code's variable that turns off every update of it, by its own command too. */
+const NO_UPDATES = "DISABLE_UPDATES";
+/** That one, and where Claude Code keeps its settings when not in the person's home. */
+const OWN_SETTINGS = ["CLAUDE_CONFIG_DIR", NO_UPDATES];
+/** Whether a person's "no updates" counts: a value nobody knows does. */
+const isOn = (value: string | undefined): boolean =>
+  !/^(?:0|false|no|off)?$/i.test(value?.trim() ?? "");
 
 /** How npm updates a copy: which npm, the folder it is told, and what it installs there. */
 interface NpmUpdate {
@@ -50,6 +121,8 @@ interface NpmUpdate {
   readonly node: string;
   readonly prefix: string;
   readonly package: string;
+  /** Whether a script of the package's own has to run. */
+  readonly scripts: boolean;
   /** The npm settings that a session's environment has as variables. */
   readonly settings: Readonly<Record<string, string>>;
 }
@@ -74,7 +147,7 @@ export interface Copy {
   /** Its file as it was read, told apart from what anything puts there since. */
   readonly mark: string;
   /** How the engine updates it; not there for one that is the person's to update. */
-  readonly by?: "script" | NpmUpdate;
+  readonly by?: "script" | OwnUpdate | NpmUpdate;
   /** With `by`: what the person had in the program itself isn't shown there once it is updated. */
   readonly losesChats?: true;
   /** What a person runs to update it; not there where nothing known leads to a version for a bot. */
@@ -83,13 +156,15 @@ export interface Copy {
   readonly homebrewAhead?: true;
   /** With none of those three: only the person can update it, to this version. */
   readonly updateTo?: string;
+  /** Or to this one or a later. */
+  readonly updateFrom?: string;
 }
 
 /**
  * The copy of `agent`'s program that a session would start, which said `version`. The engine
- * updates it only within its first number. Where the person may not write, or lets npm run no
- * scripts, no command would do either: that has only the version. Undefined for an agent the
- * engine updates none of.
+ * updates only one of the first number in `UPDATES`. Where the person may not write, or lets npm
+ * run no scripts, no command would do either: that has only the version. Undefined for an agent
+ * the engine updates none of.
  */
 export async function copyOf(
   agent: BotAgent,
@@ -99,30 +174,48 @@ export async function copyOf(
   const { env, home } = host;
   const spec = UPDATES[agent];
   if (spec === undefined || version === undefined) return undefined;
-  const unknown = { updateTo: spec.version };
+  const unknown = onlyTo(spec);
+  // Turned off on purpose: that is the person's to change, however the copy came.
+  if (agent === "claude" && isOn(env[NO_UPDATES])) return { version, mark: "", ...unknown };
   try {
     const program = await programOnPath(spec.program, env);
     if (program === undefined) return { version, mark: "", ...unknown };
     const file = await realpath(program);
     const { ino, size, mtimeMs } = await stat(file);
-    const script = file === join(await realpath(home), spec.installed);
+    const script = await fromScript(program, file, spec, home);
     const seen = [program, file, ino, size, mtimeMs];
     // First of all: Homebrew's own recipe can have npm's folders inside, and they are still Homebrew's.
     const keg = KEG.exec(file)?.[0];
     if (keg !== undefined)
       return { version, mark: JSON.stringify(seen), ...(await fromKeg(keg, spec)) };
+    const cask = CASK.exec(file);
+    if (cask !== null)
+      return { version, mark: JSON.stringify(seen), ...(await fromCask(cask[0], cask[1]!, spec)) };
     const others = script ? undefined : lineOfOthers(program, file, spec);
     if (others !== undefined) return { version, mark: JSON.stringify(seen), line: others };
     const wayOf = async () => {
       if (!script) return npmOf(file, spec, host);
-      await access(dirname(file), constants.W_OK);
-      return "script" as const;
+      const { installed, own } = spec;
+      const folders =
+        typeof installed === "string"
+          ? [dirname(file)]
+          : [join(home, installed.versions), dirname(join(home, installed.link))];
+      for (const folder of folders) await access(folder, constants.W_OK);
+      if (own === undefined) return "script" as const;
+      const settings = Object.fromEntries(
+        Object.entries(env).filter(([name]) => OWN_SETTINGS.includes(name)),
+      );
+      return { program, args: own, settings };
     };
     const way = await wayOf().catch(() => undefined);
     const mark = JSON.stringify([...seen, way]);
     if (way === undefined) return { version, mark, ...unknown };
     const line =
-      way === "script" ? spec.line : ["npm install -g", ...namedForNpm(way.package)].join(" ");
+      way === "script"
+        ? spec.line
+        : "npm" in way
+          ? ["npm install -g", ...namedForNpm(way)].join(" ")
+          : [spec.program, ...way.args].join(" ");
     const within = majorOf(version) === majorOf(spec.version);
     const loses = spec.chatsFrom !== undefined && isFrom(version, spec.chatsFrom) === false;
     const byEngine = within && { by: way, ...(loses && { losesChats: true as const }) };
@@ -130,6 +223,52 @@ export async function copyOf(
   } catch {
     return { version, mark: "", ...unknown };
   }
+}
+
+/** What a copy has that only the person can update. */
+const onlyTo = ({ version, from }: UpdateSpec): Pick<Copy, "updateTo" | "updateFrom"> =>
+  from === undefined ? { updateTo: version } : { updateFrom: from };
+
+/** Whether its maker's script put the program found as `program`, really `file`, where it is. */
+async function fromScript(
+  program: string,
+  file: string,
+  { installed }: UpdateSpec,
+  home: string,
+): Promise<boolean> {
+  if (typeof installed === "string") return file === join(await realpath(home), installed);
+  const { versions, link } = installed;
+  const [folder, links] = await Promise.all(
+    [versions, dirname(link)].map((each) => realpath(join(home, each)).catch(() => undefined)),
+  );
+  // A link of the person's own to one version stays on that one, whatever is updated.
+  return (
+    folder !== undefined &&
+    file.startsWith(`${folder}/`) &&
+    (await realpath(dirname(program))) === links
+  );
+}
+
+/** The folder Homebrew keeps a program with no formula in, and its name there. */
+const CASK = /^.*\/Caskroom\/([^/]+)(?=\/)/;
+
+/** How a person updates a copy Homebrew put in the folder `at` as `name`, by its receipt's tap. */
+async function fromCask(
+  at: string,
+  name: string,
+  spec: UpdateSpec,
+): Promise<Pick<Copy, "line" | "updateTo" | "updateFrom">> {
+  const own = (await tapOf(join(at, ".metadata"))) === "homebrew/cask";
+  if (!own || spec.casks?.includes(name) !== true) return onlyTo(spec);
+  return { line: `brew upgrade --cask ${name}` };
+}
+
+/** The tap that the receipt in `folder` names. */
+async function tapOf(folder: string): Promise<unknown> {
+  const receipt = await readFile(join(folder, "INSTALL_RECEIPT.json"), "utf8")
+    .then((text): { source?: { tap?: unknown } } | null => JSON.parse(text))
+    .catch(() => null);
+  return receipt?.source?.tap;
 }
 
 /** The folder Homebrew keeps one version of a formula in, at the start of a file's path. */
@@ -144,34 +283,44 @@ const KEG = /^.*\/Cellar\/[^/]+\/[^/]+(?=\/)/;
 async function fromKeg(
   keg: string,
   spec: UpdateSpec,
-): Promise<Pick<Copy, "line" | "homebrewAhead" | "updateTo">> {
-  const receipt = await readFile(join(keg, "INSTALL_RECEIPT.json"), "utf8")
-    .then((text): { source?: { tap?: unknown } } | null => JSON.parse(text))
-    .catch(() => null);
-  const tap = receipt?.source?.tap;
+): Promise<Pick<Copy, "line" | "homebrewAhead" | "updateTo" | "updateFrom">> {
+  const tap = spec.tap === undefined ? undefined : await tapOf(keg);
+  if (tap === undefined) return onlyTo(spec);
   if (tap === "homebrew/core") return { homebrewAhead: true };
   if (tap === spec.tap) return { line: `brew upgrade ${tap}/${spec.program}` };
-  return { updateTo: spec.version };
+  return onlyTo(spec);
 }
 
 /**
- * What a person runs to update a copy that pnpm or bun put there. It would still be found first, so
- * it goes before the maker's line, in the same one, which names the version. Undefined for any
- * other copy.
+ * What a person runs to update a copy that pnpm or bun put there: the maker's line for that, where
+ * they give one. Else, as it would still be found first, it goes before the maker's own line, in the
+ * same one. Undefined for any other copy.
  */
 function lineOfOthers(program: string, file: string, spec: UpdateSpec): string | undefined {
-  if (file.includes("/.bun/")) return `bun remove -g ${spec.package} && ${spec.line}`;
+  if (file.includes("/.bun/"))
+    return spec.others?.bun ?? `bun remove -g ${spec.package} && ${spec.line}`;
   if (`${program}${file}`.includes("/pnpm/"))
-    return `pnpm remove -g ${spec.package} && ${spec.line}`;
+    return spec.others?.pnpm ?? `pnpm remove -g ${spec.package} && ${spec.line}`;
   return undefined;
 }
 
+/** A package's name and what stands after it, its version or only a first number. */
+const partsOf = (named: string): [name: string, version: string] => {
+  const at = named.lastIndexOf("@");
+  return [named.slice(0, at), named.slice(at + 1)];
+};
+
 /**
- * `named`, a package at one version, for npm to install with its own scripts: OpenCode's puts its
- * program in place, and npm 12 runs those of no package that isn't named so. An older npm that
- * doesn't know it warns and goes on.
+ * The package for npm to install, with its own scripts where it has any that count: OpenCode's puts
+ * its program in place, and npm 12 runs those of no package that isn't named so. It is named at its
+ * version; where that is only a first number, by its name alone, as npm takes no range there. An
+ * older npm that doesn't know it warns and goes on.
  */
-const namedForNpm = (named: string): string[] => [`--allow-scripts=${named}`, named];
+function namedForNpm({ package: named, scripts }: Pick<NpmUpdate, "package" | "scripts">) {
+  if (!scripts) return [named];
+  const [name, version] = partsOf(named);
+  return [`--allow-scripts=${version.includes(".") ? named : name}`, named];
+}
 
 /**
  * The folder npm was told when it put the copy at `file` in its `lib/node_modules`. One with the
@@ -186,9 +335,9 @@ function npmPrefixOf(file: string, spec: UpdateSpec): string | undefined {
 
 /**
  * How npm updates the copy at `file`, when npm put it there, with npm's own link to it in
- * `<prefix>/bin`, the person may write there and npm may run its scripts. The npm is the one in the
- * prefix, else the first on the PATH, and never a stand-in for it, such as a version manager's,
- * which can install elsewhere.
+ * `<prefix>/bin`, the person may write there and npm may run the scripts it needs. The npm is the
+ * one in the prefix, else the first on the PATH, and never a stand-in for it, such as a version
+ * manager's, which can install elsewhere.
  */
 async function npmOf(
   file: string,
@@ -211,8 +360,10 @@ async function npmOf(
   const settings = Object.fromEntries(
     Object.entries(env).filter(([name]) => /^npm_config_/i.test(name)),
   );
-  const update = { npm, node, prefix, package: `${spec.package}@${spec.version}`, settings };
-  return (await runsScripts(update, host)) ? update : undefined;
+  const { scripts } = spec;
+  const named = `${spec.package}@${spec.version}`;
+  const update = { npm, node, prefix, package: named, scripts, settings };
+  return !scripts || (await runsScripts(update, host)) ? update : undefined;
 }
 
 /** npm's settings that keep scripts from running. npm 12 has the last two, and so do some of 11. */
@@ -254,8 +405,7 @@ function allows(said: string, named: string): boolean {
   const [ignore, list, strict] = SCRIPT_SETTINGS.map((name) => values.get(name));
   if (ignore !== "false" || list === undefined) return false;
   if (list === "" || list === "undefined") return strict === "false" || strict === "undefined";
-  const at = named.lastIndexOf("@");
-  const [name, version] = [named.slice(0, at), named.slice(at + 1)];
+  const [name, version] = partsOf(named);
   return list.split(",").some((each) => {
     const entry = each.trim();
     if (!entry.startsWith(`${name}@`)) return entry === name;
@@ -303,8 +453,53 @@ export const npmLaunch = (
       "-g",
       "--prefix",
       update.prefix,
-      ...namedForNpm(update.package),
+      ...namedForNpm(update),
     ],
     env: npmEnv(update, home, lang),
     cwd: dirname(lockFile),
   });
+
+/**
+ * The start of the program's own update of itself under `lockFile`: with the person's home, the
+ * `PATH` an install has and what they set for it, and nothing of a bot's or of a chat. `scoped`, it
+ * runs in a scope of its own.
+ */
+export const ownLaunch = (
+  lock: InstallLock,
+  lockFile: string,
+  { program, args, settings }: OwnUpdate,
+  home: string,
+  lang: string,
+  scoped = false,
+): ProgramLaunch =>
+  inScope(lock, scoped, {
+    command: lock.tool,
+    args: [...lock.flags, lockFile, program, ...args],
+    env: { ...settings, HOME: home, LANG: lang, PATH: installPath(home) },
+    cwd: dirname(lockFile),
+  });
+
+/** Where the maker of Codex says which version its script installs. */
+const CODEX_NEWEST = "https://releases.openai.com/codex/channels/latest";
+
+/**
+ * Where to read which version `agent`'s script would install, for one whose script takes no first
+ * number to stay within. Undefined for any other.
+ */
+export const newestAt = (agent: BotAgent): InstallerSpec | undefined =>
+  agent === "codex"
+    ? { ...INSTALLERS.codex!, url: CODEX_NEWEST, hosts: [new URL(CODEX_NEWEST).host] }
+    : undefined;
+
+/** Whether what was read there names a version within the first number `agent` is updated in. */
+export function staysWithin(agent: BotAgent, answer: Uint8Array): boolean {
+  try {
+    const { tag_name: tag } = JSON.parse(new TextDecoder().decode(answer)) as {
+      tag_name?: unknown;
+    };
+    const version = /^rust-v(\d\S*)$/.exec(String(tag))?.[1];
+    return version !== undefined && majorOf(version) === majorOf(UPDATES[agent]!.version);
+  } catch {
+    return false;
+  }
+}

@@ -72,6 +72,8 @@ function standIn(
     /** What `thread/start` answers beside the conversation. */
     started?: Record<string, unknown>;
     clock?: Clock;
+    /** What it calls itself in its answer to `initialize`. */
+    userAgent?: string;
   } = {},
 ) {
   const sent: Frame[] = [];
@@ -85,7 +87,7 @@ function standIn(
         const { id, method, params = {} } = frame as Frame;
         sent.push(frame as Frame);
         if (id === undefined) return;
-        if (method === "initialize") return emit({ id, result: {} });
+        if (method === "initialize") return emit({ id, result: { userAgent: options.userAgent } });
         if (method === "thread/start") {
           return emit({ id, result: { thread: { id: "thread-1" }, ...options.started } });
         }
@@ -362,6 +364,31 @@ describe("Codex's models, as a look reports them", () => {
       found: true,
       signedIn: false,
     });
+  });
+
+  it.each([
+    ["0.172.4", true],
+    ["0.173.0-alpha.2", true],
+    ["0.173.0", false],
+    ["0.180.0", false],
+    ["1.0.0", false],
+  ])("#5741: Codex %s, too old for a bot that asks before changes: %s", async (version, old) => {
+    const userAgent = `Clawtrate/${version} (Mac OS 15.6.0; arm64)`;
+    const needs = old ? { needs: "asks", tooOld: version } : {};
+    const usable = { found: true, signedIn: true, plan: "plus" };
+    expect(await look(standIn({ userAgent }).adapter)).toEqual({ ...usable, ...needs });
+    const signedOut = { account: null, requiresOpenaiAuth: true };
+    expect(await look(standIn({ userAgent, account: signedOut }).adapter)).toEqual({
+      ...{ found: true, signedIn: false },
+      ...needs,
+    });
+  });
+
+  it("#5741: a Codex that names no version is not called too old", async () => {
+    for (const userAgent of ["Codex", undefined])
+      expect(
+        await look(standIn({ ...(userAgent !== undefined && { userAgent }) }).adapter),
+      ).toEqual({ found: true, signedIn: true, plan: "plus" });
   });
 
   it("gives no list when Codex answers none", async () => {

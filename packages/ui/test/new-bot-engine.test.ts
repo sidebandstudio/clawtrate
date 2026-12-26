@@ -385,6 +385,19 @@ describe("New bot on the engine", () => {
       }
     });
 
+    it("#5741: so has a Claude Code too old for any bot, and it says nothing of older chats", () => {
+      const claude = { ...CLAUDE, status: "ok", programNeeds: "runs" as const };
+      const named = { ...claude, id: "claude:work", label: "Work", title: "Work" };
+      const row = { ...oldRow("runs"), agent: "claude" as const };
+      const html = draw({ engine: true }, [CODEX, claude, named], { engineAgents: [row] });
+      const [before, after, ...more] = html.split('data-testid="agent-update"') as string[];
+      expect(more).toEqual([]);
+      expect(before).toContain('data-value="claude:claude"');
+      expect(after).toContain('data-value="claude:work"');
+      expect(after).toContain(">Update<");
+      expect(html).not.toContain("Any chats you had");
+    });
+
     it("#5658: Update stands once under each of those lines, and only there", () => {
       const updates = (
         needs: "runs" | "asks",

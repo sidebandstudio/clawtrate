@@ -330,7 +330,7 @@ function LookAgain() {
 
 /** The engine said how a person updates it: one from before says nothing. */
 const saysHow = (row: EngineAgent): boolean =>
-  row.homebrewAhead === true || row.updateTo !== undefined || row.updateCommand !== undefined;
+  row.homebrewAhead === true || (row.updateTo ?? row.updateFrom ?? row.updateCommand) !== undefined;
 
 /**
  * What a person runs to update an agent themselves, behind Other ways, or why nothing is there.
@@ -338,10 +338,13 @@ const saysHow = (row: EngineAgent): boolean =>
  */
 function UpdateByHand({ row, inRow = false }: { row: EngineAgent; inRow?: boolean }) {
   if (row.homebrewAhead) return <p className="fr-line">{W.homebrewAhead}</p>;
-  if (row.updateTo !== undefined)
+  const version = row.updateTo ?? row.updateFrom;
+  if (version !== undefined)
     return (
       <>
-        <p className="fr-line">{W.updateYourself(AGENT_FACTS[row.agent].name, row.updateTo)}</p>
+        <p className="fr-line">
+          {W.updateYourself(AGENT_FACTS[row.agent].name, version, row.updateTo === undefined)}
+        </p>
         {!inRow && <LookAgain />}
       </>
     );
@@ -1656,7 +1659,8 @@ export function FirstRun({
 
   /**
    * An agent set up by hand where the engine can't: not on the computer, or signed out, its row
-   * says what to run and shows that command, with Check again; there and usable, it is ready.
+   * says what to run and shows that command, with Check again; there and usable, it is ready. Any
+   * agent that no bot runs on there has this row too.
    */
   const byHandRow = (row: EngineAgent, fold?: Fold) => {
     const { agent, state } = row;
@@ -1732,7 +1736,7 @@ export function FirstRun({
       (state === "not-found" && row.canInstall) ||
       (state === "not-signed-in" && startsSignIn(row)) ||
       row.freeModels !== undefined;
-    if (BY_HAND.includes(agent) && (!byEngine || isOff(row))) return byHandRow(row, fold);
+    if (isOff(row) || (BY_HAND.includes(agent) && !byEngine)) return byHandRow(row, fold);
     const facts = AGENT_FACTS[agent];
     const mine = done[agent] ?? {};
     // A row with nothing under way and nothing to say shows its Set up again.

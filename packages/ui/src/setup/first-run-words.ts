@@ -109,8 +109,9 @@ export const FIRST_RUN_WORDS = {
    */
   homebrewAhead:
     "Homebrew installed this copy, and it now only has OpenCode 2, which can't run a bot yet.",
-  updateYourself: (name: string, version: string) =>
-    `Clawtrate can't update this copy of ${name}. Update it to version ${version} the way you installed it, then press Check again.`,
+  /** `later`: any later version will do too. */
+  updateYourself: (name: string, version: string, later = false) =>
+    `Clawtrate can't update this copy of ${name}. Update it to version ${version}${later ? " or later" : ""} the way you installed it, then press Check again.`,
   ready: "Ready",
   setUp: "Set up",
   signIn: "Sign in",
