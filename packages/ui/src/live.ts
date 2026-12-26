@@ -77,14 +77,18 @@ export { folderWords, questionPending };
 export type { FolderWords };
 
 /**
- * A refusal the bot's one missing-folder card already explains. In the desktop app it arrives after
- * Electron's words and the host's error name ("Error invoking remote method '…': Error: …").
+ * A refusal's own words. In the desktop app they arrive after Electron's and the host's error name
+ * ("Error invoking remote method '…': Error: …").
  */
+export const refusalWords = (message: string) =>
+  message.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "");
+
+/** A refusal the bot's one missing-folder card already explains. */
 export function folderExplains(words: FolderWords | undefined, message: string | null | undefined) {
   return (
     words !== undefined &&
-    message?.replace(/^Error invoking remote method '[^']*': (?:\w+: )?/, "") ===
-      `${words.title} ${words.reason}`
+    typeof message === "string" &&
+    refusalWords(message) === `${words.title} ${words.reason}`
   );
 }
 

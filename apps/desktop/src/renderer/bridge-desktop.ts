@@ -10,6 +10,7 @@ import {
   macPermissionsOf,
   thermalStateOf,
 } from "@clawtrate/core";
+import { isNotAvailable } from "../../../../packages/ui/src/not-available.ts";
 import type { DesktopHostApi } from "../preload/index.ts";
 
 declare global {
@@ -26,12 +27,82 @@ function answered(value: unknown): unknown {
   throw bridgeError(error, taskId, linkState, unanswered, taskMade, kind, files, weekLimit);
 }
 
+/** How long a refused open or close waits for the window to hear of a new connection. */
+const CATCH_UP_MS = 5_000;
+
+/** What the main process holds a command to: the connection the window had when it asked. */
+const originOf = ({ botHomeId, connection }: ClawtrateState) =>
+  JSON.stringify([botHomeId, connection.gatewayId, connection.target, connection.hello]);
+
+/** Whether `now` is `was` on a later connection: the same bot home, and no other engine there. */
+const sameEngine = (was: ClawtrateState, now: ClawtrateState) =>
+  was.botHomeId === now.botHomeId &&
+  (!was.connection.gatewayId ||
+    !now.connection.gatewayId ||
+    was.connection.gatewayId === now.connection.gatewayId);
+
+/**
+ * Opens and closes a task for this window. The main process has a new connection a moment before
+ * the window hears of it, and refuses what the window still asks on the one before. So refused, the
+ * open or close goes again once the window has heard, once for each new connection, while it is the
+ * window's last word on that task. Without it a chat shown would never be read.
+ */
+function taskHolds(api: DesktopHostApi, state: () => ClawtrateState) {
+  type Hold = Extract<BridgeCommand, { type: "openSession" | "closeSession" }>;
+  const last = new Map<string, Hold>();
+  const looks = new Set<() => void>();
+  /** Once the window's connection is another than `was`, or no news of one came. */
+  const heard = (was: ClawtrateState) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        looks.delete(look);
+        resolve();
+      };
+      const look = () => {
+        if (originOf(state()) !== originOf(was)) done();
+      };
+      const timer = setTimeout(done, CATCH_UP_MS);
+      looks.add(look);
+      look();
+    });
+  return {
+    async send(command: Hold): Promise<unknown> {
+      last.set(command.key, command);
+      try {
+        for (;;) {
+          const was = state();
+          try {
+            return await api.send(command);
+          } catch (error) {
+            if (!isNotAvailable(error)) throw error;
+            await heard(was);
+            const now = state();
+            const moved = originOf(now) !== originOf(was) && sameEngine(was, now);
+            if (!moved || last.get(command.key) !== command) throw error;
+          }
+        }
+      } finally {
+        if (last.get(command.key) === command) last.delete(command.key);
+      }
+    },
+    /** The window has heard of a change. */
+    look() {
+      for (const each of [...looks]) each();
+    },
+  };
+}
+
 /**
  * One speculative read per window, through the same limited session as Search. The engine
  * already shares a follow for a key. A real open (including Search) takes ownership of it
  * and still goes through main, which remembers only non-preview opens.
  */
-function taskPrefetch(api: DesktopHostApi, state: () => ClawtrateState) {
+function taskPrefetch(
+  api: DesktopHostApi,
+  state: () => ClawtrateState,
+  holds: ReturnType<typeof taskHolds>,
+) {
   const opened = new Set<string>();
   let pending: { key: string; started: boolean; visit: number } | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -96,9 +167,11 @@ function taskPrefetch(api: DesktopHostApi, state: () => ClawtrateState) {
         opened.add(command.key);
         if (pending?.key === command.key) forget();
         else release();
+        return holds.send(command);
       } else if (command.type === "closeSession") {
         opened.delete(command.key);
         if (pending?.key === command.key) forget();
+        return holds.send(command);
       } else if (command.type === "createTask") release();
       return api.send(command);
     },
@@ -116,7 +189,8 @@ export async function createDesktopBridge(
   page?: EventTarget,
 ): Promise<ClawtrateBridge> {
   let state: ClawtrateState | null = null;
-  const tasks = taskPrefetch(api, () => state!);
+  const holds = taskHolds(api, () => state!);
+  const tasks = taskPrefetch(api, () => state!, holds);
   // A reload keeps the window's engine session but drops this page's timers.
   // Release its speculative read even if the pointer left a moment ago.
   page?.addEventListener("pagehide", tasks.release);
@@ -133,6 +207,7 @@ export async function createDesktopBridge(
     )
       tasks.switchMachine();
     state = next;
+    holds.look();
     for (const listener of listeners) listener(state);
   };
   // Subscribe before calling `hello()` so no `state-patch` sent right after `hello` can be missed.
