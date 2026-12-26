@@ -1434,19 +1434,6 @@ describe("a start after the engine moved to another port", () => {
     }
   });
 
-  it("#6079: an app update pauses nothing on the background engine, which goes on through it", async () => {
-    const at = mac();
-    const first = await background(at.home);
-    await typed(at, first);
-    const paused = vi.spyOn(first.engine, "pauseRuns");
-    const { here, client } = await start(at);
-    await connected(client!);
-    await here.engine!.pauseRuns(true);
-    await here.engine!.pauseRuns(false);
-    expect(paused).not.toHaveBeenCalled();
-    await connected(client!);
-  });
-
   it("#4124: a try to join again that can't tell which devices are there is the only one", async () => {
     const at = mac();
     const first = await background(at.home);
@@ -1524,6 +1511,19 @@ describe("a start after the engine moved to another port", () => {
       expect(await moved.devices()).toHaveLength(count);
     },
   );
+
+  it("#6079: an app update pauses nothing on the background engine, which goes on through it", async () => {
+    const at = mac();
+    const first = await background(at.home);
+    await typed(at, first);
+    const paused = vi.spyOn(first.engine, "pauseRuns");
+    const { here, client } = await start(at);
+    await connected(client!);
+    await here.engine!.pauseRuns(true);
+    await here.engine!.pauseRuns(false);
+    expect(paused).not.toHaveBeenCalled();
+    await connected(client!);
+  });
 });
 
 describe("what keeps the app from joining by itself again", () => {
