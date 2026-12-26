@@ -43,7 +43,7 @@
   - button "Close"
   - list:
     - listitem:
-      - paragraph: Sign-ins and keys
+      - paragraph: Skill files for sign-ins and keys
       - paragraph: Never opened. Your bots use the agent signed in here.
       - text: "6"
     - listitem:

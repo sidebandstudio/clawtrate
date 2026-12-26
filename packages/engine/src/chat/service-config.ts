@@ -13,6 +13,11 @@ export interface ChatServiceConfig {
   origin: string;
   /** The Discord app's public key, 64 hex digits; Discord isn't offered without it. */
   discordKey?: string;
+  /**
+   * Whether a person may let a bot work with its own tools from their own conversation there
+   * (`work.ts`). A decision of its own, so the address alone never brings it: no build has it.
+   */
+  work?: true;
 }
 
 /** Why `origin` can't be the service's, or undefined when it can: an https origin and no more. */

@@ -30,7 +30,7 @@
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -104,6 +104,11 @@ const OWN_SETTINGS_BLOCKED: Blocked = {
   what: "changing this bot's settings files",
   rule: "a bot with rules can't change its settings files",
 };
+/** What a bot with rules is refused when a command can't be looked into for its settings files. */
+const TOO_LONG_BLOCKED: Blocked = {
+  what: "a command too long to check",
+  rule: "a bot with rules can't run a command too long to check",
+};
 /** What a call is refused as when its rules could not be checked against it. */
 const UNCHECKED_BLOCKED: Blocked = {
   what: "a call its rules could not be checked against",
@@ -112,11 +117,12 @@ const UNCHECKED_BLOCKED: Blocked = {
 
 /**
  * What a row says of a call `rule` refused on another machine, in this engine's own words: `rule`
- * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the two above. Else none.
+ * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the three above. Else none.
  */
 export const blockedBy = (rules: BotRules | undefined, rule: unknown): Blocked | undefined =>
   [
     OWN_SETTINGS_BLOCKED,
+    TOO_LONG_BLOCKED,
     UNCHECKED_BLOCKED,
     ...(rules?.deny ?? []).map((each) => ({ what: deniedWords(each), rule: denyRule(each) })),
     ...(rules?.writeOnly ? [{ what: "changing files", rule: writeOnlyRule(rules.writeOnly) }] : []),
@@ -241,6 +247,60 @@ const PLACE_READ = new Map([
   ["LSP", "filePath"],
 ]);
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
+/** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
+const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
+/** The whole folders a pattern starts with: behind its last separator may be half a name. */
+const FOLDERS = sep === "\\" ? /^.*[\\/]/su : /^.*\//su;
+/** The folders above the last name in a path, whether or not a separator ends it. */
+const ABOVE = sep === "\\" ? /^.*[\\/](?=[^\\/])/su : /^.*\/(?=[^/])/su;
+/**
+ * The most groups in braces a pattern may have, the most patterns they may stand for, and the most
+ * characters in all of those together, so that a check stays quick.
+ */
+const BRACES_MAX = { groups: 63, patterns: 1000, length: 100_000 };
+/** `pattern` with its plain characters alone: `[.]`, `[.-.]` and `\.` are each a dot. */
+const unsigned = (pattern: string): string =>
+  (sep === "\\" ? pattern : pattern.replaceAll("\\", ""))
+    .replace(/\[(.)-\1\]/gsu, "$1")
+    .replace(/[[\]]/gu, "");
+/** What such signs hold: a set in brackets, ended or not, or the character behind a `\`. */
+const HELD = sep === "\\" ? /\[[!^]?\]?[^\]]*/gu : /\\.|\[[!^]?\]?(?:\\.|[^\]\\])*/gsu;
+/** A pattern, or a choice in its braces, that starts with a `\`: where it leads isn't sure. */
+const SIGNED = sep === "\\" ? undefined : /^\\|[{,]\\/u;
+/**
+ * The patterns that `pattern` stands for, each group in braces spelled out; none for too many, or
+ * when a brace or a comma may be a plain character, so that where a group ends isn't sure.
+ */
+function spelledOut(pattern: string): string[] | undefined {
+  if (!pattern.includes("{")) return [pattern];
+  let depth = 0;
+  for (const char of pattern) {
+    if (char === "{") depth += 1;
+    else if (char === "}") depth -= 1;
+    // One with no group open: some programs end a group there, and others an earlier one.
+    if (depth < 0) return undefined;
+  }
+  if (pattern.match(HELD)?.some((held) => /[{},]/u.test(held))) return undefined;
+  if (pattern.split("{").length - 1 > BRACES_MAX.groups) return undefined;
+  const whole: string[] = [];
+  const left = [pattern];
+  let { length } = pattern;
+  for (let each = left.pop(); each !== undefined; each = left.pop()) {
+    const group = /\{([^{}]*)\}/u.exec(each);
+    if (group === null) {
+      whole.push(each);
+      continue;
+    }
+    const before = each.slice(0, group.index);
+    const after = each.slice(group.index + group[0].length);
+    const choices = group[1]!.split(",");
+    length += choices.length * (before.length + after.length) + group[1]!.length - each.length;
+    const patterns = whole.length + left.length + choices.length;
+    if (patterns > BRACES_MAX.patterns || length > BRACES_MAX.length) return undefined;
+    left.push(...choices.map((one) => before + one + after));
+  }
+  return whole;
+}
 /** What a tool that goes online is given to open or look up, as its card shows it. */
 const WEB_ASKED = new Map([
   ["WebFetch", "url"],
@@ -405,7 +465,8 @@ export class Asks {
    * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the patterns a call is put to the person for in
    * every mode, matched as `denyingRule` matches them (`OpenSessionInput.askFirst`); with any, the
    * bot's settings files are refused as with rules. `setup`: of a bot that asks before changes, or
-   * every time; with `strict` it was started as one whose folder isn't plain.
+   * every time; with `strict` it was started as one whose folder isn't plain. `home`: the user's, as
+   * the session's commands know it.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -420,6 +481,7 @@ export class Asks {
     askFirst: readonly string[] = [],
     setup?: Setup,
     strict = false,
+    home?: string,
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -438,7 +500,7 @@ export class Asks {
     this.#own =
       workSettings ??
       ((asking || ruled) && folder !== undefined
-        ? new OwnSettings(folder, undefined, [], undefined, asking ? OWN_SETTINGS_FOLDERS : [])
+        ? new OwnSettings(folder, undefined, [], home, asking ? OWN_SETTINGS_FOLDERS : [])
         : undefined);
   }
 
@@ -526,7 +588,7 @@ export class Asks {
    * call that cannot be checked against them is denied too. Then a write to one of the bot's own
    * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
-   * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
+   * allows it; with rules alone it is denied, as rules never ask. In a session that asks every time,
    * `#everyTimeSays` decides, and for a bot that asks before changes `#strictSays` where its folder
    * isn't plain or something from elsewhere was brought in. What a tool server offers to read is put
    * to the person wherever its tools are (`#offers`). A tool the bot asks about before each
@@ -672,6 +734,7 @@ export class Asks {
         input.cwd,
       );
     } catch {
+      if (!this.#asking && !this.#working) return deny(UNCHECKED_BLOCKED);
       found = "unchecked";
     }
     if (found === "refused" || (found === "unchecked" && this.#working)) {
@@ -680,6 +743,12 @@ export class Asks {
         ? deny(OWN_SETTINGS_BLOCKED, OWN_SETTINGS_REFUSAL)
         : deny(OWN_SETTINGS_BLOCKED);
     }
+    if (
+      found === "unchecked" &&
+      !this.#asking &&
+      !this.#ruleAsks(input.tool_name, toolInput as Record<string, unknown>)
+    )
+      return deny(TOO_LONG_BLOCKED, `${refusalText(TOO_LONG_BLOCKED.what)} Split it up.`);
     const relative = this.#working || this.#kept;
     if (relative && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
       this.#toolFolders.set(input.tool_use_id, input.cwd);
@@ -989,8 +1058,9 @@ export class Asks {
   /**
    * What a session kept to the bot's folder tells the bot of a read outside it; none for any other
    * call. A path goes by where it leads, links followed, with a `..` taken before a link or after
-   * it; a pattern by its part before the first wildcard. Paths are taken as Claude Code takes them:
-   * trimmed, from `cwd`. One file handed to the task isn't outside.
+   * it; a pattern by its part before the first wildcard, and by the last whole folder in that part,
+   * which the program may look from. Paths are taken as Claude Code takes them: trimmed, from
+   * `cwd`. One file handed to the task isn't outside.
    */
   #outside(tool: string, given: unknown, cwd?: string): string | undefined {
     if (!this.#kept) return undefined;
@@ -1022,8 +1092,19 @@ export class Asks {
     if (leadsOut(folder, from, path)) return true;
     if (tool !== "Glob") return false;
     const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
-    const start = pattern.split(/[*?[{\\]/u, 1)[0]!;
-    return pattern.includes("..") || leadsOut(folder, resolve(from, path), start);
+    if (SIGNED?.test(pattern)) return true;
+    const all = spelledOut(pattern);
+    if (all === undefined) return true;
+    const base = resolve(from, path);
+    // As written too: a program may look from the last folder before the braces. And each without
+    // its brackets and escapes, as a program may take what they hold for plain characters.
+    const places = new Set<string>();
+    for (const each of [pattern, ...all].flatMap((one) => [one, unsigned(one)])) {
+      if (each.includes("..")) return true;
+      const start = each.split(WILDCARD, 1)[0]!;
+      places.add(start).add((start === each ? ABOVE : FOLDERS).exec(start)?.[0] ?? "");
+    }
+    return [...places].some((at) => leadsOut(folder, base, at));
   }
 
   /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */
@@ -1473,7 +1554,7 @@ function programPlaces(call: Called): { notes?: string; outputs: string[] } {
   };
 }
 
-/** Whether `path` is a whole path that leads into `place`. */
+/** Whether `path` is a whole path that leads into `place`; one on a share, by its spelling. */
 const isIn = (place: string | undefined, path: unknown): boolean =>
   place !== undefined &&
   typeof path === "string" &&

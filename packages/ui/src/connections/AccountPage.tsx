@@ -68,8 +68,9 @@ export const ICONS: Record<GoogleAbility, ReactNode> = {
 };
 
 /**
- * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, or on
- * a bot's page to the account's card. With no account, or neither there, to the page's title.
+ * The keyboard, left nowhere as what held it on the page went, goes to the chosen bot's tab, with
+ * none chosen to the first, or on a bot's page to the account's card. With no account, or neither
+ * there, to the page's title.
  */
 function landOnTab(accountId: string | null) {
   const now = document.activeElement;
@@ -78,7 +79,7 @@ function landOnTab(accountId: string | null) {
     accountId === null
       ? null
       : document.querySelector<HTMLElement>(
-          `.cx-tabs [role="tab"][aria-selected="true"], [data-bot-account="${CSS.escape(accountId)}"]`,
+          `.cx-tabs [role="tab"][tabindex="0"], [data-bot-account="${CSS.escape(accountId)}"]`,
         );
   (place ?? document.querySelector<HTMLElement>("#b-section-title"))?.focus();
 }
@@ -117,6 +118,7 @@ export function AccountPage({
   account: GoogleAccount | undefined;
   accounts: readonly GoogleAccount[];
   bots: readonly Bot[];
+  /** None while there is no bot, or once the one chosen is gone. */
   bot: Bot | undefined;
   busy: boolean;
   answer: string | null;
@@ -163,22 +165,33 @@ export function AccountPage({
         )}
       </div>
     );
-  else if (!bot)
+  else if (bots.length === 0)
     permissions = (
       <div className="sp-group">
         <p className="cx-line">{ACCESS_WORDS.noBots}</p>
       </div>
     );
-  else {
+  else if (!bot)
     permissions = (
       <SettingsGroup heading={ACCESS_WORDS.permissions}>
-        <BotTabs bots={bots} bot={bot} base={id} onBot={onBot} />
+        <BotTabs bots={bots} bot={undefined} base={id} accountId={account.id} onBot={onBot} />
         <div
           className="cx-panel"
           role="tabpanel"
           id={`${id}-panel`}
-          aria-labelledby={`${id}-tab-${bot.id}`}
+          aria-label={ACCESS_WORDS.permissions}
         >
+          <p className="cx-line" data-testid="access-bot-gone">
+            {ACCESS_WORDS.botGone}
+          </p>
+        </div>
+      </SettingsGroup>
+    );
+  else {
+    permissions = (
+      <SettingsGroup heading={ACCESS_WORDS.permissions}>
+        <BotTabs bots={bots} bot={bot} base={id} accountId={account.id} onBot={onBot} />
+        <BotPanel base={id} bot={bot} accountId={account.id}>
           {whoElse && (
             <p className="cx-line cx-changers" data-testid="access-changers">
               {whoElse}
@@ -206,7 +219,7 @@ export function AccountPage({
             offer={offer}
             onRemove={onRemove}
           />
-        </div>
+        </BotPanel>
       </SettingsGroup>
     );
   }
@@ -406,21 +419,27 @@ export function AccessEnd({
 /**
  * A tab for each bot, its face and name. Many scroll sideways inside the row, the chosen one kept
  * in view; the arrow keys, Home and End choose another in the same press, and take the keyboard
- * with them.
+ * with them. With none chosen the keyboard comes in on the first.
  */
 function BotTabs({
   bots,
   bot,
   base: id,
+  accountId,
   onBot,
 }: {
   bots: readonly Bot[];
-  bot: Bot;
+  bot: Bot | undefined;
   /** The page's id: each tab's is `<base>-tab-<bot>`, and the panel's `<base>-panel`. */
   base: string;
+  accountId: string;
   onBot: (botId: string) => void;
 }) {
   const row = useRef<HTMLDivElement>(null);
+  const at = Math.max(
+    0,
+    bots.findIndex((each) => each.id === bot?.id),
+  );
   useLayoutEffect(() => {
     const list = row.current;
     const tab = list?.querySelector<HTMLElement>('[aria-selected="true"]');
@@ -429,14 +448,16 @@ function BotTabs({
     const end = start + tab.offsetWidth;
     if (start < list.scrollLeft) list.scrollLeft = start;
     else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth;
-  }, [bot.id]);
+  }, [bot?.id]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const at = bots.findIndex((each) => each.id === bot.id);
+    // From the tab with the keyboard: with none chosen, it can be any of them.
+    const { id: held } = event.target as HTMLElement;
+    const from = bots.findIndex((each) => `${id}-tab-${each.id}` === held);
     const next =
       event.key === "ArrowRight"
-        ? (at + 1) % bots.length
+        ? (from + 1) % bots.length
         : event.key === "ArrowLeft"
-          ? (at - 1 + bots.length) % bots.length
+          ? (from - 1 + bots.length) % bots.length
           : event.key === "Home"
             ? 0
             : event.key === "End"
@@ -456,32 +477,85 @@ function BotTabs({
       ref={row}
       onKeyDown={onKeyDown}
     >
-      {bots.map((each) => (
-        <button
+      {bots.map((each, index) => (
+        <BotTab
           key={each.id}
-          type="button"
-          role="tab"
-          id={`${id}-tab-${each.id}`}
-          aria-selected={each.id === bot.id}
-          aria-controls={`${id}-panel`}
-          tabIndex={each.id === bot.id ? 0 : -1}
+          bot={each}
+          base={id}
+          accountId={accountId}
+          selected={each.id === bot?.id}
+          tabIndex={index === at ? 0 : -1}
           onClick={() => onBot(each.id)}
-        >
-          <Avatar bot={each} className="cx-avatar" />
-          <span>{each.name}</span>
-        </button>
+        />
       ))}
     </div>
   );
 }
 
-/** A control that goes with what it acts on: the keyboard on it goes to the bot's tab. */
+function BotTab({
+  bot,
+  base,
+  accountId,
+  selected,
+  ...rest
+}: {
+  bot: Bot;
+  base: string;
+  accountId: string;
+  selected: boolean;
+} & Pick<ComponentProps<"button">, "tabIndex" | "onClick">) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useLandOnTab(ref, accountId);
+  return (
+    <button
+      ref={ref}
+      type="button"
+      role="tab"
+      id={`${base}-tab-${bot.id}`}
+      aria-selected={selected}
+      aria-controls={`${base}-panel`}
+      {...rest}
+    >
+      <Avatar bot={bot} className="cx-avatar" />
+      <span>{bot.name}</span>
+    </button>
+  );
+}
+
+/** What the chosen bot may do there, which goes with it. */
+function BotPanel({
+  base,
+  bot,
+  accountId,
+  children,
+}: {
+  base: string;
+  bot: Bot;
+  accountId: string;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  useLandOnTab(ref, accountId);
+  return (
+    <div
+      ref={ref}
+      className="cx-panel"
+      role="tabpanel"
+      id={`${base}-panel`}
+      aria-labelledby={`${base}-tab-${bot.id}`}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** What goes with what it acts on, a control or a group: the keyboard there goes to the bot's tab. */
 export function useLandOnTab(ref: RefObject<HTMLElement | null>, accountId: string | null) {
   const land = useLanding();
   useLayoutEffect(() => {
-    const button = ref.current;
+    const held = ref.current;
     return () => {
-      if (button && document.activeElement === button) queueMicrotask(() => land(accountId));
+      if (held?.contains(document.activeElement)) queueMicrotask(() => land(accountId));
     };
   }, [ref, accountId, land]);
 }

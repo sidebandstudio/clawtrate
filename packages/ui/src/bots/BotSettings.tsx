@@ -62,11 +62,13 @@ import {
   MORE_GROUP,
   PERSONALITY,
 } from "./settings-sections.ts";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { Note, StateDot } from "./parts.tsx";
 import {
   accountInSentence,
   accountName,
   cantAskLine,
+  engineCreateLine,
   EFFORT_LABEL,
   EFFORT_SAVED,
   effortFor,
@@ -882,6 +884,9 @@ export function BotSettings({
               }}
             />
           )}
+          {asksFirst && bot.worksOn == null && cantAskLine(account, computer) !== null && (
+            <AgentUpdate agent={provider} className="fr-under-card" />
+          )}
           {bot.canUseMac !== undefined && computerSwitch && (
             <ComputerSwitch
               name={computerSwitch}
@@ -955,6 +960,15 @@ export function BotSettings({
             <dl className="facts" data-bs="account">
               {runsOnRow}
             </dl>
+          )}
+          {/* What is known of its program is of the one on this computer. */}
+          {bot.worksOn == null && account?.programNeeds === "runs" && (
+            <>
+              <p className="fr-line" style={{ marginTop: 10 }}>
+                {engineCreateLine(account, true, computer)}
+              </p>
+              <AgentUpdate agent={provider} />
+            </>
           )}
           {moving && (
             <RunsOnSheet

@@ -12,7 +12,7 @@ export interface SchedulerClock {
 }
 
 export interface CheckInScheduler {
-  /** Fires every check-in that is due now; returns how many runs it sent. */
+  /** Fires due check-ins and counts those sent now. A folder check may finish later. */
   tick(): number;
   start(): void;
   stop(): void;
@@ -44,7 +44,7 @@ export function createCheckInScheduler(options: {
    * Looks at the bot's folder again before its routine fires: a folder gone marks the bot missing,
    * and one put back since it was found missing runs the routine instead of failing it.
    */
-  recheckBot?: (botId: string) => void;
+  recheckBot?: (botId: string, signal: AbortSignal) => void | Promise<void>;
   /**
    * The name of the machine the bot works on when that isn't connected now, or when `two` computers
    * have connected on its join; else undefined.
@@ -57,14 +57,12 @@ export function createCheckInScheduler(options: {
   let cancel: (() => void) | undefined;
   let lastError: unknown;
 
-  const tick = (): number => {
-    const now = clock.now();
-    const answer = record.readers()["checkins.due"]?.({ now });
-    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+  const checking = new Map<string, AbortController>();
+
+  const fire = (due: Due[], now: number): number => {
     let sent = 0;
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
-        recheckBot?.(botId);
         // A one-time routine waits for its bot's folder, as fired it would spend its only run on
         // a failure; it stays due, so it runs once the bot is ready again.
         const waits = record.view(
@@ -93,6 +91,42 @@ export function createCheckInScheduler(options: {
         }
         const ran = fired.events.find((event) => event.kind === "checkin.ran");
         if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    return sent;
+  };
+
+  const tick = (): number => {
+    const now = clock.now();
+    const answer = record.readers()["checkins.due"]?.({ now });
+    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+    let sent = 0;
+    for (const item of due) {
+      const { botId } = item;
+      if (checking.has(botId)) continue;
+      try {
+        const scan = new AbortController();
+        const checked = recheckBot?.(botId, scan.signal);
+        if (!checked) {
+          sent += fire([item], now);
+          continue;
+        }
+        // Only this bot waits. Its other routines share the scan, even across ticks.
+        checking.set(botId, scan);
+        void checked
+          .then(() => {
+            if (scan.signal.aborted) return;
+            checking.delete(botId);
+            const ready = due.filter((each) => each.botId === botId);
+            fire(ready, clock.now());
+          })
+          .catch((error: unknown) => {
+            if (scan.signal.aborted) return;
+            checking.delete(botId);
+            lastError = error;
+          });
       } catch (error) {
         lastError = error;
       }
@@ -135,6 +169,8 @@ export function createCheckInScheduler(options: {
     stop() {
       cancel?.();
       cancel = undefined;
+      for (const scan of checking.values()) scan.abort();
+      checking.clear();
     },
     get lastError() {
       return lastError;

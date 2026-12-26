@@ -6,7 +6,7 @@
 
 import { requireNativeView } from "expo";
 import { createContext, useContext, useState, type ComponentProps, type ReactNode } from "react";
-import { StyleSheet, type ViewProps } from "react-native";
+import { Platform, StyleSheet, type ViewProps } from "react-native";
 import { useScreenInsets } from "./components/ScreenFrame.tsx";
 import {
   VerticalBarHost,
@@ -14,6 +14,7 @@ import {
   type ScrollHeaderGuideProps,
 } from "./components/VerticalBar.tsx";
 import { ChatBackdropHost, type ChatBackdropProps } from "./components/ChatBackdrop.tsx";
+import { GlassHost } from "./components/Glass.tsx";
 import { KeyboardRoomHost } from "./components/KeyboardRoom.tsx";
 import {
   ChatMenuHost,
@@ -65,7 +66,9 @@ export function WindowShapeProvider({ children }: { children: ReactNode }) {
           <ChatMenuHost.Provider value={{ MenuButton, ContextMenu }}>
             <SelectableTextHost.Provider value={{ SelectableText }}>
               <KeyboardRoomHost.Provider value={{ RoomView: KeyboardRoomView }}>
-                {children}
+                <GlassHost.Provider value={parseInt(String(Platform.Version), 10) >= 26}>
+                  {children}
+                </GlassHost.Provider>
               </KeyboardRoomHost.Provider>
             </SelectableTextHost.Provider>
           </ChatMenuHost.Provider>

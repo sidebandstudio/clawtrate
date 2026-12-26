@@ -1538,7 +1538,7 @@ describe('one row (conversation.md, section 15, "Phone")', () => {
       const drawn = await draw(task);
       await working(drawn, task);
       await type(drawn, "Also the logs");
-      const bar = one(drawn, "composer");
+      const bar = one(drawn, "composer-row");
       expect(bar.props.style.flexDirection).toBe("row");
       expect(bar.props.style.flexWrap).toBeUndefined();
       const word = one(drawn, "mode-word");

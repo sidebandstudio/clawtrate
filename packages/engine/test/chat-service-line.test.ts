@@ -328,6 +328,30 @@ it("#4187: a silent line is dead after 45 seconds, and a Mac that slept looks at
   await soon(() => expect(engine.links()?.reachable).toBe(true));
 });
 
+it.each([
+  ["ahead", 20 * 60_000],
+  ["behind", -20 * 60_000],
+])(
+  "#5841: a computer whose clock was twenty minutes %s is linked, and takes questions also once that is set right",
+  async (_, wrong) => {
+    const service = await chatService();
+    service.ahead = -wrong;
+    const engine = await chatEngine(service);
+    const linkId = await engine.link();
+    await engine.call("use", { linkId, on: true });
+    expect(await service.got(service.deliver(linkId))).toBe("running");
+    await soon(() => expect(service.texts()).toHaveLength(1));
+    engine.clock.advance(-wrong);
+    // Its next look comes within five seconds.
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    expect(await service.got(service.deliver(linkId))).toBe("running");
+    await soon(() => expect(service.texts()).toHaveLength(2));
+    expect(service.signedIn).toHaveLength(2);
+  },
+  30_000,
+);
+
 it("#4187: a Mac that slept while the service was away doesn't wait out the pause it was in", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);
@@ -443,8 +467,12 @@ it("#4187: an end that is told again still says why, until its person takes it o
   await soon(() => expect(engine.links()?.links).toMatchObject([{ id: kept }]));
 });
 
-it("#4187: what the person was told won't run is stopped, and nothing of it is posted", async () => {
+it.each([
+  ["#4187: what the person was told won't run is stopped, and nothing of it is posted", 0],
+  ["#5841: the same on a computer whose clock is twelve minutes ahead", -12 * 60_000],
+])("%s", async (_, ahead) => {
   const service = await chatService();
+  service.ahead = ahead;
   const engine = await chatEngine(service, {
     answer: () => [
       { type: "pause", ms: 1_000 },

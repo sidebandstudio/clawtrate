@@ -11,7 +11,7 @@ Clawtrate is a free, open-source Mac app for running a team of bots on your comp
 - Pick an editable job for Inbox triage, Meeting prep, Research or Daily brief. [Try the sample prompts and starter files](https://clawtrate.dev/#jobs).
 - Read a PDF, spreadsheet, document, image or source file beside the conversation. Quote a passage and ask about it.
 - Have a bot hand a bug to T3 Code. The bot tells you in the same chat when the work is done.
-- Import bots, chats, memory, skills, files and routines from OpenClaw or Hermes. Originals and credentials stay behind.
+- Import bots, chats, memory, skills, files and routines from OpenClaw or Hermes. The originals stay in place. The sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat, note, routine or skill can come along.
 - Keep bots and their history on this Mac or on a remote computer reached over SSH or a setup code. The chosen agent program sends task context to its provider.
 
 Coming soon: Slack, Discord, Gmail and Google Calendar. No released build has them yet.

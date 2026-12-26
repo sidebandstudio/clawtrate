@@ -216,6 +216,13 @@ const needsCard = (
     return allFromConnector(state, taskId, turnId, connector) ? undefined : "asks";
   });
 
+/**
+ * `Tool.mustAsk` of a tool that only reads: on an engine several people use, each read asks,
+ * whatever its bot is set to. Real work asks by the account's own card (`allowedAccounts`).
+ */
+const asksOfSeveral = (_: unknown, { record, work }: ToolContext): boolean =>
+  work !== true && record.view((state) => state.severalPeople());
+
 const connectionOf = ({ record }: ToolContext, address: string) =>
   record.view((state) => {
     const found = state.connectionFor(address.trim());
@@ -285,9 +292,11 @@ async function using(
   const check = () => {
     const why = blockedNow(context, use, ability, connectionId, began);
     if (why !== undefined) throw new Blocked(why);
-    // With no card, what `Tool.allowed` looked at still has to hold.
+    // With no card, what `Tool.allowed` or `Tool.mustAsk` looked at still has to hold.
     const card = context.unasked && needsCard(context, connectionId);
     if (card) throw new Blocked(card);
+    if (ability !== "draft" && context.unheld && asksOfSeveral(undefined, context))
+      throw new Blocked("several-people");
     if (record.view((state) => state.grantSince(connectionId, botId, ability)) !== since)
       throw new Blocked("changed");
     if (ability !== "draft" && connectedAt() !== signedIn) throw new Blocked("connected-again");
@@ -439,6 +448,7 @@ const readCalendar = (use: GoogleUse) =>
     },
     refusal: refusedFirst(use, "calendar-read"),
     allowed: switchedOn(use, "calendar-read"),
+    mustAsk: asksOfSeveral,
     run({ account: address, event_id, from, to, query, max }, context) {
       const start = instant(from, Date.now());
       const end = start === undefined ? undefined : instant(to, Date.parse(start) + 7 * DAY_MS);
@@ -494,6 +504,7 @@ const readGmail = (use: GoogleUse) =>
     },
     refusal: refusedFirst(use, "read"),
     allowed: switchedOn(use, "read"),
+    mustAsk: asksOfSeveral,
     run({ account: address, message_id, query, max }, context) {
       return using(context, use, "read", address, async (access, named) => {
         const { signal } = context;

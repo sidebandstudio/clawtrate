@@ -104,6 +104,7 @@ import {
   type MoveHost,
 } from "./move-to-applications.ts";
 import { movingOptions, showMoving } from "./moving-window.ts";
+import { slowStart, startingOptions, type SlowStart } from "./starting-window.ts";
 import { updateSettings } from "./update/update-settings.ts";
 import { createUpdatePreferenceStore } from "./update/preferences.ts";
 import { createSendsGoing } from "./sends-going.ts";
@@ -318,6 +319,8 @@ let window: BrowserWindow | null = null;
 let askingToMove = false;
 /** Set once the IPC handlers are in place, so a window can be opened for a link. */
 let started = false;
+/** While Clawtrate starts, what says so when it takes long; Clawtrate's own window comes after. */
+let slow: SlowStart | null = null;
 /** The person opened Clawtrate, or a link, before it had started: a launch at login opens its window then. */
 let openAsked = false;
 /**
@@ -1171,7 +1174,11 @@ async function startOnEngine(): Promise<boolean> {
     return engineProcess.started;
   };
   // A quit while it started stopped it: nothing to say.
-  const started = await startSayingWhy(start, dialog, () => quitting);
+  const started = await startSayingWhy(
+    () => slow!.during(start),
+    dialog,
+    () => quitting,
+  );
   if (started === null) {
     if (!quitting) app.exit(1);
     return false;
@@ -1537,6 +1544,11 @@ async function startInterface(): Promise<void> {
         () => (going = null),
       ));
   });
+  slow = slowStart(
+    () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
+    join(RESOURCES, "icon.png"),
+    () => quitting || endingSession,
+  );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):
   // with no window until the person opens it, and at login with no Dock icon until then either.
@@ -1547,6 +1559,8 @@ async function startInterface(): Promise<void> {
   );
   if (atLogin && cameBack !== "dock") app.dock?.hide();
   const firstWindow = atLogin ? null : createWindow(ready.promise);
+  // Opened by the person: they wait for it. At login only once they open Clawtrate meanwhile.
+  if ((firstWindow && !process.env.CLAWTRATE_SCREENSHOT) || openAsked) slow.opened();
   if (!(await starting)) {
     if (atLogin) app.quit();
     return;
@@ -2124,6 +2138,7 @@ async function startInterface(): Promise<void> {
   // waiting link: any other caller gets nothing and leaves the link for it.
   ipcMain.handle("clawtrate:link:take", (event) => (fromAppPage(event) ? links.take() : null));
 
+  if (!atLogin) slow.through(firstWindow);
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
@@ -2142,6 +2157,7 @@ async function startInterface(): Promise<void> {
       return;
     }
     if (next === "window") window = createWindow();
+    slow.through(window);
   }
   // Local routines keep running even when the window is reading a remote chat.
   if (thisMac || backgroundEngine?.engine) {
@@ -2254,17 +2270,22 @@ function promote() {
 app.on("window-all-closed", () => {
   // The move's small window has gone: why it couldn't move comes next.
   if (askingToMove) return;
+  // So has the start's: its own window comes next, or why it couldn't start.
+  if (!started && slow?.shown()) return;
   const stays = process.platform === "darwin" && (started || menuItem.active);
   if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
+/** The person opened Clawtrate before it had started. */
+function askedToOpen(): void {
+  openAsked = true;
+  slow?.opened();
+}
+
 /** Open Clawtrate, from the menu bar: the window comes forward, or one opens. */
 function openWindow(): void {
   if (quitting) return;
-  if (!started) {
-    openAsked = true;
-    return;
-  }
+  if (!started) return askedToOpen();
   // The person chose it: the app comes in front of the one they were in.
   app.focus({ steal: true });
   if (!window) window = createWindow();
@@ -2387,10 +2408,7 @@ function cameBack(): void {
 /** A link from the system: held for the window, which comes forward, or opens if there is none. */
 function openLink(raw: string): void {
   receiveLink(raw, servicePages, links);
-  if (!started) {
-    openAsked = true;
-    return;
-  }
+  if (!started) return askedToOpen();
   if (!window) window = createWindow();
   else bringForward();
 }
@@ -2416,7 +2434,7 @@ if (background && !computer) {
   // macOS reopening Clawtrate while it starts, as a Finder or Spotlight open does: a launch at login
   // opens its window once started. The first launch itself is no reopen.
   app.on("activate", () => {
-    if (!started && !quitting) openAsked = true;
+    if (!started && !quitting) askedToOpen();
   });
   app.on("second-instance", (_event, argv, _cwd, data) => {
     if (quitting) return;

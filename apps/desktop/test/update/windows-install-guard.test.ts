@@ -28,6 +28,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { inspectUpdateFile } from "../../src/main/inspect-update-file.ts";
 import { runUpdatePowerShell } from "../../src/main/private-update-directory.ts";
+import { WINDOWS_REGISTRATION } from "../../src/main/update/build-info.ts";
 import { windowsInstaller, type RunScript } from "../../src/main/windows-install.ts";
 
 /**
@@ -359,6 +360,7 @@ const installerShell = (() => {
 
 const driver = `
 $ErrorActionPreference = 'Stop'
+${WINDOWS_REGISTRATION}
 Add-Type -TypeDefinition ([IO.File]::ReadAllText($env:CLAWTRATE_GUARD_SOURCE))
 Add-Type -TypeDefinition @'
 using System;
@@ -489,6 +491,7 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
   $key = "Software\\case-$i"
   Put $machine $key $c.machine
   Put $user $key $c.user
+  $registration = Get-MachineRegistration $machine $key
   [Environment]::CurrentDirectory = $c.cwd
   $m = if ($c.closed -eq 'machine') { $closed } else { $machine }
   $u = if ($c.closed -eq 'user') { $closed } else { $user }
@@ -533,6 +536,7 @@ for ($i = 0; $i -lt $cases.Count; $i++) {
     }
   }
   $result = @{ i = $i; answers = $seen; why = $why; alone = $alone; found = $found; module = $module; failed = $failed }
+  $result.registration = $registration
   "case $(ConvertTo-Json -Compress -InputObject $result)"
 }
 `;
@@ -559,6 +563,7 @@ async function helper(): Promise<{ script: string; source: string }> {
 
 /** What the driver saw for one case: the guard's answers and, for a launch, the installer's. */
 type Seen = {
+  registration: string;
   answers: boolean[];
   /** The guard's reason at the first look: null when it lets the update start. */
   why: "elsewhere" | "quoted" | null;
@@ -654,8 +659,10 @@ describe.runIf(process.platform === "win32")("the update helper's install guard 
     }
   });
 
-  it.each(cases)("#309: $name", ({ name, allowed, launch, found, quoted }) => {
+  it.each(cases)("#309: $name", ({ name, machine, allowed, launch, found, quoted }) => {
     const result = seen.get(name);
+    // Before downloading, any machine InstallLocation blocks the offer, even an empty one.
+    expect(result?.registration).toBe(machine && machine.kind !== "Key" ? "all" : "absent");
     const answers = Array.isArray(allowed) ? allowed : [allowed];
     // For a launch the installer must find one stand-in and two exactly when the guard lets the
     // update start, or as the case says.

@@ -28,9 +28,11 @@ beforeEach(async () => {
 afterEach(() => server.close());
 
 const PERSON = `<@${BEA}>`;
+/** What the engine says to each thing it is handed. */
+type Got = Parameters<Server["engine"]>[0];
 /** From a mention to the line that says its answer is ready. */
-const ready = async (answer = "canary-answer") => {
-  const { engine, listener, message, delivery } = await mentioned();
+const ready = async (answer = "canary-answer", got?: Got) => {
+  const { engine, listener, message, delivery } = await mentioned(got);
   const thread = message.id;
   await soon(() => expect(server.gateway.texts(thread)).toEqual([LINES.serverWorking()]));
   // Its id carries when it was written.
@@ -43,8 +45,8 @@ const ready = async (answer = "canary-answer") => {
   return { engine, listener, delivery, thread, card };
 };
 /** A mention that an engine has. */
-const mentioned = async () => {
-  const engine = await server.engine();
+const mentioned = async (got?: Got) => {
+  const engine = await server.engine(got);
   await server.link(engine, "channel");
   const listener = server.listen();
   await server.ready(listener);
@@ -184,12 +186,28 @@ describe("A mention in a server", () => {
     server.world.pass(16 * 60_000);
     await server.world.host.tick();
     await soon(() => expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]));
+  });
+
+  it("#5846: a press on a copy that ran out is the engine's to answer, and a post takes the line away", async () => {
+    let says: ChatGot["result"] = "let-go";
+    const at = await ready(undefined, (one) =>
+      one.kind === "press" && one.press === "post" ? says : "running",
+    );
+    await see(at);
+    server.world.pass(16 * 60_000);
+    await server.world.host.tick();
+    await soon(() => expect(server.gateway.texts(at.thread)).toEqual([LINES.noAnswer()]));
     // The copy may still stand open at its person.
-    for (const button of ["post card-1", "see card-1"])
-      expect(await server.press(button, at.thread)).toMatchObject({
-        type: 4,
-        data: { content: LINES.settled() },
-      });
+    expect(await server.press("post card-1", at.thread)).toEqual({ type: 6 });
+    await soon(() => expect(server.theirs().at(-1)?.body.content).toBe(LINES.letGo()));
+    // It still waits, so this posts it.
+    says = "running";
+    await server.press("post card-1", at.thread);
+    const posts = () =>
+      at.engine.deliveries.filter((one) => one.kind === "press" && one.press === "post");
+    await soon(() => expect(posts()).toHaveLength(2));
+    await server.send(at.engine, posts()[1]!, { as: "post", text: "canary-answer" });
+    expect(server.gateway.texts(at.thread)).toEqual(["canary-answer"]);
   });
 
   it("#4187: someone else's press shows nothing and reaches no engine", async () => {

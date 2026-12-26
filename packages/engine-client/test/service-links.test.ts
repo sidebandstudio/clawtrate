@@ -29,7 +29,7 @@ async function linking({
 }: { rewrite?: Change; reshape?: Change; both?: boolean } = {}) {
   const service = await chatService();
   const e = await engine([], {
-    chat: { origin: service.origin, ...(both && { discordKey: discord().key }) },
+    chat: { origin: service.origin, work: true, ...(both && { discordKey: discord().key }) },
     agent: { capabilities: { answersOnly: true } },
   });
   const opened: ServicePage[] = [];

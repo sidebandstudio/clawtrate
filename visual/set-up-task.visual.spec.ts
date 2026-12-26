@@ -294,6 +294,26 @@ test("#4249: by bot, the bot whose page was opened last is chosen first", async 
   await expect(card(page).getByTestId("task-all-on")).toBeVisible();
 });
 
+test("#5910: on another engine, setting up a task starts with no bot from the one before", async ({
+  page,
+}) => {
+  await connections(page, "mixed");
+  await page.getByRole("radio", { name: "By bot" }).click();
+  await page.getByTestId("connections-by-bot").getByRole("button", { name: /^Pip/ }).click();
+  await page.evaluate(() => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "another-engine" },
+    }));
+  });
+  await start(page).click();
+  await press(page, "Check availability");
+  await expect(select(page, "Bot")).toHaveAccessibleName("Bot: Otto");
+});
+
 test("#4249: access that changed while it was reviewed says so, and lists what is missing now", async ({
   page,
 }) => {

@@ -515,6 +515,25 @@ export class EngineRecord {
   }
 
   /**
+   * Whether a run on `agent`'s program is running on this computer. One that only asks a question
+   * counts here: its program stays open meanwhile. A queued one has none open.
+   */
+  agentAtWork(agent: string): boolean {
+    return (
+      this.#db
+        .prepare(
+          `SELECT 1 FROM turns JOIN tasks ON tasks.id = turns.task_id
+             JOIN bots ON bots.id = tasks.bot_id
+           WHERE turns.status = 'running' AND turns.works_on IS NULL
+             AND COALESCE((SELECT agent FROM subscriptions WHERE id = turns.subscription_id),
+               turns.subscription_id, bots.agent) = ?
+           LIMIT 1`,
+        )
+        .get(agent) !== undefined
+    );
+  }
+
+  /**
    * Keeps the look at its bot's files a turn began with, or lets it go: on the turn's row alone, as
    * an event would stay in the log.
    */

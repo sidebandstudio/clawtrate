@@ -7,6 +7,7 @@ import type {
   EngineUpdateFailure,
   EngineUpdateState,
 } from "@clawtrate/core";
+import { RESTART_WAIT_MS } from "@clawtrate/engine-client";
 import {
   MAKE_ROOM,
   UPDATE_REASONS,
@@ -106,7 +107,7 @@ const FAILURES: Record<
   },
   "not-connected": { line: (on) => `${atStart(on)} isn't connected.`, then: "again" },
   "not-running": {
-    line: (on) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
+    line: (on) => `Clawtrate on ${on} hasn't come back after ${RESTART_WAIT_MS / 60_000} minutes.`,
     then: "again",
   },
   // The command refuses there too.
@@ -189,7 +190,7 @@ export function updateView(
       if (working.length === 0)
         return {
           title,
-          line: `Updating restarts Clawtrate on ${computer} for about a minute.`,
+          line: "This usually takes about a minute. With a long chat history it can take longer.",
           primary: start(updateOn(computer)),
           secondary: [],
         };
