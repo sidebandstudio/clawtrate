@@ -971,7 +971,9 @@ export class CodexSession implements AgentSession {
             folder: this.#input.cwd,
             changed: (id) => turn.changes.get(id),
             hook: this.#hookAsks.has(rpcId),
+            over: () => turn.stopping || this.#turn !== turn,
           });
+    if ("refused" in there) return this.#reply(rpcId, there.refused);
     // A card can omit a move's destination or shorten a path. Check the original again at reply.
     const pending: CodexAsk = this.#input.workSettings
       ? { ...there, reply: (answers) => refusal() ?? there.reply(answers) }

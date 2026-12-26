@@ -195,6 +195,34 @@ export type Reaching = (
 /** A name as compared: one Unicode form, one case. */
 const folded = (name: string): string => name.normalize("NFC").toLowerCase();
 
+/** The look-ups of a check that may take a place on another computer for a listed one by its name. */
+type Looks = Lookups & { readonly byName?: (path: string) => boolean };
+
+/** What the check finds of a call, and the `other` computers it would reach, by name. */
+export interface Reached {
+  readonly found: CommandCheck;
+  /** "" for a place with no computer's name. */
+  readonly other: readonly string[];
+  /** Those of `other` that a path or a link leads to; the rest are read out of a command's text. */
+  readonly sure: readonly string[];
+}
+
+/** The folders of the agents' settings: what a command names below one there is looked at. */
+const SETTINGS_FOLDERS: readonly string[] = [".claude", ".codex"];
+
+/** The names of a path's parts after its root, as Windows compares them. */
+const namesOf = (path: string): string[] =>
+  slashed(path)
+    .split("/")
+    .filter(Boolean)
+    .map((part) => folded(part.replace(/:.*$/su, "").replace(/[. ]+$/u, "") || part));
+
+/** Whether `part` is `name`, or may be the short name Windows gives it (`SETTIN~1.JSO`). */
+const isNameOf = (part: string, name: string): boolean =>
+  part === name ||
+  (/^[^~.]{1,6}~\d+(?:\.[^.]{0,3})?$/u.test(part) &&
+    name.replace(/^\.+/u, "").startsWith(part.replace(/~.*$/su, "").slice(0, 2)));
+
 /** Thrown when a command's look-ups run out. */
 const SPENT = Symbol("spent");
 
@@ -351,13 +379,14 @@ export class OwnSettings {
    * every place the path can mean there (`pathReadings`). One that starts with a name of the user's
    * home (`~`) is read there and as written. A reading over `PATH_MAX_CHARS` is left out.
    */
-  path(given: string, cwd = this.#folder, look: Lookups = this.#near()): boolean {
+  path(given: string, cwd = this.#folder, look: Looks = this.#near()): boolean {
     const longest = Math.max(this.#folder.length, this.#home.length) + PATH_MAX_CHARS;
     const readings = this.#homed(given)
       .flatMap((path) => pathReadings(path, cwd))
       .filter((reading) => reading.length <= longest);
     for (const reading of readings) {
       const at = systemPath(reading, look);
+      if (look.byName?.(at) === true) return true;
       if (this.#places.some((place) => sameEntry(spelledAs(at, place, look), place, look)))
         return true;
       if (this.#wholes.some(({ place }) => within(spelledAs(at, place, look), place, look)))
@@ -373,7 +402,7 @@ export class OwnSettings {
    * Whether a write granted at `path`, read from the bot's folder, would reach a listed place: the
    * path is one, or is the bot's folder or a folder above it.
    */
-  covers(path: string, look: Lookups = this.#near()): boolean {
+  covers(path: string, look: Looks = this.#near()): boolean {
     if (this.path(path, this.#folder, look)) return true;
     const ats = [
       normalize(fromFolder(this.#folder, path, this.#userHome)),
@@ -398,7 +427,7 @@ export class OwnSettings {
    * is, or runs for a bot that doesn't ask. A working computer's check reads more of each word
    * (`#reaches`).
    */
-  command(command: string, cwds: readonly string[], look = this.#nearIn()): CommandCheck {
+  command(command: string, cwds: readonly string[], look: Looks = this.#nearIn()): CommandCheck {
     if (command.length > COMMAND_MAX_CHARS) return "unchecked";
     try {
       if (this.#working) return this.#workCommand(command, cwds, look);
@@ -423,28 +452,88 @@ export class OwnSettings {
   }
 
   /**
-   * What the check finds of a path to write or a command, and the names of the `other` computers it
-   * would reach, "" for a place with no computer's name. Nothing there is looked at.
+   * What the check finds of a path to write or a command, and the other computers it would reach.
+   * Nothing there is looked at.
    */
-  check(what: Reaching): { found: CommandCheck; other: readonly string[] } {
+  check(what: Reaching): Reached {
     if ("path" in what) {
       const look = this.#near();
       const other = what.cwds
         .flatMap((cwd) => this.#homed(what.path).map((path) => pathReadings(path, cwd)))
         .flatMap(look.others);
-      return { found: this.#found(what, look), other: [...new Set(other)] };
+      const names = [...new Set(other)];
+      return { found: this.#found(what, look), other: names, sure: names };
     }
     const look = this.#nearIn();
     const found = this.#found(what, look);
     // One too long to look into is asked about, or refused, as it is.
-    if (what.command.length > COMMAND_MAX_CHARS) return { found, other: [] };
+    if (what.command.length > COMMAND_MAX_CHARS) return { found, other: [], sure: [] };
     const { other, leads } = this.#near();
-    const words = sharesIn(commandWords(withoutWritten(what.command), "kept"));
-    const named = [...words.map(other), ...what.cwds.map(leads)].flatMap((name) => name ?? []);
-    return { found, other: [...new Set([...named, ...look.met])] };
+    const text = withoutWritten(what.command);
+    const words = [
+      ...sharesIn(commandWords(text, "kept")),
+      // However its slashes are written, one that ends as a listed place does is a path.
+      ...commandWords(text)
+        .filter((word) => this.#endsListed(namesOf(word).slice(2)))
+        .flatMap((word) => pathReadings(word, this.#folder)),
+    ];
+    const links = what.cwds.flatMap((cwd) => leads(cwd) ?? []);
+    const sure = [...new Set([...links, ...look.met])];
+    const named = words.flatMap((word) => other(word) ?? []);
+    return { found, other: [...new Set([...sure, ...named])], sure };
   }
 
-  #found(what: Reaching, look: Near): CommandCheck {
+  /** Whether the path with these `names` ends in a listed place's, or in a short one of it. */
+  #endsListed(names: readonly string[]): boolean {
+    const last = names.at(-1);
+    return last !== undefined && [...this.#names].some((name) => isNameOf(last, name));
+  }
+
+  /**
+   * Whether a call that asks nobody names a listed place on another computer: by its last name
+   * alone, as nothing there is looked at.
+   */
+  namesThere(what: Reaching): boolean {
+    const look = "path" in what ? this.#near() : this.#nearIn();
+    const byName = (path: string) =>
+      look.other(path) !== undefined && this.#endsListed(namesOf(path).slice(1));
+    return this.#found(what, { ...look, byName }) !== "none";
+  }
+
+  /**
+   * The places on other computers that a command names and that may be listed ones: their last name
+   * is one's, or they are below a folder of settings.
+   */
+  #mayBeListed({ command, cwds }: Extract<Reaching, { command: string }>, here: Lookups): string[] {
+    const isListed = (path: string) => {
+      const names = namesOf(path);
+      return (
+        this.#endsListed(names) ||
+        names.some((part) => SETTINGS_FOLDERS.some((name) => isNameOf(part, name)))
+      );
+    };
+    const look = this.#nearIn(here);
+    this.#found({ command, cwds }, look);
+    const linked = look.met.size > 0;
+    const listed = new Set<string>();
+    try {
+      for (const cwd of cwds) {
+        const all = look.leads(cwd) !== undefined && isListed(cwd);
+        for (const word of commandWords(command)) {
+          if (!all && !linked && !isListed(word)) continue;
+          for (const path of this.#homed(word).flatMap((each) => pathReadings(each, cwd))) {
+            const at = look.other(path) === undefined ? systemPath(path, look) : path;
+            if (look.other(at) !== undefined && (isListed(at) || isListed(word))) listed.add(at);
+          }
+        }
+      }
+    } catch (error) {
+      if (error !== SPENT) throw error;
+    }
+    return [...listed];
+  }
+
+  #found(what: Reaching, look: Looks): CommandCheck {
     if ("command" in what) return this.command(what.command, what.cwds, look);
     const reaches = (cwd: string) =>
       what.grant ? this.covers(fromFolder(cwd, what.path), look) : this.path(what.path, cwd, look);
@@ -453,7 +542,9 @@ export class OwnSettings {
 
   /**
    * What the check finds with the computers named in `other` looked at too, as the person's yes to
-   * the call allows; "silent" when one of them didn't answer in time.
+   * the call allows; "silent" when one of them didn't answer in time. Of a command only a place that
+   * may be a listed one by its name (`#mayBeListed`): any other word may be no path at all, and the
+   * yes is enough for it.
    */
   async checkThere(
     what: Reaching,
@@ -462,8 +553,14 @@ export class OwnSettings {
   ): Promise<CommandCheck | "silent"> {
     const here = remembered(this.#look);
     const { other: named } = this.#near();
+    const listed = "path" in what ? [] : this.#mayBeListed(what, here);
+    if ("command" in what && listed.length === 0) return "none";
     return lookedAtThere(
-      (far) => this.#found(what, "path" in what ? this.#near(here, far) : this.#nearIn(here, far)),
+      (far) => {
+        const look = this.#near(here, far);
+        if ("path" in what) return this.#found(what, look);
+        return listed.some((path) => this.path(path, this.#folder, look)) ? "named" : "none";
+      },
       (path) => other.find((name) => name === (named(path) ?? "")),
       reach,
     );
@@ -475,7 +572,7 @@ export class OwnSettings {
    * `..`, `-`, a variable or a pattern could be any folder, and so could the folder of a name
    * with `..` once the command changes folder: such a name is matched by its end alone.
    */
-  #workCommand(command: string, cwds: readonly string[], look: Lookups): CommandCheck {
+  #workCommand(command: string, cwds: readonly string[], look: Looks): CommandCheck {
     const words = shellWords(command);
     const folders = new Set(cwds);
     let anywhere = false;
@@ -537,7 +634,7 @@ export class OwnSettings {
     folders: ReadonlySet<string>,
     inWhole: ReadonlySet<string>,
     anywhere: boolean,
-    look: Lookups,
+    look: Looks,
   ): CommandCheck {
     const spelled = atHome(word, this.#userHome);
     const filled = [...spelled.matchAll(new RegExp(FILLED, "gu"))];
@@ -597,7 +694,7 @@ export class OwnSettings {
    * Whether `word` read from `cwd` names a listed place. A word of more than one part, or one read
    * in a folder listed whole, is checked whole, as any name may be in such a folder.
    */
-  #wordNames(word: string, cwd: string, inWhole: ReadonlySet<string>, look: Lookups): boolean {
+  #wordNames(word: string, cwd: string, inWhole: ReadonlySet<string>, look: Looks): boolean {
     if ((this.#wholes.length > 0 && PARTED.test(word)) || inWhole.has(cwd))
       return this.path(word, cwd, look);
     const paths = this.#homed(word).flatMap((path) => [
@@ -613,13 +710,14 @@ export class OwnSettings {
   }
 
   /** Those of `folders` that are a folder listed whole or in one, each looked at once. */
-  #inWhole(folders: ReadonlySet<string>, look: Lookups): ReadonlySet<string> {
+  #inWhole(folders: ReadonlySet<string>, look: Looks): ReadonlySet<string> {
     if (this.#wholes.length === 0) return new Set();
     return new Set([...folders].filter((cwd) => this.path(cwd, cwd, look)));
   }
 
   /** One word's path: looked up whole only when it could be a listed place (see `command`). */
-  #named(path: string, look: Lookups): boolean {
+  #named(path: string, look: Looks): boolean {
+    if (look.byName?.(path) === true) return true;
     const last = basename(path);
     if (this.#names.has(folded(last)) || last === "." || last === "..")
       return this.path(path, this.#folder, look);

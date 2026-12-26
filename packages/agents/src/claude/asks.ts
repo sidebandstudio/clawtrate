@@ -120,6 +120,11 @@ const TOO_LONG_BLOCKED: Blocked = {
   what: "a command too long to check",
   rule: "a bot with rules can't run a command too long to check",
 };
+/** What a call is refused as when it goes to another computer, which didn't answer in time. */
+const NO_ANSWER_BLOCKED: Blocked = {
+  what: "a call to another computer that didn't answer",
+  rule: "a call to another computer is checked there for this bot's settings files",
+};
 /** What a call is refused as when its rules could not be checked against it. */
 const UNCHECKED_BLOCKED: Blocked = {
   what: "a call its rules could not be checked against",
@@ -128,12 +133,13 @@ const UNCHECKED_BLOCKED: Blocked = {
 
 /**
  * What a row says of a call `rule` refused on another machine, in this engine's own words: `rule`
- * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the three above. Else none.
+ * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the four above. Else none.
  */
 export const blockedBy = (rules: BotRules | undefined, rule: unknown): Blocked | undefined =>
   [
     OWN_SETTINGS_BLOCKED,
     TOO_LONG_BLOCKED,
+    NO_ANSWER_BLOCKED,
     UNCHECKED_BLOCKED,
     ...(rules?.deny ?? []).map((each) => ({ what: deniedWords(each), rule: denyRule(each) })),
     ...(rules?.writeOnly ? [{ what: "changing files", rule: writeOnlyRule(rules.writeOnly) }] : []),
@@ -150,6 +156,10 @@ const SHELL_TOOLS = new Set(["Bash", "PowerShell"]);
  */
 export const SKILL_COMMAND_ASKS =
   "Every command asks first here, so a skill can't run one as it loads. Run it yourself instead.";
+
+/** The same for one that would go to another computer, in any session that asks about that. */
+export const SKILL_COMMAND_THERE =
+  "This command goes to another computer, which needs a yes first, so a skill can't run it as it loads. Run it yourself instead.";
 
 /** Told to the bot when a call that needs a yes can't be put to the person until their next message. */
 export const NOT_THIS_RUN =
@@ -365,6 +375,8 @@ type Found = "refused" | "unchecked" | undefined;
 interface Checked {
   readonly found: Found;
   readonly other: readonly string[];
+  /** Those of `other` that a path or a link leads to; the rest are read out of a command's text. */
+  readonly sure: readonly string[];
 }
 
 interface Waiting {
@@ -751,11 +763,9 @@ export class Asks {
     try {
       const given = toolInput as Record<string, unknown>;
       checked = this.#refusal(turnId, input.tool_name, given, input.cwd);
-      if (this.#goesUnasked(checked))
-        checked = await this.#checkedThere(checked, input.tool_name, given, input.cwd);
     } catch {
       if (!this.#asking && !this.#working) return deny(UNCHECKED_BLOCKED);
-      checked = { found: "unchecked", other: [] };
+      checked = { found: "unchecked", other: [], sure: [] };
     }
     const { found } = checked;
     const there = checked.other.length > 0 && !isProgramFile(input);
@@ -787,7 +797,7 @@ export class Asks {
       typeof says === "object"
         ? says.deny
         : event !== "PreToolUse" && there
-          ? SKILL_COMMAND_ASKS
+          ? SKILL_COMMAND_THERE
           : undefined;
     if (no !== undefined) {
       return {
@@ -889,7 +899,7 @@ export class Asks {
           id: cards === 0 ? toolUseID : `${toolUseID}/changed`,
           signal: waits,
           unchecked,
-          other: this.#refusal(turnId, tool, now.input, call.cwd).other,
+          reached: this.#refusal(turnId, tool, now.input, call.cwd),
           within,
           ...(mcpServer && { mcpServer }),
         });
@@ -1290,10 +1300,8 @@ export class Asks {
     this.#toolFolders.delete(toolUseID);
     const outside = this.#outside(toolName, input, cwd);
     if (outside !== undefined) return { behavior: "deny", message: outside, toolUseID };
-    const first = this.#refusal(turnId, toolName, input, cwd);
-    const { found, other } = this.#goesUnasked(first)
-      ? await this.#checkedThere(first, toolName, input, cwd)
-      : first;
+    const reached = this.#refusal(turnId, toolName, input, cwd);
+    const { found, other } = reached;
     if (!held && other.length === 0) return { behavior: "allow", updatedInput: input, toolUseID };
     if (found === "refused" || (found === "unchecked" && this.#working)) {
       return {
@@ -1335,7 +1343,7 @@ export class Asks {
       id: answered === undefined ? toolUseID : `${toolUseID}/changed`,
       lasts: lasting.length > 0 && !options.suppressAlwaysAllowRule,
       unchecked,
-      other,
+      reached,
       cwd,
       within,
     });
@@ -1370,7 +1378,7 @@ export class Asks {
   /**
    * Puts one call to the person and gives their answer. `lasts`: whether Claude Code has a rule to
    * keep for an "Always allow"; not known where it wasn't asked yet, and the action's own `exact` says
-   * then whether the bot's list can hold it. `other`: the other computers it would reach, which the
+   * then whether the bot's list can hold it. `reached`: the other computers it would reach, which the
    * card names. A yes to that is for this one call, and lets its check for the bot's settings files
    * look there (`#there`).
    */
@@ -1383,7 +1391,7 @@ export class Asks {
       id,
       signal,
       unchecked,
-      other,
+      reached: { other, sure },
       cwd: from,
       lasts,
       within,
@@ -1394,7 +1402,7 @@ export class Asks {
       readonly id: string;
       readonly signal: AbortSignal;
       readonly unchecked: boolean;
-      readonly other: readonly string[];
+      readonly reached: Pick<Checked, "other" | "sure">;
       readonly cwd?: string | undefined;
       readonly lasts?: boolean;
       readonly within: string | undefined;
@@ -1407,7 +1415,7 @@ export class Asks {
     const cwd = from ?? this.#given.get(toolUseID)?.cwd;
     const there = other.length > 0;
     // The bot's own words for a command could take back what this says.
-    const reason = otherComputerWords(other);
+    const reason = otherComputerWords(other, sure);
     const always =
       !this.#kept &&
       !there &&
@@ -1455,9 +1463,13 @@ export class Asks {
     const choice = answer && "optionId" in answer ? answer.optionId : DECLINE;
     if (there && choice === ALLOW_ONCE.id) {
       const refused = await this.#there(toolName, input, cwd, other);
+      // Stopped meanwhile: no yes goes out any more.
+      if (signal.aborted) return "no";
       if (refused === undefined) return "once";
-      if (this.#rules !== undefined || this.#askFirst.length > 0)
-        this.#blocked.set(toolUseID, OWN_SETTINGS_BLOCKED);
+      if (this.#rules !== undefined || this.#askFirst.length > 0) {
+        const silent = refused === SETTINGS_UNKNOWN;
+        this.#blocked.set(toolUseID, silent ? NO_ANSWER_BLOCKED : OWN_SETTINGS_BLOCKED);
+      }
       return { refused };
     }
     return choice === ALLOW_ONCE.id ? "once" : choice === ALWAYS_ALLOW.id ? "always" : "no";
@@ -1510,20 +1522,27 @@ export class Asks {
     cwd?: string,
   ): Checked {
     const own = this.#own;
-    if (own === undefined || this.#folder === undefined) return { found: undefined, other: [] };
+    if (own === undefined || this.#folder === undefined)
+      return { found: undefined, other: [], sure: [] };
     if (turnId !== this.#ownTurn) {
       this.#ownTurn = turnId;
       this.#toolFolders.clear();
       own.refresh();
     }
     const what = this.#reaching(toolName, input, cwd);
-    if (what === undefined)
-      return { found: undefined, other: this.#readsThere(toolName, input, cwd) };
-    const { found, other } = own.check(what);
+    if (what === undefined) {
+      const read = this.#asksThere ? this.#readsThere(toolName, input, cwd) : [];
+      return { found: undefined, other: read, sure: read };
+    }
+    const { found, ...reached } = own.check(what);
+    // With nobody asked, nothing there is looked at: a name of its settings files is enough.
+    const names = !this.#asksThere && reached.other.length > 0 && own.namesThere(what);
+    // What a connected tool does with a text isn't known here.
+    const asks = this.#asksThere && !toolName.startsWith("mcp__");
     return {
-      found: found === "named" ? "refused" : found === "unchecked" ? "unchecked" : undefined,
-      // What a connected tool does with a text isn't known here.
-      other: toolName.startsWith("mcp__") ? [] : other,
+      found:
+        found === "named" || names ? "refused" : found === "unchecked" ? "unchecked" : undefined,
+      ...(asks ? reached : { other: [], sure: [] }),
     };
   }
 
@@ -1534,22 +1553,6 @@ export class Asks {
     const path = input[WRITE_TOOLS.get(tool) ?? ""];
     if (typeof path === "string") return { path, cwds };
     return typeof input.command === "string" ? { command: input.command, cwds } : undefined;
-  }
-
-  /** Whether a call would reach another computer with no card: the bot asks about none. */
-  #goesUnasked({ other }: Checked): boolean {
-    return !this.#asksThere && other.length > 0;
-  }
-
-  /** What was `checked` of such a call, with what is on those computers looked at as well. */
-  async #checkedThere(
-    { found, other }: Checked,
-    tool: string,
-    input: Record<string, unknown>,
-    cwd?: string,
-  ): Promise<Checked> {
-    const refused = await this.#there(tool, input, cwd, other);
-    return { found: refused === undefined ? found : "refused", other: [] };
   }
 
   /**
@@ -1644,7 +1647,8 @@ export class Asks {
 }
 
 /** Whether the check found nothing against a call, on this computer or by going to another. */
-const isFree = ({ found, other }: Checked) => found === undefined && other.length === 0;
+const isFree = ({ found, other }: Pick<Checked, "found" | "other">) =>
+  found === undefined && other.length === 0;
 
 /** What the hook before a tool says to have a call not run, with what its bot is told. */
 const refusedAs = (reason: string): HookJSONOutput => ({

@@ -917,8 +917,8 @@ function PendingApproval({
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
       {!view.asked?.command &&
         view.reason &&
-        (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
-          <p className="request-reason" key={line}>
+        view.reason.split("\n").map((line, at) => (
+          <p className="request-reason" key={at}>
             {line}
           </p>
         ))}

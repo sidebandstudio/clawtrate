@@ -2986,6 +2986,10 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       new FolderSettingsError("unchecked"),
       /'s folder can't be checked right now\. Try again, or turn off Ask before changes\./,
     ],
+    [
+      new FolderSettingsError("elsewhere"),
+      /'s folder takes its settings from another computer, so they can't be checked\./,
+    ],
   ])(
     "#5080: a bot that asks before changes says why it doesn't start on another computer, %#",
     async (error, words) => {

@@ -1,7 +1,7 @@
 // Codex's requests to the person: what each asks, and the reply each answer becomes. Every one can
 // be declined. An approval's option ids are Codex's own decisions, passed through unchanged.
 
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve, sep } from "node:path";
 import type { RequestAction, RequestAnswer, RequestEvent, RequestOption } from "../adapter.ts";
 import { cardDetails, engineCard, type EngineServer } from "../engine-tools.ts";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../settings-files.ts";
 import { isPathInside } from "../paths.ts";
 import { otherComputerWords } from "../other-computers.ts";
-import { shownPath } from "../text.ts";
+import { ONE_SPACED, plainly, shownPath } from "../text.ts";
 import type { ApplyPatchApprovalParams } from "./protocol/ApplyPatchApprovalParams.ts";
 import type { ExecCommandApprovalParams } from "./protocol/ExecCommandApprovalParams.ts";
 import type { CommandExecutionRequestApprovalParams } from "./protocol/v2/CommandExecutionRequestApprovalParams.ts";
@@ -172,7 +172,11 @@ function granted(p: PermissionsRequestApprovalParams, folder: string): Reaching[
   const from = [
     ...(fileSystem?.read ?? []),
     ...(fileSystem?.entries ?? []).flatMap(({ path: at }) =>
-      at.type === "path" ? at.path : at.type === "glob_pattern" ? at.pattern : [],
+      at.type === "path"
+        ? at.path
+        : at.type === "glob_pattern"
+          ? at.pattern
+          : Object.values(at.value ?? {}).filter((each) => typeof each === "string"),
     ),
   ];
   const cwds = [p.cwd || folder];
@@ -180,6 +184,59 @@ function granted(p: PermissionsRequestApprovalParams, folder: string): Reaching[
     ...to.map((path) => ({ path, cwds, grant: true as const })),
     ...from.filter((path) => !to.includes(path)).map((path) => ({ path, cwds })),
   ];
+}
+
+/** At most this many places can be granted at once where one is on another computer. */
+const PLACES_MAX = 8;
+/** A longer path to such a place, or a longer card, isn't shown, as nothing of it may be cut. */
+const PLACE_MAX_CHARS = 400;
+const PLACES_CARD_MAX_CHARS = 4_000;
+/** What Codex's hook tells the bot when such a request names more, or anything else. */
+const ONLY_PLACES = `A request for access on another computer may only name places to read or to write, at most ${PLACES_MAX}, each by its full path. Ask for them alone.`;
+/** On the card for such a request: Codex holds the grant for the turn. */
+const FOR_THIS_RUN = "If you allow this, it lasts until the end of this run.";
+
+/** Whether `path` is one place by its full path, with nothing in it left to read in another way. */
+const isFullPath = (path: unknown): path is string => {
+  if (typeof path !== "string" || !isAbsolute(path) || path.length > PLACE_MAX_CHARS) return false;
+  const plain = (each: string) => each.replaceAll("/", sep).replace(/[\\/]+$/u, "");
+  return plain(resolve(path)) === plain(path) && !/[*?"<>|]/u.test(path.replace(/^\\\\\?\\/u, ""));
+};
+
+/**
+ * What such a request asks for, when that is places to read or to write and nothing else, with a
+ * line for each; undefined for any other: what a card can't show whole isn't put to the person.
+ */
+function onlyPlaces({ network, fileSystem, ...others }: RequestPermissionProfile) {
+  const { read, write, entries, globScanMaxDepth: _, ...unknown } = fileSystem ?? ({} as never);
+  const isSet = (each: unknown) => each !== null && each !== undefined && each !== false;
+  if ([network ?? {}, others, unknown].some((each) => Object.values(each).some(isSet)))
+    return undefined;
+  const places = [
+    ...(read ?? []).map((path) => ({ access: "read", path })),
+    ...(write ?? []).map((path) => ({ access: "write", path })),
+    ...(entries ?? []).map(({ access, path: at }) => ({
+      access,
+      path: at.type === "path" ? at.path : undefined,
+    })),
+  ];
+  const lines = new Set<string>();
+  for (const { access, path } of places) {
+    if ((access !== "read" && access !== "write") || !isFullPath(path)) return undefined;
+    lines.add(`${access === "read" ? "Read" : "Write"}: ${plainly(path, ONE_SPACED)}`);
+  }
+  if (lines.size > PLACES_MAX) return undefined;
+  const only = {
+    read: read ?? null,
+    write: write ?? null,
+    ...(entries && {
+      entries: entries.map(({ access, path: at }) => ({
+        path: { type: "path" as const, path: at.type === "path" ? at.path : "" },
+        access,
+      })),
+    }),
+  };
+  return { lines: [...lines], permissions: { fileSystem: only } };
 }
 
 /** Codex's reply that refuses such a request, with why where it takes that. */
@@ -200,7 +257,9 @@ const refusing = (method: string, own: OwnSettings, why?: string): object =>
  * `ask`, the request `method`, as it is put to the person where it would reach another computer
  * than the bot's folder is on: its card names that one in place of Codex's own reason, a yes is for
  * this one alone, and after it the bot's settings files are looked for there too before Codex has
- * its reply. As it is for any other request. `hook`: our own hook asks, which is told why not.
+ * its reply. A request for more access there names each place, whole, and is granted those alone for
+ * the turn; one that asks for anything else is `refused`. As it is for any other request. `hook`: our
+ * own hook asks, which is told why not. `over`: whether the turn was stopped or ended meanwhile.
  */
 export function askThere(
   ask: CodexAsk,
@@ -211,41 +270,58 @@ export function askThere(
     folder,
     changed,
     hook,
+    over,
   }: {
     readonly folder: string;
     readonly changed: (itemId: string) => readonly string[] | undefined;
     readonly hook: boolean;
+    readonly over: () => boolean;
   },
-): CodexAsk {
+): CodexAsk | { readonly refused: object } {
   const whats =
     method === "item/permissions/requestApproval"
       ? granted(params as PermissionsRequestApprovalParams, folder)
       : reaching(method, params, folder, changed);
-  const asked = whats.map((what) => ({ what, other: own.check(what).other }));
-  const other = asked.flatMap((each) => each.other);
-  if (other.length === 0) return ask;
-  const reason = otherComputerWords([...new Set(other)]);
+  const asked = whats.map((what) => ({ what, ...own.check(what) }));
+  const other = new Set(asked.flatMap((each) => each.other));
+  if (other.size === 0) return ask;
+  const no = (why?: string) => ({
+    ...refusing(method, own, why),
+    ...(hook && { why: why ?? (own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_RULE) }),
+  });
+  const access =
+    method === "item/permissions/requestApproval"
+      ? onlyPlaces((params as PermissionsRequestApprovalParams).permissions)
+      : null;
+  if (access === undefined) return { refused: no(ONLY_PLACES) };
+  const words = otherComputerWords(
+    [...other],
+    asked.flatMap((each) => each.sure),
+  );
+  const reason = access === null ? words : lines(words, ...access.lines, FOR_THIS_RUN);
+  if (access !== null && reason!.length > PLACES_CARD_MAX_CHARS)
+    return { refused: no(ONLY_PLACES) };
   const because = reason === undefined ? {} : { reason };
   const said = describeAsk(method, { ...(params as object), ...because }, own, undefined, changed);
   const parts = (said ?? ask).parts.map(({ action, ...part }) => {
     const { exact: _, ...does } = action ?? { kind: "command" as const };
     return {
       ...part,
+      ...(access !== null && { prompt: reason! }),
       options: part.options.filter(notForSession),
       action: { ...does, ...because },
     };
   });
-  const no = (why?: string) => ({
-    ...refusing(method, own, why),
-    ...(hook && { why: why ?? (own.working ? WORK_SETTINGS_REFUSAL : OWN_SETTINGS_RULE) }),
-  });
   const checked = async (answers: readonly (RequestAnswer | null)[]): Promise<unknown> => {
     for (const each of asked) {
       const found = await own.checkThere(each.what, each.other);
+      if (over()) return ask.reply(answers.map(() => null));
       if (found === "silent") return no(SETTINGS_UNKNOWN);
       if (found === "named" || (own.working && found === "unchecked")) return no();
     }
-    return ask.reply(answers);
+    if (access === null) return ask.reply(answers);
+    const { permissions } = access;
+    return { permissions, scope: "turn" } satisfies PermissionsRequestApprovalResponse;
   };
   const reply = (answers: readonly (RequestAnswer | null)[]): unknown =>
     ["accept", "approved"].includes(chosen(answers[0], DECLINE))

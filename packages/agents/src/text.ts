@@ -54,6 +54,9 @@ export function shownPath(path: unknown, max = APPROVAL_PATH_MAX_CHARS): string 
   return `${chars.slice(0, head).join("")}…${chars.slice(-tail).join("")}`;
 }
 
+/** Text that shows as it is on one line: nothing hidden in it, and one space at a time inside it. */
+export const ONE_SPACED = /^[^\s\p{C}]+(?: [^\s\p{C}]+)*$/u;
+
 /**
  * A name or path a call gives, as it is where it is made of `plain` characters, else in quotes with
  * what can't be seen as its code; none for a blank one.

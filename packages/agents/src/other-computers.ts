@@ -60,20 +60,68 @@ export const sharesIn = (words: readonly string[]): string[] =>
         return computerOf(at) === undefined ? [] : [at];
       });
 
-/** The text a command only writes to a file, as `cat` and `Set-Content` are given it: `body`. */
+/** The text a command may only write to a file, as `cat` and `Set-Content` are given it: `body`. */
 const WRITTEN: readonly RegExp[] = [
   /(?<=^|[\n;|&])[ \t]*(?:cat|tee)\b[^\n;|&]*<<-?[ \t]*(?<quote>['"]?)(?<end>\w+)\k<quote>[^\n|]*\n(?<body>[\s\S]*?)\n[ \t]*\k<end>(?=\s|$)/gu,
   /@(?<quote>['"])[ \t]*\r?\n(?<body>[\s\S]*?)\r?\n\k<quote>@(?=[ \t]*\|[ \t]*(?:Set-Content|Add-Content|Out-File)\b)/giu,
   /(?<=^|[\n;|])[ \t]*(?:Set-Content|Add-Content)\b[^\n;|]*@(?<quote>['"])[ \t]*\r?\n(?<body>[\s\S]*?)\r?\n\k<quote>@/giu,
 ];
 
-/** `command` without such text, but where the shell would run a part of it. */
+/** `cat` with what it prints sent to a file, and not to another program or out of the command. */
+const TO_FILE = /(?:^|[^<>&\d])[1&]?>{1,2}\|?[ \t]*(?![\s&(<>]|['"]?\/dev\/)/u;
+
+/** What runs the file it is given. */
+const RUNS =
+  /^(?:\.|&|source|call|start|exec|env|sudo|nohup|time|iex|xargs|npx|node|bun|deno|tsx|py|python[\d.]*|perl|ruby|php|cmd|make|[a-z]*sh|powershell)(?:\.exe)?$/iu;
+
+/** What runs the text it is handed. */
+const RUNS_TEXT =
+  /\|[ \t]*(?:&[ \t]*)?(?:\S{0,200}[\\/])?(?:[a-z]{0,20}sh|iex|invoke-expression|cmd|node|python[\d.]*)\b|\beval\b|[ \t]-c\b/iu;
+
+const lastName = (word: string): string => word.slice(word.search(/[^\\/]*$/u)).toLowerCase();
+
+/** Whether what is `around` a text written by the `line` runs the file it is written to. */
+function runsIt(line: string, around: string): boolean {
+  const wordsOf = (text: string) => text.split(/[\s'"`<>()=,]+/u).filter(Boolean);
+  const files = new Set(
+    wordsOf(line.split(/&&|;/u, 1)[0]!).flatMap((word) =>
+      /^-|^[^\p{L}\p{N}]*$/u.test(word) ? [] : lastName(word),
+    ),
+  );
+  const isIt = (word: string) => files.has(lastName(word)) && !/^(?:cat|tee)$/iu.test(word);
+  const handed = RUNS_TEXT.test(around);
+  const parts = around.split(/[\n;|&{}]|\$\(/u).map(wordsOf);
+  return parts.some((words) => {
+    const first = words.find((word) => !/^(?:then|do|else|if|while|until|!)$/iu.test(word)) ?? "";
+    const runner = words.findIndex((word) => RUNS.test(lastName(word)));
+    const after = handed ? words.slice(1) : runner === -1 ? [] : words.slice(runner + 1);
+    return (isIt(first) && !/^(?:(?:set|add)-content|out-file)$/iu.test(first)) || after.some(isIt);
+  });
+}
+
+/**
+ * `command` without such text. It stays where the shell would run a part of it, where it goes on to
+ * another program, and where the same command runs the file.
+ */
 export const withoutWritten = (command: string): string =>
   WRITTEN.reduce(
     (text, written) =>
       text.replace(written, (whole: string, ...given: unknown[]) => {
         const { body } = given.at(-1) as { body: string };
-        return /\$\(|`/u.test(body) ? whole : whole.replace(body, () => "");
+        const at = given.at(-3) as number;
+        const before = text.slice(0, at);
+        const after = text.slice(at + whole.length);
+        const line = whole.slice(0, whole.indexOf("\n"));
+        const rest = after.split(/[\n;]/u, 1)[0]!;
+        const handedOn = /^[ \t]*cat\b/u.test(line)
+          ? !TO_FILE.test(line)
+          : /^[ \t]*tee\b/u.test(line)
+            ? !TO_FILE.test(line) && /[(|`]/u.test(before + after)
+            : /[ \t]-pas/iu.test(line + rest);
+        const around = `${before}\n${line.replace(/^[ \t]*(?:cat|tee)\b[^&;]*/u, "")}\n${after}`;
+        return /\$\(|`/u.test(body) || handedOn || runsIt(line + rest, around)
+          ? whole
+          : whole.replace(body, () => "");
       }),
     command,
   );
@@ -96,14 +144,22 @@ const listed = (names: readonly string[]): string => {
   return names.slice(0, NAMES_MAX).map(said).join(", ") + (more > 0 ? ` and ${more} more` : "");
 };
 
-/** What a card says of a call that would reach the computers of these names; none without a name. */
-export function otherComputerWords(names: readonly string[]): string | undefined {
+/**
+ * What a card says of a call that would reach the computers of these names; none without a name.
+ * One that isn't `sure` was read out of a command's text, and may be no computer's.
+ */
+export function otherComputerWords(
+  names: readonly string[],
+  sure: readonly string[] = names,
+): string | undefined {
   const named = names.filter((name) => name.trim() !== "");
-  const here = named.filter((name) => MAYBE_HERE.test(sameName(name.replace(/@.*$/su, ""))));
-  const others = named.filter((name) => !here.includes(name));
+  const maybe = named.filter(
+    (name) => !sure.includes(name) || MAYBE_HERE.test(sameName(name.replace(/@.*$/su, ""))),
+  );
+  const others = named.filter((name) => !maybe.includes(name));
   const says = [
     ...(others.length > 0 ? [`This is on another computer: ${listed(others)}`] : []),
-    ...(here.length > 0 ? [`This may be on another computer: ${listed(here)}`] : []),
+    ...(maybe.length > 0 ? [`This may be on another computer: ${listed(maybe)}`] : []),
   ];
   return says.length === 0 ? undefined : says.join("\n");
 }

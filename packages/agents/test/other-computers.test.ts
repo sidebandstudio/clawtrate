@@ -5,7 +5,14 @@ import type * as Fs from "node:fs";
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AgentEvent, RequestEvent } from "../src/adapter.ts";
-import { Asks, OUTSIDE_FOLDER, type Setup, SKILL_COMMAND_ASKS } from "../src/claude/asks.ts";
+import {
+  Asks,
+  blockedBy,
+  OUTSIDE_FOLDER,
+  type Setup,
+  SKILL_COMMAND_ASKS,
+  SKILL_COMMAND_THERE,
+} from "../src/claude/asks.ts";
 import { askThere, describeAsk } from "../src/codex/requests.ts";
 import { otherComputerWords, sharesIn, withoutWritten } from "../src/other-computers.ts";
 import { leadsOut, type Lookups, near } from "../src/paths.ts";
@@ -15,7 +22,9 @@ import {
   OWN_SETTINGS_REFUSAL,
   OwnSettings,
   SETTINGS_UNKNOWN,
+  WORK_SETTINGS_REFUSAL,
 } from "../src/settings-files.ts";
+import { FakeCodex } from "./codex/asking-codex.ts";
 import { windowsDisk } from "./windows-disk.ts";
 
 vi.mock("node:path", async (original) => {
@@ -29,6 +38,8 @@ const disk = vi.hoisted(() => ({
   links: {} as Record<string, string>,
   yes: [] as string[],
   looked: [] as string[],
+  /** What a computer that may be looked at waits for before it answers. */
+  answers: undefined as Promise<void> | undefined,
 }));
 
 /** The computer a look at `path` goes to by its start, as Windows takes it. */
@@ -78,6 +89,7 @@ vi.mock("node:fs/promises", async (original) => ({
   ...(await original<object>()),
   lstat: async (path: string) => {
     const entry = look.entry(path);
+    await disk.answers;
     if (entry === undefined) throw new Error("none");
     return entry;
   },
@@ -98,6 +110,7 @@ beforeEach(() => {
   disk.look = windowsDisk(FILES, {}, LINKS);
   disk.yes = [];
   disk.looked = [];
+  disk.answers = undefined;
 });
 
 /** Every way to write a file on the other computer, and the name it is known by. */
@@ -248,11 +261,11 @@ describe("a place on another computer", () => {
   });
 
   it("#NNNN: is refused in a skill's own command, where no card can be put", async () => {
-    for (const kind of [KINDS["with rules"], KINDS["that asks before changes"]]) {
-      const command = "cat //nas.example/docs/plan.txt";
-      const says = await botOf(kind).hook("Bash", { command }, BOT, "PreSkillShellCommand");
-      expect(says).toBe(SKILL_COMMAND_ASKS);
-    }
+    const command = "cat //nas.example/docs/plan.txt";
+    const said = (kind: Kind) => botOf(kind).hook("Bash", { command }, BOT, "PreSkillShellCommand");
+    // A bot with rules asks about this command alone.
+    expect(await said(KINDS["with rules"])).toBe(SKILL_COMMAND_THERE);
+    expect(await said(KINDS["that asks before changes"])).toBe(SKILL_COMMAND_ASKS);
   });
 
   it("#NNNN: never turns what the bot's rules or settings refuse into a question", async () => {
@@ -286,7 +299,9 @@ describe("a place on another computer", () => {
         await vi.waitFor(() => expect(card()?.status).toBe("open"));
         const { action, options } = card();
         expect(options.map(({ id }) => id)).toEqual(["allow_once", "decline"]);
-        expect(action?.reason).toBe("This is on another computer: nas.example");
+        // A name read out of a command's text may be no computer's.
+        const words = tool === "Bash" ? "may be" : "is";
+        expect(action?.reason).toBe(`This ${words} on another computer: nas.example`);
         expect(action).not.toHaveProperty("exact");
         disk.yes = ["nas.example"];
         asks.answer(card().id, { optionId: "allow_once" });
@@ -343,6 +358,44 @@ describe("a place on another computer", () => {
     expect(SETTINGS_UNKNOWN).toMatch(/didn't answer/u);
   });
 
+  it("#NNNN: has no yes go out for a call that was stopped while it was looked at", async () => {
+    const { asks, hook, card } = botOf(KINDS["that asks before changes"]);
+    const input = { file_path: "\\\\nas.example\\docs\\a.txt", content: "x" };
+    expect(await hook("Write", input)).toBe("ask");
+    const stop = new AbortController();
+    const answer = asks.decide("turn-1", "Write", input, {
+      ...{ signal: stop.signal, toolUseID: "tool-1", requestId: "request", suggestions: [] },
+    });
+    await vi.waitFor(() => expect(card()?.status).toBe("open"));
+    const there = Promise.withResolvers<void>();
+    Object.assign(disk, { yes: ["nas.example"], answers: there.promise });
+    asks.answer(card().id, { optionId: "allow_once" });
+    await vi.waitFor(() => expect(disk.looked).not.toEqual([]));
+    stop.abort();
+    there.resolve();
+    expect(await answer).toMatchObject({ behavior: "deny" });
+  });
+
+  it("#NNNN: that didn't answer is what the refused call's row says, for a bot with rules", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const { asks, hook, decide, card } = ruled();
+      const input = { file_path: "\\\\quiet.example\\docs\\a.txt", content: "x" };
+      expect(await hook("Write", input)).toBe("ask");
+      const answer = decide("Write", input);
+      await Promise.resolve();
+      Object.assign(disk, { yes: ["quiet.example"], answers: new Promise(() => {}) });
+      asks.answer(card().id, { optionId: "allow_once" });
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(await answer).toMatchObject({ behavior: "deny", message: SETTINGS_UNKNOWN });
+      const row = asks.blocked("tool-1");
+      expect(row?.what).toBe("a call to another computer that didn't answer");
+      expect(blockedBy(undefined, row?.rule)).toEqual(row);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("#NNNN: is looked at after a yes only where the card named it", async () => {
     const own = new OwnSettings(BOT);
     const looked: string[] = [];
@@ -353,10 +406,131 @@ describe("a place on another computer", () => {
       },
       ms: 1_000,
     };
-    const command = "copy //one.example/a/x.txt //two.example/b/x.txt";
+    const command = "copy //one.example/a/bot.json //two.example/b/bot.json";
     expect(await own.checkThere({ command, cwds: [BOT] }, ["one.example"], reach)).toBe("none");
     expect(looked.some((path) => path.includes("one.example"))).toBe(true);
     expect(looked.filter((path) => path.includes("two.example"))).toEqual([]);
+  });
+});
+
+/** What the check looks up of a command once the person said yes, where nothing there is found. */
+async function lookedUp(command: string, cwd = BOT) {
+  const own = new OwnSettings(BOT);
+  const what = { command, cwds: [BOT, cwd] };
+  const { other } = own.check(what);
+  const looked: string[] = [];
+  const look = async (path: string) => {
+    looked.push(path);
+    return { entry: undefined };
+  };
+  const found = await own.checkThere(what, other, { look, ms: 1_000 });
+  return { other, found, looked };
+}
+
+describe("a yes to a command", () => {
+  it.each([
+    'rg "//cdn.example/lib" src',
+    "docker run -v //c/Users/sam/app:/app node:22 npm test",
+    "xmllint --xpath '//item/title' feed.xml",
+    "bazel build //app/server:main",
+    "copy //nas.example/docs/plan.txt .",
+    "cd //nas.example/docs && dir",
+    "cat shared/plan.txt",
+    "robocopy C:\\src \\\\nas.example\\docs /e",
+  ])(
+    "#NNNN: is enough where it names none of the bot's settings files there: %s",
+    async (command) => {
+      const { other, found, looked } = await lookedUp(command);
+      expect(other).toHaveLength(1);
+      expect(found).toBe("none");
+      expect(looked).toEqual([]);
+    },
+  );
+
+  it.each([
+    "echo {} > //localhost/C$/bots/pip/bot.json",
+    "echo {} > '\\\\localhost\\\\C$\\\\bots\\\\pip\\\\bot.json'",
+    "echo {} > /\\localhost/C$/bots/pip/bot.json",
+    "echo {} > \\\\localhost\\C$\\bots\\pip\\BOT~1.JSO",
+    "echo {} > \\\\localhost\\C$\\bots\\pip\\bot.json::$DATA",
+    "echo {} > \\\\localhost\\C$\\bots\\pip\\.claude\\a.txt",
+    "mv \\\\localhost\\C$\\bots\\pip\\.codex\\ away",
+    "echo {} > own\\bot.json",
+    "echo {} > file",
+  ])(
+    "#NNNN: lets the check look there for one that may be a settings file: %s",
+    async (command) => {
+      disk.links = {
+        [`${BOT}\\own`]: "\\\\localhost\\C$\\bots\\pip",
+        [`${BOT}\\file`]: "\\\\localhost\\C$\\bots\\pip\\bot.json",
+      };
+      disk.look = windowsDisk(FILES, {}, disk.links);
+      const { other, looked } = await lookedUp(command);
+      expect(other).toEqual(["localhost"]);
+      expect(looked.length).toBeGreaterThan(0);
+      expect(disk.looked).toEqual([]);
+    },
+  );
+
+  it("#NNNN: lets it look in the folder there that the command runs in", async () => {
+    const there = "\\\\localhost\\C$\\bots\\pip";
+    expect((await lookedUp("rm -r plans", there)).looked).toEqual([]);
+    expect((await lookedUp("echo {} > a.toml", `${there}\\.codex`)).looked).not.toEqual([]);
+  });
+});
+
+describe("a bot with full access on a working computer", () => {
+  const WORK = "C:\\work\\work.json";
+  const run = async (tool: string, input: object, cwd = BOT) => {
+    const own = new OwnSettings(BOT, undefined, [WORK], "C:\\Users\\sam", []);
+    const events: AgentEvent[] = [];
+    const emit = (event: AgentEvent) => void events.push(event);
+    const asks = new Asks(emit, false, undefined, BOT, undefined, undefined, own);
+    const output = await asks.beforeTool("turn-1", {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "nowhere", cwd },
+      ...{ tool_name: tool, tool_input: input, tool_use_id: "tool-1" },
+    } as unknown as HookInput);
+    const options = { signal: new AbortController().signal, toolUseID: "tool-1" };
+    const said = await asks.decide("turn-1", tool, { ...input }, {
+      ...options,
+      requestId: "request",
+      suggestions: [],
+    } as never);
+    expect(events).toEqual([]);
+    expect(disk.looked).toEqual([]);
+    const refused = JSON.stringify(output).includes(WORK_SETTINGS_REFUSAL);
+    // The callback isn't asked about a call that the hook refused, so it has no folder for it.
+    if (!refused || cwd === BOT) expect(said.behavior).toBe(refused ? "deny" : "allow");
+    return refused ? "refused" : output;
+  };
+
+  it("#NNNN: has no question about another computer, and nothing looks there", async () => {
+    for (const path of AWAY) {
+      for (const [tool, input] of calls(path))
+        expect(await run(tool, input), `${tool} ${path}`).toEqual({});
+    }
+    for (const command of ['rg "//cdn.example/lib" src', "bazel build //app/server:main"])
+      expect(await run("Bash", { command })).toEqual({});
+    expect(await run("Bash", { command: "ls" }, "\\\\nas.example\\docs")).toEqual({});
+  });
+
+  it("#NNNN: is refused a change that names one of its settings files there, by the name alone", async () => {
+    const there = "\\\\localhost\\C$";
+    for (const path of [
+      `${there}\\work\\work.json`,
+      `${there}\\WORK\\Work.json`,
+      `${there}\\work\\WORK~1.JSO`,
+      `${there}\\work\\work.json.`,
+      `${there}\\bots\\pip\\bot.json`,
+      `${there}\\bots\\pip\\.claude\\settings.json`,
+      "shared\\bot.json",
+    ]) {
+      expect(await run("Write", { file_path: path, content: "x" }), path).toBe("refused");
+      expect(await run("Bash", { command: `echo x > '${path}'` }), path).toBe("refused");
+    }
+    const moved = { command: "cd //localhost/C$/work && echo x > work.json" };
+    expect(await run("Bash", moved)).toBe("refused");
+    expect(await run("Bash", { command: "echo x > work.json" }, `${there}\\work`)).toBe("refused");
   });
 });
 
@@ -439,6 +613,17 @@ describe("a command", () => {
     "cat again/a.txt",
     "cat > a.sh <<EOF\n$(cat //nas.example/docs/a)\nEOF",
     "bash <<'EOF'\ncat //nas.example/docs/a\nEOF",
+    "(\ncat <<'EOF'\ncat //nas.example/docs/a\nEOF\n) | sh",
+    "eval \"$(\ncat <<'EOF'\ncat //nas.example/docs/a\nEOF\n)\"",
+    "(\ncat 2>/dev/null <<'EOF'\ncat //nas.example/docs/a\nEOF\n) | sh",
+    "cat > >(sh) <<'EOF'\ncat //nas.example/docs/a\nEOF",
+    "(\ntee a.txt <<'EOF'\ncat //nas.example/docs/a\nEOF\n) | sh",
+    "cat > a.sh <<'EOF'\ncat //nas.example/docs/a\nEOF\nsh a.sh",
+    "cat > a.sh <<'EOF' && sh ./a.sh\ncat //nas.example/docs/a\nEOF",
+    "cat > a.sh <<'EOF'\ncat //nas.example/docs/a\nEOF\nchmod +x a.sh; ./a.sh",
+    "cat > a.sh <<'EOF'\ncat //nas.example/docs/a\nEOF\ncat a.sh | bash",
+    "@'\ndir \\\\nas.example\\docs\n'@ | Set-Content a.ps1; & .\\a.ps1",
+    "Set-Content a.ps1 -PassThru @'\ndir \\\\nas.example\\docs\n'@ | iex",
   ])("#NNNN: names the other computer it goes to: %s", (command) => {
     expect(named(command)).toEqual(["nas.example"]);
     expect(disk.looked).toEqual([]);
@@ -488,6 +673,8 @@ describe("a command", () => {
     "cat near/a.txt",
     "type Z:\\plans\\a.txt",
     "cat > a.ts <<'EOF'\n//cdn.example/x.js\nEOF",
+    "cat <<'EOF' > a.html\n//cdn.example/x.js\nEOF\ngit add a.html && git commit -m a",
+    "tee a.ts <<'EOF'\n//cdn.example/x.js\nEOF",
     "Set-Content a.ts @'\n//cdn.example/x.js\n'@",
     "@'\n\\\\nas.example\\docs\n'@ | Set-Content a.txt",
   ])("#NNNN: that is an ordinary one names none: %s", (command) => {
@@ -543,50 +730,214 @@ describe("a card's words for another computer", () => {
 
 describe("a question of Codex's", () => {
   const own = new OwnSettings(BOT);
-  const put = (method: string, params: object) => {
+  const put = (method: string, params: object, { hook = false, over = () => false } = {}) => {
     const about = { turnId: "t", itemId: "item-1", cwd: BOT, ...params };
     const changed = () => ["\\\\nas.example\\docs\\a.txt"];
     const ask = describeAsk(method, about, own, undefined, changed)!;
-    return askThere(ask, method, about, own, { folder: BOT, changed, hook: false });
+    return askThere(ask, method, about, own, { folder: BOT, changed, hook, over });
+  };
+  const asked = (...given: Parameters<typeof put>) => {
+    const ask = put(...given);
+    if ("refused" in ask) throw new Error("refused");
+    return ask;
   };
   const command = "item/commandExecution/requestApproval";
+  const change = "item/fileChange/requestApproval";
+  const access = "item/permissions/requestApproval";
+  const wants = (fileSystem: object, network: object | null = null) => ({
+    permissions: { network, fileSystem: { read: null, write: null, ...fileSystem } },
+    reason: "Only your own notes",
+  });
 
   it.each([
-    [command, { command: "cat //nas.example/docs/a.txt", reason: "Only your own notes" }],
-    ["item/fileChange/requestApproval", {}],
-    [
-      "item/permissions/requestApproval",
-      {
-        permissions: {
-          network: null,
-          fileSystem: { read: ["\\\\nas.example\\docs"], write: null, entries: null },
-        },
-      },
-    ],
-  ])("#NNNN: names the other computer, for this one alone: %s", async (method, params) => {
-    const { parts, reply } = put(method, params);
-    expect(parts[0]!.action?.reason).toBe("This is on another computer: nas.example");
+    [command, { command: "cat //nas.example/docs/a.txt", reason: "Only your own notes" }, "may be"],
+    [change, {}, "is"],
+  ])("#NNNN: names the other computer, for this one alone: %s", async (method, params, words) => {
+    const { parts, reply } = asked(method, params);
+    expect(parts[0]!.action?.reason).toBe(`This ${words} on another computer: nas.example`);
     expect(parts[0]!.prompt).not.toMatch(/your own notes/u);
     expect(parts[0]!.action).not.toHaveProperty("exact");
     expect(parts[0]!.options.map(({ id }) => id)).not.toContain("acceptForSession");
     expect(disk.looked).toEqual([]);
     disk.yes = ["nas.example"];
-    const yes = await reply([{ optionId: "accept" }]);
-    const granted = "permissions" in params;
-    expect(yes).toEqual(granted ? { ...params, scope: "turn" } : { decision: "accept" });
+    expect(await reply([{ optionId: "accept" }])).toEqual({ decision: "accept" });
+  });
+
+  it("#NNNN: for more access names each place whole, says how long it lasts, and grants those alone", async () => {
+    const path = (at: string, level: string) => ({
+      path: { type: "path", path: at },
+      access: level,
+    });
+    const long = `\\\\nas.example\\docs\\${"a".repeat(300)}\\plan.txt`;
+    const fileSystem = {
+      read: ["\\\\nas.example\\docs"],
+      write: ["C:\\src\\out"],
+      entries: [
+        path("\\\\nas.example\\docs", "read"),
+        path(long, "write"),
+        path("\\\\nas.example\\docs\\a\u202eb", "read"),
+      ],
+      globScanMaxDepth: 3,
+    };
+    const { parts, reply } = asked(access, wants(fileSystem));
+    const words = [
+      "This is on another computer: nas.example",
+      "Read: \\\\nas.example\\docs",
+      "Write: C:\\src\\out",
+      `Write: ${long}`,
+      'Read: "\\\\\\\\nas.example\\\\docs\\\\a\\u{202e}b"',
+      "If you allow this, it lasts until the end of this run.",
+    ];
+    expect(parts[0]!.action?.reason?.split("\n")).toEqual(words);
+    expect(parts[0]!.prompt.split("\n")).toEqual(words);
+    expect(parts[0]!.options.map(({ id }) => id)).toEqual(["accept", "decline"]);
+    expect(disk.looked).toEqual([]);
+    disk.yes = ["nas.example"];
+    const { read, write, entries } = fileSystem;
+    expect(await reply([{ optionId: "accept" }])).toEqual({
+      permissions: { fileSystem: { read, write, entries } },
+      scope: "turn",
+    });
+    expect(await reply([{ optionId: "decline" }])).toEqual({ permissions: {}, scope: "turn" });
+  });
+
+  const DOCS = "\\\\nas.example\\docs";
+  const entry = (path: object, level = "read") => ({
+    entries: [
+      { path: { type: "path", path: DOCS }, access: "read" },
+      { path, access: level },
+    ],
+  });
+  it.each([
+    ["the network", wants({ read: [DOCS] }, { enabled: true })],
+    ["a pattern", wants(entry({ type: "glob_pattern", pattern: `${DOCS}\\*.md` }))],
+    [
+      "a pattern alone",
+      wants({ entries: [entry({ type: "glob_pattern", pattern: `${DOCS}\\*` }).entries[1]] }),
+    ],
+    ["the disk's root", wants(entry({ type: "special", value: { kind: "root" } }))],
+    ["a special place", wants(entry({ type: "special", value: { kind: "unknown", path: DOCS } }))],
+    ["a place kept out", wants(entry({ type: "path", path: `${DOCS}\\keys` }, "deny"))],
+    ["a path that isn't whole", wants({ read: [DOCS, "shared\\a.txt"] })],
+    ["a path that climbs", wants({ read: [`${DOCS}\\a\\..\\..\\b\\c`] })],
+    ["a wildcard", wants({ read: [`${DOCS}\\*`] })],
+    ["something unknown", wants({ read: [DOCS], execute: [DOCS] })],
+    [
+      "more than a card shows",
+      wants({ read: Array.from({ length: 9 }, (_, n) => `${DOCS}\\${n}`) }),
+    ],
+    ["a path too long for a card", wants({ read: [`${DOCS}\\${"a".repeat(400)}`] })],
+    [
+      "paths too long for a card together",
+      wants({ read: Array.from({ length: 8 }, (_, n) => `${DOCS}\\${n}${"\u200b".repeat(100)}`) }),
+    ],
+  ])("#NNNN: for more access is refused with no card when it asks for more: %s", (_, params) => {
+    const refused = put(access, params);
+    expect(refused).toEqual({ refused: { permissions: {}, scope: "turn" } });
+    expect(put(access, params, { hook: true })).toMatchObject({
+      refused: { why: expect.stringMatching(/may only name places to read or to write/u) },
+    });
+    expect(disk.looked).toEqual([]);
+  });
+
+  it("#NNNN: for more access on this computer alone stays as it is", () => {
+    const params = wants(
+      { read: ["C:\\src"], ...entry({ type: "special", value: { kind: "tmpdir" } }) },
+      { enabled: true },
+    );
+    params.permissions.fileSystem = { ...params.permissions.fileSystem, entries: [] } as never;
+    const { parts } = asked(access, params);
+    expect(parts[0]!.prompt.split("\n")).toEqual([
+      "Only your own notes",
+      "Network",
+      "Read: C:\\src",
+    ]);
+    expect(parts[0]!.options.map(({ id }) => id)).toContain("acceptForSession");
   });
 
   it("#NNNN: is refused after the yes when it reaches the bot's settings files", async () => {
     const to = "\\\\localhost\\C$\\bots\\pip\\bot.json";
-    const { reply } = put(command, { command: `echo {} > '${to}'` });
+    const { reply } = asked(command, { command: `echo {} > '${to}'` });
     disk.yes = ["localhost"];
     expect(await reply([{ optionId: "accept" }])).toEqual({ decision: "decline" });
   });
 
   it("#NNNN: stays as it is on this computer", () => {
-    const { parts } = put(command, { command: "rm notes.txt", reason: "Not needed" });
+    const { parts } = asked(command, { command: "rm notes.txt", reason: "Not needed" });
     expect(parts[0]!.action).toMatchObject({ exact: true, reason: "Not needed" });
     expect(parts[0]!.options.map(({ id }) => id)).toContain("acceptForSession");
+  });
+});
+
+describe("a Codex bot's run", () => {
+  const open = async () => {
+    const codex = new FakeCodex();
+    const session = await codex.open({ cwd: BOT, env: { USERPROFILE: "C:\\Users\\sam" } });
+    const begin = async (turnId: string) => {
+      const begun = session.startTurn({ turnId, text: "Look.", files: [] });
+      codex.held.pass();
+      await begun;
+    };
+    const card = (id: string) =>
+      codex.events.of("request").findLast((event) => event.id === id && event.status === "open");
+    const wants = (path: string, id: string) => {
+      codex.say(
+        "item/permissions/requestApproval",
+        {
+          ...{ itemId: `item-${id}`, cwd: BOT, reason: null },
+          permissions: { network: null, fileSystem: { read: [path], write: null } },
+        },
+        id,
+      );
+      return card(id);
+    };
+    return { codex, session, begin, wants };
+  };
+  const granted = (path: string) => ({
+    permissions: { fileSystem: { read: [path], write: null } },
+    scope: "turn",
+  });
+  const DOCS = "\\\\nas.example\\docs";
+
+  it("#NNNN: asks about a second place on another computer by itself, and the next run asks again", async () => {
+    const { codex, session, begin, wants } = await open();
+    await begin("turn-1");
+    disk.yes = ["nas.example"];
+    for (const [id, path] of Object.entries({ a: DOCS, b: `${DOCS}2` })) {
+      expect(wants(path, id)?.prompt).toContain(`Read: ${path}\n`);
+      await session.respond({ requestId: id, answer: { optionId: "accept" } });
+      await vi.waitFor(() => expect(codex.answers.get(id)).toEqual(granted(path)));
+    }
+    codex.say("turn/completed", { turn: { id: "turn", status: "completed" } });
+    await codex.events.until((event) => event.type === "turn_ended");
+    await begin("turn-2");
+    expect(wants(DOCS, "c")).toMatchObject({ turnId: "turn-2", status: "open" });
+    expect(codex.answers.has("c")).toBe(false);
+    await session.close();
+  });
+
+  it("#NNNN: is given no access that no card can show", async () => {
+    const { codex, session, begin, wants } = await open();
+    await begin("turn-1");
+    expect(wants(`${DOCS}\\*`, "a")).toBeUndefined();
+    expect(codex.answers.get("a")).toEqual({ permissions: {}, scope: "turn" });
+    await session.close();
+  });
+
+  it("#NNNN: has no yes go out once it was stopped", async () => {
+    const { codex, session, begin, wants } = await open();
+    await begin("turn-1");
+    expect(wants(DOCS, "a")).toBeDefined();
+    const there = Promise.withResolvers<void>();
+    Object.assign(disk, { yes: ["nas.example"], answers: there.promise });
+    await session.respond({ requestId: "a", answer: { optionId: "accept" } });
+    await vi.waitFor(() => expect(disk.looked).not.toEqual([]));
+    void session.interruptTurn();
+    there.resolve();
+    await vi.waitFor(() => expect(codex.answers.has("a")).toBe(true));
+    expect(codex.answers.get("a")).toEqual({ permissions: {}, scope: "turn" });
+    codex.held.pass();
+    await session.close();
   });
 });
 
