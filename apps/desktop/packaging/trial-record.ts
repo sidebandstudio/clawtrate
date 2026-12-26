@@ -8,6 +8,10 @@
 // bytes, and the roots they are checked against. The third checks one against the other and needs no
 // network. Only an answer known to mean no counts as one. Anything else is `NotReachable`: the site
 // then deploys nothing and stays as it is.
+//
+// For a file nobody attested, GitHub answers 404, as it does when the token can't read the proofs or
+// the repository isn't there. So "none" counts only once GitHub, asked the same way, has given the
+// proof of a file known to have one (`ATTESTED`).
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -22,6 +26,13 @@ export const TRIAL_WORKFLOW = ".github/workflows/windows-beta-trial.yml";
 export const TRIAL_RECORD_NAME = "windows-beta-trial-result.json";
 /** The record's format. The site keeps reading every format a beta it serves has. */
 export const TRIAL_RECORD_FORMAT = 1;
+
+/**
+ * The SHA-256 of a file GitHub holds a proof of: the Windows installer of v0.2.233, attested by its
+ * build (https://github.com/sidebandstudio/clawtrate/attestations/86586910). Should that proof ever be
+ * deleted, a record without one stops the deploy, and another attested file's digest goes here.
+ */
+export const ATTESTED = "e5b59da52ba19d5fbf3b2bbfe1e032706539bf6aad867905bed0d254d63592ad";
 
 /** The one ref whose copy of the workflow counts: a run from another branch proves nothing. */
 const TRIAL_REF = "refs/heads/main";
@@ -77,6 +88,9 @@ export type Proof = { proven: true; run: string; commit: string } | { proven: fa
 /** Asks for the proof of a record's exact bytes. Throws when that can't be told. */
 export type Prove = (record: Buffer) => Promise<Proof>;
 
+/** Where GitHub's API gives the proofs of a file, by its SHA-256. */
+const proofsOf = (sha256: string) => `repos/${REPOSITORY}/attestations/sha256:${sha256}`;
+
 /** One `gh` command, run in `cwd`. `status` is null when it did not start or did not end in time. */
 export type Gh = (
   args: readonly string[],
@@ -120,14 +134,26 @@ export async function proveTrialRecord(record: Buffer, run: Gh = gh): Promise<Pr
       ["attestation", "download", TRIAL_RECORD_NAME, "--repo", REPOSITORY, "--limit", "100"],
       dir,
     );
-    if (fetched.status !== 0) cannotTell("GitHub's proofs could not be read", fetched);
     // gh names the file after the digest, with "-" for ":" on Windows.
     const digest = createHash("sha256").update(record).digest("hex");
     const proofs = readdirSync(dir).find((name) => name.endsWith(`${digest}.jsonl`));
-    if (!proofs) {
-      if (/^No attestations found for /m.test(`${fetched.stdout}\n${fetched.stderr}`))
-        return { proven: false, why: "GitHub holds no proof that the trial made its record" };
-      return cannotTell("GitHub's proofs could not be read", fetched);
+    if (fetched.status !== 0 || !proofs) {
+      // GitHub answers 404, or an empty list, which gh words so. The 404 must be this digest's own.
+      const none =
+        fetched.status === 0
+          ? /^No attestations found for /m.test(`${fetched.stdout}\n${fetched.stderr}`)
+          : fetched.status === 1 &&
+            fetched.stderr.includes(
+              `HTTP 404: Not Found (https://api.github.com/${proofsOf(digest)}?`,
+            );
+      if (!none) return cannotTell("GitHub's proofs could not be read", fetched);
+      const control = run(["api", proofsOf(ATTESTED), "--jq", ".attestations | length"], dir);
+      if (control.status !== 0 || !/^[1-9]\d*$/.test(control.stdout.trim()))
+        return cannotTell(
+          "GitHub gave no proof of the trial record, nor of a file known to have one",
+          control,
+        );
+      return { proven: false, why: "GitHub holds no proof that the trial made its record" };
     }
     const roots = run(["attestation", "trusted-root"], dir);
     if (roots.status !== 0 || !roots.stdout.trim())

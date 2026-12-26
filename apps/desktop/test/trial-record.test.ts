@@ -1,6 +1,7 @@
 // What the site asks of a Windows beta's trial record, and of GitHub's proof that the trial workflow
-// made it. `gh` is a stand-in here, which answers in the words gh 2.108.0 gave for a real attested
-// file. No network.
+// made it. `gh` is a stand-in here. It answers in the words gh 2.107.0, the hosted runner's, and
+// 2.108.0 gave: this repository's for a file nobody attested, and another public repository's for an
+// attested one. No network.
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -8,6 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ATTESTED,
   checkTrialRecord,
   NotReachable,
   proveTrialRecord,
@@ -85,6 +87,7 @@ describe("GitHub's proof of a trial record", () => {
   function stand(
     change: {
       download?: Answer | undefined;
+      control?: Answer | undefined;
       roots?: Answer | undefined;
       verify?: Answer | undefined;
     } = {},
@@ -100,6 +103,7 @@ describe("GitHub's proof of a trial record", () => {
         writeFileSync(join(cwd, `sha256:${digest}.jsonl`), "{}\n");
         return said(0, "Wrote attestations to file");
       }
+      if (args[0] === "api") return change.control ?? said(0, "1\n");
       if (args[1] === "trusted-root") return change.roots ?? said(0, "{}\n");
       expect(readFileSync(join(cwd, "trusted-root.jsonl"), "utf8")).toBe("{}\n");
       return change.verify ?? said(0, VERIFIED);
@@ -141,12 +145,40 @@ describe("GitHub's proof of a trial record", () => {
     expect(flow).toMatch(/^on:\n {2}workflow_dispatch:$/m);
   });
 
+  const PROOFS = "https://api.github.com/repos/sidebandstudio/clawtrate/attestations/sha256:";
+  const missing = (sha256: string) =>
+    said(
+      1,
+      "",
+      `Failed to download the artifact's bundle(s): failed to fetch attestations: HTTP 404: Not Found (${PROOFS}${sha256}?per_page=100)\n`,
+    );
+  const NONE = missing(digest);
+  const EMPTY = said(0, `No attestations found for ${TRIAL_RECORD_NAME}\n`);
+  const NOT_FOUND = said(1, '{"message":"Not Found","status":"404"}', "gh: Not Found (HTTP 404)\n");
+
+  it("#5499: a record nobody attested is a no only after GitHub gave the proof of a file known to have one", async () => {
+    for (const download of [NONE, EMPTY]) {
+      const { run, calls } = stand({ download });
+      expect(await proveTrialRecord(STORED, run)).toEqual({
+        proven: false,
+        why: "GitHub holds no proof that the trial made its record",
+      });
+      expect(calls.slice(1)).toEqual([
+        [
+          "api",
+          `repos/sidebandstudio/clawtrate/attestations/sha256:${ATTESTED}`,
+          "--jq",
+          ".attestations | length",
+        ],
+      ]);
+    }
+    // A record with a proof needs no such question.
+    const { run, calls } = stand();
+    await proveTrialRecord(STORED, run);
+    expect(calls.map((args) => args[0])).not.toContain("api");
+  });
+
   it.each([
-    [
-      "GitHub holds none",
-      { download: said(0, `No attestations found for ${TRIAL_RECORD_NAME}\n`) },
-      "GitHub holds no proof",
-    ],
     [
       "another workflow made the record, or its signature or bytes are others",
       { verify: said(1, "", '\nError: verifying with issuer "sigstore.dev"\n') },
@@ -183,6 +215,21 @@ describe("GitHub's proof of a trial record", () => {
   it.each([
     ["GitHub refuses the connection", { download: said(1, "", `failed to fetch: ${refused}`) }],
     ["GitHub answers 503", { download: said(1, "", "HTTP 503: Service Unavailable") }],
+    [
+      "the token can't read the proofs, which GitHub answers as if there were none",
+      { download: NONE, control: NOT_FOUND },
+    ],
+    ["an empty list comes with no right to read", { download: EMPTY, control: NOT_FOUND }],
+    ["the known file has no proof either", { download: NONE, control: said(0, "0\n") }],
+    [
+      "GitHub goes away between the two questions",
+      { download: NONE, control: said(1, "", "gh: Service Unavailable (HTTP 503)") },
+    ],
+    [
+      "the answer about the known file is cut off",
+      { download: NONE, control: said(null, "1\n", "spawnSync gh ETIMEDOUT") },
+    ],
+    ["the 404 is another file's", { download: missing("0".repeat(64)) }],
     ["gh is not signed in", { download: said(4, "", "please run:  gh auth login") }],
     ["gh is missing or too slow", { download: said(null, "", "spawnSync gh ETIMEDOUT") }],
     ["gh wrote no proofs and doesn't say there are none", { download: said(0) }],
