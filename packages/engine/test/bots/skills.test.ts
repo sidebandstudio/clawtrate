@@ -1534,9 +1534,8 @@ describe("the turn runner and a bot's skills", () => {
   }
 
   /**
-   * A runner whose skill steps each wait until the test ends them, each then the engine's own; the
-   * first step misses a skill that appears just before the session opens. Its contents stay
-   * the same so the runner keeps that session.
+   * Hold each step. The first leaves a link missing, so the step after the turn has work
+   * to do even though the skill itself is unchanged and the session can be kept.
    */
   async function afterATurn(wrap?: (handlers: Handlers) => Handlers) {
     const steps: { end: () => void }[] = [];
@@ -1548,9 +1547,7 @@ describe("the turn runner and a bot's skills", () => {
         // The runner's close stops a step still waiting.
         signal?.addEventListener("abort", () => resolve());
       });
-      const left = await linkBotSkills(at.root, botId, {}, signal);
-      if (first) agentSkill(join(at.folder, ".claude", "skills", "made"));
-      return left;
+      return first ? [] : linkBotSkills(at.root, botId, {}, signal);
     };
     // Whether the agent's skill had its link in the other place as each turn reached the agent.
     const linked: boolean[] = [];
@@ -1558,6 +1555,7 @@ describe("the turn runner and a bot's skills", () => {
     const runner = runnerWith(["alpha"], link, undefined, () => linked.push(made()), wrap);
     at.folder = runner.folder;
     at.root = dirname(runner.folder);
+    agentSkill(join(at.folder, ".claude", "skills", "made"));
     runner.send();
     await vi.waitFor(() => expect(steps).toHaveLength(1));
     steps[0]?.end();

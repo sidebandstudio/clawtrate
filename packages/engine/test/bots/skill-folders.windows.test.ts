@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import {
   addSkillFile,
@@ -23,10 +23,13 @@ import {
   checkBots,
   createBot,
   linkBotSkills,
+  recheckFolder,
   type EffectHandler,
   type EngineRecord,
   type Shell,
 } from "../../src/index.ts";
+import * as scan from "../../src/bots/scan.ts";
+import { carriesLinksOutSync } from "../../src/bots/skills.ts";
 import { recordPath, testRecord } from "../helpers.ts";
 import { owner, serve, type Frame } from "../socket.ts";
 
@@ -256,21 +259,65 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
     }
   });
 
-  it("at start holds back a put-back folder whose link leaves it and comes back in by its old id", async () => {
+  it("#2112: a routine waits for the async scan and refuses a replacement folder", async () => {
+    const root = tempDir("bots-");
+    const record = testRecord(recordPath(), { botsRoot: root });
+    const botId = "bot-1";
+    commit(record, "bot.folder", { botId, missing: true });
+    const make = () => createBot(root, { id: botId, name: "Bot", job: "", agent: "codex", at: 0 });
+    make();
+    const pending = Promise.withResolvers<scan.PlaceRead[]>();
+    const read = vi.spyOn(scan, "scanPlaces").mockReturnValueOnce(pending.promise);
+    const signal = new AbortController().signal;
+    const row = () => record.view((state) => state.bot(botId));
+    try {
+      const check = recheckFolder(record, root, botId, signal);
+      expect(read).toHaveBeenCalledOnce();
+      expect(row()?.failure).toBe("missing");
+      renameSync(join(root, botId), join(root, ".aside"));
+      make();
+      pending.resolve([{ state: "none" }, { state: "none" }]);
+      await check;
+      expect(row()?.failure).toBe("missing");
+    } finally {
+      read.mockRestore();
+    }
+    await recheckFolder(record, root, botId, signal);
+    expect(row()).toMatchObject({ status: "ready", failure: null });
+  });
+
+  it("at start holds back a put-back folder whose link leads back through its old id", async () => {
     const e = await engine();
     await e.ready();
     addSkillFile(e.root, "notes", ["skills", "alpha", "SKILL.md"], bytes("# the first alpha\n"));
     await e.command("bot.remove", { botId: "notes" });
     await e.settle("notes");
     const removed = e.removed();
-    // Put back under the removed bot's id with its own alpha, and a link the agent made that
-    // leaves the folder and comes back in by the old id: its own alpha only while it is there.
+    // A junction keeps the old id even if the folder moves. It needs no symlink privilege.
     const copy = join(e.root, "notes");
     cpSync(removed, copy, { recursive: true });
     writeFileSync(join(copy, "skills", "alpha", "SKILL.md"), "# the copy's alpha\n");
     mkdirSync(join(copy, ".claude", "skills"), { recursive: true });
     const link = join(copy, ".claude", "skills", "alpha");
-    symlinkSync(join("..", "..", "..", "notes", "skills", "alpha"), link, "dir");
+    symlinkSync(join(copy, "skills", "alpha"), link, "junction");
+    // Also check the scan result for a relative link that leaves and re-enters by that id.
+    const relativeLink = {
+      name: "alpha",
+      tag: 0xa000_000c,
+      target: join("..", "..", "..", "notes", "skills", "alpha"),
+      parts: ["skills", "alpha"],
+      kinds: ["dir", "dir"],
+    };
+    const read = vi.spyOn(scan, "scanPlacesSync").mockReturnValueOnce([
+      { state: "read", links: [relativeLink] },
+      { state: "none" },
+    ]);
+    try {
+      expect(carriesLinksOutSync(copy, true)).toBe(true);
+      expect(read).toHaveBeenCalledOnce();
+    } finally {
+      read.mockRestore();
+    }
     const asWas = (path: string) => [readlinkSync(path), lstatSync(path, { bigint: true }).ino];
     const was = asWas(link);
     checkBots({ record: e.record, botsRoot: e.root });

@@ -878,7 +878,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     const made = await makeJunctions(folder, idOf(folder), [
       lackingAt(folder, PLACE_PARTS[0], ["alpha"]),
       // Not a name the script takes: it stops there, as on anything it does not expect.
-      { ...second, links: second.links.map((link) => ({ ...link, name: "-not-a-name" })) },
+      { ...second, links: second.links.map((link) => ({ ...link, name: ".invalid" })) },
     ]);
     expect(made).toEqual([STOPPED, STOPPED]);
     expect(readlinkSync(join(folder, ".claude", "skills", "alpha"))).toBe(

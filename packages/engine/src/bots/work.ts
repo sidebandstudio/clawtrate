@@ -464,15 +464,33 @@ function folderChanged(
 
 /**
  * Marks a ready bot whose folder is gone missing, and a bot that was missing its folder ready again
- * once its own folder is back at its path.
+ * once its own folder is back at its path. The scheduler supplies a signal so the scan can run
+ * asynchronously and stop reporting on shutdown. A machine move needs the result before it reads.
  */
-export function recheckFolder(record: EngineRecord, botsRoot: string, botId: string): void {
+export function recheckFolder(
+  record: EngineRecord,
+  botsRoot: string,
+  botId: string,
+  signal?: AbortSignal,
+): void | Promise<void> {
   const row = record.view((state) => state.bot(botId));
   if (row?.status !== "ready" && row?.failure !== "missing") return;
   const back = row.failure === "missing" && process.platform === "win32";
   const folder = join(botsRoot, botId);
   const seen = back ? folderSeen(folder) : undefined;
-  if (back && (seen === undefined || carriesLinksOutSync(folder, false, seen))) return;
+  if (back) {
+    if (seen === undefined) return;
+    if (signal !== undefined) {
+      return carriesLinksOut(folder, false, seen).then((unsafe) => {
+        if (unsafe || signal.aborted) return;
+        const current = record.view((state) => state.bot(botId));
+        if (current?.failure !== "missing" || current.createdAt !== row.createdAt) return;
+        if (folderIdentity(botsRoot, current, botId, seen) === "own")
+          folderChanged(record, botId, "own");
+      });
+    }
+    if (carriesLinksOutSync(folder, false, seen)) return;
+  }
   const identity = folderIdentity(botsRoot, row, botId, seen);
   if (identity === (row.failure === "missing" ? "own" : "missing"))
     folderChanged(record, botId, identity);

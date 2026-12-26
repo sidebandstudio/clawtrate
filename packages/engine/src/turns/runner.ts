@@ -2803,6 +2803,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return kept;
     }
     if (kept !== undefined) await closeSession(task.id, kept);
+    // A settings edit during linking can miss the helper's list. Keep the skills it
+    // started with so the next turn opens a fresh session for that edit.
+    const openedWith = localSkills ? marksOf(machine, readSkills(task.botId)) : undefined;
     if (localSkills && skills !== undefined) await linkFor(turn, task.botId, off);
     if (closing) throw new EngineClosingError();
     if (calledOff(turn, task.id)) return undefined;
@@ -2885,7 +2888,6 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const ownFolder = onlyAnswers ? mkdtempSync(join(tmpdir(), "clawtrate-answer-")) : undefined;
     // Read last, so a change from here on, even while it opens, is one the next turn finds.
     const outdated = outdatings.get(task.botId) ?? 0;
-    const openedWith = onlyAnswers ? undefined : marksOf(machine, readSkills(task.botId));
     const account = limitReads?.account(subscription);
     const input: OpenSessionInput = {
       cwd: bot.folder,

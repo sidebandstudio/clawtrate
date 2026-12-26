@@ -1307,7 +1307,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       scheduler = createCheckInScheduler({
         record,
         clock,
-        recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
+        recheckBot: (botId, signal) => recheckFolder(record, botsRoot, botId, signal),
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.
         mayEnd: (turnId) => turns.onlyAsks(turnId) && tools?.usedMac(turnId) !== true,
         ...(machines && {
