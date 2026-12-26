@@ -434,8 +434,6 @@ export function MessageActions({
   const [place, setPlace] = useState<Placement | null>(null);
   const [held, setHeld] = useState(false);
   const [hovered, setHovered] = useState(false);
-  /** A finger opened the bar, which keeps its buttons where a touch reaches them. */
-  const touched = useRef(false);
   const bar = useRef<HTMLDivElement>(null);
   const reactRef = useRef<HTMLButtonElement>(null);
   const moreRef = useRef<HTMLButtonElement>(null);
@@ -491,8 +489,8 @@ export function MessageActions({
     const height = toolbar.offsetHeight;
     // A mouse on a touch screen still gets the larger hit areas. Leave another 2 px because
     // the browser can give a touch within a pixel of an edge to what lies past it.
-    const scroller =
-      touched.current || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
+    const touched = turn.dataset.touchActions === "true";
+    const scroller = touched || role !== "user" ? turn.closest<HTMLElement>(".transcript") : null;
     const shown = scroller ? shownOf(scroller) : null;
     const reach = scroller ? reachPast(toolbar) : 0;
     const first = shown ? shown.top + reach + 2 - turnBox.top : -Infinity;
@@ -545,14 +543,14 @@ export function MessageActions({
     // Under the bubble: its reactions and replies link, as far as a touch on them reaches. As in
     // takenIn, only one whose touch area can reach where the transcript shows has its style read.
     let under = box.bottom;
-    if (touched.current && shown)
+    if (touched && shown)
       for (const each of turn.querySelectorAll(CONTROLS)) {
         const at = each.getBoundingClientRect();
         if (toolbar.contains(each) || at.top < box.bottom || !meets(at, shown, TOUCH_REACH))
           continue;
         under = Math.max(under, touchArea(each).bottom);
       }
-    const lowest = under - turnBox.top + (touched.current ? reach + 2 : 0);
+    const lowest = under - turnBox.top + (touched ? reach + 2 : 0);
     const kept = Number.parseFloat(turn.style.paddingBottom) || 0;
     const below = { top: Math.max(lowest, turnBox.height - kept), left: corner };
     const places = [
@@ -735,7 +733,8 @@ export function MessageActions({
       stop();
       // The transcript can scroll before its scroll event comes: a message that moved opens nothing.
       if (moved()) return;
-      touched.current = true;
+      // Size the bar for the finger before measuring it, even on a laptop with a mouse.
+      turn.dataset.touchActions = "true";
       measure();
       setHeld(true);
       if (!filesOnly) return;
@@ -836,8 +835,9 @@ export function MessageActions({
 
   useEffect(() => {
     if (!held) {
-      if (!touched.current) return;
-      touched.current = false;
+      const turn = turnRef.current;
+      if (!turn?.dataset.touchActions) return;
+      delete turn.dataset.touchActions;
       // A mouse still over the message, or focus in the bar, keeps it shown: at its usual place.
       if (bar.current && getComputedStyle(bar.current).pointerEvents !== "none") measure();
       return;
