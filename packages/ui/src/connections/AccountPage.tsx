@@ -502,7 +502,7 @@ function BotTab({
   selected: boolean;
 } & Pick<ComponentProps<"button">, "tabIndex" | "onClick">) {
   const ref = useRef<HTMLButtonElement>(null);
-  useLandOnTab(ref, accountId);
+  void accountId;
   return (
     <button
       ref={ref}
