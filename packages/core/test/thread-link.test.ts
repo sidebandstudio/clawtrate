@@ -216,6 +216,12 @@ describe("a thread linked from the composer", () => {
       ...create,
       linkKeys: [KEY],
     });
+    // And that the page keeps its words, only where it says so itself (#5864).
+    for (const command of [send, create]) {
+      expect(parseBridgeCommand({ ...command, kept: true })).toEqual({ ...command, kept: true });
+      for (const kept of [false, "yes", 1, null])
+        expect(parseBridgeCommand({ ...command, kept })).toEqual(command);
+    }
     for (const linkKeys of ["x", [1], [""], Array.from({ length: 201 }, () => KEY)]) {
       expect(() => parseBridgeCommand({ ...send, linkKeys })).toThrow("invalid");
     }
