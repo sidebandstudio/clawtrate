@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { DECIDERS } from "./commands.ts";
 import { enqueueEffect, settle } from "./effects.ts";
 import * as log from "./log.ts";
+import { mayPass } from "./not-written.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
@@ -171,6 +172,7 @@ export class EngineRecord {
   readonly #outbox: StoredEvent[] = [];
   #delivering = false;
   #worker: Worker | undefined;
+  #stopsUnwritten: ((stop: Command) => void) | undefined;
 
   constructor(db: DatabaseSync, options: RecordOptions) {
     this.#db = db;
@@ -214,7 +216,22 @@ export class EngineRecord {
    * Subscribers hear the events after the commit.
    */
   commit(command: Command): CommitResult {
-    return this.#commit(command, () => {});
+    try {
+      return this.#commit(command, () => {});
+    } catch (error) {
+      if (command.kind === "turn.stop" && mayPass(error)) this.#stopsUnwritten?.(command);
+      throw error;
+    }
+  }
+
+  /** Tells `listener` of a Stop the record did not take for now, so its run ends all the same. */
+  onStopUnwritten(listener: ((stop: Command) => void) | undefined): void {
+    this.#stopsUnwritten = listener;
+  }
+
+  /** Whether it can be read and written still: false once closed. */
+  get open(): boolean {
+    return this.#db.isOpen;
   }
 
   /** `commit`, with `alsoInside` in the same transaction: whatever it throws undoes both. */

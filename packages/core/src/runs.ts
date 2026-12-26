@@ -478,6 +478,11 @@ export type RunError = {
   /** On the engine, for an `other` run: a rule of the bot's that its agent can't be held to stopped it. */
   rules?: true;
   /**
+   * On the engine, for an `other` run: not all it did could be kept. It may have done its work, so
+   * its message is not offered to be sent again.
+   */
+  unsaved?: true;
+  /**
    * On the engine, for a `model-refused` or `busy` run: its program's own words, when it gave any.
    * For an `other` run it is there only when `message` is the engine's own line, which says what to
    * do instead of sending the same again.

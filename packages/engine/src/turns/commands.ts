@@ -89,6 +89,7 @@ import {
   REPLY_PREVIEW_CHARS,
   FREE_MODELS_CHOICE,
   RULES_CHOICE,
+  UNSAVED_CHOICE,
   type RequestAction,
   isReaction,
   type TaskLine,
@@ -2138,7 +2139,8 @@ const RUNNER: Record<string, Decider> = {
       ((failureKind === "auth-required" || failureKind === "model-refused") &&
         typeof failureChoice === "string" &&
         failureChoice !== "") ||
-      (failureKind === "other" && failureChoice === RULES_CHOICE) ||
+      (failureKind === "other" &&
+        (failureChoice === RULES_CHOICE || failureChoice === UNSAVED_CHOICE)) ||
       (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
         ? { failureChoice }
         : {};

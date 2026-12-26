@@ -46,6 +46,7 @@ import {
   type TurnLink,
 } from "@clawtrate/agents";
 import { entryFor, type KeptModel } from "../agents/models.ts";
+import { errorKind, mayPass, NotWrittenError, wantsRoom } from "../not-written.ts";
 import type { EngineRecord } from "../record.ts";
 import {
   checkHome as homeChecked,
@@ -64,6 +65,7 @@ import {
   type Told,
 } from "../situation.ts";
 import type {
+  Command,
   CommitResult,
   FailureKind,
   Message,
@@ -74,6 +76,7 @@ import type {
 } from "../types.ts";
 import {
   EngineClosingError,
+  ERROR_RETRY_MS,
   REPORT_ID_PREFIX,
   type EffectHandler,
   type WorkerOptions,
@@ -115,6 +118,7 @@ import {
   MODEL_TEXT_MAX_CHARS,
   FREE_MODELS_CHOICE,
   RULES_CHOICE,
+  UNSAVED_CHOICE,
   SKILL_LINES_A_TURN,
   WARNING_LINES_A_TURN,
   type BotAgent,
@@ -1095,6 +1099,12 @@ interface Running {
   echoWhole?: true;
   /** Its answer goes back to its original conversation. */
   replyBack?: true;
+  /** What it reported that is not written yet, in its order. Its lane is held until all of it is. */
+  readonly owed: Owed[];
+  /** Why not all it reported can be kept: it ends failed, saying so. */
+  unsaved?: string;
+  /** The record refused one for good: said once in the log. */
+  refused?: true;
   /** The model it asked its agent for, once known: a refusal of it names it. */
   model?: string | undefined;
   /** When it first began, by the runner's clock: its time limit counts from then. */
@@ -1114,6 +1124,44 @@ interface Running {
   /** What its program last said was used, by the conversation it ran in: a turn can go on in another. */
   readonly usage: Map<string | null, UsageReading>;
 }
+
+/** A report the record did not take yet (`owe`). */
+interface Owed {
+  readonly command: Command;
+  /** What it is about: a newer one takes the place of one still waiting. */
+  readonly key?: string | undefined;
+  /** Readies it each time it is tried. It may write what must be there first. */
+  readonly ready?: ((command: Command) => Command) | undefined;
+  /** The characters of its payload, while it waits. */
+  readonly size: number;
+  /** Once it is written, or can never be: then with nothing. */
+  readonly then?: ((result: CommitResult | undefined) => void) | undefined;
+}
+
+/** What of its reports a turn has waiting at most; past it its items' go, and then it ends. */
+export const MAX_OWED = 256;
+export const MAX_OWED_CHARS = 4 * 1024 * 1024;
+/** What stops or ends a turn always finds room to wait: this much is kept free for it. */
+const ENDING = new Set(["turn.stop", "turn.limit", "turn.requeue", "turn.restart.end", "turn.end"]);
+const ENDING_CHARS = 64 * 1024;
+/** The wait before what is owed is tried again; it doubles each time, up to `ERROR_RETRY_MS`. */
+export const OWED_RETRY_MS = 250;
+/** Why a run ended that could not be kept whole. */
+export const NO_ROOM_LINE =
+  "There isn't enough space to save everything from this run. Free up some space.";
+export const NOT_SAVED_LINE = "Clawtrate couldn't save everything from this run.";
+/**
+ * How such a run ends: failed, its message not offered again, as it may have done its work. `own`
+ * is what it had failed with already, kept beside the line.
+ */
+const endUnsaved = (line: string, own: string | null = null): Payload => ({
+  status: "failed",
+  failureKind: "other",
+  failureMessage: line,
+  failureDetail: own ?? line,
+  failureChoice: UNSAVED_CHOICE,
+  resetsAt: null,
+});
 
 /** What a turn's start and its end are waited on by: made anew when it goes on in a new session. */
 function newMarks(): Pick<Running, "whenStarted" | "markStarted" | "whenEnded" | "markEnded"> {
@@ -1156,6 +1204,7 @@ function newRunning(id: string, taskId: string): Running {
     answer: new TaskAnswer(),
     kept: 0,
     usage: new Map(),
+    owed: [],
   };
 }
 
@@ -1229,8 +1278,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     record.view((state) => state.task(taskId) === undefined);
 
   /**
-   * Internal commands carry the worker's report prefix, which no client may send. One about a
-   * deleted task is dropped before anything is written.
+   * For what only tells something, or is said again. Internal commands carry the worker's report
+   * prefix, which no client may send. One about a deleted task is dropped before anything is
+   * written, and one that can't be written now is dropped too: what must be kept goes by `owe`.
    */
   const commitAs = (
     taskId: string,
@@ -1242,22 +1292,143 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (deleted(taskId)) return undefined;
       return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
     } catch {
-      return undefined; // The record is closed: this process is ending.
+      return undefined; // Not taken now, or the record is closed.
     }
   };
   /**
-   * For work that is not done until it is written: a failure, the engine closing included, is the
-   * handler's. One about a deleted task is dropped, like a report.
+   * For work that is not done until it is written, before anything that can't be done again: a
+   * failure, the engine closing included, is the handler's, which goes again after one that may pass
+   * (`NotWrittenError`). One about a deleted task is dropped, like a report.
    */
   const mustCommit = (
     taskId: string,
     id: string,
     kind: string,
     payload: Payload,
-  ): CommitResult | undefined =>
-    deleted(taskId)
-      ? undefined
-      : record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
+  ): CommitResult | undefined => {
+    try {
+      if (deleted(taskId)) return undefined;
+      return record.commit({ id: `${REPORT_ID_PREFIX}${id}`, kind, payload, at: clock.now() });
+    } catch (error) {
+      throw mayPass(error) ? new NotWrittenError(error) : error;
+    }
+  };
+
+  /** The turns something is owed of, and the wait until it is tried again. */
+  const owing = new Set<Running>();
+  let owedAgain: (() => void) | undefined;
+  let owedWait = OWED_RETRY_MS;
+  /** Whether what last had to wait wanted room on the disk. */
+  let noRoom = false;
+  /** The engine closes and what was owed has had its last try: nothing waits any more. */
+  let givenUp = false;
+
+  /** Not all the turn reported can be kept: its program ends, and it ends failed, saying so. */
+  const unsaved = (turn: Running, line: string): void => {
+    turn.unsaved ??= line;
+    if (turn.ended) return;
+    const held = turn.session;
+    finish(turn, "failed", { kind: "other" }, line, true);
+    if (held !== undefined) void closeSession(turn.taskId, held);
+  };
+  /** Writes one report. False while it must wait: the record doesn't take it now. */
+  const wrote = (turn: Running, each: Owed): boolean => {
+    const { command, ready, then } = each;
+    let result: CommitResult | undefined;
+    try {
+      if (!deleted(turn.taskId))
+        result = record.commit(ready === undefined ? command : ready(command));
+    } catch (thrown) {
+      const error = thrown instanceof NotWrittenError ? thrown.cause : thrown;
+      // Closing, it takes nothing more: what is left is the next start's.
+      const open = record.open && !(error instanceof EngineClosingError);
+      if (open && mayPass(error)) {
+        noRoom = wantsRoom(error);
+        return false;
+      }
+      if (open) {
+        const { id, kind } = command;
+        const said = `A report of a run can't be written: ${kind}, ${errorKind(error)}.\n`;
+        if (turn.refused !== true) process.stderr.write(said);
+        turn.refused = true;
+        unsaved(turn, NOT_SAVED_LINE);
+        // An end that can't be written as it is goes without what it carries. Until one of the two
+        // is written the turn has not ended, and its task's next message waits.
+        if (kind === "turn.end" || kind === "turn.restart.end") {
+          if (id.endsWith(":bare")) return false;
+          const payload = { turnId: turn.id, ...endUnsaved(NOT_SAVED_LINE) };
+          const bare = { ...command, id: `${id}:bare`, kind: "turn.end", payload };
+          return wrote(turn, { command: bare, then, size: 0 });
+        }
+      }
+    }
+    then?.(result);
+    return true;
+  };
+  /** Writes what the turn owes, in its order. False when some of it still waits. */
+  const wroteOwed = (turn: Running): boolean => {
+    for (let next = turn.owed[0]; next !== undefined; next = turn.owed[0]) {
+      if (!wrote(turn, next)) return false;
+      // Writing it can end the turn, which may put a newer one in its place.
+      if (turn.owed[0] === next) turn.owed.shift();
+    }
+    owing.delete(turn);
+    return true;
+  };
+  const oweLater = (): void => {
+    if (closing || owing.size === 0) return;
+    owedAgain ??= clock.after(owedWait, () => {
+      owedAgain = undefined;
+      const all = [...owing].map(wroteOwed).every(Boolean);
+      owedWait = all ? OWED_RETRY_MS : Math.min(owedWait * 2, ERROR_RETRY_MS);
+      oweLater();
+    });
+  };
+  /**
+   * Writes what must not be lost of a turn, after all it already owes; what the record doesn't take
+   * now is kept and tried again under its own id, never the agent. `later`: not tried at once.
+   */
+  const owe = (
+    turn: Running,
+    command: Command,
+    { key, ready, then }: Pick<Owed, "key" | "ready" | "then"> = {},
+    later = false,
+  ): void => {
+    let each: Owed = { command, key, ready, then, size: 0 };
+    if (!later && turn.owed.length === 0 && wrote(turn, each)) return;
+    if (givenUp) {
+      turn.unsaved ??= NOT_SAVED_LINE;
+      return then?.(undefined);
+    }
+    const at = key === undefined ? -1 : turn.owed.findIndex((other) => other.key === key);
+    // The newest state, with what only an earlier one told, such as a call's input.
+    const payload = { ...turn.owed[at]?.command.payload, ...command.payload };
+    each = { ...each, command: { ...command, payload }, size: JSON.stringify(payload).length };
+    if (at === -1) turn.owed.push(each);
+    else turn.owed[at] = each;
+    const over = (): boolean => {
+      const waits = turn.owed.filter((other) => !ENDING.has(other.command.kind));
+      const chars = waits.reduce((sum, { size }) => sum + size, 0);
+      return waits.length > MAX_OWED - ENDING.size || chars > MAX_OWED_CHARS - ENDING_CHARS;
+    };
+    while (over()) {
+      const item = turn.owed.findIndex((other) => other.command.kind === "turn.item");
+      turn.owed.splice(item === -1 ? turn.owed.indexOf(each) : item, 1);
+      if (item !== -1) continue;
+      // What came last is left out: the turn ends, saying that not all of it is kept.
+      unsaved(turn, noRoom ? NO_ROOM_LINE : NOT_SAVED_LINE);
+      then?.(undefined);
+      break;
+    }
+    owing.add(turn);
+    oweLater();
+  };
+  const commandOf = (id: string, kind: string, payload: Payload): Command => ({
+    id: `${REPORT_ID_PREFIX}${id}`,
+    kind,
+    payload,
+    at: clock.now(),
+  });
   /** A turn on a machine past `KEPT_A_TURN` writes nothing more: it ends, and its session. */
   const takes = (turn: Running, payload: Payload): boolean => {
     const held = turn.session;
@@ -1273,12 +1444,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     }
     return true;
   };
-  const report = (turn: Running, kind: string, payload: Payload) => {
-    if (!takes(turn, payload)) return undefined;
-    return commitAs(turn.taskId, `${turn.prefix}:${++turn.count}`, kind, {
-      turnId: turn.id,
-      ...payload,
-    });
+  /** What a turn did, kept until it is written (`owe`). */
+  const report = (
+    turn: Running,
+    kind: string,
+    payload: Payload,
+    options?: Pick<Owed, "key" | "ready" | "then">,
+  ): void => {
+    if (!takes(turn, payload)) return;
+    const id = `${turn.prefix}:${++turn.count}`;
+    owe(turn, commandOf(id, kind, { turnId: turn.id, ...payload }), options);
   };
 
   /**
@@ -1317,7 +1492,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!again || last === undefined) return;
     const shown = { ...last, ...engineFields(kept) };
     turn.reported.set(call.itemId, shown);
-    report(turn, "turn.item", shown);
+    report(turn, "turn.item", shown, { key: `item:${call.itemId}` });
   };
 
   /** A call the engine's handler took for the session granted `calls`, in its task's running turn. */
@@ -1549,7 +1724,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             ? RULES_CHOICE
             : failure?.kind === "usage_limit" && failure.free
               ? FREE_MODELS_CHOICE
-              : null;
+              : line === NO_ROOM_LINE || line === NOT_SAVED_LINE
+                ? UNSAVED_CHOICE
+                : null;
     const failed = failure && {
       failureKind: FAILURE_KINDS[failure.kind],
       failureMessage:
@@ -1569,38 +1746,51 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       });
     }
     markProgress(turn, turn.answer.end(), false);
+    const { session } = turn;
+    const afterEnd = (): void => {
+      // A skill the agent wrote in one program's place gets its link in the other's.
+      const here = session !== undefined && session.machine === undefined;
+      if (here && session.ownFolder === undefined) linkFor(turn, session.botId);
+      sayLearned(turn);
+      keepChanged(turn);
+      if (status === "finished") markAnswered(turn);
+      // A usage limit is the subscription's: a bot on another one goes on. One of the account before
+      // says nothing of the one signed in since. Its agent's free models used up are all of it only
+      // while it has no other: a bot on another provider's model goes on.
+      const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
+      const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
+      if (all && here && sameAccount) {
+        commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
+          subscriptionId: session.subscription,
+          until: failed?.resetsAt ?? null,
+        });
+      }
+      // Only now does the task's next message start.
+      turn.markEnded();
+    };
     // Its open items and requests are settled in the same commit.
-    report(turn, "turn.end", {
+    const end = {
       status,
       ...failed,
       ...(turn.delegated && { delegated: true }),
       ...(turn.replyBack && { answerIds: turn.answer.ids }),
       ...(turn.usage.size > 0 && { usage: [...turn.usage.values()] }),
       ...(turn.session?.ranModel !== undefined && { ranModel: turn.session.ranModel }),
+    };
+    // Never finished without all it said. A failure that says what helps, such as a sign-in or a
+    // plan's reset, stays that one.
+    const marks =
+      status === "finished" ||
+      (status === "failed" && failure?.kind === "other" && !isRulesNotHeld(failure));
+    report(turn, "turn.end", end, {
+      ready: (command) => {
+        if (turn.unsaved === undefined || !marks) return command;
+        const marked = endUnsaved(turn.unsaved, failed?.failureMessage);
+        return { ...command, payload: { ...command.payload, ...marked } };
+      },
+      then: afterEnd,
     });
-    // A skill the agent wrote in one program's place gets its link in the other's.
-    const { session } = turn;
-    const here = session !== undefined && session.machine === undefined;
-    if (here && session.ownFolder === undefined) linkFor(turn, session.botId);
-    sayLearned(turn);
-    keepChanged(turn);
-    if (status === "finished") markAnswered(turn);
-    // A usage limit is the subscription's: a bot on another one goes on. One of the account before
-    // says nothing of the one signed in since. Its agent's free models used up are all of it only
-    // while it has no other: a bot on another provider's model goes on.
-    const sameAccount = session?.account === limitReads?.account(session?.subscription ?? "");
-    const all = failure?.kind === "usage_limit" && (!failure.free || hasOnlyFree(session?.agent));
-    if (all && here && sameAccount) {
-      commitAs(turn.taskId, `${turn.prefix}:out`, "subscription.out", {
-        subscriptionId: session.subscription,
-        until: failed?.resetsAt ?? null,
-      });
-    }
-    if (active.get(turn.taskId) === turn) {
-      active.delete(turn.taskId);
-      loading?.set(turn.taskId, false);
-    }
-    if (active.size === 0) stopLimitCheck();
+    runsNoMore(turn);
     const held = turn.session;
     if (held?.ownFolder !== undefined) void closeSession(turn.taskId, held);
     else if (held !== undefined && sessions.get(turn.taskId) === held) {
@@ -1608,25 +1798,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Signed out, a program gives no plan limits, which says nothing of the person's plan.
       if (failure?.kind !== "not_signed_in") askLimits(held);
     }
-    turn.markStarted(); // What waits for a start that will not come goes on.
-    turn.markEnded();
   };
-
-  /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
-  const endedByRestart = (turn: Running, reasons: readonly string[] = []): void => {
-    if (turn.ended) return;
-    mustCommit(turn.taskId, `${turn.prefix}:restart-end`, "turn.restart.end", {
-      turnId: turn.id,
-      reasons: [...reasons],
-    });
-    turn.ended = true;
+  /** The turn's program is done with it, whatever is still to be written. */
+  const runsNoMore = (turn: Running): void => {
     if (active.get(turn.taskId) === turn) {
       active.delete(turn.taskId);
       loading?.set(turn.taskId, false);
     }
     if (active.size === 0) stopLimitCheck();
-    turn.markStarted();
-    turn.markEnded();
+    turn.markStarted(); // What waits for a start that will not come goes on.
+  };
+
+  /** A restart's attempt ended before its input went, as the restart ends a turn (`turn.restart.end`). */
+  const endedByRestart = (turn: Running, reasons: readonly string[] = []): void => {
+    if (turn.ended) return;
+    turn.ended = true;
+    const payload = { turnId: turn.id, reasons: [...reasons] };
+    owe(turn, commandOf(`${turn.prefix}:restart-end`, "turn.restart.end", payload), {
+      then: () => turn.markEnded(),
+    });
+    runsNoMore(turn);
   };
 
   /**
@@ -1634,25 +1825,26 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * the machine again (`turn.requeue`), as a message sent while it was away does. Its next start is
    * a new run, counted from nothing against `KEPT_A_TURN`: this one wrote nothing the machine sent.
    * So does one here whose settings changed as it waited for an update. `line` is why it failed,
-   * where it can't be queued again.
+   * where it can't be queued again. `later`: something before its input could not be written.
    */
-  const waitsAgain = (turn: Running, line = MACHINE_GONE): void => {
+  const waitsAgain = (turn: Running, line = MACHINE_GONE, later = false): void => {
     if (turn.ended) return;
-    const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
-      turnId: turn.id,
-    })?.events.some((event) => event.kind === "turn.requeued");
-    if (requeued !== true) {
-      if (turn.stopRequested) return finish(turn, "stopped");
-      return finish(turn, "failed", { kind: "other" }, line);
-    }
+    // Its Stop may not be written yet.
+    if (turn.stopRequested) return finish(turn, "stopped");
     turn.ended = true;
-    if (active.get(turn.taskId) === turn) {
-      active.delete(turn.taskId);
-      loading?.set(turn.taskId, false);
-    }
-    if (active.size === 0) stopLimitCheck();
-    turn.markStarted();
-    turn.markEnded();
+    const command = commandOf(`${turn.prefix}:requeue`, "turn.requeue", { turnId: turn.id });
+    const then = (result: CommitResult | undefined): void => {
+      const requeued = result?.events.some((event) => event.kind === "turn.requeued") === true;
+      if (requeued || givenUp) return turn.markEnded();
+      turn.ended = false;
+      // Stopped meanwhile: that is why it is not queued.
+      const stopped =
+        record.open && record.view((state) => state.turn(turn.id)?.stopRequested) === true;
+      if (turn.stopRequested || stopped) finish(turn, "stopped");
+      else finish(turn, "failed", { kind: "other" }, line);
+    };
+    owe(turn, command, { then }, later);
+    runsNoMore(turn);
   };
 
   /** The one id a turn goes on in a new conversation under, whatever restarts between. */
@@ -1663,6 +1855,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   /** Whether the turn did anything, by its agent's word, the engine's own tools or the record. */
   const didAnything = (turn: Running, held: Held, failure: Failure | undefined): boolean =>
+    turn.owed.length > 0 ||
     (failure?.kind === "other" && failure.acted === true) ||
     (turn.before !== undefined && turn.before.ran !== (held.ran?.() ?? 0)) ||
     record.view((state) => state.didAnything(turn.id));
@@ -1975,7 +2168,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (turn.ended || turn.limitReached || turn.startedAt === undefined) continue;
       if ((turn.waitingSince ?? clock.now()) - turn.startedAt - turn.waited < limit) continue;
       turn.limitReached = true;
-      commitAs(turn.taskId, `${turn.prefix}:limit`, "turn.limit", { turnId: turn.id });
+      owe(turn, commandOf(`${turn.prefix}:limit`, "turn.limit", { turnId: turn.id }));
+      // Stopped all the same while that waits to be written.
+      if (turn.owed.length > 0) stopNow(turn);
     }
   };
   /**
@@ -2038,6 +2233,27 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     awaitStop(turn);
     void held.session.interruptTurn().catch(() => unconfirmed(turn, held));
   };
+  const stopNow = (turn: Running): void => {
+    turn.stopRequested = true;
+    turn.opening.abort();
+    awaitStop(turn);
+    if (turn.started) interrupt(turn);
+  };
+  // A person's Stop that can't be written yet ends the program at once, and is written later.
+  record.onStopUnwritten((stop) => {
+    const { turnId } = stop.payload;
+    const turn = [...active.values(), ...owing].find((each) => each.id === turnId);
+    if (turn === undefined || turn.stopRequested) return;
+    // One that waits to be queued again was given to no program: it ends stopped instead.
+    const again = turn.owed.findIndex(({ command }) => command.kind === "turn.requeue");
+    if (again === -1 && turn.ended) return;
+    if (again !== -1) turn.owed.splice(again, 1);
+    owe(turn, stop, {}, true);
+    if (again === -1) return stopNow(turn);
+    turn.stopRequested = true;
+    turn.ended = false;
+    finish(turn, "stopped");
+  });
 
   /**
    * The words of a session that only answers, without the line it asks for more with, which nobody
@@ -2103,27 +2319,52 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     // after it: its place is kept first, with its words as written.
     // Not from another machine: its links name files in its folder there, not here. Nor from a
     // session that only answers, which can reach no file.
-    const text =
-      event.streaming ||
-      replyFiles === undefined ||
-      turn.session?.machine !== undefined ||
-      turn.session?.ownFolder !== undefined
-        ? event.text
-        : replyFiles.hand(
-            turn.taskId,
-            event.text,
-            (kind, payload) => report(turn, kind, payload),
-            () => {
-              if (!turn.written.has(messageId))
-                report(turn, "turn.message", { messageId, text: event.text, whole: false });
-            },
-          );
+    const hands =
+      !event.streaming &&
+      replyFiles !== undefined &&
+      turn.session?.machine === undefined &&
+      turn.session?.ownFolder === undefined;
+    // Each step keeps its id, and each file its delivery, however often the reply is tried.
+    const ids = new Map<string, string>();
+    const sent = new Map<string, string>();
+    const idOf = (step: string): string => {
+      const id = ids.get(step) ?? `${turn.prefix}:${++turn.count}`;
+      ids.set(step, id);
+      return id;
+    };
+    /** Written ahead of the words, which wait with it; one refused leaves its link as written. */
+    const beforeIt = (kind: string, payload: Payload) => {
+      const id = idOf(`${kind} ${String(payload.path)}`);
+      try {
+        return mustCommit(turn.taskId, id, kind, { turnId: turn.id, ...payload });
+      } catch (error) {
+        if (error instanceof NotWrittenError) throw error;
+        return undefined;
+      }
+    };
+    const withFiles = (command: Command): Command => {
+      const before = () => {
+        if (record.view((state) => state.message(messageId)) !== undefined) return;
+        beforeIt("turn.message", { messageId, text: event.text, whole: false });
+      };
+      const text = replyFiles!.hand(turn.taskId, event.text, beforeIt, before, sent);
+      const id = `${REPORT_ID_PREFIX}${idOf("words")}`;
+      return { ...command, id, payload: { ...command.payload, text } };
+    };
     dropUnwritten(turn, messageId);
     turn.written.set(messageId, clock.now());
     if (!event.streaming) {
       turn.whole.add(messageId);
     }
-    report(turn, "turn.message", { messageId, text, whole: !event.streaming });
+    const said = { messageId, text: event.text, whole: !event.streaming };
+    const key = `message:${messageId}`;
+    // With files the words come last, and take their id then.
+    if (!hands) report(turn, "turn.message", said, { key });
+    else
+      owe(turn, commandOf("", "turn.message", { turnId: turn.id, ...said }), {
+        key,
+        ready: withFiles,
+      });
     if (!event.streaming && turn.answer.add(messageId, event))
       markProgress(turn, [messageId], true);
   };
@@ -2210,8 +2451,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (!again) held.given = held.text?.hash;
     const isNew = !again && (held.gone || held.moved || (held.fresh && held.carries));
     // Kept before the conversation is the task's: a restart never goes on with it unaware.
+    const turn = active.get(taskId);
+    const keep = (key: string, kind: string, payload: Payload) => {
+      if (turn === undefined) commitAs(taskId, key, kind, payload);
+      else owe(turn, commandOf(key, kind, payload));
+    };
     if (isNew && held.carries && !held.tookHistory) {
-      commitAs(taskId, owedHistoryId(taskId, id), "turn.history.owed", { taskId });
+      keep(owedHistoryId(taskId, id), "turn.history.owed", { taskId });
     }
     const { model, effort, tier } = event;
     // What a run on its agent's default model ran on, for its use; said once a session.
@@ -2220,7 +2466,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       model === undefined
         ? `session:${taskId}:${held.subscription}:${id}`
         : `session-model:${taskId}:${id}`;
-    commitAs(taskId, key, "turn.session", {
+    keep(key, "turn.session", {
       taskId,
       agentSessionId: id,
       subscriptionId: madeOn(held.subscription, held.machine),
@@ -2522,10 +2768,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (kind === "tool_call") turn.reported.set(itemId, shown);
         const write = () => {
           if (thought) turn.written.set(itemId, clock.now());
-          report(turn, "turn.item", {
-            ...shown,
-            ...inputOf(turn, itemId, files ? undefined : event.input),
-          });
+          const input = inputOf(turn, itemId, files ? undefined : event.input);
+          report(turn, "turn.item", { ...shown, ...input }, { key: `item:${itemId}` });
         };
         if (later) writeLater(turn, itemId, write);
         else {
@@ -2555,12 +2799,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       case "request": {
         const { id: requestId, kind, prompt, options: choices, status, action, itemId } = event;
-        if (status === "open") {
-          turn.asking.set(requestId, event);
-          turn.stirred = false;
-        } else turn.asking.delete(requestId);
-        noteWait(turn);
-        report(turn, "turn.request", {
+        if (status === "open") turn.stirred = false;
+        // Its clock stands still only for a question the person can see.
+        const then = (result: CommitResult | undefined): void => {
+          if (status !== "open") turn.asking.delete(requestId);
+          else if (result !== undefined) turn.asking.set(requestId, event);
+          noteWait(turn);
+        };
+        const asked = {
           requestId,
           kind,
           prompt,
@@ -2574,7 +2820,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
-        });
+        };
+        report(turn, "turn.request", asked, { then });
         return;
       }
       case "turn_ended": {
@@ -3515,6 +3762,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         sayCarried(turn.taskId, held);
       }
     } catch (error) {
+      if (error instanceof NotWrittenError) throw error;
       if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
       // Its session was still opening when a Stop or the engine closing ended that.
       const cut = turn.session === undefined && turn.opening.signal.aborted;
@@ -3548,8 +3796,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       await run(turn);
     } catch (error) {
       if (error instanceof EngineClosingError) throw error;
-      failed(turn, error);
+      // The record didn't take its begin, or what goes before its input: the program was given
+      // nothing, so it waits again.
+      if (!(error instanceof NotWrittenError)) failed(turn, error);
+      else if (active.get(turn.taskId) === turn) waitsAgain(turn, NOT_SAVED_LINE, true);
+      else throw error;
     }
+    // Its lane is held until all it reported is written.
+    if (turn.ended) await turn.whenEnded;
     return undefined;
   };
 
@@ -3574,16 +3828,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (turn !== undefined && !turn.ended) noteWait(turn);
   };
 
+  /** The steers a program refused whose message is not queued yet: it is never asked again. */
+  const refusedSteers = new Set<string>();
+
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
 
     async "turn.interrupt"(effect) {
       const turn = runningFor(effect.payload);
-      if (turn === undefined) return undefined;
-      turn.stopRequested = true;
-      turn.opening.abort();
-      awaitStop(turn);
-      if (turn.started) interrupt(turn);
+      if (turn !== undefined) stopNow(turn);
+      // One that waits to be queued again ends now instead.
+      for (const each of owing) if (each.id === effect.payload.turnId) wroteOwed(each);
       return undefined;
     },
 
@@ -3592,7 +3847,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
       const turn = runningFor(effect.payload);
-      if (turn !== undefined) {
+      if (turn !== undefined && !refusedSteers.has(effect.effectId)) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
@@ -3633,11 +3888,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
             await unconfirmedUntil(held, held.session.steerTurn(input));
             return undefined;
           }
-        } catch {
+        } catch (error) {
+          // Not given to it yet: the same steer goes again.
+          if (error instanceof NotWrittenError) {
+            waitsStill(turn.taskId);
+            throw error;
+          }
           if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
           // The agent would not take it: the message gets a turn of its own, and the run is as it
           // was, still waiting if it did.
           turn.stirred = stirred;
+          refusedSteers.add(effect.effectId);
         }
       }
       waitsStill(String(effect.payload.taskId));
@@ -3645,6 +3906,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         messageId,
         ...(givenBefore && { given: true }),
       });
+      refusedSteers.delete(effect.effectId);
       return undefined;
     },
 
@@ -3733,10 +3995,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (closing) return;
     closing = true;
     unsubscribe();
+    record.onStopUnwritten(undefined);
     stopLimitCheck();
+    owedAgain?.();
     for (const turn of active.values()) {
       dropEcho(turn);
       writeUnwritten(turn);
+    }
+    // One last try, and nothing is waited for: a turn whose end isn't written is ended by the next
+    // start (`turns/recovery.ts`).
+    givenUp = true;
+    for (const turn of owing) {
+      if (wroteOwed(turn)) continue;
+      turn.unsaved ??= NOT_SAVED_LINE;
+      for (const { then } of turn.owed.splice(0)) then?.(undefined);
     }
   };
 

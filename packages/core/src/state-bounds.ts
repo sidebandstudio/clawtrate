@@ -683,6 +683,7 @@ const runError = object<RunError>()({
   worksOn: ID,
   choice: ID,
   rules: FLAG,
+  unsaved: FLAG,
   detail: text(MAX_ERROR_JSON_CHARS),
 });
 const runEnding = object<RunEnding>()({

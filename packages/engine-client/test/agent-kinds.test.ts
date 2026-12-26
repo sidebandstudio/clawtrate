@@ -329,6 +329,22 @@ describe("a turn the agent refused for one model choice", () => {
     ).not.toHaveProperty("rules");
   });
 
+  it("#5906: marks a run not all of which could be saved, and no other failure", () => {
+    const line = "Clawtrate couldn't save everything from this run.";
+    const cut = { failureMessage: line, failureDetail: line, failureChoice: "unsaved" };
+    expect(ended({ failureKind: "other", ...cut })).toEqual({
+      message: line,
+      kind: "other",
+      unsaved: true,
+      detail: line,
+      subscription: "codex",
+    });
+    expect(ended({ failureKind: "busy", ...cut })).not.toHaveProperty("unsaved");
+    expect(ended({ failureKind: "other", ...cut, failureChoice: "rules" })).not.toHaveProperty(
+      "unsaved",
+    );
+  });
+
   it("#5467: marks a run its agent's own free models stopped, with the time they go on, and no other", () => {
     const line = "OpenCode's free models are used up for now.";
     const limit = { failureMessage: line, failureChoice: "free-models", resetsAt: 1_000 };

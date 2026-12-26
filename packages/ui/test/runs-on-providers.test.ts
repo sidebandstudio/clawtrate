@@ -1124,7 +1124,7 @@ describe("a bot whose subscription is used up", () => {
   /** Juniper's failed run, as the record has it, on the ordinary failure card at `now`. */
   const ordinaryCard = (
     state: ClawtrateState,
-    error: { kind: string; resetsAt?: number; subscription?: string; message?: string },
+    error: Partial<NonNullable<Run["error"]>> & { kind: string },
     now = NOW,
   ) => {
     const run = {
@@ -1200,6 +1200,20 @@ describe("a bot whose subscription is used up", () => {
     const line = ["Move to Claude Code", "View in Providers", "Get help"];
     expect(all(juniper, limit, spent)).toEqual(line);
     expect(all(juniper, limit, spent, false)).toEqual(line.slice(1));
+  });
+
+  it("#5906: a run not all of which could be saved says so, and doesn't offer Try again", () => {
+    for (const said of [
+      "There isn't enough space to save everything from this run. Free up some space.",
+      "Clawtrate couldn't save everything from this run.",
+    ]) {
+      const error = { message: said, detail: said, kind: "other" };
+      const html = ordinaryCard(recordWith({}), { ...error, unsaved: true });
+      expect(times(html, `<p class="turn-error-reason">${said}</p>`)).toBe(1);
+      expect(html).not.toContain(">Try again<");
+      // Any other failure of its kind still offers it.
+      expect(times(ordinaryCard(recordWith({}), error), ">Try again<")).toBe(1);
+    }
   });
 
   it("a turn from before the update, naming no subscription: its words, no account named, no Move", () => {

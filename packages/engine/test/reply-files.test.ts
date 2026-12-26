@@ -2,17 +2,19 @@
 // once, the link points at it in the task, a file the bot already handed is that one, and a path
 // it can't hand stays as written. Every name and text is invented.
 import { randomUUID } from "node:crypto";
-import { closeSync, mkdirSync, openSync, writeFileSync, ftruncateSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync, ftruncateSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
   createBotResolver,
   createTurnRunner,
+  ERROR_RETRY_MS,
   Live,
   TOOLS_RULES,
+  type Command,
 } from "../src/index.ts";
 import { createFileStore, sweepUnused } from "../src/tools/files.ts";
 import { createReplyFiles, insideBot, MAX_LINKED_FILES } from "../src/tools/reply-files.ts";
@@ -23,8 +25,8 @@ import { manualClock } from "./socket.ts";
 const PDF = Buffer.from("%PDF-1.7 the essay, before and after");
 const DOCX = Buffer.from("PK the essay in Word");
 
-/** Ada's engine: her folder, the file store, and a runner whose turn says `reply`. */
-async function engine(reply: (folder: string) => string) {
+/** Ada's engine: her folder, the file store, and a runner whose turn says `reply`, in its pieces. */
+async function engine(reply: (folder: string) => string | string[]) {
   const record = testRecord(recordPath(), { newId: randomUUID });
   const root = tempDir("bots-");
   const files = createFileStore(tempDir("engine-home-"));
@@ -77,18 +79,121 @@ async function engine(reply: (folder: string) => string) {
     return String((sent.events[0]?.payload.file as { id: string }).id);
   };
   const run = async () => {
-    pieces[0] = reply(folder);
+    pieces.splice(0, pieces.length, ...[reply(folder)].flat());
     commit("message.send", { taskId, text: "Show me the before and after" });
     await worker.drain();
     return record.snapshot(taskId);
   };
-  return { record, folder, taskId, handPdf, run };
+  return { record, clock, files, folder, taskId, handPdf, run };
 }
 
 const link = (engineId: string, taskId: string, fileId: string | undefined) =>
   `clawtrate://file/${engineId}/${taskId}/${fileId}`;
 
+type Task = ReturnType<ReturnType<typeof testRecord>["snapshot"]>;
+/** What the chat shows after the person's message, a file by its name. */
+const shown = ({ messages }: Task) =>
+  messages.slice(1).map(({ role, text, file }) => [role, file?.name ?? text]);
+
+/** Refuses the writes `refuses` names until there is room. `written`: a reply's own, in order. */
+function fullDisk(
+  { record, clock }: Awaited<ReturnType<typeof engine>>,
+  refuses: (command: Command) => boolean,
+) {
+  const written: Command[] = [];
+  let full = true;
+  let refused = 0;
+  const commit = record.commit.bind(record);
+  record.commit = (command) => {
+    if (full && refuses(command)) {
+      refused++;
+      throw Object.assign(new Error("database or disk is full"), { errcode: 13 });
+    }
+    const result = commit(command);
+    if (["turn.message", "file.send"].includes(command.kind)) written.push(command);
+    return result;
+  };
+  return {
+    written,
+    refusedOnce: () => vi.waitFor(() => expect(refused).toBeGreaterThan(0)),
+    makeRoom: () => {
+      full = false;
+      clock.advance(ERROR_RETRY_MS);
+    },
+  };
+}
+/** A reply's place, its file, then its words, each under the id after the one before. */
+function inOrder(written: readonly Command[]) {
+  expect(written.map(({ kind, payload }) => [kind, payload.whole])).toEqual([
+    ["turn.message", false],
+    ["file.send", undefined],
+    ["turn.message", true],
+  ]);
+  const nth = written.map(({ id }) => Number(id.split(":").at(-1)));
+  expect(nth).toEqual([nth[0], nth[0]! + 1, nth[0]! + 2]);
+}
+
 describe("files a bot's reply links in its own folder", () => {
+  it("#5906: a linked reply is written as its place, its file, then its words, their ids in that order", async () => {
+    const e = await engine(() => "[The essay](drafts/essay.pdf) is ready.");
+    const { written } = fullDisk(e, () => false);
+    expect(shown(await e.run()).map(([, said]) => said)).toEqual([
+      expect.stringContaining(" is ready."),
+      "essay.pdf",
+    ]);
+    inOrder(written);
+  });
+
+  it("#5906: a reply whose first piece could not be written still stands before its file", async () => {
+    const e = await engine(() => ["[The essay](drafts/essay.pdf)", " is ready."]);
+    const disk = fullDisk(e, ({ kind }) => kind === "turn.message");
+    const done = e.run();
+    await disk.refusedOnce();
+    disk.makeRoom();
+    expect(shown(await done).map(([, said]) => said)).toEqual([
+      expect.stringContaining(" is ready."),
+      "essay.pdf",
+    ]);
+    inOrder(disk.written);
+  });
+
+  it.each([
+    { how: "changed", change: (path: string) => writeFileSync(path, "%PDF-1.7 another essay") },
+    { how: "gone", change: (path: string) => rmSync(path) },
+  ])(
+    "#5906: a reply written later keeps the file it sent, though the bot's own is $how by then",
+    async ({ change }) => {
+      const e = await engine(() => "[The essay](drafts/essay.pdf) is ready.");
+      const disk = fullDisk(e, ({ payload }) => payload.whole === true);
+      const done = e.run();
+      await disk.refusedOnce();
+      change(join(e.folder, "drafts", "essay.pdf"));
+      disk.makeRoom();
+      const task = await done;
+      const files = task.messages.flatMap(({ file }) => file ?? []);
+      expect(files).toMatchObject([{ name: "essay.pdf", size: PDF.byteLength }]);
+      expect(task.messages[1]).toMatchObject({
+        status: "whole",
+        text: `[The essay](${link(e.record.engineId, e.taskId, files[0]?.id)}) is ready.`,
+      });
+      inOrder(disk.written);
+    },
+  );
+
+  it("#5906: a file whose copy can't be written leaves the reply's words, its link as written", async () => {
+    const said = "[The essay](drafts/essay.pdf) is ready.";
+    const e = await engine(() => said);
+    e.files.hold = () => {
+      throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+    };
+    const { messages, turns } = await e.run();
+    expect(messages.map(({ text, file }) => [text, file])).toEqual([
+      ["Show me the before and after", null],
+      [said, null],
+    ]);
+    expect(turns).toMatchObject([{ status: "finished", failureMessage: null }]);
+  });
+
   it("hands each once and points the link at it; one already handed is that one, with no second card", async () => {
     const outside = join(tempDir("outside-"), "notes.txt");
     writeFileSync(outside, "not Ada's");
