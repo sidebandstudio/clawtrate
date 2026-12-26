@@ -288,7 +288,8 @@ function createRuntime(
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      return forgetEngine(engine, joined.id, drop, dials)
+      // A computer that wasn't told would keep sending this phone's alerts.
+      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew())
         .catch(async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {

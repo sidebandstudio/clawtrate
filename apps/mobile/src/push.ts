@@ -13,7 +13,10 @@
 // set for a key it doesn't know, and the phone would get nothing. A set the engine answers no to
 // goes again until one is taken, so a switch says what the engine does. The address and the key are
 // the phone's, whichever computer a screen is on: every computer it is paired with gets the same
-// address, and hears "Show what bots say".
+// address, and hears "Show what bots say". The phone keeps the address and gives it back at each
+// launch, so the sender keeps it, and a computer it can't reach then still holds a live one. A
+// computer removed without hearing it would keep sending to it, so the phone then moves to a new
+// address, which the computers left are given.
 
 import { createStore, QUIET_HOURS_DEFAULT, type QuietHours, type Store } from "@clawtrate/core";
 import { EngineRefusal, type EngineClient } from "@clawtrate/engine-client";
@@ -23,6 +26,7 @@ import type { ReadsStore } from "./reads.ts";
 
 const SHOW_WORDS = "clawtrate.push.words";
 const CHOICES = "clawtrate.push.choices";
+const ADDRESS = "clawtrate.push.address";
 
 /** How long a set the engine answered no to waits before it goes again: twice as long each time. */
 export const PUSH_RETRY_MS = 5_000;
@@ -60,6 +64,8 @@ export type Push = {
   setKind(kind: PushKind, on: boolean): void;
   setBot(botId: string, on: boolean): void;
   setQuiet(quiet: QuietHours): void;
+  /** This computer was removed without hearing it: the phone moves to a new address. */
+  renew(): void;
 };
 
 const keptChoices = (json: string | null): PushChoices => {
@@ -77,9 +83,15 @@ const turned = <T>(list: readonly T[], item: T, on: boolean) =>
 // The sender keeps one address for this phone, and a registration replaces the last one, so every
 // computer is given the one address (#5925). The extension has one key, so "Show what bots say" is
 // one switch for every computer; `forgot` is that key going, which a computer waits for.
+// `moved` is the address the phone moved to once a computer was removed without hearing it.
 const phones = new WeakMap<
   PushHost,
-  { address: Promise<string> | null; words: Store<boolean>; forgot: Promise<void> }
+  {
+    address: Promise<string> | null;
+    words: Store<boolean>;
+    forgot: Promise<void>;
+    moved: Store<string | null>;
+  }
 >();
 
 export function createPush(
@@ -88,28 +100,32 @@ export function createPush(
   kept: Pick<ReadsStore, "get" | "set">,
   engineId?: string,
 ): Push {
-  const { sender, system, briefs } = host;
+  const { sender, system, briefs, keychain } = host;
   const choicesKey = engineId ? `${CHOICES}.${engineId}` : CHOICES;
   const phone = phones.get(host) ?? {
     address: null,
     words: createStore(briefs !== null && kept.get(SHOW_WORDS) === "on"),
     forgot: Promise.resolve(),
+    moved: createStore<string | null>(null),
   };
   phones.set(host, phone);
   const { words } = phone;
-  // shortcut: registers once per launch and keeps the address in memory; keep it across launches
-  // once the sender replaces a known address's token (design 2.3).
+  // Once a launch. Given the address it kept, the sender keeps it with this launch's token; one it
+  // doesn't know gets a new one.
   const register = async () => {
     const registration = await system.registration();
+    const held = await keychain.get(ADDRESS);
     const response = await fetch(`${sender.replace(/\/$/, "")}/register`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(registration),
+      body: JSON.stringify({ ...registration, ...(held !== null && { address: held }) }),
     });
     if (!response.ok) throw new Error(`The sender answered ${response.status}.`);
     const { address } = (await response.json()) as { address?: unknown };
     if (typeof address !== "string" || address === "")
       throw new Error("The sender sent no address.");
+    // The sender already moved to it, so the computers are given it even if the Keychain refused.
+    if (address !== held) await keychain.set(ADDRESS, address).catch(() => {});
     return address;
   };
   const addressNow = () =>
@@ -192,6 +208,11 @@ export function createPush(
         .then(() => (permission.get() === "granted" ? told("granted") : writeNames())),
     );
   });
+  // A computer not connected now is given the new address with its next connection.
+  phone.moved.subscribe(() => {
+    if (permission.get() === "granted" && engine.store.get().connection.status === "connected")
+      quietly(told("granted"));
+  });
   // A shell lists every bot the engine has: a bot switched off and since deleted is let go.
   engine.onShell(() => {
     const { off } = choices.get();
@@ -233,5 +254,13 @@ export function createPush(
       );
     },
     ask: () => quietly(ask()),
+    // The kept address goes first, so a registration that fails now still moves at the next one.
+    renew: () =>
+      quietly(
+        keychain.delete(ADDRESS).then(async () => {
+          phone.address = null;
+          if (permission.get() === "granted") phone.moved.set(await addressNow());
+        }),
+      ),
   };
 }

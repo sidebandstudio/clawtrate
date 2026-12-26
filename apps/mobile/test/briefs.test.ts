@@ -41,6 +41,7 @@ function setUp(briefs: Briefs | null, settings = new Map<string, string>()) {
       registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
     },
     briefs,
+    keychain: { get: async () => null, set: async () => {}, delete: async () => {} },
   };
   const kept = {
     get: (key: string) => settings.get(key) ?? null,

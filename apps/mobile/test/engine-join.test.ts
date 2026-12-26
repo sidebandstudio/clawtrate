@@ -1359,31 +1359,38 @@ describe("letting go of a session", () => {
       order.push(`dials ${left}`);
       return null;
     });
-    await forgetEngine(engine, "device-1", async () => void order.push("drop"), dials);
+    const untold = vi.fn();
+    await forgetEngine(engine, "device-1", async () => void order.push("drop"), dials, untold);
     expect(order).toEqual(["dials 0", "drop"]);
-    await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(untold).toHaveBeenCalledOnce());
+    expect(engine.stop).toHaveBeenCalledTimes(1);
   });
 
   it("asks the engine to revoke its own id when it is connected", async () => {
     const { engine, dials, call } = client("connected");
-    await forgetEngine(engine, "device-1", async () => {}, dials);
+    const untold = vi.fn();
+    await forgetEngine(engine, "device-1", async () => {}, dials, untold);
     await vi.waitFor(() => expect(engine.stop).toHaveBeenCalledTimes(1));
     expect(call).toHaveBeenCalledWith("device.revoke", { deviceId: "device-1" });
+    expect(untold).not.toHaveBeenCalled();
   });
 
   it("dials once more to revoke while reconnecting, and gives up after its wait", async () => {
     const reached = client("reconnecting");
-    await forgetEngine(reached.engine, "device-1", async () => {}, reached.dials, 1_000);
+    const heard = vi.fn();
+    await forgetEngine(reached.engine, "device-1", async () => {}, reached.dials, heard, 1_000);
     expect(reached.dials).toHaveBeenCalledWith(1);
     expect(reached.engine.retry).toHaveBeenCalledTimes(1);
     connect(reached.engine.store);
     await vi.waitFor(() => expect(reached.engine.stop).toHaveBeenCalledTimes(1));
     expect(reached.call).toHaveBeenCalledWith("device.revoke", { deviceId: "device-1" });
+    expect(heard).not.toHaveBeenCalled();
 
     const lost = client("connecting");
-    await forgetEngine(lost.engine, "device-1", async () => {}, lost.dials, 50);
+    const untold = vi.fn(() => expect(lost.engine.stop).toHaveBeenCalledTimes(1));
+    await forgetEngine(lost.engine, "device-1", async () => {}, lost.dials, untold, 50);
     expect(lost.dials).toHaveBeenCalledWith(0);
-    await vi.waitFor(() => expect(lost.engine.stop).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(untold).toHaveBeenCalledOnce());
     expect(lost.call).not.toHaveBeenCalled();
   });
 
@@ -1398,6 +1405,7 @@ describe("letting go of a session", () => {
       const { engine, dials, call, left } = client(status);
       dials(limit);
       const refused = new Error("The Keychain refused the delete.");
+      const untold = vi.fn();
       await expect(
         forgetEngine(
           engine,
@@ -1406,17 +1414,19 @@ describe("letting go of a session", () => {
             throw refused;
           },
           dials,
+          untold,
         ),
       ).rejects.toBe(refused);
       expect(left()).toBe(limit);
       expect(engine.stop).not.toHaveBeenCalled();
       expect(call).not.toHaveBeenCalled();
+      expect(untold).not.toHaveBeenCalled();
     },
   );
 
   it("sends nothing for a session that already ended", async () => {
     const { engine, dials, call } = client("error");
-    await forgetEngine(engine, "device-1", async () => {}, dials);
+    await forgetEngine(engine, "device-1", async () => {}, dials, vi.fn());
     expect(engine.stop).toHaveBeenCalledTimes(1);
     expect(call).not.toHaveBeenCalled();
   });
