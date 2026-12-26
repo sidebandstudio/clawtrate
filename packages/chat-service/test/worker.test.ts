@@ -236,7 +236,13 @@ describe("the service on Cloudflare", () => {
     const opened = await ask(new URL(url!).pathname);
     const cookie = opened.headers.get("set-cookie")!.split(";")[0]!;
     const state = new URL(opened.headers.get("location")!).searchParams.get("state")!;
-    slack.codes.set("code-1", { team: "T0", name: "Team", user: "U0ANA", token: "xoxb-1" });
+    const marker = "worker.canary";
+    slack.codes.set("code-1", {
+      team: "T0",
+      name: `${marker} Team`,
+      user: "U0ANA",
+      token: `xoxb-${marker}`,
+    });
     const back = await ask(`/slack/return?${new URLSearchParams({ code: "code-1", state })}`, {
       headers: { cookie },
     });
@@ -255,7 +261,7 @@ describe("the service on Cloudflare", () => {
       channel_type: "im",
       channel: "D0ANA",
       user: "U0ANA",
-      text: "canary-text",
+      text: `${marker}-text`,
       ts: "1700000001.000100",
     };
     slack.joined.add(event.channel);
@@ -265,13 +271,13 @@ describe("the service on Cloudflare", () => {
       Date.now(),
     );
     expect((await ask(path, init)).status).toBe(200);
-    await vi.waitFor(() => expect(socket!.frames.at(-1)).toMatchObject({ text: "canary-text" }));
+    await vi.waitFor(() => expect(socket!.frames.at(-1)).toMatchObject({ text: event.text }));
     await say({ t: "got", linkId: "link-1", eventId: "Ev1", result: "running" });
     await installations.settled();
     expect(slack.of("agents.sessions.setStatus")).toHaveLength(1);
     engines.rest();
     installations.rest();
-    const what = { as: "post", text: "canary-answer" };
+    const what = { as: "post", text: `${marker}-answer` };
     const send = {
       kind: "send",
       sendId: "s1",
@@ -292,7 +298,7 @@ describe("the service on Cloudflare", () => {
         ),
       );
     expect(kept()).toContain("link-1");
-    expect(kept()).not.toMatch(/canary|xoxb-1|Team/);
+    expect(kept()).not.toContain(marker);
 
     // The last link goes, and a day later nothing says that anyone was ever here.
     await call({ kind: "end", linkId: "link-1" });
