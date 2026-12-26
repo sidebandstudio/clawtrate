@@ -891,7 +891,7 @@ function lockDownSession(): void {
   ses.setPermissionCheckHandler((_contents, permission) => allowedPermission(permission));
 }
 
-/** A Mac close ends a dialog or a pending rename. Only a real quit stops an accepted stream. */
+/** Putting the Mac window away cancels unanswered dialogs. A chosen save keeps going. */
 let saveWindow = new AbortController();
 const quitSaves = new AbortController();
 /** Only writes count towards a quit, never an unanswered save dialog. */
@@ -922,7 +922,8 @@ async function saveHeld(
   name: string,
 ): Promise<SaveResult> {
   const gone = new AbortController();
-  const signal = AbortSignal.any([gone.signal, saveWindow.signal, quitSaves.signal]);
+  const signal = AbortSignal.any([gone.signal, quitSaves.signal]);
+  const dialog = saveWindow.signal;
   const drop = () => {
     gone.abort();
     saves.release(ticket);
@@ -936,7 +937,7 @@ async function saveHeld(
   try {
     const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
-    if (chosen.canceled || !chosen.filePath || !data || signal.aborted)
+    if (chosen.canceled || !chosen.filePath || !data || signal.aborted || dialog.aborted)
       return { status: "cancelled" };
     const write = writeExactly(
       { readFile, writeFile, rename, rm, stat },
@@ -995,11 +996,7 @@ async function saveHanded(
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), signal),
-      async (path) => {
-        await markDownloaded(path);
-        // A close while the bytes arrived left the save running. A close from here stops retries.
-        saveWindow.signal.addEventListener("abort", drop, { once: true, signal });
-      },
+      markDownloaded,
       signal,
     );
     return await finishSave(signal, write);
