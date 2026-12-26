@@ -500,7 +500,7 @@ export function calendarAsked(
   const range = calendarRange(input);
   if (range === undefined) return undefined;
   // Where the clocks change in between, an hour can come twice.
-  const change = clockIn(range.from) !== clockIn(range.to);
+  const change = clockIn(range.from) === undefined;
   const events = `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}.`;
   return read(input.query ? `${events} Only those that match a search.` : events);
 }
