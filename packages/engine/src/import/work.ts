@@ -761,10 +761,10 @@ export function importEffectHandlers(options: {
               whole = false;
               continue;
             }
-            const kind = await keyKindOf(file.parts, read, work);
-            // Not finished: the next import does.
-            if (stopAsked()) kept = true;
-            if (kind !== undefined && isSkillsOwn(file)) {
+            const kind = await keyKindOf(file.parts, read, work, stopAsked);
+            // Not finished: the next import does, and checks each file from its start.
+            if (kind === "stopped" || stopAsked()) kept = true;
+            if (kind !== undefined && kind !== "stopped" && isSkillsOwn(file)) {
               // Nothing of the skill comes, and only the person can change that.
               left(kind === "unreadable" ? "skillsUnchecked" : "skillsWithKey", skill.dir);
               kept = true;
