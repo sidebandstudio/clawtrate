@@ -4435,9 +4435,14 @@ if (process.argv[2] === "serve") {
     };
     const asked = { model: "cheap", permissionMode: "ask" };
 
-    // A bot in full makes its own folder read-only; the person turns asking on.
-    chmodSync(folder, 0o555);
-    onTestFinished(() => chmodSync(folder, 0o755));
+    // The engine renames a new file over bot.json. Windows checks the read-only flag
+    // on the file being replaced. POSIX checks write access to its folder.
+    const setWritable = (writable: boolean) => {
+      if (process.platform === "win32") chmodSync(file, writable ? 0o644 : 0o444);
+      else chmodSync(folder, writable ? 0o755 : 0o555);
+    };
+    setWritable(false);
+    onTestFinished(() => setWritable(true));
     e.commit("bot.update", { botId: "ada", permissions: "ask", model: "cheap" });
     // Shown at once, before its file is written, and the next turn runs on it.
     expect(shown()).toMatchObject({ permissions: "ask", model: "cheap" });
@@ -4447,7 +4452,7 @@ if (process.argv[2] === "serve") {
     expect(shown()).toMatchObject({ permissions: "ask", model: "cheap" });
     expect(readFileSync(file, "utf8")).not.toContain("cheap");
     // Writable again, the next write catches the file up.
-    chmodSync(folder, 0o755);
+    setWritable(true);
     e.commit("bot.update", { botId: "ada", label: "Books" });
     await vi.waitFor(() => expect(shown()).toMatchObject({ label: "Books", failure: null }));
     expect(JSON.parse(readFileSync(file, "utf8"))).toMatchObject({

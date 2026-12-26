@@ -53,20 +53,6 @@ const always = (code: string, calls: string[][] = []): Calls => ({
   },
 });
 
-/**
- * `lstat` as on a file system that gives a new folder the inode number of one just removed: every
- * entry has the same device and inode, so only the birth time tells two folders apart.
- */
-const sameInode = (path: string) => {
-  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
-  return (
-    entry &&
-    new Proxy(entry, {
-      get: (target, key) => (key === "dev" || key === "ino" ? 1n : Reflect.get(target, key)),
-    })
-  );
-};
-
 const refusal = (run: () => unknown): { code: string; message: string } => {
   try {
     run();
@@ -109,7 +95,11 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
 
   it.each([
     ["another empty folder", (to: string) => mkdirSync(to)],
-    ["a link to a folder", (to: string) => symlinkSync(tempDir("elsewhere-"), to, "dir")],
+    [
+      "a link to a folder",
+      (to: string) =>
+        symlinkSync(tempDir("elsewhere-"), to, process.platform === "win32" ? "junction" : "dir"),
+    ],
     ["a file", (to: string) => writeFileSync(to, "not a bot")],
   ])("leaves the name alone when its claim was replaced by %s", (_, replace) => {
     const root = tempDir("bots-");
@@ -140,11 +130,19 @@ describe("a bot's folder renamed into place where a folder cannot replace anothe
 
   it("tells a folder made where its claim was from the claim by its birth time when the inode is the same", () => {
     const root = tempDir("bots-");
+    // Two folders made in one clock tick can have the same birth time. Give the replacement
+    // a distinct birth time while simulating a file system that reuses the claim's inode.
+    let birthtimeNs = 1n;
+    const sameInode: FolderCalls["stat"] = (path) => {
+      const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+      return entry && Object.assign(entry, { dev: 1n, ino: 1n, birthtimeNs });
+    };
     const rename = windows({
       before: (to, call) => {
         if (call !== 1) return;
         rmdirSync(to);
         mkdirSync(to);
+        birthtimeNs = 2n;
       },
     });
 

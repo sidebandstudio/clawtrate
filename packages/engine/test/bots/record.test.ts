@@ -13,7 +13,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { basename, dirname, join, relative } from "node:path";
+import { basename, dirname, join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
@@ -1987,7 +1987,7 @@ describe("a copy of a bot", () => {
       for (const name of readdirSync(path)) {
         const full = join(path, name);
         const entry = lstatSync(full);
-        const at = relative(folder, full);
+        const at = relative(folder, full).split(sep).join("/");
         if (entry.isSymbolicLink()) tree[at] = `link ${readlinkSync(full)}`;
         else if (entry.isDirectory()) {
           tree[at] = "folder";
