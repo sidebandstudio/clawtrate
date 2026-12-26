@@ -23,14 +23,18 @@ const TALLER: Size = { name: "1440x1129", width: 1440, height: 1129 };
 const SLIDES = 200;
 /** The most thumbnails drawn at once (MAX_PPTX_THUMBS). */
 const MOST = 12;
-const SHAPES = { a4: [9_906_000, 6_858_000], "16:9": [12_192_000, 6_858_000] } as const;
+const SHAPES = {
+  a4: [9_906_000, 6_858_000],
+  "16:9": [12_192_000, 6_858_000],
+  "9:16": [6_858_000, 12_192_000],
+} as const;
 
-/** A deck of 200 short slides, at `shape`'s size. */
-function longDeck(shape: keyof typeof SHAPES): Uint8Array {
+/** A deck of short slides, at `shape`'s size. */
+function makeDeck(shape: keyof typeof SHAPES, count: number): Uint8Array {
   const [cx, cy] = SHAPES[shape];
   return zip(
     deckFiles({
-      slides: Array.from({ length: SLIDES }, (_, n) => ({
+      slides: Array.from({ length: count }, (_, n) => ({
         layout: 1 as const,
         shapes:
           ph("title", null, p(r(`Reading ${n + 1}`))) +
@@ -75,6 +79,23 @@ async function handOver(page: Page, bytes: Uint8Array) {
           })
         : invoke(command);
   }, Buffer.from(bytes).toString("base64"));
+}
+
+async function openStrip(page: Page, shape: keyof typeof SHAPES, count: number, whole: boolean) {
+  await openFixture(page, `scene=artifact-deck&${OTTO_DISK}&panel=closed`, "dark");
+  await handOver(page, makeDeck(shape, count));
+  const reader = page.getByTestId("artifact-reader");
+  const opener = page
+    .getByTestId("bot-file")
+    .filter({ has: page.getByText("gauge-readings.pptx", { exact: true }) })
+    .locator(".bot-file-open");
+  await opener.scrollIntoViewIfNeeded();
+  await opener.click();
+  await expect(reader).toHaveAttribute("data-body", "pptx");
+  await expect(reader.locator(".pptx-slide")).toHaveCount(count);
+  if (whole) await reader.getByRole("button", { name: "Show in the whole window" }).click();
+  await reader.getByRole("button", { name: "Slides" }).click();
+  return reader;
 }
 
 /** What the strip shows with focus on a thumbnail, as drawn: slides by their numbers. */
@@ -160,20 +181,7 @@ for (const layout of LAYOUTS)
       test(`F-652: ${shape} slides, End then the arrows: the slide focused is in the strip's view and drawn`, async ({
         page,
       }) => {
-        await openFixture(page, `scene=artifact-deck&${OTTO_DISK}&panel=closed`, "dark");
-        await handOver(page, longDeck(shape));
-        const reader = page.getByTestId("artifact-reader");
-        const opener = page
-          .getByTestId("bot-file")
-          .filter({ has: page.getByText("gauge-readings.pptx", { exact: true }) })
-          .locator(".bot-file-open");
-        await opener.scrollIntoViewIfNeeded();
-        await opener.click();
-        await expect(reader).toHaveAttribute("data-body", "pptx");
-        await expect(reader.locator(".pptx-slide")).toHaveCount(SLIDES);
-        if (layout.whole)
-          await reader.getByRole("button", { name: "Show in the whole window" }).click();
-        await reader.getByRole("button", { name: "Slides" }).click();
+        const reader = await openStrip(page, shape, SLIDES, layout.whole);
         const strip = reader.getByRole("navigation", { name: "Slides" });
         if (layout.whole) await expect(strip).not.toHaveAttribute("data-across");
         else await expect(strip).toHaveAttribute("data-across", "true");
@@ -254,3 +262,49 @@ for (const layout of LAYOUTS)
         drawnForTheView(away, "scrolled by hand");
       });
   });
+
+for (const size of [WIDE, PHONE]) {
+  test.describe(`presentation resize at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1591: shrinking the reader keeps the focused thumbnail in view and leaves room for portrait slides", async ({
+      page,
+    }) => {
+      const reader = await openStrip(page, "9:16", 10, !size.phone);
+      await page.keyboard.press("End");
+      const last = reader.getByRole("button", { name: "Slide 10 of 10" });
+      await expect(last).toBeFocused();
+      await settle(page);
+      await page.setViewportSize(
+        size.phone ? { width: 320, height: 568 } : { width: 1440, height: 680 },
+      );
+      await settle(page);
+      await expect(last).toHaveAttribute("aria-current", "true");
+      await expect(reader.getByTestId("pdf-page-input")).toHaveValue("10");
+      const now = await shown(page);
+      expect(now.focused).toBe(10);
+      expect(now.inside).toBeGreaterThanOrEqual(now.ring);
+      expect(now.focusedDrawn).toBe(true);
+      await expect(reader).toHaveScreenshot(`deck-resized-dark-${size.name}.png`);
+
+      if (size.phone) {
+        await page.setViewportSize({ width: 568, height: 320 });
+        await settle(page);
+        await expect(last).toHaveAttribute("aria-current", "true");
+        const body = (await reader.locator(".pptx-body").boundingBox())!;
+        const deck = (await reader.locator(".pptx-deck").boundingBox())!;
+        expect(deck.height).toBeGreaterThan(body.height / 3);
+        const card = (await last.locator(".pptx-card").boundingBox())!;
+        expect(card.width / card.height).toBeCloseTo(9 / 16);
+      }
+
+      // Scrolling the slides releases the jump. The strip follows without taking focus.
+      const field = reader.getByTestId("pdf-page-input");
+      await field.focus();
+      await reader.locator(".pptx-deck").evaluate((deck) => deck.scrollTo(0, 0));
+      await expect(field).toHaveValue("1");
+      await expect(field).toBeFocused();
+      await expect(reader.getByRole("button", { name: "Slide 1 of 10" })).toBeInViewport();
+    });
+  });
+}

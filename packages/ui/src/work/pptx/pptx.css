@@ -115,6 +115,7 @@
 }
 
 .pptx-body[data-across] {
+  container-type: size;
   flex-direction: column;
 }
 
@@ -185,11 +186,19 @@
 
 .pptx-thumb-box {
   display: block;
+  width: 100%;
+  aspect-ratio: var(--pptx-aspect);
   overflow: hidden;
   border-radius: 3px;
   background: var(--bg-bubble);
   box-shadow: 0 0 0 1px var(--border);
   pointer-events: none;
+}
+
+/* Leave half the reader for slides, allowing for the number and padding. In a short
+   window keep a 32px preview. Only the picture shrinks, so buttons stay a full step apart. */
+.pptx-strip[data-across] .pptx-thumb-box {
+  max-width: calc(max(32px, 50cqh - 40px) * var(--pptx-aspect));
 }
 
 .pptx-thumb-box .pptx-card {
