@@ -20,7 +20,7 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, linkBotSkills } from "../src/bots/index.ts";
-import { libraryOwnUnchecked } from "../src/library/copies.ts";
+import { libraryOwnUnchecked, libraryOwnWaits } from "../src/library/copies.ts";
 import { libraryLeftKey } from "../src/library/forget.ts";
 import { createLibrary } from "../src/library/library.ts";
 import { createFileStore } from "../src/tools/files.ts";
@@ -95,6 +95,14 @@ async function aside(place: string, both = false) {
       }
     },
     keptText: () => readFileSync(join(archive, kept!, "SKILL.md"), "utf8"),
+    /** The shared skill's next edit, and the bot's run after it. */
+    edit: async (words: string) => {
+      const now = library.readers["library.skill"]!({ skillId });
+      const { versionId, text } = (now as { value: { versionId: string; text: string } }).value;
+      const edited = { skillId, versionId, text: text.replace(/\S+\s*$/, `${words}\n`) };
+      expect(library.callers["library.edit"]!(edited)).toHaveProperty("value");
+      await library.copies.place(botId, words, false);
+    },
     after: async (action: keyof typeof ACTIONS) => {
       expect(ACTIONS[action]()).toHaveProperty("value");
       await library.copies.place(botId, action, false);
@@ -120,6 +128,48 @@ describe.runIf(process.platform === "win32")("a junction where the original skil
       expect(existsSync(copy)).toBe(false);
       expect(readlinkSync(other)).toBe(original);
       expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("Original.");
+    },
+  );
+
+  it.each([".claude", ".agents"] as const)(
+    "#2112: after a rename beside the bot's own skill in %s, each later edit of the shared one reaches the bot, by the engine's junctions too",
+    async (place) => {
+      const { folder, original, archive, after, link, edit, why } = await aside(place);
+      await after("Rename");
+      await link();
+      const paths = ["skills", ".claude/skills", ".agents/skills"].map((each) =>
+        join(folder, each, "tides"),
+      );
+      for (const words of ["Edited.", "Again."]) {
+        await edit(words);
+        expect(why()).toBeUndefined();
+        for (const path of paths) {
+          expect(readFileSync(join(path, "SKILL.md"), "utf8")).toContain(words);
+        }
+        expect(readdirSync(join(folder, "skills"))).toEqual(["tides"]);
+        expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
+        expect(readdirSync(archive)).toEqual([]);
+      }
+    },
+  );
+
+  it.each(["Off", "Delete", "Rename"] as const)(
+    "#2112: %s with the bot's newer skill in the other place takes the engine's junction away, and once that one has gone the next run brings the original back",
+    async (action) => {
+      const { original, other, archive, after, run, why } = await aside(".claude");
+      rmdirSync(other); // The engine's junction, which leads to where the original stood.
+      mkdirSync(other);
+      writeFileSync(join(other, "SKILL.md"), "Newer.");
+      await after(action);
+      expect(why()).toBe(libraryOwnWaits(".agents/skills/tide"));
+      expect(lstatSync(original, { throwIfNoEntry: false })).toBeUndefined();
+      expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("Newer.");
+      expect(readdirSync(archive)).toHaveLength(1);
+      rmSync(other, { recursive: true });
+      await run();
+      expect(why()).toBeUndefined();
+      expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
+      expect(readdirSync(archive)).toEqual([]);
     },
   );
 
