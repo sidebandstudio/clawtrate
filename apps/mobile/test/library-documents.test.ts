@@ -264,3 +264,16 @@ it("#1488: closing a format that left the list asks for focus on the document na
   await act(async () => preview.resolve("closed"));
   expect(focus).toHaveBeenCalledExactlyOnceWith("Quarterly report", "focus");
 });
+
+it("#1488: retrying a document format returns focus to the same button on close", async () => {
+  const renderer = await draw(
+    handed("m1", 10, file("pdf-1", "report.pdf", "application/pdf", { document })),
+    handed("m2", 20, file("docx-1", "report.docx", WORD, { document })),
+  );
+  renderer.open.mockResolvedValueOnce("failed");
+  focus.mockClear();
+  await press(renderer, "Open report.docx");
+  expect(focus).not.toHaveBeenCalled();
+  await press(renderer, "Try again to open the file");
+  expect(focus).toHaveBeenCalledExactlyOnceWith("Open report.docx", "focus");
+});

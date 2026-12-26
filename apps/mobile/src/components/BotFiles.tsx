@@ -386,15 +386,16 @@ export function BotDocument({
   const views = files.map((file) => botFileView(file, { status: "ready" }, canLoad, engine));
   const canRead = views.map((view) => view.action !== null);
   const thumbnail = useThumbnail(first, taskKey, drawnOn, onScreen && canRead[0]!);
-  const [tried, setTried] = useState(first);
+  const tried = useRef<Parameters<typeof open>>([first]);
   const formats = useRef(new Map<string, ComponentRef<typeof Pressable>>());
   const openFormat = (chip?: number) => {
     const index = chip ?? 0;
     const file = files[index]!;
     const id = file.artifactId;
     if (!canRead[index] || id === null) return;
-    setTried(file);
-    open(file, chip === undefined ? undefined : { focusOnClose: () => formats.current.get(id) });
+    tried.current =
+      chip === undefined ? [file] : [file, { focusOnClose: () => formats.current.get(id) }];
+    open(...tried.current);
   };
   // Why none of its formats opens, when none does; else what the last press came to.
   const note =
@@ -494,7 +495,7 @@ export function BotDocument({
           label={W.tryAgain}
           spoken="Try again to open the file"
           testID="bot-file-preview-retry"
-          onPress={() => open(tried)}
+          onPress={() => open(...tried.current)}
           style={{ minHeight: TOUCH.taskRow }}
         />
       )}
