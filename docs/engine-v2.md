@@ -2181,7 +2181,11 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 
 ### A bot removed while it works
 
-`bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work. With `stopWork: true` it first stops the bot's own queued and running turns, then removes the bot, all in one commit and after the `manage` check: each turn is stopped as `turn.stop` stops it, so a queued one is cancelled with its message, and the bot's sessions close before its folder moves, as `bot.make.undo` does. It never reaches the runs the bot's `message_bot` calls started. Those are other bots' turns and go on; an explicit `turn.stop` of the bot's turn still reaches them. An engine from before `stopWork` ignores it and refuses a bot at work, so nothing of another bot's is stopped. The app's Delete bot… (`deleteBot`) sends `stopWork: true`.
+`bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work.
+
+Delete bot… sends `stopWork: true`. The engine closes idle sessions before it moves the folder to `.removed`. If another program holds a file open, the engine tries the move five more times over half a second. If the folder stays put, the bot keeps working. Its queued messages, chats, files and routines stay in place. The app says the bot wasn't deleted and asks the person to close the file and try again. When the system may have refused permission, the app also asks them to check the folder permissions.
+
+Once the move succeeds, the engine records the removal and stops the bot's own turns in one commit. It cancels a queued turn with its message. Runs that `message_bot` started on other bots continue. An explicit `turn.stop` still reaches them. An older engine that ignores `stopWork` refuses to remove a bot at work.
 
 ### A deleted bot put back
 
@@ -2192,6 +2196,8 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 - **Doesn't come back:** its access to connected accounts, which only the owner gives again; its Slack or Discord links; and the turns that were queued or running, which `stopWork` ended. The dialog names the accounts and the links only for a bot that has them, and says "any" where this device isn't told.
 
 The settings a run starts with are the record's own, which the removal leaves alone, and never the kept folder's. They hold from the commit that makes the bot ready, the same one that starts its routines again. Until then nothing can start in it.
+
+Undo retries the move back on the same schedule. If a file is still open, the bot stays removed and the app offers another try after the person closes the file.
 
 A restore the engine was stopped in, or was asked for twice, finds the bot's own folder back in place and settles as done. A folder that can't be used once it is back returns to `.removed`. One that is gone, or whose place another folder has, leaves the bot removed, with the reason in its `failure`, which the next `bot.restore` clears until it has its own.
 

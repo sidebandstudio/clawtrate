@@ -1300,7 +1300,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           ...runner.handlers,
           ...namer.handlers,
           ...retryEffectHandlers(record),
-          ...botEffectHandlers(record, botsRoot, (botId) => turns.closeBot(botId), options.trash),
+          ...botEffectHandlers(record, botsRoot, turns.closeBot, options.trash),
           ...subscriptionEffectHandlers(folder, {
             endSignIn: (id) => programs?.endSignInOf(id) ?? Promise.resolve(true),
           }),

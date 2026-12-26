@@ -150,6 +150,8 @@ export type BotDeleteOutcome =
    */
   | {
       kind: "unconfirmed";
+      /** The engine confirmed the first move failed, so the bot is still there. */
+      moveFailed?: true;
       message: string;
       deleteFiles: boolean;
       listed: boolean | null;

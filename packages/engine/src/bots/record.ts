@@ -240,7 +240,7 @@ export interface BotView {
   /** The machine a bot still arriving comes from, by its session's id; undefined for any other. */
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
-  botWorkWaiting(id: string, kind?: "bot.purge"): boolean;
+  botWorkWaiting(id: string, kind?: "bot.purge" | "bot.remove"): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
   botNamesComing(): { id: string; name: string }[];
   /** Whether a turn of one of the bot's tasks is queued or running. */
@@ -662,9 +662,9 @@ const idTaken = (state: StateView, id: string): boolean =>
 export const sameName = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 
 /** SQL for whether file work queued for the bot whose id is the SQL `id` has not settled yet. */
-export const botWorkWaitingSql = (id: string, kind?: "bot.purge"): string =>
+export const botWorkWaitingSql = (id: string, kind?: "bot.purge" | "bot.remove"): string =>
   `EXISTS (SELECT 1 FROM effects WHERE status IN ('pending', 'running')
-     AND ${kind === "bot.purge" ? "kind = 'bot.purge'" : "kind LIKE 'bot.%'"}
+     AND ${kind === undefined ? "kind LIKE 'bot.%'" : `kind = '${kind}'`}
      AND json_extract(payload_json, '$.botId') = ${id})`;
 
 /** A bot other than `self` that has `name` or is about to; a removed bot's name is free. */
@@ -728,22 +728,27 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
   }));
 }
 
-/**
- * `removal`, with the bot's own queued and running turns stopped first, each as `stopTurn` stops
- * one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
- * before the folder moves, as for any removal.
- */
+/** Ask to stop work only if the folder moves. Until then a second delete must wait. */
 export function stoppingRemoval(
   state: StateView,
   row: BotRow | undefined,
   at: number,
   extra: Payload = {},
 ): Decision {
-  const removed = removal(row, at, extra);
-  if ("refused" in removed) return removed;
+  if (row && state.botWorkWaiting(row.id, "bot.remove"))
+    return { refused: "The bot's folder is still in use." };
+  return removal(row, at, { ...extra, stopWork: true });
+}
+
+/** Stop only this bot's turns, never the runs its message_bot calls started. */
+function stopRemoved(
+  state: StateView,
+  botId: string,
+  removed: Exclude<Decision, { refused: string }>,
+): Decision {
   const events: NewEvent[] = [];
   const effects: NewEffect[] = [];
-  for (const turnId of state.botActiveTurns(row!.id)) {
+  for (const turnId of state.botActiveTurns(botId)) {
     const turn = state.turn(turnId);
     if (turn === undefined) continue;
     const stopped = stopTurn(turn);
@@ -1887,7 +1892,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
 
   /**
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
-   * to be stopped first. An engine before `stopWork` ignores it and refuses.
+   * to be stopped once the folder moves. An engine before `stopWork` ignores it and refuses.
    */
   "bot.remove": (state, command) =>
     decide(() => {
@@ -1904,7 +1909,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.purge": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
-      if (state.botTurnRunning(botId)) return { refused: WORKING };
+      // A removed bot's agent may still be answering Stop. The worker waits for its session
+      // to close before it touches the files.
+      if (state.botActiveTurns(botId).some((id) => !state.turn(id)?.stopRequested))
+        return { refused: WORKING };
       if (state.botWorkWaiting(botId)) return { refused: "The bot's folder is still in use." };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
@@ -1938,7 +1946,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.settle"(state, command, newId) {
     const decided = catchUp(state, command, settle(state, command, newId));
     if ("refused" in decided) return decided;
-    return { ...decided, events: [...decided.events, ...deletionLines(state, command, newId)] };
+    const result = {
+      ...decided,
+      events: [...decided.events, ...deletionLines(state, command, newId)],
+    };
+    const { work, ok, botId } = command.payload;
+    return work === "remove" && ok ? stopRemoved(state, String(botId), result) : result;
   },
 
   /**
@@ -2404,12 +2417,12 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
       String(botId),
     );
   },
-  // A removed bot asked to be put back, or deleted for good, again has no reason until this try has
-  // its own: who waits on it can tell the two apart.
+  // Clear a previous move failure so the same reason again belongs to this try.
   "bot.requested"(db, event) {
     db.prepare(
       `UPDATE bots SET pending = pending + 1,
-         failure = CASE WHEN status = 'removed' THEN NULL ELSE failure END WHERE id = ?`,
+         failure = CASE WHEN status = 'removed' OR failure IN ('file-busy', 'move-denied')
+                        THEN NULL ELSE failure END WHERE id = ?`,
     ).run(String(event.payload.botId));
   },
   "bot.settled"(db, event) {

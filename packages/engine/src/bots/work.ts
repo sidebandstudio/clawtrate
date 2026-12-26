@@ -60,6 +60,7 @@ import {
   removeBot,
   repairBot,
   restoreBot,
+  retryBotMove,
   searchBotFolder,
   setPicture,
   shownName,
@@ -195,13 +196,13 @@ function madeBefore(root: string, payload: Payload): Bot | undefined {
 
 /**
  * The worker's handlers for the bots' effects, over the folders under `botsRoot`. A removal waits
- * for `closeBot` to close the bot's open sessions before it moves the folder. A bot deleted for
+ * for its idle sessions to close. A running turn stops only once the folder moves. A bot deleted for
  * good goes to the person's Trash in `trash`; without it, or with no Trash there, it is deleted.
  */
 export function botEffectHandlers(
   record: EngineRecord,
   botsRoot: string,
-  closeBot: (botId: string) => Promise<void> = async () => {},
+  closeBot: TurnRunner["closeBot"] = async () => {},
   trash?: TrashPlace,
 ): Record<string, EffectHandler> {
   /** The bot as the record holds it when its file is written: what `bot.json` gets. */
@@ -332,22 +333,41 @@ export function botEffectHandlers(
     }),
     "bot.remove": report("remove", async (payload) => {
       const botId = text(payload, "botId");
-      await closeBot(botId);
+      await closeBot(botId, true);
+      const { createdAt } = heldNow(botId);
+      const folder = join(botsRoot, botId);
       try {
-        const { createdAt } = heldNow(botId);
-        const identity = folderId(join(botsRoot, botId));
-        return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt), identity };
+        return await retryBotMove(folder, () => {
+          // Import Undo has no permission to stop a turn that started during a wait.
+          if (!payload.stopWork && record.view((state) => state.botTurnRunning(botId)))
+            throw new BotError("unavailable", "the bot is working on a task");
+          const identity = folderId(folder);
+          return { entry: removeBot(botsRoot, botId, payload.at as number, createdAt), identity };
+        });
       } catch (error) {
-        // A failed bot is always removed: what its create left is cleared, anything else stays.
-        if (payload.failed !== true) throw error;
+        // A failed create can have no folder of its own. A blocked move still needs a retry.
+        if (
+          payload.failed !== true ||
+          (error instanceof BotError &&
+            (error.code === "file-busy" || error.code === "move-denied"))
+        )
+          throw error;
         clearUnfinishedCreate(botsRoot, botId);
         return { entry: null };
       }
     }),
-    "bot.restore": report("restore", (payload) => ({
-      bot: restoreBot(botsRoot, entryOf(payload) ?? "", heldNow(text(payload, "botId")).createdAt),
-    })),
-    "bot.purge": report("purge", (payload) => {
+    "bot.restore": report("restore", async (payload) => {
+      const botId = text(payload, "botId");
+      await closeBot(botId);
+      const entry = entryOf(payload) ?? "";
+      const { createdAt } = heldNow(botId);
+      const bot = await retryBotMove(join(botsRoot, ".removed", entry), () =>
+        restoreBot(botsRoot, entry, createdAt),
+      );
+      return { bot };
+    }),
+    "bot.purge": report("purge", async (payload) => {
+      await closeBot(text(payload, "botId"));
       const entry = entryOf(payload);
       // Where its folder went; a bot whose create left no folder says nothing.
       return entry === null
