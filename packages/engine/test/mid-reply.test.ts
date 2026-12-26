@@ -468,7 +468,7 @@ describe("a message sent while the bot replies", () => {
       // Refused once, as the runner writes it: given, then its own turn.
       const { messageId } = send(record, taskId, CORRECTION);
       command(record, "message.hand", { messageId });
-      command(record, "message.requeue", { messageId });
+      command(record, "message.requeue", { messageId, refused: true });
       command(record, "queued.send-now", { messageId });
       expect(the(record, taskId, messageId)).toMatchObject({ status: "steered", handed: false });
       const db = new DatabaseSync(path, { readOnly: true });

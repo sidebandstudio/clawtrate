@@ -1,0 +1,308 @@
+// A message sent into a run is on its way to the bot's program until the program says it took it
+// (#6093). When the program or the engine ends first, nobody can tell whether the bot got it: it
+// isn't given again by itself, and what waits behind it goes on. The programs are stand-ins; the
+// clock is the test's.
+import { randomUUID } from "node:crypto";
+import { copyFileSync, existsSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import type { AgentAdapter, AgentEvent } from "@clawtrate/agents";
+import { ScriptedAgent, UnansweredError } from "@clawtrate/agents";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { createTurnRunner, Live } from "../src/index.ts";
+import { stoppedUnsaidLine } from "../src/turns/commands.ts";
+import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
+import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
+import { manualClock } from "./socket.ts";
+
+const WAITING = ["Second", "Third", "Fourth"];
+
+/**
+ * An agent program: with `works` it answers each turn, with `holds` it takes its turn and goes on,
+ * and with `gone` it can't be started. `given` is each text a turn began with and `steered` each
+ * one sent into a turn, which stays unanswered until the test says how it went.
+ */
+function agent(program: "works" | "holds" | "gone") {
+  const at = {
+    program,
+    given: [] as string[],
+    steered: [] as string[],
+    /** The program ends by itself; `steerFirst`: what it was sent fails before its session does. */
+    ends: (_steerFirst: boolean) => {},
+    /** The steer on its way fails with `error`, and the program goes on. */
+    fails: (_error: Error) => {},
+    /** The turn finishes. */
+    finishes: () => {},
+  };
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () =>
+      new ScriptedAgent({ turns: [], capabilities: { canSteer: true } }).capabilities(),
+    async openSession() {
+      if (at.program === "gone") throw new Error("It could not be started.");
+      const listeners = new Set<(event: AgentEvent) => void>();
+      const emit = (event: AgentEvent) => listeners.forEach((listener) => listener(event));
+      let onTheirWay: ((error: Error) => void)[] = [];
+      let over = false;
+      const fail = (error: Error) => {
+        const each = onTheirWay;
+        onTheirWay = [];
+        each.forEach((reject) => reject(error));
+      };
+      const end = (steerFirst: boolean) => {
+        over = true;
+        const unanswered = () => fail(new UnansweredError("the program ended"));
+        if (steerFirst) unanswered();
+        emit({ type: "session", status: "closed" });
+        unanswered();
+      };
+      return {
+        subscribe(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+        async startTurn({ turnId, text }) {
+          at.given.push(text.split("\n").at(-1)!);
+          at.ends = end;
+          at.fails = fail;
+          at.finishes = () => emit({ type: "turn_ended", turnId, outcome: "finished" });
+          emit({ type: "turn_started", turnId });
+          if (at.program === "works") at.finishes();
+        },
+        async steerTurn({ text }) {
+          if (over) throw new Error("the program has ended");
+          at.steered.push(text);
+          await new Promise<void>((_, reject) => onTheirWay.push(reject));
+        },
+        async interruptTurn() {},
+        async respond() {},
+        async close() {
+          end(false);
+        },
+      };
+    },
+  };
+  return { at, adapter };
+}
+
+type Agent = ReturnType<typeof agent>;
+type Clock = ReturnType<typeof manualClock>;
+
+/** Everything under way has run. */
+const settled = async () => {
+  for (let i = 0; i < 30; i += 1) await new Promise((done) => setImmediate(done));
+};
+
+/** The record at `path` with its runner and worker, on `clock`; `close` ends them as a close does. */
+function engine(path: string, clock: Clock, { adapter }: Agent) {
+  const record = testRecord(path, { newId: randomUUID });
+  const runner = createTurnRunner({
+    record,
+    agents: new Map([["scripted", adapter]]),
+    resolveBot: async () => ({ folder: "/bots/ada", agent: "scripted", instructions: "" }),
+    live: new Live(),
+    clock,
+  });
+  const worker = record.startWorker({
+    handlers: runner.handlers,
+    wakes: runner.wakes,
+    now: clock.now,
+    wait: (ms) => new Promise((done) => void clock.after(ms, done)),
+  });
+  let closed: Promise<void> | undefined;
+  const close = () =>
+    (closed ??= (async () => {
+      await runner.close();
+      await worker.stop();
+      record.close();
+    })());
+  onTestFinished(close);
+  const send = (payload: Record<string, unknown>, kind = "message.send") => {
+    const done = record.commit({ id: randomUUID(), kind, payload, at: clock.now() });
+    expect(done.receipt).toMatchObject({ status: "accepted" });
+    return done;
+  };
+  return { record, send, close };
+}
+
+/**
+ * How it stands with each message in the order they were sent: what its own run ended with, or
+ * "in the run" for one that has none.
+ */
+function fates({ record }: Pick<ReturnType<typeof engine>, "record">, taskId: string) {
+  const { messages, turns } = record.snapshot(taskId);
+  return messages.map((message) => {
+    const own = turns.filter((turn) => turn.messageId === message.id);
+    return [message.text, ...own.map((turn) => turn.failureKind ?? turn.status)].join(": ");
+  });
+}
+
+/** "First" runs, "Extra" is on its way into it with a file, and those of `waiting` wait behind it. */
+async function onItsWay(waiting: readonly string[] = WAITING) {
+  const path = recordPath();
+  const clock = manualClock();
+  const bot = agent("holds");
+  const now = engine(path, clock, bot);
+  const db = new DatabaseSync(path);
+  db.exec("UPDATE bots SET name = 'Ada'");
+  db.close();
+  const taskId = taskIdOf(createTask(now.record));
+  now.send({ taskId, text: "First" });
+  await vi.waitFor(() => expect(bot.at.given).toEqual(["First"]));
+  for (const text of waiting) now.send({ taskId, text, queue: true });
+  const put = now.send(
+    { taskId, name: "seeds.txt", type: "text/plain", size: 4, hash: "a".repeat(64) },
+    "file.put",
+  );
+  const { file } = put.events[0]!.payload as { file: { id: string } };
+  now.send({ taskId, text: "Extra", files: [file.id] });
+  await vi.waitFor(() => expect(bot.at.steered).toEqual(["Extra"]));
+  await settled();
+  return {
+    ...{ bot, clock, taskId, now },
+    fates: () => fates(now, taskId),
+    /** The engine starts again on what it left; `killed`: as it stands now, with no close. */
+    async startsAgain(killed: boolean) {
+      let from = path;
+      if (killed) {
+        from = recordPath();
+        for (const end of ["", "-wal"])
+          if (existsSync(path + end)) copyFileSync(path + end, from + end);
+      } else await now.close();
+      const next = agent("works");
+      const again = engine(from, clock, next);
+      return { ...again, at: next.at, fates: () => fates(again, taskId) };
+    },
+  };
+}
+
+const WAIT = WAITING.map((text) => `${text}: queued`);
+const WENT = WAITING.map((text) => `${text}: finished`);
+
+describe("#6093: a message on its way to the bot's program", () => {
+  for (const steerFirst of [true, false]) {
+    const heard = steerFirst ? "before" : "after";
+    it(`#6093: isn't given again when the program crashes, told ${heard} the end, and the rest go once, in order`, async () => {
+      const e = await onItsWay();
+      e.bot.at.program = "works";
+      e.bot.at.ends(steerFirst);
+      const failed = "Extra: other";
+      await vi.waitFor(() => expect(e.fates()).toEqual(["First: process-ended", ...WAIT, failed]));
+      await settled();
+      e.clock.advance(PROGRAM_ENDED_WAIT_MS - 1);
+      await settled();
+      expect(e.bot.at.given).toEqual(["First"]);
+      e.clock.advance(1);
+      await vi.waitFor(() => expect(e.fates()).toEqual(["First: process-ended", ...WENT, failed]));
+      e.clock.advance(PROGRAM_STARTS_WITHIN_MS);
+      await settled();
+      expect(e.bot.at.given).toEqual(["First", ...WAITING]);
+      expect(e.bot.at.steered).toEqual(["Extra"]);
+    });
+  }
+
+  it("#6093: isn't given again when the program ends and none can start, and the rest wait", async () => {
+    const e = await onItsWay();
+    e.bot.at.program = "gone";
+    e.bot.at.ends(true);
+    const stands = ["First: process-ended", ...WAIT, "Extra: other"];
+    await vi.waitFor(() => expect(e.fates()).toEqual(stands));
+    await settled();
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await settled();
+    expect(e.fates()).toEqual(stands);
+    e.bot.at.program = "works";
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() =>
+      expect(e.fates()).toEqual(["First: process-ended", ...WENT, "Extra: other"]),
+    );
+    expect(e.bot.at.given).toEqual(["First", ...WAITING]);
+    expect(e.bot.at.steered).toEqual(["Extra"]);
+  });
+
+  for (const killed of [false, true])
+    it(`#6093: isn't given again once the engine ${killed ? "was killed" : "closed"} first, and the rest go at once`, async () => {
+      const e = await onItsWay();
+      const again = await e.startsAgain(killed);
+      await vi.waitFor(() => expect(again.fates().slice(1)).toEqual([...WENT, "Extra: other"]));
+      const { turns, messages } = again.record.snapshot(e.taskId);
+      const line =
+        "Clawtrate restarted before it could tell whether Ada got this. Check what Ada did before you send it again.";
+      expect(turns.find((turn) => turn.messageId === messages.at(-1)!.id)).toMatchObject({
+        ...{ failureMessage: line, failureDetail: line, handed: true },
+      });
+      expect(again.at.given).toEqual(WAITING);
+      expect(again.at.steered).toEqual([]);
+    });
+
+  it("#6093: goes once in a run of its own when the program refused it", async () => {
+    const e = await onItsWay();
+    e.bot.at.fails(new Error("no active turn to steer"));
+    await vi.waitFor(() => expect(e.fates()).toEqual(["First: running", ...WAIT, "Extra: queued"]));
+    e.bot.at.program = "works";
+    e.bot.at.finishes();
+    const all = ["First: finished", ...WENT, "Extra: finished"];
+    await vi.waitFor(() => expect(e.fates()).toEqual(all));
+    expect(e.bot.at.given).toEqual(["First", ...WAITING, "Extra"]);
+    expect(e.bot.at.steered).toEqual(["Extra"]);
+  });
+
+  it("#6093: isn't given again when a program that goes on never answered, which is said", async () => {
+    const e = await onItsWay();
+    e.bot.at.fails(new UnansweredError("It did not answer in time.", true));
+    await vi.waitFor(() => expect(e.fates()).toEqual(["First: running", ...WAIT, "Extra: other"]));
+    const { turns } = e.now.record.snapshot(e.taskId);
+    expect(turns.at(-1)?.failureMessage).toBe("No answer was returned.");
+    e.bot.at.program = "works";
+    e.bot.at.finishes();
+    await vi.waitFor(() => expect(e.fates()).toEqual(["First: finished", ...WENT, "Extra: other"]));
+    expect(e.bot.at.given).toEqual(["First", ...WAITING]);
+  });
+
+  it.each([
+    ["alone", []],
+    ["behind the others", WAITING],
+  ])(
+    "#6093: one the program had surely not been given goes by itself after the wait, %s",
+    async (_, waiting) => {
+      const e = await onItsWay(waiting);
+      e.bot.at.program = "works";
+      // Sent into the run, which is over before anything of it goes to the program.
+      e.now.send({ taskId: e.taskId, text: "Late" });
+      e.bot.at.ends(false);
+      await vi.waitFor(() => expect(e.fates().at(-1)).toBe("Late: queued"));
+      await settled();
+      e.clock.advance(PROGRAM_ENDED_WAIT_MS - 1);
+      await settled();
+      expect(e.bot.at.given).toEqual(["First"]);
+      e.clock.advance(1);
+      await vi.waitFor(() => expect(e.fates().at(-1)).toBe("Late: finished"));
+      expect(e.bot.at.given).toEqual(["First", ...waiting, "Late"]);
+      expect(e.bot.at.steered).toEqual(["Extra"]);
+    },
+  );
+
+  it("#6093: keeps its words and files, so sending it again sends the same", async () => {
+    const e = await onItsWay();
+    e.bot.at.program = "works";
+    e.bot.at.ends(true);
+    await vi.waitFor(() => expect(e.fates().at(-1)).toBe("Extra: other"));
+    const { messages, turns } = e.now.record.snapshot(e.taskId);
+    const failed = turns.at(-1)!;
+    const kept = messages.find((message) => message.id === failed.messageId)!;
+    const line = stoppedUnsaidLine("Codex", "Ada");
+    expect(line).toBe(
+      "Codex stopped before Clawtrate could tell whether Ada got this. Check what Ada did before you send it again.",
+    );
+    const said = { failureMessage: line, failureDetail: line };
+    expect(failed).toMatchObject({ status: "failed", ...said, handed: true });
+    expect(kept).toMatchObject({ text: "Extra", files: [{ name: "seeds.txt", size: 4 }] });
+    const files = kept.files!.map((file) => file.id);
+    e.now.send({ taskId: e.taskId, text: kept.text, files });
+    e.clock.advance(PROGRAM_ENDED_WAIT_MS);
+    await vi.waitFor(() => expect(e.fates().at(-1)).toBe("Extra: finished"));
+    expect(e.now.record.snapshot(e.taskId).messages.at(-1)).toMatchObject({
+      text: "Extra",
+      files: [{ name: "seeds.txt", size: 4 }],
+    });
+  });
+});

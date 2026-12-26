@@ -107,6 +107,7 @@ import {
   restartSummary,
   showsRestart,
   whyNotResumed,
+  waitsUntil,
 } from "./recovery.ts";
 import type {
   AgentRequest,
@@ -2604,12 +2605,23 @@ const RUNNER: Record<string, Decider> = {
     };
   },
 
-  /** A message that was to steer a turn that ended first gets a turn of its own. */
+  /**
+   * A message that was to steer a turn that ended first gets a turn of its own. So does one the
+   * program refused (`refused`). One it was given, and never said it took, may have reached it:
+   * that turn is written failed, and the person sends it again or not. `stopped`: the program ended
+   * first; `silent`: it still runs, and only its time to answer is over; neither: the engine ended.
+   */
   "message.requeue"(state, command, newId) {
     const message = state.message(text(command, "messageId") ?? "");
     if (message?.status !== "steered") return NOTHING;
+    const { given, refused, silent, stopped } = command.payload;
+    const mayHaveIt = state.given(message.id) && refused !== true;
+    const failed =
+      silent === true
+        ? { failureKind: "other", failureMessage: "No answer was returned." }
+        : unsaid(state, message, stopped === true);
     // Given before it was sent now into this turn, it stays given (`queued.send-now`).
-    return requeued(state, message, newId, command.payload.given === true);
+    return requeued(state, message, newId, given === true, mayHaveIt ? failed : undefined);
   },
 
   /** An answer the turn was no longer there to take. */
@@ -2726,7 +2738,8 @@ const RUNNER: Record<string, Decider> = {
    * A turn begun on a machine whose link went before its input was given: queued again, to wait
    * for the machine. So is one whose bot's settings changed while it waited for its program's
    * update, to begin on what they are now. It starts again ahead of what was sent after it, at once
-   * unless its machine isn't linked, so none of those runs first.
+   * unless its machine isn't linked, so none of those runs first. With `after`, not before then: its
+   * program couldn't be started.
    */
   "turn.requeue"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
@@ -2739,9 +2752,13 @@ const RUNNER: Record<string, Decider> = {
         (each.taskId === turn.taskId && each.status === "queued" && each.worksOn === turn.worksOn),
     );
     const payload = { turnId: turn.id };
+    const { after } = command.payload;
     return {
       events: [{ kind: "turn.requeued", taskId: turn.taskId, payload }, ...events],
-      effects,
+      effects:
+        typeof after === "number"
+          ? effects.map((effect) => ({ ...effect, availableAt: after }))
+          : effects,
     };
   },
 };
@@ -2809,15 +2826,34 @@ function maybeGiven(state: StateView, newId: () => string): NewEvent[] {
         payload: {
           turnId: queued!.payload.turnId,
           status: "failed",
-          failureKind: "other",
-          failureMessage: line,
-          // With it, each app shows the line itself.
-          failureDetail: line,
+          ...withLine(line),
           handed: true,
         },
       },
     ];
   });
+}
+
+/** A turn's end as `failed` with `line`, which each app shows itself: it is the detail too. */
+const withLine = (line: string) => ({
+  failureKind: "other",
+  failureMessage: line,
+  failureDetail: line,
+});
+
+/** What is said of a message the bot's program was given and never answered before it ended. */
+export const stoppedUnsaidLine = (program: string, bot: string): string =>
+  `${program} stopped before Clawtrate could tell whether ${bot} got this. Check what ${bot} did before you send it again.`;
+
+/** Why the steered `message` ends failed: its program `stopped`, or the engine did, before it said. */
+function unsaid(state: StateView, message: Message, stopped: boolean) {
+  const bot = state.bot(state.task(message.taskId)?.botId ?? "");
+  const program = AGENT_NAMES[bot?.agent as BotAgent];
+  return withLine(
+    stopped
+      ? stoppedUnsaidLine(program, bot?.name ?? "the bot")
+      : maybeGivenLine(state, state.turn(message.turnId!)!, false),
+  );
 }
 
 function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
@@ -2829,8 +2865,17 @@ function maybeGivenLine(state: StateView, turn: Turn, answer: boolean): string {
   );
 }
 
-/** A steered message's turn of its own: written ended, with why, for a bot that can't run now. */
-function requeued(state: StateView, message: Message, newId: () => string, givenBefore: boolean) {
+/**
+ * A steered message's turn of its own: written ended, with why, for one that has `failed` already or
+ * a bot that can't run now. After an agent program that ended by itself it waits as the others do.
+ */
+function requeued(
+  state: StateView,
+  message: Message,
+  newId: () => string,
+  givenBefore: boolean,
+  failed?: { failureKind: string; failureMessage: string; failureDetail?: string },
+) {
   // The message shows as not run rather than staying steered.
   const unrunnable =
     (state.task(message.taskId)?.archivedAt !== null ? ARCHIVED : undefined) ??
@@ -2838,7 +2883,11 @@ function requeued(state: StateView, message: Message, newId: () => string, given
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
-  if (unrunnable === undefined) return queued;
+  if (unrunnable === undefined && failed === undefined) {
+    const availableAt = waitsUntil(state.turn(message.turnId ?? ""));
+    if (availableAt === undefined) return queued;
+    return { ...queued, effects: queued.effects.map((effect) => ({ ...effect, availableAt })) };
+  }
   const turnId = queued.events[0]?.payload.turnId;
   const ended = {
     kind: "turn.ended",
@@ -2848,6 +2897,7 @@ function requeued(state: StateView, message: Message, newId: () => string, given
       status: "failed",
       failureKind: unrunnable === CHOICE_NEEDED_LINE ? "choice-needed" : "other",
       failureMessage: unrunnable,
+      ...failed,
       handed: given,
     },
   };
