@@ -1,5 +1,6 @@
 import { runsComputer } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { canRetryEngineCheck } from "../engine-update.ts";
 import { ChevronIcon } from "../icons.tsx";
 import type { Machine } from "../setup/MachinesSection.tsx";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
@@ -92,7 +93,9 @@ export function ComputerDetails({
     ? reading &&
       !reading.working &&
       shownUpdateAction(reading.snapshot, reading.pending) === "Check for updates"
-    : !engineUpdate || failed || engineUpdate.phase === "current";
+    : !engineUpdate ||
+      (failed && canRetryEngineCheck(engineUpdate.reason)) ||
+      engineUpdate.phase === "current";
   return (
     <div className="facts settings-card">
       {version && (

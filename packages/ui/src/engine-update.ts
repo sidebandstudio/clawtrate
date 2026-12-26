@@ -156,6 +156,8 @@ const FAILURES: Record<
   },
 };
 
+export const canRetryEngineCheck = (reason: EngineUpdateFailure): boolean => FAILURES[reason].retry;
+
 const whyOf = (reason: EngineUpdateFailure, connection: ClawtrateState["connection"]): string => {
   const { why, there } = FAILURES[reason];
   const say = updatedElsewhere(connection) === null ? why : (there ?? why);
@@ -184,7 +186,7 @@ const checkFailed = (
   { reason, detail }: Extract<EngineUpdateState, { phase: "failed" }>,
   connection: ClawtrateState["connection"],
 ): EngineCard => {
-  const { retry, otherWays } = FAILURES[reason];
+  const { otherWays } = FAILURES[reason];
   const on = machineName(connection);
   const there = updatedElsewhere(connection);
   const line =
@@ -197,7 +199,9 @@ const checkFailed = (
     title: there ? `Couldn't check for updates on ${there}.` : "Couldn't check for updates.",
     ...(line !== undefined && { line }),
     ...(otherWays && { otherWays: on }),
-    actions: retry ? [{ label: "Try again", send: "check", filled: true }] : [],
+    actions: canRetryEngineCheck(reason)
+      ? [{ label: "Try again", send: "check", filled: true }]
+      : [],
   };
 };
 
@@ -257,8 +261,8 @@ export function workingBots(
 }
 
 /**
- * The card for where the update stands; null while the engine isn't behind and none is under way,
- * and for a person who may not update it.
+ * An engine behind the app, the result of a check, or an update under way.
+ * A person who may not update it sees no card.
  */
 export function engineCard(
   behind: Behind | null | undefined,
@@ -377,10 +381,39 @@ export function engineCard(
         };
       }
     }
-  if (!behind) return null;
-  const title = it
-    ? `Clawtrate ${behind.version} on ${on} is older than this app (${behind.app})`
-    : `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  let title: string;
+  if (behind) {
+    title = it
+      ? `Clawtrate ${behind.version} on ${on} is older than this app (${behind.app})`
+      : `Engine ${behind.version} is behind Clawtrate ${behind.app}`;
+  } else {
+    // A check on the computer's page can find a release newer than the app too.
+    const { connection } = state;
+    if (
+      !connection.engine ||
+      connection.bundledEngine ||
+      connection.status !== "connected" ||
+      connection.saved ||
+      !connection.canManage ||
+      !connection.serverVersion
+    )
+      return null;
+    if (
+      update?.phase === "failed" &&
+      !update.asked &&
+      !update.ssh &&
+      !canRetryEngineCheck(update.reason)
+    )
+      return checkFailed(update, connection);
+    if (
+      update?.phase !== "available" ||
+      update.current !== connection.serverVersion ||
+      !update.newest ||
+      update.newest === update.current
+    )
+      return null;
+    title = `Engine ${update.newest} is available`;
+  }
   // The check is out: nothing is offered until the engine answers it.
   if (update === undefined || unasked(update) || update.phase === "checking")
     return { title, actions: [] };

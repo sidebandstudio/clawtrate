@@ -91,7 +91,7 @@ import { OwnMark } from "./OwnMark.tsx";
 import { cannotMark } from "./own-mark-words.ts";
 import { PairedDevices } from "./PairedDevices.tsx";
 import { useComputerName } from "./ComputerName.tsx";
-import { BACKGROUND_WORDS, botsInApp, notYetOf } from "../background-engine.ts";
+import { BACKGROUND_WORDS, backgroundShown, botsInApp, notYetOf } from "../background-engine.ts";
 import { FIRST_RUN_WORDS } from "./first-run-words.ts";
 import { LaptopIcon, ServerIcon } from "./machine-icons.tsx";
 import { AllowMovesRow, MoveBotsRow } from "./MoveBots.tsx";
@@ -1090,7 +1090,7 @@ export function MachinePage({
       <ComputerBots machine={machine} />
       {live &&
         isThisMac(machine) &&
-        (machine.thisMac || connection.scopes.includes("owner")) &&
+        (backgroundShown(connection, botHomes) || connection.scopes.includes("owner")) &&
         pages && <MacUse pages={pages} />}
       {/* On this Mac's own page too: the app may be a device of its background engine. */}
       {machine.current && (

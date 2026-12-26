@@ -308,6 +308,37 @@ describe("F-790: the engine's update card", () => {
       });
   });
 
+  it("#5505: a separate engine on the app's version offers its newer release and waits for busy bots", () => {
+    const connection = { serverVersion: "0.1.0", canManage: true };
+    const offer = { phase: "available", current: "0.1.0", newest: "0.2.0" } as const;
+    const live = at(offer, 0, "done", connection);
+    expect(engineCheckDue(null, live)).toBe(false);
+    expect(engineCard(null, live)).toMatchObject({
+      title: "Clawtrate 0.2.0 is available for Devbox",
+      actions: [{ label: "Update Clawtrate on Devbox", send: "update" }],
+    });
+    expect(
+      engineCard(null, at(offer, 1, "running", { ...connection, scopes: ["owner"] })),
+    ).toMatchObject({
+      title: "Engine 0.2.0 is available",
+      actions: [
+        { label: "Update when it finishes", send: "update" },
+        { label: "Update now", send: "now" },
+      ],
+    });
+    for (const change of [
+      { status: "reconnecting" },
+      { saved: { at: 1, tasks: [], url: null } },
+      { serverVersion: "0.0.9" },
+      { bundledEngine: true },
+      { canManage: false },
+      { onlyReads: true },
+      { cantRunComputer: true },
+    ] satisfies Partial<ClawtrateState["connection"]>[]) {
+      expect(engineCard(null, at(offer, 0, "done", { ...connection, ...change }))).toBeNull();
+    }
+  });
+
   it("is not there while the engine isn't behind and nothing is under way", () => {
     expect(engineCard(null, at())).toBeNull();
     expect(engineCard(null, at({ phase: "current", current: "0.1.0" }))).toBeNull();
@@ -326,6 +357,19 @@ describe("#5412: the card of an engine too old to be asked, on a computer added 
     engineCard(behind, at(update, busy, "running", machine(list)));
   const title = "Clawtrate 0.0.9 on Devbox is older than this app (0.1.0)";
   const refused = { phase: "failed", reason: "not-available" } as const;
+
+  it("#5505: an unsupported check explains other ways without offering an unconfirmed SSH update", () => {
+    const connection = { ...machine([kept]), serverVersion: "0.1.0", canManage: true };
+    for (const reason of ["not-available", "not-supported"] as const) {
+      const state = at({ phase: "failed", reason }, 0, "done", connection);
+      expect(engineCheckDue(null, state)).toBe(false);
+      expect(engineCard(null, state)).toMatchObject({
+        title: "Couldn't check for updates on Devbox.",
+        otherWays: "Devbox",
+        actions: [],
+      });
+    }
+  });
 
   it("offers the update over SSH, and never to wait for the bots", () => {
     for (const update of [

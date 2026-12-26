@@ -387,6 +387,63 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(computer.getByText("Update available", { exact: true })).toBeVisible();
     });
 
+    test("#5505: View updates opens the release offered by an engine on the app's version", async ({
+      page,
+    }) => {
+      const settings = await inSettings(
+        page,
+        "dark",
+        ["Computers"],
+        "&updates=nothing-newer&engineupdate=ready",
+      );
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, scopes: ["owner", "manage"], serverVersion: "0.1.0" },
+          engineUpdate: { phase: "available", current: "0.1.0", newest: "0.2.0" },
+        }));
+      });
+      await settings.locator('[data-machine="here"] .mh-open').click();
+      await settings
+        .getByTestId("machine-page")
+        .getByRole("button", { name: "View updates" })
+        .click();
+      const card = settings.locator(".engine-update");
+      await expect(card).toContainText("Engine 0.2.0 is available");
+      await expect(card.getByRole("button")).toHaveText(["Update engine"]);
+    });
+
+    test("#5505: when a computer cannot check, View updates leads to its SSH option", async ({
+      page,
+    }) => {
+      const settings = await inSettings(
+        page,
+        "dark",
+        ["Computers"],
+        "&updates=nothing-newer&engineupdate=older-ssh",
+      );
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, computer: "Devbox" },
+          engineUpdate: { phase: "failed", reason: "not-available" },
+        }));
+      });
+      await settings.locator('[data-machine="ssh"] .mh-open').click();
+      const computer = settings.getByTestId("machine-page");
+      await expect(computer).toContainText("Couldn't check for updates.");
+      await computer.getByRole("button", { name: "View updates" }).click();
+      await expect(settings.locator(".engine-update").getByRole("button")).toHaveText([
+        "Update Clawtrate on Devbox",
+      ]);
+    });
+
     test("Machines › This Mac › Details: its version alone", async ({ page }) => {
       const settings = await openSettings(page, "Computers");
       await settings.locator('[data-machine="here"] .mh-open').click();
