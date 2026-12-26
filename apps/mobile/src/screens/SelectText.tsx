@@ -10,7 +10,7 @@
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
 import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
@@ -67,18 +67,25 @@ export function SelectText({
     offersSend: () => boolean;
     /** False when the draft can't take another. */
     onAdd: (passage: Passage, comment: string) => boolean;
-    /** Why it didn't go, or null once sent. */
-    onSend: (passage: Passage, comment: string) => Promise<string | null>;
+    /** Why it didn't go, or null once sent; `shown` says whether this sheet is still there. */
+    onSend: (passage: Passage, comment: string, shown: () => boolean) => Promise<string | null>;
   } | null;
   onClose: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [quoting, setQuoting] = useState<{ passage: Passage; sends: boolean } | null>(null);
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   // Only a whole reply's words can be checked against the engine's.
   const passage =
     quote && result && result.failure === undefined && selection
@@ -150,11 +157,12 @@ export function SelectText({
                 autoFocus
                 multiline
                 value={comment}
+                // The sheet closes once it is sent: words typed meanwhile would go with it.
+                editable={!quoteSending}
                 maxLength={MAX_QUOTE_CHARS}
                 placeholder={QUOTE_WORDS.comment}
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
-                keyboardAppearance={scheme}
                 onChangeText={setComment}
                 style={{
                   maxHeight: 120,
@@ -192,11 +200,14 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
-                      void quote.onSend(quoting.passage, comment).then((refused) => {
-                        setQuoteSending(false);
-                        if (refused === null) onClose();
-                        else setQuoteNote(refused);
-                      });
+                      void quote
+                        .onSend(quoting.passage, comment, () => mounted.current)
+                        .then((refused) => {
+                          if (!mounted.current) return;
+                          setQuoteSending(false);
+                          if (refused === null) onClose();
+                          else setQuoteNote(refused);
+                        });
                     }}
                   />
                 )}
@@ -213,7 +224,6 @@ export function SelectText({
       editable={false}
       multiline
       scrollEnabled={whole}
-      keyboardAppearance={scheme}
       onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
       style={{
         ...(whole ? { flex: 1, textAlignVertical: "top" } : {}),

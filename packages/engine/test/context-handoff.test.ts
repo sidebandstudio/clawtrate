@@ -55,10 +55,12 @@ vi.mock("../src/bots/index.ts", async (importOriginal) => {
   const original = await importOriginal<typeof Bots>();
   return {
     ...original,
+    linkAfterSkillEdit(...args: Parameters<typeof original.linkAfterSkillEdit>) {
+      // The helper has its list. A settings edit cannot start a second helper for this bot.
+      if (!skillSteps.planned) original.linkAfterSkillEdit(...args);
+    },
     async linkBotSkills(...args: Parameters<typeof original.linkBotSkills>) {
       const signal = args[3];
-      // The helper has its list. A settings edit cannot start a second helper for this bot.
-      if (skillSteps.planned && signal === undefined) return [];
       const planned = skillSteps.planned ? await original.linkBotSkills(...args) : undefined;
       if (skillSteps.held && signal?.aborted !== true) {
         await new Promise<void>((resolve) => {

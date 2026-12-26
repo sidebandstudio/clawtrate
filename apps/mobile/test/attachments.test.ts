@@ -484,7 +484,7 @@ describe("the line about lost files, emptied early or sent and refused", () => {
       }),
     });
 
-  it("a field emptied before the kept drafts are read ends the line, as one emptied after does", async () => {
+  it("#5919: a field emptied before the kept drafts are read keeps the kept words and their line, which it never showed", async () => {
     const storage = kept();
     const read = deferred<void>();
     const drafts = createDrafts({
@@ -497,7 +497,7 @@ describe("the line about lost files, emptied early or sent and refused", () => {
     drafts.set(A, "");
     read.resolve();
     await drafts.ready;
-    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["", false]);
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["Check the shelf", true]);
   });
 
   it("a send refused brings the line back with its words, unless the draft was emptied since", async () => {

@@ -478,8 +478,14 @@ export function recheckFolder(
   if (row?.status !== "ready" && row?.failure !== "missing") return;
   const back = row.failure === "missing" && process.platform === "win32";
   const folder = join(botsRoot, botId);
-  const seen = back ? folderSeen(folder) : undefined;
+  let seen: ReturnType<typeof folderSeen>;
   if (back) {
+    try {
+      seen = folderSeen(folder);
+    } catch {
+      // Without a confirmed folder the bot stays missing. Let the scheduler decide the slot.
+      return;
+    }
     if (seen === undefined) return;
     if (signal !== undefined) {
       return carriesLinksOut(folder, false, seen).then((unsafe) => {

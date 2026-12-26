@@ -25,6 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { folderLook } from "../../../agents/src/claude/plain.ts";
 import {
   JUNCTIONS_TIMEOUT_MS,
   type Lacking,
@@ -210,6 +211,20 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     expect(readFileSync(join(folder, ".agents", "skills", "alpha", "SKILL.md"), "utf8")).toBe(
       "# alpha, changed\n",
     );
+  });
+
+  it("#2112: archiving a skill leaves its junction without changing Ask before changes", async () => {
+    const { root, id, folder } = setUp(["alpha"]);
+    const env = { USERPROFILE: root, HOME: root };
+    expect(await linkBotSkills(root, id)).toEqual([]);
+    const link = join(folder, ".claude", "skills", "alpha");
+    const before = entryOf(link);
+    expect(await folderLook(folder, env)).toBe("plain");
+    const archived = removeSkill(root, id, "alpha", 1000);
+    expect(existsSync(join(folder, "archive", "skills", archived, "SKILL.md"))).toBe(true);
+    expect(existsSync(join(folder, "skills", "alpha"))).toBe(false);
+    expect(entryOf(link)).toBe(before);
+    expect(await folderLook(folder, env)).toBe("plain");
   });
 
   it("#2112: links a skill with spaces and non-ASCII letters in its name", async () => {

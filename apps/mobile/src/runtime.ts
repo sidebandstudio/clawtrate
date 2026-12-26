@@ -414,6 +414,8 @@ function createRuntime(
   const away = (background: boolean) => {
     if (!background) {
       leaving?.();
+      // The Keychain refuses drafts while the phone is locked; what it refused then goes again.
+      void drafts.reload().catch(() => {});
       // A socket opened again tells the engine on its own (`push.connected`).
       push?.foreground(!suspended);
       if (suspended) engine!.retry();

@@ -170,7 +170,7 @@ const HELPER_START =
   "env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot },";
 const HELPER_ARGS =
   'const ARGS = [ "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", ' +
-  'Buffer.from(SCRIPT, "utf16le").toString("base64"), ];';
+  'Buffer.from(SCRIPT.replace(/^[ \\t]*#.*\\n|^[ \\t]+/gm, ""), "utf16le").toString("base64"), ];';
 
 /** The only calls the helper's script declares, all of Windows' own ntdll. */
 const HELPER_CALLS = [

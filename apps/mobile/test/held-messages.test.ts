@@ -288,15 +288,20 @@ const itemOf = (chat: EngineChat, role: "user" | "assistant") =>
   chat.me.client.state.transcripts[chat.key]!.items.find((item) => item.role === role)!;
 
 /**
- * The task's chat over the engine's client, drawn from its state as it changes; `refuse` stands in
- * for the runtime's answer to a command.
+ * The task's chat over the engine's client, drawn from its state as it changes; `refuse` and
+ * `answer` stand in for the runtime's answer to a command, and `storage` is where its drafts are
+ * kept.
  */
 async function drawEngine(
   chat: EngineChat,
-  screen: Screen & { refuse?: (command: BridgeCommand) => Error | null } = {},
+  screen: Screen & {
+    refuse?: (command: BridgeCommand) => Error | null;
+    answer?: (command: BridgeCommand) => Promise<unknown> | null;
+    storage?: ReturnType<typeof memoryStorage>;
+  } = {},
 ): Promise<Drawn> {
   const client = chat.me.client;
-  const drafts = createDrafts(memoryStorage(), client.store);
+  const drafts = createDrafts(screen.storage ?? memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
   const secrets = createSecrets();
   secrets.learn("connection", JSON.stringify({ token: SECRET }));
@@ -305,7 +310,8 @@ async function drawEngine(
     send: (command: BridgeCommand) => {
       commands.push(command);
       const refused = screen.refuse?.(command);
-      return refused ? Promise.reject(refused) : chat.session.apply(command);
+      if (refused) return Promise.reject(refused);
+      return screen.answer?.(command) ?? chat.session.apply(command);
     },
     redact: secrets.redact,
     redactExcerpt: secrets.excerpt,
@@ -1269,6 +1275,99 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, all(drawn, "turn-bot")[0]!);
     await choose("Select Text");
     expect(all(drawn, "select-text")).toHaveLength(1);
+  });
+});
+
+describe("words in the quote bar (#5921)", () => {
+  const REPLY = "Check the cache first.\n\nThen check the cache again before deploying to staging.";
+  const PASSAGE = "Check the cache";
+  const REFUSED = "The engine is busy. Try again.";
+
+  /** The task's chat, whose message sends wait for the test's answer. */
+  async function quoteChat(storage?: ReturnType<typeof memoryStorage>) {
+    const chat = await onEngine({ reply: REPLY });
+    const answer = deferred<{ messageId: string }>();
+    const drawn = await drawEngine(chat, {
+      answer: (command) => (command.type === "sendMessage" ? answer.promise : null),
+      ...(storage && { storage }),
+    });
+    return { chat, answer, drawn };
+  }
+  /** Quote the passage in the reply with a comment, in the bar above the keyboard. */
+  async function quoteInBar(drawn: Drawn, comment: string) {
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: 0, end: PASSAGE.length },
+      });
+    });
+    await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
+  }
+
+  it("#5921: the bar's comment can't be typed in while its quote sends, and is kept when it is refused", async () => {
+    const { answer, drawn } = await quoteChat();
+    await quoteInBar(drawn, "Is this right?");
+    expect(one(drawn, "quote-comment").props.editable).toBe(true);
+    await press(one(drawn, "quote-send"));
+    expect(one(drawn, "quote-comment").props.editable).toBe(false);
+    await act(async () => answer.reject(new Error(REFUSED)));
+    expect(textOf(one(drawn, "quote-note"))).toBe(REFUSED);
+    expect(one(drawn, "quote-comment").props).toMatchObject({
+      editable: true,
+      value: "Is this right?",
+    });
+  });
+
+  it("#5921: Select Text's quote comment can't be typed in while its quote sends", async () => {
+    const { answer, drawn } = await quoteChat();
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    await act(async () => one(drawn, "quote-comment").props.onChangeText("Is this right?"));
+    expect(one(drawn, "quote-comment").props.editable).toBe(true);
+    await press(one(drawn, "quote-send"));
+    expect(one(drawn, "quote-comment").props.editable).toBe(false);
+    await act(async () => answer.resolve({ messageId: "m-quoted" }));
+    expect(all(drawn, "quote-sheet")).toHaveLength(0);
+  });
+
+  it("#5921: a quote refused after the person went to another computer goes back to its own chat, with its comment", async () => {
+    const { answer, drawn } = await quoteChat();
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-send"));
+    // Another computer: the bar goes while the quote is on its way.
+    await drawn.update({
+      state: (state) => ({
+        ...state,
+        connection: { ...state.connection, gatewayId: "engine-elsewhere" },
+      }),
+    });
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    await act(async () => answer.reject(new Error(REFUSED)));
+    // Back on the first computer, it waits in the chat's box.
+    await drawn.update({});
+    expect(all(drawn, "composer-quote")).toHaveLength(1);
+    expect(textOf(one(drawn, "composer-quote"))).toContain(PASSAGE);
+    expect(textOf(one(drawn, "composer-quote-note"))).toBe("Is this right?");
+  });
+
+  it("#5921: a quote sent from the bar comes back to its chat's box when iOS ends the app before the engine answers", async () => {
+    const storage = memoryStorage();
+    const { chat, drawn } = await quoteChat(storage);
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-send"));
+    await act(() => sleep(20));
+    // iOS ends the app: the next launch reads what the store kept.
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const back = await drawEngine(chat, { storage: kept });
+    await act(() => back.drafts.ready);
+    expect(one(back, "composer-field").props.value).toBe(`> ${PASSAGE}\n\nIs this right?`);
+    expect(all(back, "composer-returned")).toHaveLength(1);
   });
 });
 

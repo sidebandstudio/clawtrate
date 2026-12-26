@@ -23,7 +23,9 @@ import {
   checkBots,
   createBot,
   linkBotSkills,
+  purgeRemovedBot,
   recheckFolder,
+  removeBot,
   type EffectHandler,
   type EngineRecord,
   type Shell,
@@ -123,6 +125,30 @@ function everyEntry(folder: string): Record<string, string> {
 }
 
 describe.runIf(process.platform === "win32")("a bot's skill links when its folder returns", () => {
+  it("#2112: deleting a bot for good never follows junctions to another bot's skills", () => {
+    const root = tempDir("bots-");
+    const first = createBot(root, { name: "First", agent: "codex" });
+    const other = createBot(root, { name: "Other", agent: "codex" });
+    addSkillFile(root, other.id, ["skills", "alpha", "SKILL.md"], bytes("# Keep this"));
+    const folder = join(root, other.id);
+    const target = join(folder, "skills", "alpha");
+    expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe("# Keep this");
+    const before = everyEntry(folder);
+    for (const place of [".claude", ".agents"]) {
+      const at = join(root, first.id, place, "skills");
+      mkdirSync(at, { recursive: true });
+      symlinkSync(target, join(at, "alpha"), "junction");
+    }
+    const entry = removeBot(root, first.id, 1000);
+    const removed = join(root, ".removed", entry);
+    for (const place of [".claude", ".agents"]) {
+      expect(readlinkSync(join(removed, place, "skills", "alpha"))).toBe(target);
+    }
+    expect(purgeRemovedBot(root, entry)).toBe("deleted");
+    expect(existsSync(removed)).toBe(false);
+    expect(everyEntry(folder)).toEqual(before);
+  });
+
   it("F-762: Check again leaves a returned folder missing while a skill link leads outside it", async () => {
     const e = await engine();
     const botId = await e.ready();

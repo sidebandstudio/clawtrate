@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { join, win32 } from "node:path";
 import { expect, it, vi } from "vitest";
 import { APP_ID, builderConfig } from "../../packaging/config.ts";
+import { WINDOWS_INSTALL_KEY } from "../../src/main/update/build-info.ts";
 import type { VerifiedArtifact } from "../../src/main/update/install.ts";
 import {
   WINDOWS_INSTALLER_ARGUMENTS,
@@ -206,6 +207,7 @@ it("#309: the helper reads the key the pinned installer registers, for the folde
   };
   expect(builderConfig({}, "45.3.2").appId).toBe(APP_ID);
   const guid = UUID.v5(APP_ID, UUID.parse(namespace!));
+  expect(WINDOWS_INSTALL_KEY).toBe(`Software\\${guid}`);
 
   // A custom folder with spaces and symbols goes to the helper as a value, never into the script.
   const custom = "D:\\Program Files (x86)\\Tools & Apps\\Claw+trate #1 $x 'q'\\Clawtrate.exe";

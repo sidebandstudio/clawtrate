@@ -5,7 +5,7 @@
 // programs look; nothing outside the bot's folder is opened.
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { addSkillFile, linkBotSkills, ownSkillFiles, readBotFile } from "./index.ts";
+import { addSkillFile, linkAfterSkillEdit, ownSkillFiles, readBotFile } from "./index.ts";
 import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
@@ -80,7 +80,7 @@ export function addSkill(
   if (!addSkillFile(root, id, parts, new TextEncoder().encode(file))) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
-  void linkBotSkills(root, id).catch(() => {});
+  linkAfterSkillEdit(root, id);
 }
 
 /**
@@ -125,6 +125,6 @@ export function restoreSkill(root: string, id: string, archived: string): string
   }
   const skills = walk(folder, ["skills"], true)!;
   renameSync(kept.at(-1)!.path, join(skills.at(-1)!.path, name));
-  void linkBotSkills(root, id).catch(() => {});
+  linkAfterSkillEdit(root, id);
   return name;
 }

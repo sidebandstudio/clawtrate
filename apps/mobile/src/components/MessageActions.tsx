@@ -58,7 +58,7 @@ import {
 import { quotedAs } from "../../../../packages/ui/src/whose.ts";
 import { elsewhere, refusalWords, sendWait, waitWords } from "../presentation/composer.ts";
 import { useView } from "../../../../packages/ui/src/actions/view-state.ts";
-import { addQuote, quotesAt } from "../../../../packages/ui/src/quotes.ts";
+import { addQuote, bringBack, quotesAt } from "../../../../packages/ui/src/quotes.ts";
 import { passageRange, quickSendOffered, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { GATEWAY_APPEARANCE } from "../presentation/gateway-state.ts";
 import { createLast, useCurrent } from "../presentation/kept.ts";
@@ -532,24 +532,36 @@ export function useMessageActions({
           cut: passage.cut,
           reply: { messageId, at: passage.at, comment },
         }) === "added",
-      // Only the passage and its comment go: no words, files or links of the draft.
-      onSend: async (passage: Passage, comment: string) => {
+      // Only the passage and its comment go: no words, files or links of the draft. `shown`: the
+      // bar or sheet it was sent from is still there to say why it didn't go.
+      onSend: async (passage: Passage, comment: string, shown: () => boolean) => {
         const waits = sendWait(opened, client.store.get());
         if (waits) return waitWords(waits, client.store.get().connection);
         if (!still({ taskKey, stamp: opened }, true)) return QUOTE_WORDS.cantSend;
+        const quote = reply(passage, comment);
+        // Kept as the draft's words until the engine takes it, so iOS ending the app loses none
+        // (`drafts.hold`); never over words that came back to the draft meanwhile.
+        const held =
+          drafts.get(draft) || drafts.chip(draft)
+            ? null
+            : drafts.hold(draft, withQuote("", passage.text) + comment);
         try {
-          await send({
+          const { messageId } = await send({
             type: "sendMessage",
             key: taskKey,
             text: "",
             mode: "auto",
             attachmentIds: [],
-            quotes: [reply(passage, comment)],
+            quotes: [quote],
           });
+          held?.sent(taskKey, messageId);
           return null;
         } catch (error) {
+          held?.release();
           // Sent with no answer: it stays in the chat on its way, never offered to go twice.
           if (unansweredSend(error)) return null;
+          // No bar left to say so: it waits in its own chat's box, as a refused send's quotes do.
+          if (!shown()) bringBack(place, [], [{ ...quote, from: botName }]);
           return refusalWords(error, redact);
         }
       },
@@ -696,7 +708,7 @@ export function useMessageActions({
         sends={openQuote.sends}
         canUse={() => !!messageAtPress(openQuote.messageId, openQuote.bubbleKey)}
         onAdd={(comment) => inlineOps.onAdd(openQuote.passage, comment)}
-        onSend={(comment) => inlineOps.onSend(openQuote.passage, comment)}
+        onSend={(comment, shown) => inlineOps.onSend(openQuote.passage, comment, shown)}
         onCancel={() => setQuoting(null)}
       />
     ),

@@ -3,7 +3,7 @@
 // person's sent message, each a bar that jumps back to the passage in its reply.
 
 import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/core";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { Pressable, TextInput, View } from "react-native";
 import type { HeldQuote } from "../../../../packages/ui/src/quotes.ts";
 import { QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
@@ -65,7 +65,7 @@ function DraftQuote({
   onEdit: (comment: string) => void;
   onRemove: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const { redact } = useRuntime();
   const comment = quote.reply?.comment ?? "";
   const bot = redact(quote.title);
@@ -123,7 +123,6 @@ function DraftQuote({
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Edit comment"
-          keyboardAppearance={scheme}
           onChangeText={onEdit}
           style={{
             fontFamily: FONTS.regular,
@@ -230,13 +229,21 @@ export function InlineQuoteBar({
   sends: boolean;
   canUse?: (() => boolean) | undefined;
   onAdd: (comment: string) => boolean;
-  onSend: (comment: string) => Promise<string | null>;
+  /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
+  onSend: (comment: string, shown: () => boolean) => Promise<string | null>;
   onCancel: () => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   return (
     <View style={{ paddingHorizontal: S["space-3"], paddingBottom: S["space-2"] }}>
@@ -278,11 +285,12 @@ export function InlineQuoteBar({
           autoFocus
           multiline
           value={comment}
+          // The bar closes once it is sent: words typed meanwhile would go with it.
+          editable={!sending}
           maxLength={MAX_QUOTE_CHARS}
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Comment"
-          keyboardAppearance={scheme}
           onChangeText={setComment}
           style={{
             maxHeight: 84,
@@ -336,7 +344,8 @@ export function InlineQuoteBar({
                 if (canUse?.() === false) return;
                 setSending(true);
                 setNote(null);
-                void onSend(comment).then((refused) => {
+                void onSend(comment, () => mounted.current).then((refused) => {
+                  if (!mounted.current) return;
                   setSending(false);
                   if (refused === null) onCancel();
                   else setNote(refused);

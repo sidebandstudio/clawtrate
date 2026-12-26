@@ -377,7 +377,11 @@ describe("a chip in the draft (F-073)", () => {
       "for Boston",
       WEATHER.insert,
     ]);
-    expect([second.get("g|taken"), second.chip("g|taken")]).toEqual(["kept", null]);
+    // What was kept stays, with its own chip (#5919).
+    expect([second.get("g|taken"), second.chip("g|taken")?.insert]).toEqual([
+      "kept",
+      STATUS.insert,
+    ]);
     // One more than the most kept: the oldest of what was kept gave way.
     expect(second.get("g|kept-1")).toBe("");
   });
