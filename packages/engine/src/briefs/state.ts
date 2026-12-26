@@ -15,13 +15,19 @@ import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
 import { listedPrompt } from "../devices/accounts.ts";
 import { waitingFor } from "../devices/waits.ts";
-import { allKeptFrom, cantBeGiven, passNamedReads } from "../connections/google-models.ts";
+import {
+  allKeptFrom,
+  cantBeGiven,
+  googleReadAll,
+  passNamedReads,
+} from "../connections/google-models.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolContext } from "../tools/tool.ts";
 import { turnAsks, wordsCount } from "../turns/speaker.ts";
 import { memberWrote } from "../turns/task-result.ts";
 import type { Payload, Projector, Reader, StateView } from "../types.ts";
-import { BRIEF_READS, type BriefRead } from "../checkins/state.ts";
+import { fireCommandId, TICK_MS } from "../checkins/scheduler.ts";
+import { BRIEF_READS, type BriefRead, type CheckIn } from "../checkins/state.ts";
 import type { BriefCount, BriefSection, BriefSummary } from "../wire/frames.ts";
 
 export type {
@@ -345,8 +351,13 @@ function sinceOf(
   db: DatabaseSync,
   checkInId: string | null,
   taskId: string,
-  turnId: string,
+  turn: string | number,
 ): { since: number; started: number; elsewhere: boolean } | undefined {
+  // A local scheduled brief can check its publication window just before making a turn.
+  const current =
+    typeof turn === "string"
+      ? "(SELECT started_at, works_on FROM turns WHERE id = :turn)"
+      : "(SELECT :at AS started_at, NULL AS works_on)";
   const whose =
     checkInId === null
       ? "messages.task_id = :task"
@@ -356,11 +367,14 @@ function sinceOf(
       `SELECT
          started_at AS started, works_on,
          (SELECT MAX(turns.started_at) FROM messages JOIN turns ON turns.id = messages.turn_id
-           WHERE messages.brief_json IS NOT NULL AND turns.id <> :turn AND ${whose}
+           WHERE messages.brief_json IS NOT NULL AND turns.id IS NOT :turn AND ${whose}
              AND (turns.works_on IS NULL) = (current.works_on IS NULL)) AS last
-       FROM turns AS current WHERE current.id = :turn`,
+       FROM ${current} AS current`,
     )
-    .get(checkInId === null ? { task: taskId, turn: turnId } : { id: checkInId, turn: turnId });
+    .get({
+      ...(checkInId === null ? { task: taskId } : { id: checkInId }),
+      ...(typeof turn === "string" ? { turn } : { turn: null, at: turn }),
+    });
   if (row?.started == null) return undefined;
   const started = Number(row.started);
   return {
@@ -401,13 +415,50 @@ export function briefMaterial(
       : (JSON.parse(String(checkIn.reads_json)) as BriefRead[]).map((read) => read.kind);
   const window = sinceOf(db, checkInId, taskId, turnId);
   if (window === undefined) return undefined;
-  const { since, started } = window;
   // Its day is told in its routine's own time zone, as its lines give times; with no routine, in
   // the one its hand-off keeps, or that it was asked in.
   const timeZone =
     checkIn === undefined
       ? (kept?.timeZone ?? asked?.timeZone ?? "UTC")
       : lineZone(JSON.parse(String(checkIn.schedule_json)) as Schedule);
+  return selectMaterial(
+    db,
+    state,
+    botId,
+    taskId,
+    {
+      checkInId,
+      ...(checkIn === undefined ? {} : { name: String(checkIn.name) }),
+      timeZone,
+      reads,
+      read: { since: window.since, bots: 0 },
+    },
+    window.started,
+    window.elsewhere,
+    turnId,
+    kept,
+    unasked,
+  );
+}
+
+function selectMaterial(
+  db: DatabaseSync,
+  state: StateView,
+  botId: string,
+  taskId: string,
+  out: BriefMaterial,
+  started: number,
+  elsewhere: boolean,
+  turnId?: string,
+  kept?: BriefHandoff,
+  unasked = false,
+): BriefMaterial {
+  const {
+    checkInId,
+    timeZone,
+    reads,
+    read: { since },
+  } = out;
   // Filter before each limit. A later reply, file or task could otherwise displace a live
   // source from the first list before asHanded gets to check it. A null list is the first read.
   const ids = (kind: HandedSource["kind"], list?: TaskList) => {
@@ -421,7 +472,7 @@ export function briefMaterial(
   const theirs = waitingFor(state, taskId);
   const params: Record<string, string | number | null> = {
     brief: botId,
-    ownOnly: Number(window.elsewhere),
+    ownOnly: Number(elsewhere),
     since,
     task: taskId,
     routine: checkInId,
@@ -444,13 +495,6 @@ export function briefMaterial(
       .all(Object.fromEntries(Object.entries(params).filter(([key]) => sql.includes(`:${key}`))));
   const count = (what: string, from: string) =>
     Number(all(`SELECT COUNT(${what}) AS n ${from}`)[0]?.n);
-  const out: BriefMaterial = {
-    checkInId,
-    ...(checkIn === undefined ? {} : { name: String(checkIn.name) }),
-    timeZone,
-    reads,
-    read: { since, bots: 0 },
-  };
   const counted = (list: unknown[], total: number): BriefCount => ({
     handed: list.length,
     total,
@@ -702,9 +746,158 @@ const toHandoff = (row: Row): BriefHandoff => ({
 export interface BriefView {
   /** What the turn was handed for a brief; undefined for a turn handed none. */
   briefHandoff(turnId: string): BriefHandoff | undefined;
+  /** Only a conclusive empty read may suppress the turn. */
+  emptyBrief(this: StateView, checkIn: CheckIn, at: number): boolean;
 }
 
 export const briefView = (db: DatabaseSync): BriefView => ({
+  emptyBrief(checkIn, at) {
+    try {
+      if (
+        !checkIn.taskId ||
+        !checkIn.reads?.length ||
+        (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-empty") ||
+        this.bot(checkIn.botId)?.worksOn !== null ||
+        wordsCount(this) ||
+        this.task(checkIn.taskId)?.archivedAt !== null ||
+        this.activeTurns(checkIn.taskId).length ||
+        this.pendingRetries({ taskId: checkIn.taskId }).length ||
+        googleReadAll(db).length
+      )
+        return false;
+      const last = this.lastSentRun(checkIn.id);
+      if (!last?.turnId) return false;
+      const turn = this.turn(last.turnId);
+      if (turn?.status !== "finished" || turn.taskId !== checkIn.taskId) return false;
+      // SQLite accepts some JSON that the runner cannot read from this chat.
+      this.messages(checkIn.taskId);
+      // Match the stored reply to the actual publication of this revision. Pruned events
+      // and manual runs give us no evidence for skipping the next scheduled brief.
+      const previous = db
+        .prepare(
+          `SELECT fired.sequence, turns.started_at FROM events AS fired
+           JOIN turns ON turns.id = json_extract(fired.payload_json, '$.run.turnId')
+           JOIN brief_handoffs AS hand ON hand.turn_id = turns.id
+           JOIN events AS handed ON handed.task_id = turns.task_id AND handed.sequence > fired.sequence
+             AND handed.kind = 'brief.handed'
+             AND json_extract(handed.payload_json, '$.turnId') = turns.id
+             AND json_extract(handed.payload_json, '$.sources') = hand.sources_json
+             AND json_extract(handed.payload_json, '$.read') = hand.read_json
+           JOIN events AS reply ON reply.task_id = turns.task_id AND reply.sequence > handed.sequence
+           JOIN messages ON messages.id = json_extract(reply.payload_json, '$.messageId')
+           WHERE fired.command_id = :command AND fired.kind = 'checkin.ran'
+             AND EXISTS (SELECT 1 FROM check_in_runs AS latest WHERE latest.check_in_id = :routine
+               AND latest.status = :status AND latest.fired_at = :lastRunAt)
+             AND NOT EXISTS (SELECT 1 FROM events AS newer
+               WHERE newer.task_id = turns.task_id AND newer.sequence > fired.sequence
+                 AND newer.kind = 'message.sent' AND json_extract(newer.payload_json, '$.checkInId') = :routine)
+             AND json_extract(fired.payload_json, '$.briefChange') = :revision
+             AND turns.id = :turn AND turns.works_on IS NULL
+             AND turns.ended_at BETWEEN turns.started_at AND :now
+             AND hand.check_in_id = :routine AND hand.task_id = turns.task_id
+             AND reply.kind = 'bot.message' AND messages.turn_id = turns.id
+             AND messages.task_id = turns.task_id AND messages.role = 'bot' AND messages.status = 'whole'
+             AND messages.text <> '' AND messages.text = json_extract(reply.payload_json, '$.text')
+             AND messages.brief_json = json_extract(reply.payload_json, '$.brief')
+             AND json_extract(messages.brief_json, '$.checkInId') = :routine
+             AND json_extract(messages.brief_json, '$.read') = hand.read_json
+             AND (hand.sources_json = '[]' OR json_array_length(messages.brief_json, '$.sections.needsYou')
+               + json_array_length(messages.brief_json, '$.sections.today')
+               + json_array_length(messages.brief_json, '$.sections.overnight') > 0)`,
+        )
+        .get({
+          command: fireCommandId(checkIn.id, last.slot),
+          status: checkIn.lastStatus,
+          lastRunAt: checkIn.lastRunAt,
+          revision: checkIn.changeId ?? null,
+          turn: last.turnId,
+          routine: checkIn.id,
+          now: at,
+        });
+      if (!previous) return false;
+      const { sequence, started_at: since } = previous;
+      if (typeof sequence !== "number" || typeof since !== "number" || since >= at) return false;
+      if (sinceOf(db, checkIn.id, checkIn.taskId, at)?.since !== since) return false;
+      const reads = checkIn.reads.map(({ kind }) => kind);
+      if (reads.some((kind) => !BRIEF_READS.includes(kind))) return false;
+      const task = checkIn.taskId;
+      const brief = checkIn.botId;
+      const timeZone = lineZone(checkIn.schedule);
+      // Another due check can advance during preparation, and the next tick may be a new day.
+      if (reads.includes("routines") && endOfDay(at, timeZone) - at <= TICK_MS) return false;
+      const material = selectMaterial(
+        db,
+        this,
+        brief,
+        task,
+        {
+          checkInId: checkIn.id,
+          name: checkIn.name,
+          reads,
+          timeZone,
+          read: { since, bots: 0 },
+        },
+        at,
+        false,
+      );
+      if (material.read.bots > 0 || material.kept) return false;
+      // A missing join, a clock reversal or an approval behind a question can all
+      // leave the ordinary hand-off empty without establishing that nothing happened.
+      if (
+        reads.includes("routines") &&
+        db
+          .prepare(
+            `SELECT 1 FROM check_ins LEFT JOIN bots ON bots.id = check_ins.bot_id
+             WHERE check_ins.enabled = 1 AND check_ins.removed_at IS NULL AND check_ins.id <> :routine
+               AND (bots.id IS NULL OR ((${OPEN_BOT}) AND
+                 (check_ins.next_run_at IS NULL OR check_ins.next_run_at <= :now))) LIMIT 1`,
+          )
+          .get({ routine: checkIn.id, brief, ownOnly: 0, now: at })
+      )
+        return false;
+      if (reads.some((kind) => kind !== "routines")) {
+        // A rolled-back clock can hide a new completion. The earlier fire event is
+        // still retained, so the log also holds every completion since that event.
+        // A routine can change purpose. Only its handoff identifies a past brief.
+        const uncertain = db
+          .prepare(
+            `SELECT 1 FROM tasks LEFT JOIN bots ON bots.id = tasks.bot_id
+           WHERE tasks.archived_at IS NULL AND (bots.id IS NULL OR (${OPEN_BOT})) AND (
+             (:overnight AND tasks.id <> :task AND (
+               (tasks.last_sequence > :sequence AND (
+                 NOT EXISTS (SELECT 1 FROM turns WHERE turns.task_id = tasks.id) OR
+                 EXISTS (SELECT 1 FROM events AS ended
+                   LEFT JOIN turns ON turns.task_id = ended.task_id
+                     AND turns.id = json_extract(ended.payload_json, '$.turnId')
+                   WHERE ended.task_id = tasks.id AND ended.sequence > :sequence
+                     AND ended.kind = 'turn.ended' AND NOT EXISTS (
+                       SELECT 1 FROM brief_handoffs WHERE turn_id = turns.id AND task_id = turns.task_id))
+               )) OR tasks.status IN ('running', 'queued') OR EXISTS (
+                 SELECT 1 FROM turns WHERE turns.task_id = tasks.id AND turns.status = 'finished'
+                   AND typeof(turns.ended_at) <> 'integer')))
+             OR (:tasks AND (tasks.status = 'failed' OR tasks.waiting_for = 'approval'))
+             OR EXISTS (SELECT 1 FROM requests WHERE requests.task_id = tasks.id
+               AND requests.status = 'open' AND ((:tasks AND requests.kind = 'approval')
+                 OR (:questions AND requests.kind = 'question')))
+           ) LIMIT 1`,
+          )
+          .get({
+            brief,
+            ownOnly: 0,
+            task,
+            sequence,
+            overnight: Number(reads.includes("overnight")),
+            tasks: Number(reads.includes("tasks")),
+            questions: Number(reads.includes("questions")),
+          });
+        if (uncertain) return false;
+      }
+      return true;
+    } catch {
+      // An inconclusive read must never silence the scheduled brief.
+      return false;
+    }
+  },
   briefHandoff(turnId) {
     const row = db.prepare("SELECT * FROM brief_handoffs WHERE turn_id = ?").get(turnId);
     return row === undefined ? undefined : toHandoff(row);

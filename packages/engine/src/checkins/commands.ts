@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { NOT_ONE_LINE } from "../bots/bot.ts";
 import { proposalReceipt } from "../briefs/propose.ts";
 import { runsIn } from "../devices/writes.ts";
@@ -204,6 +205,7 @@ function run(
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
   out?: { plan: PlanOut; at: number },
   ends?: string,
+  check?: { sameJob: boolean; at: number; prepared: boolean },
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -264,6 +266,14 @@ function run(
     ahead?.status === "running" && !ahead.stopRequested
       ? state.openRequests(ahead.taskId).filter((request) => request.turnId === ahead.id)
       : [];
+  const skipEmpty =
+    next != null &&
+    slot === due &&
+    keep &&
+    checkIn.madeBy === "person" &&
+    checkIn.schedule.kind === "cron" &&
+    checkIn.purpose === "brief" &&
+    checkIn.deliver?.skipEmpty === true;
   // Only for a run that is sent: where this one is skipped for another reason, that one waits on.
   const givesWay =
     lastTurn?.id === ends &&
@@ -335,6 +345,15 @@ function run(
         kind: "routine-plan-out",
         plan,
       });
+  } else if (check && (!check.sameJob || taskId === null)) {
+    // A pending slot cannot send a replacement job or make another chat for a deleted one.
+    status = "failed";
+    reason = "The routine or its chat changed while the brief was being prepared.";
+    taskId = null;
+  } else if (check?.prepared && skipEmpty && state.emptyBrief(checkIn, check.at)) {
+    status = "skipped-empty";
+    reason = "No updates.";
+    taskId = null;
   } else {
     // A bot's own check-in is its words, never the person's.
     const from = checkIn.madeBy === "bot" ? { fromBot: checkIn.botId } : {};
@@ -371,7 +390,8 @@ function run(
   };
   // The tools end that turn's question calls on it (`tools/server.ts`).
   const gaveWay = givesWay && status === "sent" ? { ends } : {};
-  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay };
+  const revision = skipEmpty && status === "sent" ? { briefChange: checkIn.changeId } : {};
+  const payload = { checkInId: checkIn.id, run: ran, fields, ...gaveWay, ...revision };
   events.push({ kind: "checkin.ran", payload });
   return { events, effects };
 }
@@ -432,14 +452,21 @@ function readsOf(value: unknown): BriefRead[] | undefined {
 }
 
 /** `value` as a brief's delivery, or why it is not one. */
-function deliveryOf(value: unknown): BriefDelivery | string {
+function deliveryOf(value: unknown, current?: BriefDelivery): BriefDelivery | string {
   if (!isObject(value)) return DELIVER_REFUSED;
   if ("email" in value) return NO_EMAIL;
   const keys = Object.keys(value).sort().join(",");
-  if (keys !== "chat,phone" || value.chat !== true || typeof value.phone !== "boolean") {
+  if (
+    (keys !== "chat,phone" && keys !== "chat,phone,skipEmpty") ||
+    value.chat !== true ||
+    typeof value.phone !== "boolean" ||
+    ("skipEmpty" in value && typeof value.skipEmpty !== "boolean")
+  ) {
     return DELIVER_REFUSED;
   }
-  return { chat: true, phone: value.phone };
+  // An older client changing phone delivery knows nothing about skipping.
+  const skipEmpty = value.skipEmpty ?? current?.skipEmpty;
+  return { chat: true, phone: value.phone, ...(skipEmpty === true && { skipEmpty: true }) };
 }
 
 type BriefFields = {
@@ -466,7 +493,7 @@ function briefFields(payload: Payload, current?: CheckIn): BriefFields | string 
     out.reads = reads;
   }
   if ("deliver" in payload) {
-    const deliver = deliveryOf(payload.deliver);
+    const deliver = deliveryOf(payload.deliver, current?.deliver);
     if (typeof deliver === "string") return deliver;
     out.deliver = deliver;
   }
@@ -622,6 +649,12 @@ export function createCheckIn(
   };
   return { events: [{ kind: "checkin.created", payload: { checkIn } }], effects: [] };
 }
+
+// Delivery can change while the slot waits. Keep only an identity for the job, never its text.
+const briefJob = ({ botId, name, text, purpose, target, taskId, schedule, reads }: CheckIn) =>
+  createHash("sha256")
+    .update(JSON.stringify([botId, name, text, purpose, target, taskId, schedule, reads]))
+    .digest("hex");
 
 /** The check-in commands. */
 export const CHECKIN_DECIDERS: Record<string, Decider> = {
@@ -826,6 +859,14 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     return run(state, checkIn, command.at, command.at, newId);
   },
 
+  // A preparation receipt survives any number of restarts. No turn or run is reserved.
+  "checkin.prepare"(state, command) {
+    const brief = checkInOf(state, command);
+    if (!brief?.changeId || !brief.enabled || brief.nextRunAt !== command.payload.slot)
+      return NOTHING;
+    return { events: [], effects: [], made: [brief.changeId, briefJob(brief)] };
+  },
+
   /**
    * The scheduler's: a run that is due, with `away`, the name of its bot's machine when that isn't
    * connected, or when `two` computers have connected on its join, and `ends`, the last run's turn
@@ -841,7 +882,10 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     // A `once` fires at its own time and no other.
     const { schedule } = checkIn;
     if (schedule.kind === "once" && due !== schedule.at) return NOTHING;
-    const slot = slotToFire(schedule, due, command.at);
+    // Waiting for a task lane cannot turn an on-time tick into a missed slot.
+    const pending = state.receipt(command.id + ":prepare");
+    const tickedAt = pending?.acceptedAt ?? command.at;
+    const slot = slotToFire(schedule, due, tickedAt);
     // One a bot made fires no sooner than the bot's minimum after its last fire, whatever its
     // schedule or a change of the clock says.
     const last = checkIn.madeBy === "bot" ? state.lastSentRun(checkIn.id) : undefined;
@@ -861,7 +905,12 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const plan = planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends);
+    const check = pending && {
+      sameJob: pending.made[1] === briefJob(checkIn),
+      at: command.at,
+      prepared: command.payload.prepared === true && pending.made[0] === checkIn.changeId,
+    };
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends, check);
   },
 
   /**

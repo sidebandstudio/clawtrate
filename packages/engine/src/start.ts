@@ -1304,6 +1304,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       const scheduledFrom = clock.now();
       scheduler = createCheckInScheduler({
         record,
+        briefs: { prepare: worker.prepare, prepareBrief: turns.prepareBrief },
         clock,
         recheckBot: (botId) => recheckFolder(record, botsRoot, botId),
         // A bot asks before a step on this Mac's screen: a later answer would find another screen.

@@ -14,8 +14,10 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import {
   botEffectHandlers,
   createBotResolver,
+  createCheckInScheduler,
   createToolEndpoint,
   createTurnRunner,
+  fireCommandId,
   Live,
   MAX_BRIEF_ITEM_ACTIONS,
   MAX_BRIEF_ITEM_CHARS,
@@ -32,6 +34,7 @@ import type { Brief, BriefSummary, Message } from "../src/wire/frames.ts";
 import { readLine } from "../src/briefs/commands.ts";
 import { handBrief } from "../src/briefs/state.ts";
 import { pushKindOf } from "../src/devices/push.ts";
+import { EMPTY_BRIEF_MIGRATION, migrateTo } from "../src/schema.ts";
 import {
   BEFORE_HANDOFFS_WITHOUT_ROUTINE,
   BEFORE_PUBLISHED_BRIEFS,
@@ -94,7 +97,8 @@ const listedIn = (context: string | undefined): Listed => {
  * engine's server, so a test calls `publish_brief` as the brief run's agent would.
  */
 async function engine() {
-  const record = testRecord(recordPath(), { newId: randomUUID });
+  const path = recordPath();
+  const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
   const clock = manualClock();
   clock.advance(10_000);
@@ -140,10 +144,12 @@ async function engine() {
   };
   const endpoint = createToolEndpoint({ record, botsRoot: root, home: tempDir("home-"), clock });
   onTestFinished(() => endpoint.close());
+  const resolve = createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES });
+  const resolveBot = Object.assign(vi.fn(resolve), resolve);
   const runner = createTurnRunner({
     record,
     agents: new Map([["codex", adapter]]),
-    resolveBot: createBotResolver({ record, botsRoot: root, rules: TOOLS_RULES }),
+    resolveBot,
     live: new Live(),
     clock,
     tools: endpoint,
@@ -266,12 +272,13 @@ async function engine() {
   };
 
   /** A routine of Ada's, a brief reading `reads` unless `plain`. */
-  const routine = (reads: Frame[] | "plain", target = "new-task") => {
+  const routine = (reads: Frame[] | "plain", target = "new-task", taskId?: string) => {
     const made = commit("checkin.create", {
       botId: "ada",
       name: "Morning brief",
       text: "Write my brief.",
       target,
+      ...(taskId && { taskId }),
       schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" },
       ...(reads === "plain"
         ? {}
@@ -338,6 +345,9 @@ async function engine() {
 
   return {
     record,
+    path,
+    resolveBot,
+    scheduled: { prepare: worker.prepare, prepareBrief: runner.prepareBrief },
     clock,
     commit,
     task,
@@ -373,6 +383,117 @@ const row = (source: Frame, section = "overnight") => ({
   ...EMPTY,
   [section]: [{ text: "Something.", sources: [source] }],
 });
+
+async function publishScheduled(
+  e: Awaited<ReturnType<typeof engine>>,
+  taskId: string,
+  source?: { kind: "routine" | "task"; id: string },
+  phone = true,
+) {
+  const turnId = e.record.snapshot(taskId).turns.at(-1)!.id;
+  const rows = source ? [{ text: "Update", sources: [source] }] : [];
+  const published = e.commit("brief.publish", {
+    botId: "ada",
+    taskId,
+    turnId,
+    title: "Brief",
+    sections: {
+      needsYou: [],
+      today: source?.kind === "routine" ? rows : [],
+      overnight: source?.kind === "task" ? rows : [],
+    },
+  });
+  expect(published.receipt.error).toBeNull();
+  const done = until(e.record, (event) => ended(event) && event.payload.turnId === turnId);
+  e.held.shift()!();
+  const event = await done;
+  expect(e.record.view((state) => pushKindOf(event, state))).toBe(phone ? "routine" : undefined);
+}
+
+it.each([false, true])(
+  "#5962: scheduled morning briefs with skipEmpty set to %s preserve news and Run now",
+  async (skipEmpty) => {
+    const e = await engine();
+    const { record, clock } = e;
+    const scheduler = createCheckInScheduler({ record, clock, briefs: e.scheduled });
+    clock.jump(2 * DAY);
+    const made = e.commit("checkin.create", {
+      botId: "ada",
+      name: "Morning brief",
+      text: "Write my brief.",
+      target: "one-task",
+      schedule: { kind: "cron", expression: "30 7 * * *", timeZone: "UTC" },
+      purpose: "brief",
+      reads: [{ kind: "overnight" }],
+      deliver: { chat: true, phone: true, ...(skipEmpty && { skipEmpty }) },
+    });
+    expect(made.receipt.error).toBeNull();
+    const checkInId = made.receipt.made[0]!;
+    const routine = () => record.view((state) => state.checkIn(checkInId)!);
+    e.sessions.push(Array<ScriptStep[]>(7).fill([{ type: "pause", ms: 1 }, ...NO_WORDS]));
+    const fire = async (work?: string, manual = false) => {
+      const events: StoredEvent[] = [];
+      const stop = record.subscribe((event) => events.push(event));
+      const before = e.contexts.length;
+      const { nextRunAt, lastRunAt } = routine();
+      const due = nextRunAt!;
+      const skip = skipEmpty && !manual && !work && lastRunAt !== null;
+      if (manual) {
+        expect(e.commit("checkin.run", { checkInId }).receipt.error).toBeNull();
+      } else {
+        clock.jump(due - clock.now());
+        const ran = until(record, (event) => event.kind === "checkin.ran");
+        scheduler.tick();
+        await ran;
+        expect(scheduler.lastError).toBeUndefined();
+      }
+      expect(routine().nextRunAt).toBe(manual ? due : due + DAY);
+      const pushes = () =>
+        record.view((state) => events.map((event) => pushKindOf(event, state)).filter(Boolean));
+      if (skip) {
+        stop();
+        const run = {
+          id: expect.any(String),
+          checkInId,
+          slot: due,
+          status: "skipped-empty",
+          reason: "No updates.",
+          turnId: null,
+          taskId: null,
+        };
+        expect(events).toMatchObject([{ kind: "checkin.ran", payload: { checkInId, run } }]);
+        expect(record.readers()["checkin.runs"]?.({ checkInId, limit: 1 })).toMatchObject({
+          value: { runs: [{ ...run, firedAt: due, turn: null }] },
+        });
+        expect(routine()).toMatchObject({ lastRunAt: due, lastStatus: "skipped-empty" });
+        expect(e.contexts.length).toBe(before);
+        expect(pushes()).toEqual([]);
+        return;
+      }
+      await vi.waitFor(() => expect(e.held).toHaveLength(1));
+      expect(e.contexts.length - before).toBe(1);
+      const listed = listedIn(e.contexts.at(-1));
+      expect(listed.overnight?.map((item) => item.source.id)).toEqual(work ? [work] : []);
+      await publishScheduled(e, routine().taskId!, work ? { kind: "task", id: work } : undefined);
+      stop();
+      expect(events.filter((event) => event.kind === "message.sent")).toHaveLength(1);
+      expect(events.filter((event) => event.kind === "bot.message")).toHaveLength(1);
+      expect(pushes()).toEqual(["routine"]);
+    };
+    await fire();
+    await fire();
+    clock.jump(1000);
+    await fire(await e.task("bo", "Build.", [NO_WORDS], ended));
+    await fire();
+    clock.jump(1000);
+    await e.task("cy", "Closed work.", [NO_WORDS], ended);
+    await fire();
+    clock.jump(1000);
+    await fire(await e.task("bo", "Ship.", [NO_WORDS], ended));
+    clock.jump(1000);
+    await fire(undefined, true);
+  },
+);
 
 describe("publish_brief", () => {
   it("#3365: tells the run what its brief may read, from bots open to it only, and that every row needs a source", async () => {
@@ -1381,6 +1502,712 @@ function desk() {
     advance: (ms: number) => (now += ms),
   };
 }
+
+describe("a scheduled brief that skips empty mornings", () => {
+  function morning(skipEmpty = true, reads = [...ALL_READS, { kind: "routines" }]) {
+    const e = desk();
+    const checkInId = e.routine("one-task");
+    e.ok("checkin.update", {
+      checkInId,
+      reads,
+      deliver: { chat: true, phone: false, ...(skipEmpty && { skipEmpty }) },
+    });
+    const fire = () => {
+      const routine = e.record().view((state) => state.checkIn(checkInId)!);
+      const slot = routine.nextRunAt!;
+      e.advance(slot - e.now());
+      const prepared = !!(skipEmpty && routine.taskId);
+      if (prepared)
+        e.record().commit({
+          id: fireCommandId(checkInId, slot) + ":prepare",
+          kind: "checkin.prepare",
+          payload: { checkInId, slot },
+          at: e.now(),
+        });
+      const fired = e.record().commit({
+        id: fireCommandId(checkInId, slot),
+        kind: "checkin.fire",
+        payload: { checkInId, slot, prepared },
+        at: e.now(),
+      });
+      expect(fired.receipt.error).toBeNull();
+      return fired;
+    };
+    const first = e.begin(fire());
+    e.hand(first);
+    return { e, checkInId, fire, first };
+  }
+
+  it("#5962: keeps the delivery and history of an existing routine through the upgrade", () => {
+    const path = recordPath();
+    const db = new DatabaseSync(path);
+    try {
+      migrateTo(db, EMPTY_BRIEF_MIGRATION - 1);
+      db.exec(`INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, enabled,
+          made_by, created_at, purpose, reads_json, deliver_json, last_status, last_run_at)
+        VALUES ('brief', 'bot-1', 'Morning', 'Today', '{"kind":"cron","expression":"30 7 * * *","timeZone":"UTC"}',
+          'one-task', 1, 'person', 0, 'brief', '[{"kind":"tasks"}]', '{"chat":true,"phone":true}', 'sent', 2);
+        INSERT INTO check_in_runs (id, check_in_id, slot, fired_at, status)
+          VALUES ('first', 'brief', 1, 1, 'skipped-busy'), ('second', 'brief', 2, 2, 'sent')`);
+    } finally {
+      db.close();
+    }
+    const record = testRecord(path);
+    expect(record.view((state) => state.checkIn("brief"))).toMatchObject({
+      lastStatus: "sent",
+      lastRunAt: 2,
+      reads: [{ kind: "tasks" }],
+      deliver: { chat: true, phone: true },
+    });
+    expect(record.view((state) => state.checkIn("brief")?.deliver)).not.toHaveProperty("skipEmpty");
+    expect(record.readers()["checkin.runs"]?.({ checkInId: "brief" })).toMatchObject({
+      value: {
+        runs: [
+          { id: "second", status: "sent" },
+          { id: "first", status: "skipped-busy" },
+        ],
+      },
+    });
+  });
+
+  it("#5962: ignores work and routines outside the selected sources", () => {
+    const { e, first, fire } = morning(true, [{ kind: "questions" }]);
+    e.publish(first);
+    e.end(first);
+    e.advance(1000);
+    e.work();
+    e.once("Standup", e.now() + DAY - 1000);
+    expect(fire().events[0]?.payload.run).toMatchObject({ status: "skipped-empty" });
+  });
+
+  it.each(["restart", "edit", "reschedule", "pause", "remove", "delete chat", "resolver error"])(
+    "#5962: one pending slot stays due through preparation and respects %s",
+    async (action) => {
+      const { e, first, checkInId } = morning();
+      e.publish(first);
+      e.end(first);
+      const current = () => e.record().view((state) => state.checkIn(checkInId)!);
+      const slot = current().nextRunAt!;
+      e.advance(slot - e.now());
+      const clock = manualClock();
+      clock.jump(slot);
+      const wait = Promise.withResolvers<undefined>();
+      const resolveBot = vi.fn(() => wait.promise);
+      const scheduler = () =>
+        createCheckInScheduler({
+          record: e.record(),
+          clock,
+          briefs: {
+            prepare: (_, work) => void work(async () => {}),
+            prepareBrief: (_, __, fire) => async () => {
+              await resolveBot().catch(() => undefined);
+              fire(false);
+            },
+          },
+        });
+      const count = action === "restart" ? 3 : 1;
+      for (let i = 0; i < count; i++) {
+        const pending = scheduler();
+        pending.tick();
+        pending.tick();
+        expect(resolveBot).toHaveBeenCalledTimes(i + 1);
+        expect(current().nextRunAt).toBe(slot);
+        if (action === "restart") {
+          pending.stop();
+          e.reopen();
+        }
+      }
+      if (action === "reschedule")
+        e.ok("checkin.update", {
+          checkInId,
+          schedule: { kind: "cron", expression: "30 8 * * *", timeZone: "UTC" },
+        });
+      if (action === "pause") e.ok("checkin.disable", { checkInId });
+      if (action === "remove") e.ok("checkin.remove", { checkInId });
+      if (action === "edit")
+        e.ok("checkin.update", { checkInId, purpose: null, text: "A different job." });
+      if (action === "delete chat") e.ok("task.delete", { taskId: first.taskId });
+      const events: StoredEvent[] = [];
+      const stop = e.record().subscribe((event) => events.push(event));
+      if (action === "restart") scheduler().tick();
+      if (action === "resolver error") wait.reject(new Error("Unavailable"));
+      else wait.resolve(undefined);
+      await new Promise((resolve) => setImmediate(resolve));
+      stop();
+      if (action === "pause" || action === "remove") {
+        expect(events).toEqual([]);
+        return;
+      }
+      if (action === "reschedule") {
+        expect(events).toEqual([]);
+        expect(current().nextRunAt).toBe(slot + 60 * 60_000);
+        return;
+      }
+      const send = action === "restart" || action === "resolver error";
+      expect(events.filter((event) => event.kind === "checkin.ran")).toMatchObject([
+        {
+          commandId: fireCommandId(checkInId, slot),
+          payload: { run: { slot, status: send ? "sent" : "failed" } },
+        },
+      ]);
+      expect(events.filter((event) => event.kind === "message.sent")).toHaveLength(send ? 1 : 0);
+      expect(events.some((event) => event.kind === "task.created")).toBe(false);
+      expect(current().nextRunAt).toBe(slot + DAY);
+      if (action === "restart") {
+        clock.jump(DAY);
+        const next = scheduler();
+        next.tick();
+        await vi.waitFor(() => expect(current().lastStatus).toBe("skipped-busy"));
+      }
+    },
+  );
+
+  it.each([
+    "news at tick",
+    "news on restart",
+    "news after 49 hours",
+    "changed job",
+    "deleted chat",
+    "phone only",
+  ])(
+    "#5962: a restart after the grace window respects the original slot and job with %s",
+    async (change) => {
+      const { e, first, checkInId } = morning(true, [{ kind: "overnight" }]);
+      e.publish(first);
+      e.end(first);
+      const current = () => e.record().view((state) => state.checkIn(checkInId)!);
+      const slot = current().nextRunAt!;
+      const clock = manualClock();
+      e.advance(slot + 599_999 - e.now());
+      clock.jump(e.now());
+      const work = change === "news at tick" ? e.work() : undefined;
+      const pending = createCheckInScheduler({
+        record: e.record(),
+        clock,
+        briefs: { prepare: () => {}, prepareBrief: () => async () => {} },
+      });
+      pending.tick();
+      if (work) expect(current().lastRunAt).toBe(clock.now());
+      else expect(current().nextRunAt).toBe(slot);
+      if (change === "changed job")
+        e.ok("checkin.update", { checkInId, purpose: null, text: "Replacement." });
+      if (change === "deleted chat") e.ok("task.delete", { taskId: first.taskId });
+      if (change === "phone only")
+        e.ok("checkin.update", { checkInId, deliver: { chat: true, phone: true } });
+      pending.stop();
+      e.reopen();
+      const late = change === "news after 49 hours";
+      if (change.startsWith("news")) clock.jump(late ? 49 * 60 * 60_000 : 2);
+      e.advance(clock.now() - e.now());
+      const news = work ?? (change.startsWith("news") ? e.work() : undefined);
+      const events: StoredEvent[] = [];
+      const stop = e.record().subscribe((event) => events.push(event));
+      const scheduler = createCheckInScheduler({ record: e.record(), clock });
+      scheduler.tick();
+      if (late) expect(current().nextRunAt).toBe(slot + 3 * DAY);
+      scheduler.tick();
+      stop();
+      const send = !!news || change === "phone only";
+      expect(current()).toMatchObject({
+        lastStatus: send ? "sent" : "failed",
+        nextRunAt: slot + (late ? 3 : 1) * DAY,
+      });
+      expect(events.filter((event) => event.kind === "checkin.ran")).toHaveLength(work ? 0 : 1);
+      expect(events.some((event) => event.kind === "task.created")).toBe(false);
+      expect(events.filter((event) => event.kind === "message.sent")).toHaveLength(
+        send && !work ? 1 : 0,
+      );
+      const runs = e.record().readers()["checkin.runs"]?.({ checkInId, limit: 1 });
+      expect(runs).toMatchObject({
+        value: { runs: [{ slot, taskId: send ? first.taskId : null }] },
+      });
+    },
+  );
+
+  it("#5962: a routine ten days away leaves the next two mornings empty", () => {
+    const { e, first, fire } = morning(true, [{ kind: "routines" }]);
+    e.publish(first);
+    e.end(first);
+    e.once("Standup", e.now() + 10 * DAY);
+    for (let day = 0; day < 2; day++) {
+      expect(fire().events[0]?.payload.run).toMatchObject({ status: "skipped-empty" });
+    }
+  });
+
+  it.each(["plain routine", "brief"])(
+    "#5962: uses the recorded handoff when a scheduled %s changes purpose after it ends",
+    (kind) => {
+      const reads = [{ kind: "overnight" }];
+      const { e, first, fire } = morning(true, reads);
+      e.publish(first);
+      e.end(first);
+      const brief = kind === "brief";
+      const checkInId = brief ? e.briefOn(reads, "30 8 * * *") : e.plain("Build", "30 8 * * *");
+      const slot = e.record().view((state) => state.checkIn(checkInId)!.nextRunAt!);
+      e.advance(slot - e.now());
+      const run = e.begin(e.ok("checkin.fire", { checkInId, slot }));
+      if (brief) {
+        e.hand(run);
+        e.publish(run);
+      } else {
+        e.ok("turn.message", {
+          turnId: run.turnId,
+          messageId: randomUUID(),
+          text: "Done.",
+          whole: true,
+        });
+      }
+      e.end(run);
+      e.ok("checkin.update", {
+        checkInId,
+        ...(brief
+          ? { purpose: null }
+          : { purpose: "brief", reads, deliver: { chat: true, phone: false } }),
+      });
+      const ran = fire().events.find((event) => event.kind === "checkin.ran");
+      expect(ran?.payload.run).toMatchObject({ status: brief ? "skipped-empty" : "sent" });
+    },
+  );
+
+  it("#5962: keeps an explicit choice through phone-only edits until an explicit opt-out", () => {
+    const { e, checkInId } = morning();
+    const change = (deliver: Frame) => {
+      e.ok("checkin.update", { checkInId, deliver });
+      return e.record().view((state) => state.checkIn(checkInId)?.deliver);
+    };
+    expect(change({ chat: true, phone: true })).toEqual({
+      chat: true,
+      phone: true,
+      skipEmpty: true,
+    });
+    expect(change({ chat: true, phone: true, skipEmpty: false })).toEqual({
+      chat: true,
+      phone: true,
+    });
+    expect(change({ chat: true, phone: false })).toEqual({ chat: true, phone: false });
+  });
+
+  describe.each([false, true])("same inputs with skipEmpty set to %s", (skipEmpty) => {
+    it.each(["fresh chats", "older work"])(
+      "#5962: two overnight briefs do not count one another as news with %s",
+      async (history) => {
+        const e = await engine();
+        const { record, clock } = e;
+        const scheduler = createCheckInScheduler({ record, clock, briefs: e.scheduled });
+        const days = history === "older work" ? 4 : 3;
+        const turns = Array<ScriptStep[]>(days).fill([{ type: "pause", ms: 1 }, ...NO_WORDS]);
+        const chats: string[] = [];
+        if (history === "older work") {
+          for (let i = 0; i < 2; i++)
+            chats.push(await e.task("ada", "Older work.", [NO_WORDS, ...turns], ended));
+        }
+        clock.jump(2 * DAY);
+        const ids = [7, 8].map((hour, index) => {
+          const checkInId = e.routine([{ kind: "overnight" }], "one-task", chats[index]);
+          expect(
+            e.commit("checkin.update", {
+              checkInId,
+              schedule: { kind: "cron", expression: "30 " + hour + " * * *", timeZone: "UTC" },
+              deliver: { chat: true, phone: true, ...(skipEmpty && { skipEmpty }) },
+            }).receipt.error,
+          ).toBeNull();
+          if (!chats[index]) e.sessions.push(turns);
+          return checkInId;
+        });
+        const before = e.contexts.length;
+        for (let day = 0; day < days; day++) {
+          for (const id of ids) {
+            const routine = () => record.view((state) => state.checkIn(id)!);
+            clock.jump(routine().nextRunAt! - clock.now());
+            const ran = until(record, (event) => event.kind === "checkin.ran");
+            scheduler.tick();
+            const skip = skipEmpty && day > 0;
+            expect((await ran).payload.run).toMatchObject({
+              status: skip ? "skipped-empty" : "sent",
+            });
+            if (skip) continue;
+            await vi.waitFor(() => expect(e.held).toHaveLength(1));
+            expect(listedIn(e.contexts.at(-1)).overnight).toEqual([]);
+            await publishScheduled(e, routine().taskId!);
+          }
+        }
+        expect(e.contexts.length - before).toBe(skipEmpty ? 2 : 2 * days);
+      },
+    );
+
+    it.each(["wake", "midnight", "resume", "DST"])(
+      "#5962: scheduled morning briefs include the next routine and notify once across %s",
+      async (boundary) => {
+        const e = await engine();
+        const { record, clock } = e;
+        const scheduler = createCheckInScheduler({ record, clock, briefs: e.scheduled });
+        const wake = boundary === "wake";
+        const dst = boundary === "DST";
+        const resume = dst || boundary === "resume";
+        const midnight = dst || boundary === "midnight";
+        if (dst) clock.jump(Date.parse("2026-03-06T22:00:00-05:00") - clock.now());
+        const checkInId = e.routine([{ kind: "routines" }], "one-task");
+        const schedule = {
+          kind: "cron",
+          expression: midnight ? "59 23 * * *" : "30 7 * * *",
+          timeZone: dst ? "America/New_York" : "UTC",
+        };
+        const deliver = { chat: true, phone: true, ...(skipEmpty && { skipEmpty }) };
+        expect(
+          e.commit("checkin.update", { checkInId, schedule, deliver }).receipt.error,
+        ).toBeNull();
+        const routine = () => record.view((state) => state.checkIn(checkInId)!);
+        e.sessions.push(Array<ScriptStep[]>(2).fill([{ type: "pause", ms: 1 }, ...NO_WORDS]));
+        const fire = async (other?: string) => {
+          const before = e.contexts.length;
+          const due = routine().nextRunAt!;
+          clock.jump(due - clock.now() + (other ? (midnight ? 59_999 : 60_000) : 0));
+          const sent = other && wake ? 2 : 1;
+          scheduler.tick();
+          expect(scheduler.lastError).toBeUndefined();
+          if (other && midnight) clock.jump(2);
+          if (other && resume)
+            expect(e.commit("checkin.enable", { checkInId: other }).receipt.error).toBeNull();
+          await vi.waitFor(() => {
+            expect(e.held).toHaveLength(1);
+            expect(e.contexts.length - before).toBe(sent);
+          });
+          if (other && dst)
+            expect(routine().nextRunAt).toBe(Date.parse("2026-03-08T23:59:00-04:00"));
+          const lists = e.contexts
+            .slice(before)
+            .map(listedIn)
+            .flatMap((list) => list.routines ?? []);
+          expect(lists).toMatchObject(
+            other
+              ? [
+                  {
+                    source: { id: other },
+                    due: expect.stringContaining(
+                      dst
+                        ? "2026-03-08 01:00 (America/New_York)"
+                        : midnight
+                          ? "01:00 (UTC)"
+                          : "08:31 (UTC)",
+                    ),
+                  },
+                ]
+              : [],
+          );
+          await publishScheduled(
+            e,
+            routine().taskId!,
+            other ? { kind: "routine", id: other } : undefined,
+          );
+        };
+        await fire();
+        if (wake) clock.jump(2 * 60 * 60_000);
+        const other = e.commit("checkin.create", {
+          botId: "bo",
+          name: "Standup",
+          text: "Standup",
+          target: "new-task",
+          schedule: wake
+            ? { ...schedule, expression: "31 7,8 * * *" }
+            : { kind: "once", at: clock.now() + DAY + 61 * 60_000 },
+        });
+        expect(other.receipt.error).toBeNull();
+        const id = other.receipt.made[0]!;
+        if (resume) expect(e.commit("checkin.disable", { checkInId: id }).receipt.error).toBeNull();
+        e.sessions.push([NO_WORDS]);
+        await fire(id);
+      },
+    );
+
+    it.each([
+      "restored task",
+      "grace boundary",
+      "phone edit",
+      "older invalid JSON",
+      "older JSON with trailing comma",
+      "resolver failure",
+      "missing reply text",
+      "invalid JSON",
+    ])(
+      "#5962: checks the handoff after the tick and preserves the normal outcome for %s",
+      async (problem) => {
+        const e = await engine();
+        const { record, clock } = e;
+        const scheduler = createCheckInScheduler({ record, clock, briefs: e.scheduled });
+        clock.jump(2 * DAY);
+        const checkInId = e.routine([{ kind: "overnight" }], "one-task");
+        const deliver = { chat: true, phone: true, ...(skipEmpty && { skipEmpty }) };
+        expect(e.commit("checkin.update", { checkInId, deliver }).receipt.error).toBeNull();
+        const routine = () => record.view((state) => state.checkIn(checkInId)!);
+        e.sessions.push(Array<ScriptStep[]>(3).fill([{ type: "pause", ms: 1 }, ...NO_WORDS]));
+        const fire = async (work?: string, fails = false) => {
+          const before = e.contexts.length;
+          const late = work && problem === "grace boundary";
+          const phone = !work || problem !== "phone edit";
+          clock.jump(routine().nextRunAt! - clock.now() + (late ? 599_999 : 0));
+          const done =
+            fails && until(record, (event) => ended(event) && event.taskId === routine().taskId);
+          const ran = until(record, (event) => event.kind === "checkin.ran");
+          e.resolveBot.mockClear();
+          scheduler.tick();
+          expect(scheduler.lastError).toBeUndefined();
+          if (work) await Promise.resolve();
+          if (late) clock.jump(2);
+          if (!phone)
+            expect(
+              e.commit("checkin.update", { checkInId, deliver: { chat: true, phone } }).receipt
+                .error,
+            ).toBeNull();
+          if (work && problem === "restored task") {
+            expect(e.commit("task.restore", { taskId: work }).receipt.error).toBeNull();
+          }
+          expect((await ran).payload.run).toMatchObject({ status: "sent" });
+          if (done) {
+            const failure = await done;
+            expect(failure.payload.status).toBe("failed");
+            expect(record.view((state) => pushKindOf(failure, state))).toBe("failed");
+            expect(e.contexts.length).toBe(before);
+            if (problem === "resolver failure") expect(e.resolveBot).toHaveBeenCalledTimes(1);
+            else expect(e.resolveBot.mock.calls.length).toBeLessThanOrEqual(1);
+            return;
+          }
+          await vi.waitFor(() => expect(e.held).toHaveLength(1));
+          expect(e.contexts.length - before).toBe(1);
+          expect(e.resolveBot).toHaveBeenCalledTimes(1);
+          expect(listedIn(e.contexts.at(-1)).overnight?.map((item) => item.source.id)).toEqual(
+            work ? [work] : [],
+          );
+          await publishScheduled(
+            e,
+            routine().taskId!,
+            work ? { kind: "task", id: work } : undefined,
+            phone,
+          );
+        };
+        await fire();
+        if (problem === "resolver failure") {
+          e.resolveBot.mockRejectedValueOnce(new Error("Unavailable"));
+          await fire(undefined, true);
+          return;
+        }
+        if (problem !== "missing reply text" && problem !== "invalid JSON") {
+          clock.jump(1000);
+          const taskId = await e.task("bo", "Ready.", [NO_WORDS], ended);
+          if (problem === "restored task")
+            expect(e.commit("task.archive", { taskId }).receipt.error).toBeNull();
+          await fire(taskId);
+          if (problem.startsWith("older ")) {
+            const db = new DatabaseSync(e.path);
+            try {
+              db.prepare(
+                "UPDATE messages SET brief_json = ? WHERE id = (SELECT id FROM messages WHERE brief_json IS NOT NULL ORDER BY rowid LIMIT 1)",
+              ).run(problem === "older invalid JSON" ? "{" : '{"other":1,}');
+            } finally {
+              db.close();
+            }
+            await fire(undefined, true);
+            return;
+          }
+          if (problem !== "restored task") return;
+          expect(e.commit("task.archive", { taskId }).receipt.error).toBeNull();
+          if (!skipEmpty) await fire();
+          else {
+            const ran = until(record, (event) => event.kind === "checkin.ran");
+            clock.jump(routine().nextRunAt! - clock.now());
+            scheduler.tick();
+            expect((await ran).payload.run).toMatchObject({ status: "skipped-empty" });
+          }
+          return;
+        }
+        const db = new DatabaseSync(e.path);
+        try {
+          db.exec(
+            problem === "invalid JSON"
+              ? "UPDATE messages SET brief_json = '{' WHERE brief_json IS NOT NULL"
+              : "UPDATE messages SET text = '' WHERE brief_json IS NOT NULL",
+          );
+        } finally {
+          db.close();
+        }
+        await fire(undefined, problem === "invalid JSON");
+      },
+    );
+
+    it("#5962: a nonempty check leaves the list and overnight cutoff to turn start", () => {
+      const { e, first, fire } = morning(skipEmpty, [{ kind: "overnight" }, { kind: "routines" }]);
+      e.publish(first);
+      e.end(first);
+      e.advance(1000);
+      const early = e.work();
+      const sent = fire();
+      expect(sent.events.some((event) => event.kind === "brief.handed")).toBe(false);
+      const later = e.work();
+      const due = e.once("Standup", e.now() + 60_000);
+      e.advance(1000);
+      const second = e.begin(sent);
+      const list = e.hand(second);
+      expect(list?.overnight?.map((row) => row.taskId)).toEqual([later, early]);
+      expect(list?.routines).toMatchObject([{ checkInId: due }]);
+      e.publish(second, [early, later]);
+      e.end(second);
+      const next = fire();
+      expect(e.hand(e.begin(next))?.overnight).toEqual([]);
+    });
+
+    it("#5962: a sent brief crossing midnight freezes only the new day's routines", () => {
+      const { e, first, fire } = morning(skipEmpty, [{ kind: "routines" }]);
+      e.publish(first);
+      e.end(first);
+      e.once("Today", e.now() + DAY + 60_000);
+      const sent = fire();
+      const next = e.once("Tomorrow", e.now() + DAY);
+      e.advance(DAY - 60_000);
+      const list = e.hand(e.begin(sent));
+      expect(list?.routines).toMatchObject([{ checkInId: next }]);
+      expect(list?.read.routines).toEqual({ handed: 1, total: 1 });
+    });
+
+    it("#5962: runs when a completion follows publication with the clock set back", () => {
+      const { e, first, fire } = morning(skipEmpty, [{ kind: "overnight" }]);
+      e.publish(first);
+      e.end(first);
+      e.advance(-1000);
+      e.work();
+      const brief = fire();
+      expect(brief.events.some((event) => event.kind === "message.sent")).toBe(true);
+      expect(e.hand(e.begin(brief))?.overnight).toEqual([]);
+    });
+
+    it("#5962: runs for an approval behind a question even when only tasks are selected", () => {
+      const { e, first, fire } = morning(skipEmpty, [{ kind: "tasks" }]);
+      e.publish(first);
+      e.end(first);
+      const taskId = e.ok("task.create", { botId: first.botId }).events[0]!.taskId;
+      const { turnId } = e.begin(e.ok("message.send", { taskId, text: "Build." }));
+      for (const kind of ["question", "approval"]) {
+        e.ok("turn.request", {
+          turnId,
+          requestId: kind,
+          kind,
+          prompt: "Ready?",
+          options: [],
+          status: "open",
+        });
+      }
+      const brief = fire();
+      expect(brief.events.some((event) => event.kind === "message.sent")).toBe(true);
+      expect(e.hand(e.begin(brief))?.tasks).toEqual([]);
+    });
+
+    it.each([
+      "missing completion",
+      "missing bot",
+      "partial publication",
+      "missing publication",
+      "invalid handoff",
+      "missing latest run",
+      "unreported work",
+    ])("#5962: runs with incomplete evidence (%s)", (problem) => {
+      const { e, first, fire, checkInId } = morning(skipEmpty, [{ kind: "overnight" }]);
+      e.publish(first);
+      e.end(first);
+      if (problem === "missing latest run" || problem === "unreported work") {
+        e.advance(1000);
+        if (problem === "unreported work") e.work();
+        const second = problem === "missing latest run" ? e.run(checkInId) : e.begin(fire());
+        if (problem === "unreported work") {
+          expect(e.hand(second)?.overnight).toHaveLength(1);
+          e.publish(second);
+        }
+        e.end(second);
+      }
+      const db = new DatabaseSync(e.path);
+      try {
+        if (problem === "invalid handoff") db.exec("UPDATE brief_handoffs SET sources_json = '{'");
+        else if (problem === "missing latest run")
+          db.exec("DELETE FROM check_in_runs WHERE rowid = (SELECT MAX(rowid) FROM check_in_runs)");
+        else if (problem === "missing completion" || problem === "missing bot") {
+          const taskId = e.work();
+          if (problem === "missing completion")
+            db.prepare("UPDATE turns SET ended_at = NULL WHERE task_id = ?").run(taskId);
+          else db.prepare("UPDATE tasks SET bot_id = 'gone' WHERE id = ?").run(taskId);
+        } else if (problem !== "unreported work") {
+          const value = problem === "missing publication" ? null : JSON.stringify({ checkInId });
+          db.prepare("UPDATE messages SET brief_json = ? WHERE turn_id = ?").run(
+            value,
+            first.turnId,
+          );
+        }
+      } finally {
+        db.close();
+      }
+      expect(fire().events.some((event) => event.kind === "message.sent")).toBe(true);
+    });
+  });
+
+  it.each(["question", "approval", "failed task", "routine"])(
+    "#5962: runs for a %s even when every other selected source is empty",
+    (kind) => {
+      const { e, first, fire } = morning();
+      e.publish(first);
+      e.end(first);
+      e.reopen();
+      expect(fire().events[0]?.payload.run).toMatchObject({ status: "skipped-empty" });
+      e.advance(1000);
+      if (kind === "routine") {
+        e.once("Standup", e.now() + DAY + 60_000);
+      } else {
+        const taskId = e.ok("task.create", { botId: first.botId }).events[0]!.taskId;
+        const turn = e.begin(e.ok("message.send", { taskId, text: "Build." }));
+        if (kind === "failed task") e.end(turn, "failed");
+        else
+          e.ok("turn.request", {
+            turnId: turn.turnId,
+            requestId: "r1",
+            kind,
+            prompt: "Ready?",
+            options: [],
+            status: "open",
+          });
+      }
+      const material = e.hand(e.begin(fire()));
+      const key = kind === "failed task" ? "failed" : `${kind}s`;
+      expect(material?.read).toMatchObject({ [key]: { handed: 1, total: 1 } });
+      expect(material?.overnight).toEqual([]);
+    },
+  );
+
+  it.each(["failed", "unpublished", "edited", "read error"])(
+    "#5962: runs on an uncertain morning and can skip again after recovery (%s)",
+    (kind) => {
+      const { e, first, fire, checkInId } = morning();
+      if (kind !== "unpublished") e.publish(first);
+      e.end(first, kind === "failed" ? "failed" : "finished");
+      if (kind === "edited") e.ok("checkin.update", { checkInId, reads: ALL_READS });
+      let threw = false;
+      if (kind === "read error") {
+        const prepare = DatabaseSync.prototype.prepare;
+        const spy = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (
+          this: DatabaseSync,
+          sql: string,
+        ) {
+          if (!threw && sql.startsWith("SELECT fired.sequence")) {
+            threw = true;
+            throw new Error("Read failed.");
+          }
+          return prepare.call(this, sql);
+        });
+        onTestFinished(() => spy.mockRestore());
+      }
+      const retry = e.begin(fire());
+      expect(threw).toBe(kind === "read error");
+      expect(e.hand(retry)?.read.bots).toBe(0);
+      e.publish(retry);
+      e.end(retry);
+      expect(fire().events[0]?.payload.run).toMatchObject({ status: "skipped-empty" });
+    },
+  );
+});
 
 describe("what a brief's run reads, on the record", () => {
   it("#2531: home and remote briefs each start at their own last published brief", () => {
