@@ -450,11 +450,14 @@ function BotTabs({
     else if (end > list.scrollLeft + list.clientWidth) list.scrollLeft = end - list.clientWidth;
   }, [bot?.id]);
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    // From the tab with the keyboard: with none chosen, it can be any of them.
+    const { id: held } = event.target as HTMLElement;
+    const from = bots.findIndex((each) => `${id}-tab-${each.id}` === held);
     const next =
       event.key === "ArrowRight"
-        ? (at + 1) % bots.length
+        ? (from + 1) % bots.length
         : event.key === "ArrowLeft"
-          ? (at - 1 + bots.length) % bots.length
+          ? (from - 1 + bots.length) % bots.length
           : event.key === "Home"
             ? 0
             : event.key === "End"

@@ -361,7 +361,8 @@ export function useConnectionsSection({
   }, [botGone, shown]);
 
   // On an account's page the first bot to come is the one chosen where there was none, and a choice
-  // whose bot is gone is let go. That is said once, as soon as the page shows it.
+  // whose bot is gone is let go. That is said once, as soon as the page shows it with nothing over
+  // it: a card over the page keeps what is said behind it from being heard.
   const first = bots[0]?.id;
   const permits = shown && account !== undefined && !accountState(account, offer);
   const goneSaid = useRef(true);
@@ -373,11 +374,11 @@ export function useConnectionsSection({
       if (bot) return;
       goneSaid.current = false;
       setBotId(GONE);
-    } else if (permits && !goneSaid.current) {
+    } else if (permits && over === null && !goneSaid.current) {
       goneSaid.current = true;
       announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
     }
-  }, [account, botId, bot, first, permits, announce]);
+  }, [account, botId, bot, first, permits, over, announce]);
   // Another engine has its own accounts and bots: its list, with nothing chosen on the one before.
   useMachineChange(useLastVerified(state.connection), () => {
     setPage({ page: "list" });

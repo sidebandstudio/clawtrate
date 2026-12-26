@@ -573,10 +573,11 @@ test("#5910: the page keeps waiting for a choice, whatever bots come and go, and
   await record(page, { accounts: "back" });
   await expect(waits).toBeVisible();
   expect(await said()).toEqual(["That bot is gone. Choose another."]);
-  await tabs.first().focus();
-  await page.keyboard.press("End");
-  await expect(tabs.last()).toHaveAttribute("aria-selected", "true");
-  await expect(tabs.last()).toBeFocused();
+  // The arrows go on from the tab with the keyboard, though none is chosen.
+  await tabs.nth(1).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.nth(2)).toBeFocused();
   expect(await allowed(page)).toEqual([]);
 });
 
@@ -602,6 +603,19 @@ test("#5910: a bot that goes while another section is open is said on the way ba
   await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
   await expect.poll(async () => (await said()).length).toBe(2);
   await expect(page.locator("body")).toBeFocused();
+  // One that goes behind an open card is said once the card is closed.
+  await tab(page, "Juniper").click();
+  await shown.getByRole("button", { name: "Switch, desk@example.com" }).click();
+  const accounts = page.getByTestId("connections-accounts");
+  await expect(accounts).toBeVisible();
+  await record(page, { without: "clawtrate-main-bot" });
+  await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
+  // The region speaks on the next frame.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
+  expect(await said()).toHaveLength(2);
+  await accounts.getByRole("button", { name: "Close" }).click();
+  await expect(accounts).toHaveCount(0);
+  await expect.poll(async () => (await said()).length).toBe(3);
 });
 
 test("#5910: another engine's accounts open on their list, with no bot chosen from the one before", async ({
