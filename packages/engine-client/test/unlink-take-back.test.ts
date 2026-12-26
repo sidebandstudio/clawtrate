@@ -210,7 +210,8 @@ async function edited(lost: "command" | "answer") {
   );
   await expect.poll(() => sent(me, TAKE).length).toBe(1);
   if (lost === "answer") await until(me.client, () => !message(me, key, messageId));
-  const find = (from: Peer) =>
+  /** Asked from a window that has the chat open. */
+  const find = (from: Pick<Peer, "apply">) =>
     from.apply({ type: "findSent", key, sendId: editId, edit: messageId });
   return {
     ...{ ...at, messageId, editId, ended },
@@ -244,12 +245,12 @@ async function edited(lost: "command" | "answer") {
 
 describe("an Edit whose answer is lost", () => {
   it("#5884: the message the engine took out is found by its id on the next connection, taken out once", async () => {
-    const { me, key, messageId, editId, ended, cut, back, find } = await edited("answer");
+    const { me, session, key, messageId, editId, ended, cut, back, find } = await edited("answer");
     await cut();
     expect(unsureSend(await ended)).toBe(true);
-    await expect(find(me)).rejects.toThrow(NOT_CONNECTED);
+    await expect(find(session)).rejects.toThrow(NOT_CONNECTED);
     await back();
-    expect(await find(me)).toEqual({ found: "taken-back", reason: "" });
+    expect(await find(session)).toEqual({ found: "taken-back", reason: "" });
     expect(message(me, key, messageId)).toBeUndefined();
     expect(sent(me, TAKE).map(({ id }) => id)).toEqual([editId, editId]);
   });
