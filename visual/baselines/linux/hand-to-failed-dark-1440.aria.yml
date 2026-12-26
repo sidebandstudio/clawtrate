@@ -82,7 +82,7 @@
           - text: How much room is left on the build server's data disk? Check before tonight's backup.
         - listitem:
           - text: Marlow
-          - paragraph: Marlow received it, and its run for this message then failed.
+          - paragraph: Marlow's run for this message failed.
       - button "Open in Marlow"
     - status
   - button "Attach files"

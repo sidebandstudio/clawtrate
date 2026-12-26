@@ -970,7 +970,7 @@ export function botMessageNote(
     case "recipient-stopped":
       return `${r}'s run for this message was stopped before it replied.`;
     case "recipient-failed":
-      return `${r} received it, and its run for this message then failed.`;
+      return `${r}'s run for this message failed.`;
     case "failed":
       return "The call failed.";
     case "blocked":
