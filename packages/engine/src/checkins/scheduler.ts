@@ -56,6 +56,8 @@ export function createCheckInScheduler(options: {
   const { record, clock, recheckBot, away, mayEnd } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
+  /** The last time the computer slept: two ticks came much further apart than `TICK_MS`. */
+  let slept: { from: number; to: number } | undefined;
 
   const checking = new Map<string, AbortController>();
   const retry = new Map<string, number>();
@@ -80,6 +82,7 @@ export function createCheckInScheduler(options: {
             ...payload,
             ...away?.(botId),
             ...(last !== undefined && mayEnd?.(last) && { ends: last }),
+            ...(slept && slot > slept.from && slot <= slept.to && { asleep: true }),
           },
           at: now,
         });
@@ -165,7 +168,10 @@ export function createCheckInScheduler(options: {
   };
 
   const loop = (): void => {
+    const from = clock.now();
     cancel = clock.after(TICK_MS, () => {
+      const to = clock.now();
+      if (to - from >= 2 * TICK_MS) slept = { from, to };
       try {
         tick();
       } catch (error) {

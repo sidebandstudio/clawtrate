@@ -240,6 +240,38 @@ describe("check-ins", () => {
     expect(sent(e.record, missed)).toHaveLength(0);
   });
 
+  it("#6209: a missed run says the computer was asleep only when that is known", () => {
+    const e = engine();
+    const id = create(e, { kind: "cron", expression: "0 8 * * *", timeZone: "UTC" });
+    let due = () => {};
+    const start = () =>
+      createCheckInScheduler({
+        record: e.record,
+        clock: { now: e.clock.now, after: (_, fn) => ((due = fn), () => {}) },
+      }).start();
+    const eight = Date.UTC(2026, 11, 8, 8, 0);
+    // Awake until just before eight, then asleep for an hour.
+    e.clock.set(eight - 5000);
+    start();
+    e.clock.set(eight + HOUR);
+    due();
+    // The engine starts an hour after the next one was due, and ticks on time.
+    e.clock.set(eight + 25 * HOUR);
+    start();
+    e.clock.set(eight + 25 * HOUR + 5000);
+    due();
+    // Asleep again, but only after the third was due.
+    e.clock.set(eight + 48 * HOUR + GRACE);
+    start();
+    e.clock.set(eight + 50 * HOUR);
+    due();
+    expect(runs(e.record, id).toReversed()).toMatchObject([
+      { status: "skipped-missed", reason: "The computer was asleep when it was due." },
+      { status: "skipped-missed", reason: "Its time was missed." },
+      { status: "skipped-missed", reason: "Its time was missed." },
+    ]);
+  });
+
   describe("#5276: a routine whose bot's plan is used up", () => {
     const HALF = 30 * MINUTE;
     const usedUp = (e: Engine, until: number | null, subscriptionId = "codex") =>

@@ -191,6 +191,7 @@ const planOutLine = (checkIn: CheckIn, plan: PlanOut): string =>
  * it, when nothing else does, with the lines that says in the bot's chat; `week`, for its weekly
  * limit. `out`: its bot's plan, used up at `at`, when the run came due. `ends`: the turn that only
  * waits for an answer, which gives way to this run where it is the last run's and waits for no approval.
+ * `asleep`: the computer slept when a missed run was due.
  */
 function run(
   state: StateView,
@@ -204,6 +205,7 @@ function run(
   pastLimit?: { reason: string; lines: NewEvent[]; week: boolean },
   out?: { plan: PlanOut; at: number },
   ends?: string,
+  asleep = false,
 ): Decision {
   const events: NewEvent[] = [];
   let effects: NewEffect[] = [];
@@ -280,7 +282,7 @@ function run(
     reason = unrunnable;
   } else if (slot === null) {
     status = "skipped-missed";
-    reason = "The engine was not running when it was due.";
+    reason = asleep ? "The computer was asleep when it was due." : "Its time was missed.";
     // One line for a run of misses.
     if (checkIn.lastStatus !== "skipped-missed")
       say(missedLine(checkIn, due), missedFields(checkIn, due));
@@ -861,7 +863,8 @@ export const CHECKIN_DECIDERS: Record<string, Decider> = {
     const plan = planOut(state, checkIn, command.at);
     const out = plan && { plan, at: command.at };
     const ends = text(command.payload, "ends");
-    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends);
+    const asleep = command.payload.asleep === true;
+    return run(state, checkIn, slot, due, newId, next, tooSoon, away, pastLimit, out, ends, asleep);
   },
 
   /**
