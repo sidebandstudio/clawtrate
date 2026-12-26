@@ -115,6 +115,15 @@ export type DesktopHostApi = {
   /** Whether macOS lets the app see and use the screen, and each one's page in System Settings. */
   macPermissions?: { read(): Promise<unknown>; open(permission: MacPermission): void };
   /**
+   * Whether closing the window keeps the app running, and its change, and whether the app opens as
+   * the person signs in. Windows only.
+   */
+  windowClose?: {
+    keepsRunning(): Promise<unknown>;
+    setKeepsRunning(on: boolean): Promise<unknown>;
+    signIn(): Promise<unknown>;
+  };
+  /**
    * System notifications: each bot's switch, quiet hours, the tasks' own settings, the system's
    * answer, and the one chosen.
    */
@@ -398,6 +407,16 @@ const api: DesktopHostApi = {
           read: () => ipcRenderer.invoke("clawtrate:mac-permissions:get"),
           open: (permission: MacPermission) =>
             ipcRenderer.send("clawtrate:mac-permissions:open", permission),
+        },
+      }
+    : {}),
+  ...(process.platform === "win32"
+    ? {
+        windowClose: {
+          keepsRunning: () => ipcRenderer.invoke("clawtrate:window-close:get"),
+          setKeepsRunning: (on: boolean) =>
+            ipcRenderer.invoke("clawtrate:window-close:set", on === true),
+          signIn: () => ipcRenderer.invoke("clawtrate:window-close:sign-in"),
         },
       }
     : {}),

@@ -200,3 +200,16 @@ it.each(["win32", "linux"])("F-735: %s puts Settings in File and uses Control", 
   click("fileMenu", "Settings…");
   expect(run.mock.calls).toEqual([[{ key: ",", code: "Comma", metaKey: false, ctrlKey: true }]]);
 });
+
+it("#5498: File ends with Exit on Windows, which quits as the icon's Exit does, and only there", () => {
+  const windows = menu("win32").group("fileMenu");
+  expect(windows.slice(-3).map((item) => item.label ?? item.role ?? item.type)).toEqual([
+    "close",
+    "separator",
+    "Exit",
+  ]);
+  // Electron's own quit: app.quit(), with no shortcut of its own on Windows.
+  expect(windows.at(-1)).toEqual({ role: "quit", label: "Exit" });
+  for (const platform of ["darwin", "linux"])
+    expect(menu(platform).labels("fileMenu").at(-1)).toBe("close");
+});

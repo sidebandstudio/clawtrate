@@ -33,7 +33,7 @@
 //   &paired=none, &paired=mac                      the engine lists no paired device, or another Mac
 //   &teams=one, &teams=lead-gone …                  Settings' Bot teams on the engine (bot-teams.ts)
 
-import type { HapticKind, ThermalState } from "@clawtrate/core";
+import { signInStartOf, type HapticKind, type ThermalState } from "@clawtrate/core";
 import {
   App,
   BridgeProvider,
@@ -288,6 +288,22 @@ if (given !== null)
     }),
     open: (permission) => void panesOpened.push(permission),
   };
+// Windows' choice of what closing the window does, only where the address says: `window-close=keep`
+// or `quit`. A change is kept as the app keeps it, and with `window-close-save=fails` none is: the
+// app then answers with the choice as it was. `sign-in=` is what the app says of opening as the
+// person signs in to Windows, which it does only while the choice is to keep running. Read from the
+// address each time, so a check can change it in between, as the person does in Windows.
+const closing = params.get("window-close");
+if (closing === "keep" || closing === "quit") {
+  let keeps = closing === "keep";
+  const fails = params.get("window-close-save") === "fails";
+  bridge.windowClose = {
+    keepsRunning: async () => keeps,
+    setKeepsRunning: async (on) => (fails ? keeps : (keeps = on)),
+    signIn: async () =>
+      keeps ? signInStartOf(new URLSearchParams(location.search).get("sign-in")) : "none",
+  };
+}
 // Dictate's scripted speech source, only where the address asks for it: no microphone otherwise.
 const speech = fixtureSpeech(params);
 if (speech) bridge.speech = speech;

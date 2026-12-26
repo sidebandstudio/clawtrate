@@ -26,6 +26,7 @@ import { printPhases } from "../apps/desktop/test/update/screen-test-phases.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
 import { stopElectron } from "../apps/desktop/test/update/stop-electron.ts";
+import { quitsWhenClosed } from "../e2e-packaged/windows.ts";
 import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/harness.ts";
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
@@ -209,6 +210,8 @@ const test = base.extend<{
           );
         }
       }
+      // On Windows a close then quits each app of the test, rather than putting its window away.
+      if (process.platform === "win32") quitsWhenClosed(profile);
       if (quietChecks) {
         mkdirSync(profile, { recursive: true });
         writeFileSync(join(profile, "quiet-checks"), "");

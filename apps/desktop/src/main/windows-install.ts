@@ -38,7 +38,7 @@ export const WINDOWS_INSTALLER_ARGUMENTS = ["--updated", "/S", "--force-run"] as
  * The installer's own registration, under HKLM for every user and HKCU for one. app-builder-lib
  * names it `Software\` plus a UUID v5 of the app id (dev.clawtrate.desktop) in its namespace.
  */
-const INSTALL_KEY = "Software\\ccda9b3a-da36-5fc3-9c37-0011d2510f25";
+export const INSTALL_KEY = "Software\\ccda9b3a-da36-5fc3-9c37-0011d2510f25";
 
 const launchWindows = `
 $ErrorActionPreference='Stop'

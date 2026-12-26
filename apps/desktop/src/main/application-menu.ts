@@ -109,6 +109,8 @@ export function applicationMenu(
         separator,
         ...(mac ? [] : [settings, separator]),
         { role: "close" },
+        // Closing the window keeps Clawtrate running on Windows (#5498): Exit quits, as on its icon.
+        ...(platform === "win32" ? [separator, { role: "quit", label: "Exit" } as const] : []),
       ],
     },
     { role: "editMenu", submenu: edit },

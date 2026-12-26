@@ -94,6 +94,8 @@ vi.mock(import("../e2e-packaged/windows.ts"), async (actual) => ({
   askToClose: vi.fn(),
   forceEnd: vi.fn(),
   windowsProcesses: vi.fn(),
+  // The checks' desktop helper is PowerShell's to compile: none here.
+  prepareWindowsDesk: vi.fn(),
 }));
 vi.mock(import("../e2e-packaged/desktop-driver.ts"), async (actual) => ({
   ...(await actual()),

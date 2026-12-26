@@ -4,6 +4,7 @@
 // - `taken`: its turn's start taken from the queue, before the turn begins;
 // - `opening`: the turn begun, its session opening, its input not yet given;
 // - `giving`: its input being given to the agent (the attempt is `sending`), before any answer;
+// - `answering`: its input taken and the agent in the middle of its answer;
 // - `afresh`: its second turn's conversation too long, the new one it goes on in opening.
 import { writeSync } from "node:fs";
 import type { AgentAdapter } from "../../agents/src/adapter.ts";
@@ -18,10 +19,22 @@ const stop = (): never => {
 };
 const agent = new ScriptedAgent({
   turns: [
-    [{ type: "say", pieces: ["From the child"] }],
+    cut === "answering"
+      ? [
+          { type: "say", pieces: ["Halfway"], unfinished: true },
+          { type: "pause", ms: 0 },
+        ]
+      : [{ type: "say", pieces: ["From the child"] }],
     [{ type: "end", outcome: "failed", failure: { kind: "other", tooLong: true } }],
   ],
   capabilities: { canSteer: true },
+  // `answering`'s pause never ends: the run is under way until the engine is killed.
+  clock: {
+    sleep: () => {
+      setTimeout(() => writeSync(1, "cut\n"), 100);
+      return new Promise(() => {});
+    },
+  },
 });
 const adapter: AgentAdapter = {
   kind: agent.kind,

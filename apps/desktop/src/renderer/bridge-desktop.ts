@@ -8,6 +8,7 @@ import {
   type CrossedRefusal,
   lowPowerOf,
   macPermissionsOf,
+  signInStartOf,
   thermalStateOf,
 } from "@clawtrate/core";
 import type { DesktopHostApi } from "../preload/index.ts";
@@ -183,6 +184,14 @@ export async function createDesktopBridge(
       macPermissions: {
         read: async () => macPermissionsOf(await api.macPermissions!.read()),
         open: api.macPermissions.open,
+      },
+    }),
+    // Kept on until the person turns it off: an answer that isn't false is on.
+    ...(api.windowClose && {
+      windowClose: {
+        keepsRunning: async () => (await api.windowClose!.keepsRunning()) !== false,
+        setKeepsRunning: async (on) => (await api.windowClose!.setKeepsRunning(on)) !== false,
+        signIn: async () => signInStartOf(await api.windowClose!.signIn()),
       },
     }),
   };

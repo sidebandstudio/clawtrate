@@ -27,6 +27,7 @@ import { settingEntries, settingRow } from "../src/search/SearchPalette.tsx";
 import { findIn } from "../src/search/match.ts";
 import { offersLanguage } from "../src/speech-languages.ts";
 import { settingsGroupsOn } from "../src/settings-meta.ts";
+import { KEEP_RUNNING } from "../src/settings/GeneralPage.tsx";
 import { focusAtRow, Settings, type SettingsSection } from "../src/Settings.tsx";
 
 // Drawn once on the server: a store's snapshot is its current one.
@@ -622,6 +623,27 @@ it.each(["about you", "memory about you", "remember"])(
         .map(([section]) => section);
     expect(found(true)).toEqual(["general"]);
     expect(found(false)).toEqual([]);
+  },
+);
+
+it("#5498: search finds General by the row of what closing the window does, only where the app has it", () => {
+  const found = (windowClose: boolean) =>
+    settingEntries(true, { ...ALL_SHOWN, windowClose })
+      .filter(([, , , also = []]) => also.some((word) => findIn(word, KEEP_RUNNING)))
+      .map(([section]) => section);
+  expect(found(true)).toEqual(["general"]);
+  expect(found(false)).toEqual([]);
+});
+
+it.each(["startup", "sign in"])(
+  "#5665: searching %s finds General by whether Clawtrate opens at sign-in, only where the app has it",
+  (query) => {
+    const found = (engine: boolean, windowClose: boolean) =>
+      settingEntries(engine, { ...ALL_SHOWN, windowClose })
+        .filter(([, , , also = []]) => also.some((word) => findIn(word, query)))
+        .map(([section]) => section);
+    expect(found(true, true)).toContain("general");
+    expect(found(true, false)).not.toContain("general");
   },
 );
 
