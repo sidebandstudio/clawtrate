@@ -694,12 +694,10 @@ export function TailscaleCheckProvider({
   if (open && !sameCheck(open, check)) setOpen(null);
   const waiting = machine?.check;
   if (waiting?.state === "waiting" && !opened.some((each) => sameCheck(each, waiting))) {
-    // A setup can take the prompt while another computer still waits. Remember both until
-    // their checks clear, so Later on one lasts through a prompt for the other.
-    const held = opened.filter((each) =>
-      machine?.list?.some(
-        (entry) => entry.check?.state === "waiting" && sameCheck(each, entry.check),
-      ),
+    // Between retries a computer can still be in the same wait without a check. Keep the
+    // last key for each listed computer so another prompt doesn't undo Later in that gap.
+    const held = opened.filter(
+      (each) => each.id !== waiting.id && machine?.list?.some((entry) => entry.id === each.id),
     );
     setOpened([...held, waiting]);
     setChosen(null);

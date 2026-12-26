@@ -283,23 +283,35 @@ it("#6056: Verify for a first Add sends its target and the key the prompt showed
   expect(send.mock.calls).toEqual([[{ type: "machineVerify", target: "spare.local", key: 11 }]]);
 });
 
-it("#6056: Later keeps a live check closed when a second computer takes the prompt and clears", async () => {
-  const machine = installEnded();
-  const first = { name: "studio", id: "studio-id", key: 1, state: "waiting" } as const;
-  const second = { ...machine.check!, state: "waiting" } as const;
-  const list = machine.list!.map((entry) =>
-    entry.id === first.id ? { ...entry, check: first } : entry,
-  );
-  await show({ ...machine, list, check: first });
-  await act(() =>
-    all("button")
-      .find((each) => text(each) === MACHINES_WORDS.later)!
-      .props.onClick(),
-  );
-  await show({ ...machine, list, check: second });
-  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("mini")]);
-  await show({ ...machine, list, check: first });
-  expect(all("h2").map(text)).toEqual([]);
-  await show({ ...machine, list, check: { ...first, key: 3 } });
-  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("studio")]);
-});
+it.each([
+  { when: "while the first check waits", gap: false },
+  { when: "between retries in the same wait", gap: true },
+])(
+  "#6056: Later lasts when another computer takes the prompt $when, and a new wait opens it",
+  async ({ gap }) => {
+    const machine = installEnded();
+    const studio = machine.list![0]!;
+    const mini = machine.list![1]!;
+    const first = { name: "studio", id: "studio-id", key: 1, state: "waiting" } as const;
+    const second = { ...machine.check!, state: "waiting" } as const;
+    const waiting = (check: MachineCheck) =>
+      show({ ...machine, list: [{ ...studio, check }, mini], check });
+    await waiting(first);
+    await act(() =>
+      all("button")
+        .find((each) => text(each) === MACHINES_WORDS.later)!
+        .props.onClick(),
+    );
+    if (gap) await show({ kept: machine.kept, run: null, list: machine.list! });
+    await show({
+      ...machine,
+      list: [gap ? studio : { ...studio, check: first }, { ...mini, check: second }],
+      check: second,
+    });
+    expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("mini")]);
+    await waiting(first);
+    expect(all("h2").map(text)).toEqual([]);
+    await waiting({ ...first, key: 3 });
+    expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("studio")]);
+  },
+);
