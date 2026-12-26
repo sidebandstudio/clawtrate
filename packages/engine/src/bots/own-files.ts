@@ -31,7 +31,7 @@ import { isEngineSkillEntry, listUpTo, SKILL_PLACES } from "./skills.ts";
 /** A file's state, and what tells whether it is as it was when only one of two looks could read it. */
 interface FileState {
   state: string;
-  /** Its size, times and mode; absent for a link, or a file that couldn't be looked up. */
+  /** Its size and times; absent for a link, or a file that couldn't be looked up. */
   seen?: string;
   /** It couldn't be read, so its state isn't that of its bytes. */
   unread?: true;
@@ -52,6 +52,8 @@ export interface OwnFiles {
 
 /** The state of a file that couldn't be read, or was being written. */
 export const UNREAD = "unread";
+/** The state of a `CLAUDE.md` that is as the engine wrote it, which counts as none (`stateOf`). */
+const ENGINES = "engine";
 /** A file over this many bytes is told apart by its size and the time it last changed. */
 const READ_MAX_BYTES = 1024 * 1024;
 /** How far a file that `CLAUDE.md` pulls in may pull in others: as Claude Code goes. */
@@ -99,12 +101,20 @@ const NOT_BELOW = new Set([...PLACES, ...LAST_PLACES, "archive"]);
 
 /** The state of a file over `READ_MAX_BYTES`, or of one that couldn't be read. */
 const unreadState = ({ size, mtimeMs }: Stats): string => `${size}:${mtimeMs}`;
-const seenOf = ({ size, mtimeMs, ctimeMs, mode }: Stats): string =>
-  `${size}:${mtimeMs}:${ctimeMs}:${mode}`;
+const seenOf = ({ size, mtimeMs, ctimeMs }: Stats): string => `${size}:${mtimeMs}:${ctimeMs}`;
+
+/**
+ * What a file's state counts as; undefined for none, and for one that holds the engine's own text.
+ * Of one that couldn't be read all that was seen counts, as a change can leave its size and time.
+ */
+export const stateOf = (file: OwnFile | undefined): string | undefined => {
+  if (file === undefined || file.state === ENGINES) return undefined;
+  return (file.unread && file.seen) || file.state;
+};
 
 /**
  * Whether a file is as it was, though only one of the looks could read it. Its bytes can't tell, but
- * its size, times and mode can.
+ * its size and times can. Who may run it is in them, as a change of that moves the last one.
  */
 export const sameUnread = (was: OwnFile, now: OwnFile): boolean =>
   was.unread !== now.unread && was.seen !== undefined && was.seen === now.seen;
@@ -194,9 +204,9 @@ export function ownFiles(root: string, botId: string): OwnFiles {
       else if (part && entry.isFile() && entry.size <= READ_MAX_BYTES) {
         if (!takes(0, Number(entry.size))) return void unseen.push(path);
         const bytes = readSteadyBytes(at, name, READ_MAX_BYTES)!;
-        if (path === "CLAUDE.md" && Buffer.from(bytes).toString() === CLAUDE_MD) return;
+        const engines = path === "CLAUDE.md" && Buffer.from(bytes).toString() === CLAUDE_MD;
         found = {
-          state: sumOf(bytes, Number(entry.mode)),
+          state: engines ? ENGINES : sumOf(bytes, Number(entry.mode)),
           ...(found.seen && { seen: found.seen }),
         };
         if (part.what === "allowed" && (runText += bytes.length) <= RUN_TEXT_MAX)

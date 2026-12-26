@@ -20,6 +20,7 @@ import {
   ownFiles,
   partOf,
   sameUnread,
+  stateOf,
   UNREAD,
   type OwnFile,
   type OwnFiles,
@@ -61,12 +62,15 @@ function changedIn(before: OwnFiles, after: OwnFiles): Change[] {
   const parts = new Set<string>();
   for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
     const [was, now] = [before.files.get(path), after.files.get(path)];
-    if (was?.state === now?.state || isUnseen(path)) continue;
+    if (stateOf(was) === stateOf(now) || isUnseen(path)) continue;
     if (was === undefined || now === undefined || !sameUnread(was, now))
       parts.add((now ?? was)!.part);
   }
   const states = new Map([...parts].map((part) => [part, [] as string[]]));
-  for (const [path, { part, state }] of after.files) states.get(part)?.push(`${path}:${state}`);
+  for (const [path, file] of after.files) {
+    const state = stateOf(file);
+    if (state !== undefined) states.get(file.part)?.push(`${path}:${state}`);
+  }
   const changes = [...parts].map((part): Change => {
     const now = states.get(part)!;
     return { ...partOf(part), state: now.length === 0 ? null : hashText(now.join("\n")) };
@@ -163,7 +167,8 @@ export function lookOutside(
   let look = found;
   const last = JSON.parse(record.lastLook(look.botId) ?? "{}");
   const here = record.view((state) => state.bot(look.botId)?.worksOn) === null;
-  if (here && last.of === LOOKED_AT && look.files.files.size > 0) {
+  const any = [...look.files.files.values()].some((file) => stateOf(file) !== undefined);
+  if (here && last.of === LOOKED_AT && any) {
     const before = { files: new Map(last.files), unseen: last.unseen } as OwnFiles;
     look = { ...look, files: withRead(before, look.files) };
     // Only what was seen is said.
