@@ -16,6 +16,8 @@ import type {
   EngineReady,
   EngineStart,
   EngineStop,
+  PauseRuns,
+  RunsPaused,
 } from "./utility.ts";
 
 /** What is used of Electron's utility process, `Port` being the port it is handed. */
@@ -28,7 +30,7 @@ export interface EngineChild<Port> {
 /** What is used of the main process's end of a `MessageChannelMain`. */
 export interface EngineChannelPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
-  postMessage(message: EngineStop | ComputerReply): void;
+  postMessage(message: EngineStop | PauseRuns | ComputerReply): void;
   start(): void;
   close(): void;
 }
@@ -75,12 +77,19 @@ export interface EngineProcess {
   ready: Promise<ListeningEngine>;
   /** The engine listening now; null while its process is starting, down or stopping. */
   running(): ListeningEngine | null;
+  /**
+   * For an update about to end the engine: with `true`, resolves once it starts no run, or without
+   * that when none listens or it doesn't say so in `PAUSE_WAIT_MS`. With `false`, what waited starts.
+   */
+  pauseRuns(on: boolean): Promise<void>;
   /** Asks the engine to stop, and ends its process only when it hasn't by `STOP_WAIT_MS`. */
   stop(): Promise<void>;
   /** A start waiting for its timer begins now (the person's Try again); any other is left as it is. */
   startNow(): void;
 }
 
+/** How long an update waits for the engine to say that it starts no run. */
+export const PAUSE_WAIT_MS = 2_000;
 /** How long a stop waits for the engine to close itself; past it, the process is ended. */
 export const STOP_WAIT_MS = 5_000;
 /** How long the end of the process is waited for after that. */
@@ -222,6 +231,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
     exited: Promise<void>;
     endComputer: (() => void) | undefined;
   } | null = null;
+  /** Takes the engine's word that its runs are paused. */
+  let paused = () => {};
   let attempt = 0;
   let cancelRestart: (() => void) | null = null;
   let stopping: Promise<void> | null = null;
@@ -274,6 +285,7 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       // A sweep left a stored file it can't remove: said in the app's log in these words alone,
       // whenever it comes, before the engine listens too.
       if (isFileNotRemoved(data)) return sayFileNotRemoved();
+      if ((data as Partial<RunsPaused> | null)?.type === "runs-paused") return paused();
       if (isHeld(data) && child?.process === forked) {
         heldWhy = data;
         if (!listened) first.reject(new EngineHeldError(data.why, heldFields(data)));
@@ -320,6 +332,13 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
       cancelRestart = null;
       start();
     },
+    async pauseRuns(on) {
+      if (up === null || child === null) return;
+      const { port: there, exited } = child;
+      const said = new Promise<void>((resolve) => (paused = resolve));
+      there.postMessage({ type: "pause-runs", on });
+      if (on) await Promise.race([said, exited, wait(PAUSE_WAIT_MS)]);
+    },
     stop: () =>
       (stopping ??= (async () => {
         cancelRestart?.();
@@ -344,6 +363,8 @@ export function startEngineProcess<Port>(options: EngineProcessOptions<Port>): E
 export interface DesktopEngine {
   /** The runtime, once its client is on the engine; rejects when that never comes or a stop did. */
   started: Promise<EngineHostRuntime>;
+  /** As the process's (`EngineProcess.pauseRuns`). */
+  pauseRuns(on: boolean): Promise<void>;
   /** Closes the client once there is one, then stops the engine's process, from its very start. */
   stop(): Promise<void>;
 }
@@ -411,6 +432,7 @@ export function startDesktopEngine<Port>(
   })();
   return {
     started,
+    pauseRuns: engine.pauseRuns,
     stop: () =>
       (stopping ??= (async () => {
         await runtime?.stop();

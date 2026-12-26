@@ -104,7 +104,7 @@ export function startDesktopUpdates(
   },
 ) {
   const { version, packaged, platform, arch, downloadDir, store, changed } = options;
-  const { quitAfterLaunch, asksPassword } = options;
+  const { quitAfterLaunch, asksPassword, pauseRuns } = options;
   return DesktopUpdateService.start({
     version,
     packaged,
@@ -115,6 +115,7 @@ export function startDesktopUpdates(
     changed,
     ...(quitAfterLaunch && { quitAfterLaunch }),
     ...(asksPassword && { asksPassword }),
+    ...(pauseRuns && { pauseRuns }),
     installer: buildInstaller(platform, arch, packaged, options.misplaced),
     ...(platform === "win32" &&
       arch === "x64" &&

@@ -460,7 +460,11 @@ describe("#4317: the update service", () => {
   beforeEach(() => {
     password = false;
   });
-  const start = async (installer?: UpdateInstaller, platform = "darwin") => {
+  const start = async (
+    installer?: UpdateInstaller,
+    platform = "darwin",
+    more: Partial<Parameters<typeof DesktopUpdateService.start>[0]> = {},
+  ) => {
     const service = await DesktopUpdateService.start({
       packaged: true,
       version: "1.0.0",
@@ -474,14 +478,18 @@ describe("#4317: the update service", () => {
       store: createUpdatePreferenceStore(preferences()),
       ...(installer && { installer }),
       asksPassword: () => password,
+      ...more,
     });
     started.push(service);
     return service;
   };
 
   /** A service with the update downloaded in the background, waiting for Restart to Update. */
-  async function waiting(installer: UpdateInstaller) {
-    const service = await start(installer);
+  async function waiting(
+    installer: UpdateInstaller,
+    ...rest: [string?, Parameters<typeof start>[2]?]
+  ) {
+    const service = await start(installer, ...rest);
     await service.setBackgroundDownload(true);
     await service.checkQuietly();
     await vi.waitFor(() => expect(service.get().install.kind).toBe("restart-available"), {
@@ -642,6 +650,90 @@ describe("#4317: the update service", () => {
     await next.installIfIdle(async () => true, working);
     expect(again.installer.launch).not.toHaveBeenCalled();
     expect(next.get().install.kind).toBe("restart-available");
+  });
+
+  describe("#6079: no run starts while an update goes to its installer", () => {
+    /** What the updater did, in order: each pause and its end, the last look and the installer. */
+    function noted(failure?: "installer-failed") {
+      const { installer } = macStandIn(failure);
+      const steps: string[] = [];
+      const { launch } = installer;
+      installer.launch = vi.fn<UpdateInstaller["launch"]>((...args) => {
+        steps.push("installer");
+        return launch(...args);
+      });
+      const pauseRuns = async (on: boolean) => {
+        if (on) await new Promise((resolve) => setImmediate(resolve));
+        steps.push(on ? "paused" : "let go");
+      };
+      const looks = async () => (steps.push("look"), true);
+      return { installer, steps, pauseRuns, looks };
+    }
+
+    it("#6079: the runs are paused before the last look, and stay so as the app quits for the update", async () => {
+      const { installer, steps, pauseRuns, looks } = noted();
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      await service.installIfIdle(looks, working);
+      expect(steps).toEqual(["look", "paused", "look", "installer"]);
+    });
+
+    it("#6079: a pressed Restart to Update pauses them too, with an installer that waits for the quit as on Windows, and a second press meanwhile lets none go", async () => {
+      const { steps, pauseRuns } = noted();
+      const running = Promise.withResolvers<void>();
+      const windows: UpdateInstaller = {
+        unavailable: null,
+        inspect: async () => null,
+        launch: async () => {
+          steps.push("installer");
+          await running.promise;
+          return null;
+        },
+      };
+      const quitAfterLaunch = () => void steps.push("quit");
+      const service = await start(windows, "darwin", { pauseRuns, quitAfterLaunch });
+      const { selectedTrack, revision } = service.get();
+      await service.check(selectedTrack, revision);
+      const { state } = service.get();
+      if (state.kind !== "offered") throw new Error(state.kind);
+      await service.download(state.offerId);
+      const pressed = service.restart(state.offerId);
+      await vi.waitFor(() => expect(steps).toEqual(["paused", "installer"]));
+      expect((await service.restart(state.offerId)).outcome).toBe("busy");
+      running.resolve();
+      await pressed;
+      expect(steps).toEqual(["paused", "installer", "quit"]);
+    });
+
+    it("#6079: they go on at once when the last look holds the update, the installer fails, or the update waits for the next quit", async () => {
+      const held = noted();
+      const service = await waiting(held.installer, "darwin", { pauseRuns: held.pauseRuns });
+      let looked = 0;
+      await service.installIfIdle(async () => ++looked === 1, working);
+      expect(held.steps).toEqual(["paused", "let go"]);
+      // A run that went on as the update was handed over keeps the app open.
+      working.mockReturnValueOnce(undefined).mockReturnValueOnce("keep");
+      await service.installIfIdle(async () => true, working);
+      expect(held.steps.slice(2)).toEqual(["paused", "installer", "let go"]);
+
+      const failing = noted("installer-failed");
+      const next = await waiting(failing.installer, "darwin", { pauseRuns: failing.pauseRuns });
+      expect(next.get().state.kind).toBe("verified");
+      await next.restart((next.get().state as { offerId: string }).offerId);
+      expect(next.get().state).toMatchObject({
+        kind: "handoff-failed",
+        reason: "installer-failed",
+      });
+      expect(failing.steps).toEqual(["paused", "installer", "let go"]);
+    });
+
+    it("#6079: an update refused before the installer pauses nothing", async () => {
+      const { installer, steps, pauseRuns, looks } = noted();
+      const service = await waiting(installer, "darwin", { pauseRuns });
+      installer.inspect = async () => "inspection-failed" as never;
+      await service.installIfIdle(looks, working);
+      expect(service.get().state.kind).toBe("handoff-failed");
+      expect(steps).toEqual(["look"]);
+    });
   });
 
   describe("#5276: a snapshot says whether the update installs by itself", () => {

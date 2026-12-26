@@ -1825,7 +1825,12 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     end();
     return made(null);
   }
-  return made({ started: Promise.resolve(runtime), stop });
+  return made({
+    started: Promise.resolve(runtime),
+    // An app update doesn't end this engine, so its runs go on.
+    pauseRuns: async () => {},
+    stop,
+  });
 
   /** The runtime on the background engine: its client goes there only when a look says where it is. */
   function followed() {

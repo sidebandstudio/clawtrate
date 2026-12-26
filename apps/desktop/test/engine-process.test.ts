@@ -26,10 +26,12 @@ import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { nowOf, onNow, readStampOf } from "../../../packages/ui/src/bots/half-way-words.ts";
-import { freePort } from "../../../packages/engine/test/socket.ts";
+import { RUNS_PAUSED_MS } from "../../../packages/engine/src/start.ts";
+import { freePort, manualClock } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
   KILL_WAIT_MS,
+  PAUSE_WAIT_MS,
   startDesktopEngine,
   startEngineProcess,
   quitWord,
@@ -50,6 +52,7 @@ import {
   serveEngine,
   type EngineReady,
   type EngineStart,
+  type FromThisComputer,
   type MainPort,
   type ParentPort,
 } from "../src/engine/utility.ts";
@@ -156,6 +159,39 @@ function supervised(
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("the engine's process, from the main process", () => {
+  it("#6079: a pause of the runs waits for the engine's word, two seconds at most, and none is sent where no engine listens", async () => {
+    const { engine, children, channels, move } = supervised();
+    await engine.pauseRuns(true);
+    expect(channels[0]!.port1.sent).toEqual([]);
+    children[0]!.listening(4100);
+    await engine.ready;
+    let paused = false;
+    const pause = engine.pauseRuns(true).then(() => (paused = true));
+    await settle();
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: true }]);
+    expect(paused).toBe(false);
+    channels[0]!.port2.postMessage({ type: "runs-paused" });
+    await pause;
+    // An engine that never says so, or ends, holds no update.
+    paused = false;
+    const unsaid = engine.pauseRuns(true).then(() => (paused = true));
+    await move(PAUSE_WAIT_MS - 1);
+    expect(paused).toBe(false);
+    await move(1);
+    await unsaid;
+    const ended = engine.pauseRuns(true);
+    children[0]!.emit("exit");
+    await ended;
+  });
+
+  it("#6079: letting the runs go says so to the engine and waits for nothing", async () => {
+    const { engine, children, channels } = supervised();
+    children[0]!.listening(4100);
+    await engine.ready;
+    await engine.pauseRuns(false);
+    expect(channels[0]!.port1.sent).toEqual([{ type: "pause-runs", on: false }]);
+  });
+
   it("hands the secret over the process's port alone", async () => {
     const { engine, children, forkArgs, channels } = supervised();
     const { secret } = children[0]!.posted[0]!.message;
@@ -833,7 +869,12 @@ describe("what the app says when its engine can't start", () => {
 
 // The desktop's whole path behind the fakes: the main process's side, the engine's process run in
 // this one on the port it is handed, and the runtime's client.
-function inProcessEngine(home: string, firstPort?: number) {
+function inProcessEngine(
+  home: string,
+  firstPort?: number,
+  agent = new ScriptedAgent({ turns: [] }),
+  machine: FromThisComputer = {},
+) {
   /** Each start's end of the channel, which closes as a process's does when it ends. */
   const ports: FakePort[] = [];
   /** What each start was sent, its secret with it. */
@@ -849,11 +890,12 @@ function inProcessEngine(home: string, firstPort?: number) {
       },
       kill: () => true,
     });
-    const agents = new Map([["codex", new ScriptedAgent({ turns: [] })]]);
+    const agents = new Map([["codex", agent]]);
     void serveEngine(
       parent as unknown as ParentPort,
       () => agents,
       () => ({}),
+      () => machine,
     ).then(
       () => child.emit("exit", 0),
       () => child.emit("exit", 1),
@@ -1003,6 +1045,71 @@ describe("the desktop app on its engine", () => {
     const { key } = await window.apply({ type: "newTask", botId, label: null });
     await until(runtime, (state) => !!state.tasksByBot[botId]?.some((task) => task.key === key));
   });
+
+  it.each([
+    ["Clawtrate quits for it and starts again", "quit"],
+    ["its installer fails", "let go"],
+    ["the installer started and the app never quits", "stays open"],
+    ["the engine itself starts again meanwhile", "engine restarts"],
+  ] as const)(
+    "#6079: a message sent while the runs are paused for an update goes to its bot exactly once when %s",
+    async (_when, end) => {
+      const said = [{ type: "say" as const, pieces: ["Hello."] }];
+      const agent = new ScriptedAgent({ turns: [said, said] });
+      const clock = manualClock();
+      const engine = inProcessEngine(join(tempDir("engine-process-"), "home"), undefined, agent, {
+        ...(end === "stays open" && { clock }),
+      });
+      const open = async () => {
+        const desktop = startDesktopEngine({ ...engine, version: "0.2.0" });
+        onTestFinished(() => desktop.stop());
+        return { desktop, runtime: await desktop.started };
+      };
+      let { desktop, runtime } = await open();
+      const made = await newBot(runtime);
+      let { window } = made;
+      const { botId } = made;
+      const { key } = await window.apply({ type: "newTask", botId, label: null });
+      await window.apply({ type: "openSession", key });
+      // Each is answered after a round of the engine's work, in which a run could start.
+      const rounds = async () => {
+        for (let round = 0; round < 3; round += 1)
+          await window.apply({ type: "newTask", botId, label: null });
+      };
+      await desktop.pauseRuns(true);
+      const send = { type: "sendMessage", key, text: "Hello", mode: "auto" } as const;
+      await window.apply({ ...send, attachmentIds: [] });
+      await rounds();
+      expect(agent.started).toEqual([]);
+
+      if (end === "quit") {
+        await desktop.stop();
+        expect(agent.started).toEqual([]);
+        ({ desktop, runtime } = await open());
+        window = runtime.session({});
+        onTestFinished(() => window.dispose());
+      } else if (end === "let go") await desktop.pauseRuns(false);
+      else if (end === "stays open") {
+        clock.advance(RUNS_PAUSED_MS - 1);
+        await rounds();
+        expect(agent.started).toEqual([]);
+        clock.advance(1);
+      } else {
+        engine.ports[0]!.emit("close");
+        await until(runtime, (state) => state.connection.status === "reconnecting");
+        await until(runtime, (state) => state.connection.status === "connected");
+        expect(engine.starts).toHaveLength(2);
+      }
+      await until(
+        runtime,
+        (state) =>
+          state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done") ===
+          true,
+      );
+      await rounds();
+      expect(agent.started.map((turn) => turn.text)).toEqual(["Hello"]);
+    },
+  );
 
   it("a window's Try again brings the client back to the engine that listens", async () => {
     const engine = inProcessEngine(join(tempDir("engine-process-"), "home"));
