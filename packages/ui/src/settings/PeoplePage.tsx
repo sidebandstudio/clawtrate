@@ -9,6 +9,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { DeletedBots } from "../bots/DeletedBots.tsx";
 import { inside } from "../computer-title.ts";
 import { askedAgain } from "../EngineKey.tsx";
+import { hereOf } from "../format.ts";
 import { MoreIcon } from "../icons.tsx";
 import { Menu } from "../Menu.tsx";
 import { useExpired } from "../PhoneCodeSheet.tsx";
@@ -112,7 +113,7 @@ export function PeoplePage({
   const bridge = useBridge();
   const { bots, connection } = useClawtrateState();
   const engine = connection.gatewayId ?? "";
-  const here = inside(connection.computer ?? "this Mac");
+  const here = inside(connection.computer ?? hereOf(connection, bridge.info.setup?.platform));
   const away = connection.status !== "connected";
   const { list, again } = usePeople();
   const read = list?.read;

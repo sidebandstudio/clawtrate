@@ -71,6 +71,33 @@ describe("reach", () => {
     }
   });
 
+  it("#6066: keeps the network error on Windows when ssh-keygen is missing", async () => {
+    const missing = { code: null, missing: true } as const;
+    const said = "ssh: connect to host box port 22: Network unreachable\r\r\n";
+    const transport = fakeTransport(failing(said, missing));
+    expect(await reach(transport, "box")).toEqual({ state: "unreachable" });
+    for (const other of [
+      UNKNOWN,
+      "Host key for box has changed.\r\nHost key verification failed.\r\n",
+      "Permission denied (publickey).\r\n",
+    ]) {
+      const mixed = fakeTransport(failing(other + said, missing));
+      expect(await reach(mixed, "box")).toEqual({ state: "ssh-failed" });
+    }
+  });
+
+  it("#6066: ignores network errors in a sign-in banner when ssh-keygen is missing", async () => {
+    const missing = { code: null, missing: true } as const;
+    const banner = "Connection refused outside office hours.\r\r\n";
+    for (const line of [
+      "Connection closed by box port 22",
+      "ssh: connect to host box port 22: Bad configuration",
+    ]) {
+      const transport = fakeTransport(failing(banner + line + "\r\r\n", missing));
+      expect(await reach(transport, "box")).toEqual({ state: "ssh-failed" });
+    }
+  });
+
   it("reaches a box the settings know, as their user, without a lookup", async () => {
     const transport = fakeTransport(ALL_GOOD);
     expect(await reach(transport, "studio")).toEqual({

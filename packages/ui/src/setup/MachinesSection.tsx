@@ -67,6 +67,7 @@ import {
   otherState,
   OTHER_WORDS,
   ownCheck,
+  passphraseWords,
   THIS_WINDOW,
   useBusyLine,
   useCheckLine,
@@ -124,6 +125,8 @@ export type Machine = {
   replaced?: true;
   /** Not connected: its engine didn't show its key (`BotHome.keyFound`). */
   keyFound?: KeyFound;
+  /** Windows needs this computer's SSH key unlocked. */
+  passphrase?: true;
   /** Not connected yet, and still tried after its setup code (`BotHome.connecting`). */
   connecting?: true;
   /** This Mac's background engine, listed beside the app's own (`BotHome.thisMac`). */
@@ -216,6 +219,7 @@ export function machinesOf(
               : "offline",
         ...(home.replaced && { replaced: home.replaced }),
         ...(home.keyFound && { keyFound: home.keyFound }),
+        ...(home.passphrase && { passphrase: true }),
         ...(home.connecting && { connecting: home.connecting }),
         ...(home.thisMac && { thisMac: home.thisMac }),
         ...(kind === "here" && beside && { beside: true as const }),
@@ -279,6 +283,7 @@ export function stateOf(
   if (machine.state === "connected") return { tone: "ok", word: W.connectedWord };
   if (machine.keyFound && machine.state !== "ended")
     return { word: KEY_FOUND.list[machine.keyFound] };
+  if (machine.passphrase && machine.state !== "ended") return { word: "Passphrase needed" };
   if (machine.state === "trying")
     return waiting === W.notConnected
       ? { tone: "danger", word: W.notConnected }
@@ -475,7 +480,12 @@ function AwayCard({
     machine.keyFound && !ended && !again.connecting && !checked && !failed
       ? KEY_FOUND.words(machine.keyFound, homeInside(machine), machine.kind === "ssh", machine.name)
       : null;
-  const command = failed ? failed.code : keyed && "code" in keyed ? keyed.code : undefined;
+  const locked =
+    machine.state === "offline" && machine.passphrase && !again.connecting && !checked
+      ? passphraseWords(homeInside(machine))
+      : null;
+  const problem = failed ?? locked;
+  const command = problem ? problem.code : keyed && "code" in keyed ? keyed.code : undefined;
   // This Mac's background side, beside the app's own: what its bots do (#4124).
   const line = machine.thisMac
     ? `${W.keepsWorking}.`
@@ -516,14 +526,14 @@ function AwayCard({
               ))
         : machine.state === "offline" && machine.homeId
           ? button(
-              "Retry",
+              locked ? OTHER_WORDS.tryAgain : "Retry",
               () => void bridge.send({ type: "retryBotHome", homeId: machine.homeId! }),
             )
           : switchable
             ? button(W.switch, () => switchTo(machine), `${W.switch} to ${homeInside(machine)}`)
             : null;
   // Beside Cancel, or under why it failed, the buttons have a row of their own.
-  const under = again.cancels || failed !== null || keyed !== null;
+  const under = again.cancels || problem !== null || keyed !== null;
   return (
     <div className="facts settings-card" data-testid="machine-away">
       <div className="settings-card-row mh-away">
@@ -542,7 +552,7 @@ function AwayCard({
             <small>{why}</small>
           )}
           {keyed && <small>{keyed.line}</small>}
-          {failed && <AgainFailed words={failed} />}
+          {problem && <AgainFailed words={problem} />}
         </span>
         <span className="mh-away-end">
           {state ? (

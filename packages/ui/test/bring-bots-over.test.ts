@@ -1179,6 +1179,16 @@ describe("the desk's round 3", () => {
     expect(note("missing", true)).toBe("There's no folder at that path.");
   });
 
+  it("#2112: a folder chosen on Windows says it isn't available there yet, never to try again", () => {
+    const note = (typed: boolean) =>
+      text(renderToStaticMarkup(createElement(FolderNote, { note: "windows", typed }))).trim();
+    expect(note(false)).toBe(
+      "Bringing bots over from a folder you choose isn't available on Windows yet.",
+    );
+    // Typed for a machine, which runs macOS or Linux, such a path is no folder there.
+    expect(note(true)).toBe("That folder isn't an OpenClaw or Hermes folder your user owns.");
+  });
+
   it("a folder with no bots says so in grey, and Choose folder stays", () => {
     const html = sheet({ folder: true, folderNote: "empty" });
     const note = /<p class="([^"]*)" data-testid="bring-folder-note">([^<]*)</.exec(html);

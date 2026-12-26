@@ -15,6 +15,7 @@ import type { AgentAdapter, AgentModel } from "@clawtrate/agents";
 import {
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
+  GIVEN_FILES_UNSHOWN,
   sha256Hex,
   utf8Bytes,
   validateAttachmentMeta,
@@ -574,9 +575,20 @@ describe("a bot copied, exported and imported on the engine", () => {
     expect(await importOf(session, me, id, "Wren")).toEqual({
       kind: "not-sent",
       why: "unsent",
-      message: "This bot comes with files. Import it on your Mac.",
+      message: GIVEN_FILES_UNSHOWN,
     });
     expect(me.client.state.bots).toHaveLength(before);
+  });
+
+  it("#5951: a bot file with files, on an iPhone, says to import it on your computer, whichever that is", async () => {
+    const { me, store, session } = await setUp();
+    await bot(me);
+    // As the iPhone sends it: its review doesn't show the files.
+    const id = attach(store, { ...FILE, references: [TRIP] });
+    const outcome = await importOf(session, me, id, "Wren");
+    expect(outcome).toMatchObject({
+      message: "This bot comes with files. Import it on your computer.",
+    });
   });
 
   it("#3870: on an engine from before given files, an export offers none and an import names those it left out", async () => {
