@@ -574,6 +574,25 @@ describe("the line about lost files, emptied early or sent and refused", () => {
     again.release();
     expect(drafts.lostFiles(A)).toBe(false);
   });
+
+  it("#1282: a send refused brings the line back, also when another chat's message was emptied or dropped meanwhile", async () => {
+    const B = "gateway-test|agent:otto:backups";
+    for (const empty of [
+      (drafts: Drafts) => drafts.set(B, ""),
+      (drafts: Drafts) => drafts.drop(B),
+      (drafts: Drafts) => drafts.forgetGateway("gateway-other"),
+    ]) {
+      for (const end of ["release", "back"] as const) {
+        const drafts = createDrafts(kept());
+        await drafts.ready;
+        drafts.set(B, "Did it finish?");
+        const held = drafts.hold(A, "Check the shelf");
+        await empty(drafts);
+        held[end]();
+        expect(drafts.lostFiles(A)).toBe(true);
+      }
+    }
+  });
 });
 
 describe("the system's pickers (host/pickers.ts)", () => {
