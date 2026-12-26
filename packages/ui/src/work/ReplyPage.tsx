@@ -5,8 +5,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { CloseIcon } from "../icons.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
-import { useLiveFrame } from "./live-frame.ts";
-import { PageFrame, useOnScreen, usePreparedPage } from "./PageFrame.tsx";
+import { PageFrame, useLivePage, useOnScreen } from "./PageFrame.tsx";
 
 const drawing = (svg: string) =>
   "<!doctype html><style>:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:grid;place-items:center}" +
@@ -30,8 +29,11 @@ export function ReplyPageView({
   onClose: () => void;
 }) {
   const [onScreen, observe] = useOnScreen<HTMLDivElement>();
-  const live = useLiveFrame(onScreen || expanded, expanded);
-  const ready = usePreparedPage(live ? (page.kind === "svg" ? drawing(text) : text) : null);
+  const [, ready] = useLivePage(
+    page.kind === "svg" ? drawing(text) : text,
+    onScreen || expanded,
+    expanded,
+  );
   const title = page.kind === "svg" ? "SVG preview" : "HTML preview";
   const dialog = useRef<HTMLDialogElement>(null);
   const large = useRef<HTMLDivElement>(null);

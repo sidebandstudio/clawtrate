@@ -328,4 +328,24 @@ test.describe("bot pages behaviour", () => {
     await expect(blocks.last()).toHaveAttribute("data-state", "drawn");
     await expect(page.locator("iframe.page-frame").count()).resolves.toBeLessThanOrEqual(3);
   });
+
+  test("#1417: pages that can't be shown leave their room to the ones that can", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 2600 });
+    // The first three pages can't be read here, so each says so in its frame's place.
+    await page.addInitScript(() => {
+      const parse = DOMParser.prototype.parseFromString;
+      DOMParser.prototype.parseFromString = function (text, type) {
+        if (/<title>Leg [123]</.test(text as string)) throw new Error("not read");
+        return parse.call(this, text, type);
+      };
+    });
+    await open(page, "page-frames");
+    const blocks = page.getByTestId("handed-page");
+    await expect(blocks).toHaveCount(5);
+    await expect(blocks.and(page.locator('[data-state="not-drawn"]'))).toHaveCount(3);
+    await expect(blocks.and(page.locator('[data-state="drawn"]'))).toHaveCount(2);
+    await expect(note(page, "not-drawn")).toHaveCount(3);
+  });
 });
