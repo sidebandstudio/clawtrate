@@ -1020,6 +1020,43 @@ test.describe("pdf viewer behaviour", () => {
     await expect(first.locator(".pdf-text span")).toHaveCount(0);
   });
 
+  for (const key of ["Tab", "Shift+Tab"]) {
+    test(`#1546: ${key} leaves the PDF thumbnails after scrolling the document, and returning lands on the page in view`, async ({
+      page,
+    }) => {
+      await openGuide(page);
+      await reader(page).getByRole("button", { name: "Show in the whole window" }).click();
+      await reader(page).getByTestId("reading-count").click();
+      const strip = reader(page).getByTestId("pdf-strip");
+      const scroll = reader(page).getByTestId("pdf-scroll");
+      const thumb = (number: number) =>
+        strip.getByRole("button", { name: `Page ${number}`, exact: true });
+      const forward = key === "Tab";
+      await indicator(page).focus();
+      await page.keyboard.press("Tab");
+      await expect(thumb(1)).toBeFocused();
+      if (!forward) {
+        await page.keyboard.press("ArrowDown");
+        await expect(thumb(2)).toBeFocused();
+      }
+
+      // Move the document one page with the wheel, leaving focus on the old thumbnail.
+      const { height } = (await scroll.locator(".pdf-page").first().boundingBox())!;
+      await scroll.hover();
+      await page.mouse.wheel(0, forward ? height : -height);
+      const current = forward ? 2 : 1;
+      await expect(thumb(current)).toHaveAttribute("aria-current", "page");
+      await expect(thumb(forward ? 1 : 2)).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(forward ? scroll : indicator(page)).toBeFocused();
+      await page.keyboard.press(forward ? "Shift+Tab" : "Tab");
+      await expect(thumb(current)).toBeFocused();
+      await page.keyboard.press("ArrowDown");
+      await expect(thumb(current + 1)).toBeFocused();
+      await expect(indicator(page)).toHaveValue(String(current + 1));
+    });
+  }
+
   test("F-307: the strip of pages: the whole window only, the page read marked, a click and the arrow keys jump, far thumbnails let go within their budget", async ({
     page,
   }) => {
