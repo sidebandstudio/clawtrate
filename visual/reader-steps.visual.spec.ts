@@ -62,10 +62,21 @@ type Fixture = {
   };
 };
 
+const reportGone = (page: Page) =>
+  page.evaluate(() => {
+    const bridge = (window as unknown as Fixture).clawtrateFixture;
+    const invoke = bridge.invoke.bind(bridge);
+    const report = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
+    bridge.invoke = (command) =>
+      command.type === "readChatFile" && command.artifactId === report
+        ? Promise.resolve({ status: "failed", message: "This file is gone.", gone: true })
+        : invoke(command);
+  });
+
 /** Change the open task's history as a new message or a reread would. */
-const history = (page: Page, change: string, name?: string) =>
+const history = (page: Page, change: string, ...names: string[]) =>
   page.evaluate(
-    ([task, kind, file]) => {
+    ([task, kind, files]) => {
       (window as unknown as Fixture).clawtrateFixture.setState((state) => {
         const transcript = state.transcripts[task!]!;
         const items =
@@ -91,12 +102,16 @@ const history = (page: Page, change: string, name?: string) =>
             : kind === "leave"
               ? transcript.items.map((item) => ({
                   ...item,
-                  ...(item.files ? { files: item.files.filter((each) => each.name !== file) } : {}),
+                  ...(item.files
+                    ? { files: item.files.filter((each) => !files.includes(each.name)) }
+                    : {}),
                 }))
-              : // Only `file` is left of what the bot handed over.
+              : // Keep only the named files.
                 transcript.items.map((item) => ({
                   ...item,
-                  ...(item.files ? { files: item.files.filter((each) => each.name === file) } : {}),
+                  ...(item.files
+                    ? { files: item.files.filter((each) => files.includes(each.name)) }
+                    : {}),
                 }));
         return {
           ...state,
@@ -104,7 +119,7 @@ const history = (page: Page, change: string, name?: string) =>
         };
       });
     },
-    [TASK, change, name ?? ""] as const,
+    [TASK, change, names] as const,
   );
 
 for (const size of [WIDE, PHONE]) {
@@ -183,19 +198,57 @@ test.describe("reader steps light", () => {
 test.describe("reader steps behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  for (const source of ["chat", "Sent in chat"]) {
+    test(`#1501: the reader opened from ${source} skips a file found gone during comparison`, async ({
+      page,
+    }) => {
+      const chat = source === "chat";
+      await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=open&tab=files&files=loaded`);
+      await reportGone(page);
+      if (chat) await show(page, "disk_sizes.py");
+      else
+        await page
+          .getByTestId("sent-in-chat")
+          .locator(".file-row")
+          .filter({ hasText: "disk_sizes.py" })
+          .click();
+      await expect(place(page)).toHaveText(chat ? "File 6 of 8" : "File 3 of 8");
+      await reader(page).getByTestId("reader-compare").click();
+      await reader(page).locator(".compare-choice").filter({ hasText: "disk-report.md" }).click();
+      await expect(reader(page).locator(".reader-compare")).toContainText("couldn't be read");
+      await expect(place(page)).toHaveText(chat ? "File 5 of 7" : "File 3 of 7");
+      await (chat ? previous(page) : next(page)).click();
+      await expect(heading(page)).toHaveText("route.csv");
+    });
+  }
+
+  for (const name of ["disk_sizes.py", "cleanup.log"]) {
+    test(`#1501: stepping to ${name} alone focuses its preview or Back and a later arrival leaves focus there`, async ({
+      page,
+    }) => {
+      await open(page);
+      await reportGone(page);
+      await history(page, "only", "disk-report.md", name);
+      await show(page, "disk-report.md");
+      await next(page).click();
+      await expect(heading(page)).toHaveText(name);
+      await expect(steps(page)).toHaveCount(0);
+      const target =
+        name === "cleanup.log"
+          ? reader(page).getByRole("button", { name: "Back to this task's files" })
+          : reader(page).locator(".reader-body");
+      await expect(target).toBeFocused();
+      await history(page, "arrive");
+      await expect(place(page)).toHaveText("File 1 of 2");
+      await expect(target).toBeFocused();
+    });
+  }
+
   test("#1501: leaving a gone file announces the position shown on the new file", async ({
     page,
   }) => {
     await open(page);
-    await page.evaluate(() => {
-      const bridge = (window as unknown as Fixture).clawtrateFixture;
-      const invoke = bridge.invoke.bind(bridge);
-      const report = "artifact_managed_media_2f6c1d0a-7b3e-4c59-8e21-5a9d0b7c3e14";
-      bridge.invoke = (command) =>
-        command.type === "readChatFile" && command.artifactId === report
-          ? Promise.resolve({ status: "failed", message: "This file is gone.", gone: true })
-          : invoke(command);
-    });
+    await reportGone(page);
     const announcement = page.getByTestId("work-announcer");
     await show(page, "disk-report.md");
     await expect(reader(page).getByTestId("artifact-failed")).toContainText("This file is gone.");

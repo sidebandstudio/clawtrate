@@ -53,6 +53,7 @@ import {
   type ReaderPlace,
 } from "./reader-steps.ts";
 import { comparableName } from "./artifact.ts";
+import { useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
@@ -398,6 +399,7 @@ export function FilesTab({
 
   // Previous and Next move through the files of the list the file was opened from (F-633): the
   // conversation, or "Sent in chat" (F-635).
+  useGoneChanges();
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
       ? level.request.list === "files"
@@ -423,7 +425,7 @@ export function FilesTab({
     choose();
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
-    stepFocus.current = to;
+    stepFocus.current = wide ? null : to;
     announceStep.current = moved;
     focusNext.current = null;
     setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));
@@ -435,6 +437,12 @@ export function FilesTab({
     const name = level.request.file.name;
     announce(place ? `${name}, ${placeWords(place)}` : name);
   }, [level, place, announce]);
+  // The last file has no step buttons. Give it the same focus as a file opened directly.
+  useLayoutEffect(() => {
+    if (place || !stepFocus.current) return;
+    stepFocus.current = null;
+    focusNext.current = previewTarget();
+  }, [place]);
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
