@@ -1566,6 +1566,43 @@ describe("notifications to a closed device", () => {
     expect(parsed(sender).map((body) => body.address)).toEqual(["kept-address", "paired-again"]);
   });
 
+  it("#6091: a routine's reply in the chat somebody is at isn't sent to their phone, and is once they leave", async () => {
+    const sender = await standInSender();
+    const { engine, me } = await engineWith([[say("One"), say("Two"), say("Three")]], {
+      pushUrl: sender.url,
+    });
+    const { botId } = await botAndTask(me);
+    await closedDevice(engine.port, me);
+    const { made } = await command(me, "checkin.create", {
+      botId,
+      name: "Inbox",
+      text: "Check the inbox.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      target: "one-task",
+    });
+    const checkInId = (made as string[])[0]!;
+    const run = () => command(me, "checkin.run", { checkInId });
+    await run();
+    await sender.received(1);
+    const runs = await ask(me, "read", "checkin.runs", { checkInId });
+    const { taskId } = (runs as { value: { runs: { taskId: string }[] } }).value.runs[0]!;
+    me.send({ t: "follow", stream: "task", taskId });
+    await until(me, (frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+
+    expect(await ask(me, "call", "task.present", { taskId })).toEqual({ value: null });
+    await run();
+    await eventOf(me, taskId, "turn.ended");
+    await settle();
+    expect(sender.bodies).toHaveLength(1);
+    await ask(me, "call", "task.present", { taskId: null });
+    await run();
+    await sender.received(2);
+    expect(parsed(sender).map((body) => [body.kind, body.taskId])).toEqual([
+      ["routine", taskId],
+      ["routine", taskId],
+    ]);
+  });
+
   it("#5276: sends nothing for a routine's runs skipped while its bot's plan is used up", async () => {
     const sender = await standInSender();
     const HALF = 1_800_000;
