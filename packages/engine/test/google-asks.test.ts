@@ -1865,8 +1865,8 @@ it("#5924: the card names the whole address, where two accounts' begin alike", a
     const { prompt, ...rest } = cards()[0]!;
     expect(prompt).toBe(`Read calendar: ${to}. One event, with its description and guests.`);
     expect(JSON.stringify(rest)).not.toContain(long);
-    answer(requestId, "allow_once");
-    expect(await reply).toMatchObject({ refused: false });
+    answer(requestId, "decline");
+    expect(await reply).toMatchObject({ refused: true });
   }
 });
 
@@ -1894,12 +1894,22 @@ it.each([
 it.each(
   READS.flatMap((read) => [
     { ...read, then: "is declined", option: "decline", renamed: false },
-    { ...read, then: "is declined once its account has another address", renamed: true },
-    { ...read, then: "is allowed once its address is another account's", option: "allow_once" },
+    {
+      ...read,
+      then: "is declined once its account has another address",
+      option: "decline",
+      renamed: true,
+    },
+    {
+      ...read,
+      then: "is allowed once its address is another account's",
+      option: "allow_once",
+      renamed: true,
+    },
   ]),
 )(
   "#5924: $tool that $then is in the history of the account its card named",
-  async ({ tool, capability, option = "decline", renamed = true }) => {
+  async ({ tool, capability, option, renamed }) => {
     const s = await setup();
     addPerson(s.db);
     for (const address of [DESK, CLUB]) s.grant(capability, "allow", address);
