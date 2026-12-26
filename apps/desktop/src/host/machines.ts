@@ -1756,18 +1756,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           }
           await Promise.race([closeWait(pairing, socket, revokeWaitMs), quitWaited.promise]);
           pairing.stop();
-        } else if (await letGo(pairing, device()?.id ?? "", null)) return;
-
+        }
         const made = device();
-        if (!made || !key) return;
-        const entry = { engineId, key, deviceId: made.id, token: made.token };
-        // A connection still closing takes nothing. End the session on a fresh one.
-        if (
-          waiting &&
-          (await revokeCancelled(entry, dial, revokeWaitMs, quitLimit.signal).catch(() => false))
-        )
+        if (!made || !key) {
+          if (!waiting) await letGo(pairing, made?.id ?? "", null);
           return;
-        await cancelled.remember(entry);
+        }
+        const entry = { engineId, key, deviceId: made.id, token: made.token };
+        // Start sealing now. A quit can use up its whole wait on the removal itself.
+        cancelled.remember(entry);
+        const removed = waiting
+          ? await revokeCancelled(entry, dial, revokeWaitMs, quitLimit.signal).catch(() => false)
+          : await letGo(pairing, made.id, null);
+        if (removed) cancelled.forget(entry);
       })
       .finally(() => held.close());
     endings.set(engineId, over);
@@ -1900,10 +1901,20 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       shows: (key) => showsKey(way(url, key)),
     };
     const removeDial = (key: string) => way(url, key);
-    // The retry gets the normal time to sign in over SSH, even when that alone would have
-    // used up the whole wait on Cancel.
-    await endings.get(engineId);
-    await cancelled.retry(engineId, removeDial, FORWARD_TIMEOUT_MS + revokeWaitMs, signal);
+    // A previous ending or secure storage may still be waiting when this try is cancelled.
+    const stopped = Promise.withResolvers<void>();
+    const stop = () => stopped.resolve();
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      if (!signal.aborted) await Promise.race([endings.get(engineId), stopped.promise]);
+      if (!signal.aborted)
+        await Promise.race([
+          cancelled.retry(engineId, removeDial, revokeWaitMs, signal),
+          stopped.promise,
+        ]);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
     if (signal.aborted || closed) {
       await held.close();
       return CONNECT_FAILED;
@@ -3486,6 +3497,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       // Every write either list was asked for, including any those endings asked: each lands whole
       // or not at all, so a quit cut short leaves each file as it was or as written.
       await Promise.all([flushed, computers.written(), written(), ...endings.values()]);
+      await Promise.race([cancelled.flush(), quitWaited.promise]);
       clearTimeout(limit);
     },
   };

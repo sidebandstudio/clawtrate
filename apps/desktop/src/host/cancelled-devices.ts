@@ -3,8 +3,8 @@
 import type { SecretBox } from "@clawtrate/core/node";
 import { PIN_PATTERN, type EngineSocket } from "@clawtrate/engine-client";
 import { ENGINE_PROTOCOL, type ClientFrame, type ServerFrame } from "@clawtrate/engine/wire";
-import { createHash } from "node:crypto";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
 type Cancelled = { engineId: string; key: string; deviceId: string; token: string };
@@ -16,18 +16,24 @@ export async function revokeCancelled(
   dial: Dial,
   waitMs: number,
   signal: AbortSignal,
+  retry = false,
 ): Promise<boolean> {
   if (signal.aborted) return false;
   const socket = dial(key);
   const { promise, resolve } = Promise.withResolvers<boolean>();
   const failed = () => resolve(false);
-  const timer = setTimeout(failed, waitMs);
+  // On a later connection SSH has its own deadline, extended while Tailscale waits for a
+  // check. Start the revoke's clock only after that and the engine key check have finished.
+  let timer = retry ? undefined : setTimeout(failed, waitMs);
   signal.addEventListener("abort", failed, { once: true });
   const send = (frame: ClientFrame) => socket.send(JSON.stringify(frame));
   let asked = false;
   socket.onclose = failed;
   socket.onerror = failed;
-  socket.onopen = () => send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+  socket.onopen = () => {
+    timer ??= setTimeout(failed, waitMs);
+    send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+  };
   socket.onmessage = ({ data }: { data: unknown }) => {
     try {
       const frame = JSON.parse(String(data)) as ServerFrame;
@@ -59,25 +65,58 @@ const hash = (id: string) => createHash("sha256").update(id).digest("hex").slice
 
 /** One sealed file per cancellation, so another computer's try never rewrites it. */
 export function cancelledDevices(path: string, box: SecretBox | null) {
-  // Bound: one per device still to remove that couldn't be sealed for a later launch.
+  // Bound: one per cancelled device that hasn't been sealed yet, with at most one write each.
   const held = new Map<string, Cancelled>();
+  const writes = new Map<string, Promise<void>>();
   const prefix = (engineId: string) => `${basename(path)}.cancelled-${hash(engineId)}-`;
   const file = ({ engineId, deviceId }: Cancelled) => prefix(engineId) + hash(deviceId);
   const at = (name: string) => join(dirname(path), name);
 
-  return {
-    async remember(entry: Cancelled) {
-      const name = file(entry);
+  const track = (name: string, task: Promise<void>) => {
+    const writing: Promise<void> = task
+      .catch(() => {})
+      .finally(() => {
+        if (writes.get(name) === writing) writes.delete(name);
+      });
+    writes.set(name, writing);
+    return writing;
+  };
+  const seal = (name: string, entry: Cancelled) => {
+    if (!box || writes.has(name)) return;
+    const save = async () => {
+      if (!(await box.available())) return;
+      const data = await box.encrypt(JSON.stringify(entry));
+      if (!held.has(name)) return;
+      const next = at(`${name}.${randomUUID()}`);
+      const handle = await open(next, "wx", 0o600);
       try {
-        if (box && (await box.available())) {
-          const data = await box.encrypt(JSON.stringify(entry));
-          await writeFile(at(name), data, { mode: 0o600, flag: "wx" });
-          return;
-        }
+        await handle.writeFile(data).finally(() => handle.close());
+        await rename(next, at(name));
       } catch {
-        // Secure storage or the disk refused the write. Never fall back to plain text.
+        await rm(next, { force: true });
+        return;
       }
+      // Removal could have finished during the write.
+      if (!held.delete(name)) await rm(at(name), { force: true });
+    };
+    track(name, save());
+  };
+  const forget = (entry: Cancelled) => {
+    const name = file(entry);
+    if (!held.delete(name) && box) return track(name, rm(at(name), { force: true }));
+  };
+
+  return {
+    remember(entry: Cancelled) {
+      const name = file(entry);
       held.set(name, entry);
+      seal(name, entry);
+    },
+    forget,
+    async flush() {
+      // Storage may have returned since the first attempt.
+      for (const [name, entry] of held) seal(name, entry);
+      await Promise.all(writes.values());
     },
 
     async retry(engineId: string, dial: Dial, waitMs: number, signal: AbortSignal) {
@@ -92,8 +131,9 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         if (signal.aborted) return;
         try {
           let entry = held.get(name);
-          if (!entry) {
-            if (!box || !(await box.available())) continue;
+          if (entry) seal(name, entry);
+          else {
+            if (!box || !(await box.available()) || signal.aborted) continue;
             entry = JSON.parse(await box.decrypt(await readFile(at(name)))) as Cancelled;
             if (
               entry.engineId !== engineId ||
@@ -105,10 +145,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
             )
               continue;
           }
-          if (await revokeCancelled(entry, dial, waitMs, signal)) {
-            held.delete(name);
-            if (box) await rm(at(name), { force: true });
-          }
+          if (await revokeCancelled(entry, dial, waitMs, signal, true)) await forget(entry);
         } catch {
           // Keep it for the next connection. This one can still go ahead.
         }
