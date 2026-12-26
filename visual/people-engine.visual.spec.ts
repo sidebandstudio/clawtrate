@@ -273,6 +273,26 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.name === 
         await expect(settings.locator("#b-section-title")).toBeFocused();
       });
 
+      test("#5752: a code stopped by a key that can't be read keeps the keyboard on Try again, which says that it tried", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, {
+          listPeople: listed([OWNER, SAM]),
+          personCode: { kind: "no-key", why: "unreadable" },
+        });
+        await settings.getByRole("button", { name: "Add a device for Sam" }).click();
+        const sheet = page.getByTestId("people-code");
+        const again = sheet.getByRole("button", { name: "Try again" });
+        await expect(sheet.getByRole("alert")).toHaveText(/^Clawtrate can't read the key/);
+        await again.click();
+        await expect(sheet.getByRole("alert")).toHaveText(/^Tried again, with the same result\./);
+        await expect(again).toBeFocused();
+        await shot(page, "key-unreadable");
+        await says(page, { personCode: code("sam") });
+        await again.click();
+        await expect(sheet.getByRole("button", { name: "Copy code" })).toBeFocused();
+      });
+
       test("#3617: Change role asks once more before an Owner is made, and Remove asks first", async ({
         page,
       }) => {

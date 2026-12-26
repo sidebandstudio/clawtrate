@@ -14,7 +14,7 @@ import { dragFromSearch } from "./drag-from-search.ts";
 import { openRunActions } from "./run-actions.ts";
 import { seedBot, seedCommand, seedTask } from "./seed.ts";
 import { STEER_ME } from "../apps/desktop/src/engine/scripted-agents.ts";
-import { HANDED_OVER } from "./handed.ts";
+import { attachFiles, HANDED_OVER } from "./handed.ts";
 import {
   HEDGE,
   LONG_REPLY,
@@ -1660,11 +1660,7 @@ test("F-074 F-285: a file chosen with + reaches the agent; one over the engine's
   page,
 }) => {
   await botWithTask(page, "Moorhen", "Files and limits");
-  const chooser = page.waitForEvent("filechooser");
-  await page.getByTestId("composer").getByRole("button", { name: "Attach files" }).click();
-  await (
-    await chooser
-  ).setFiles([
+  await attachFiles(page, [
     { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.alloc(1024 * 1024, 65) },
     { name: "film.mov", mimeType: "video/quicktime", buffer: Buffer.alloc(33 * 1024 * 1024) },
   ]);

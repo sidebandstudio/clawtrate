@@ -838,3 +838,47 @@ it("#3617: this Mac is named as elsewhere in the app, and by its network name on
   await set({ connection: { ...state.connection, status: "reconnecting" } });
   expect(text()).not.toContain("Studio");
 });
+
+it("#5752: a code for someone keeps Try again as the main button while the key can't be read, and says that it tried", async () => {
+  const unreadable = { kind: "no-key", why: "unreadable" } as const;
+  const words = "Clawtrate can't read the key your devices check.";
+  const AGAIN = `Tried again, with the same result. ${words}`;
+  await open(listed([OWNER, SAM]), { personCode: unreadable });
+  const main = () =>
+    all((node) => node.type === "button" && node.props["data-variant"] === "primary").map(nameOf);
+  await press("Add a device for Sam");
+  expect(text()).toContain(words);
+  expect(text()).not.toContain(AGAIN);
+  expect(main()).toEqual(["Try again"]);
+  // The button stays while it asks, so the keyboard does too, and asks for nothing more.
+  const again = Promise.withResolvers<unknown>();
+  answers.personCode = again.promise;
+  await press("Try again");
+  expect(main()).toEqual(["Making a code…"]);
+  await press("Making a code…");
+  expect(sent("personCode")).toHaveLength(2);
+  await act(async () => again.resolve(unreadable));
+  expect(text()).toContain(AGAIN);
+  expect(main()).toEqual(["Try again"]);
+  // Make a new key asks first.
+  await press("Make a new key");
+  expect(text()).toContain("Make a new key?");
+  expect(sent("engineKeyRenew")).toEqual([]);
+  await press("Cancel");
+  answers.personCode = made("sam");
+  await press("Try again");
+  expect(text()).toContain("Give this to Sam yourself.");
+  await press("Close");
+});
+
+it("#5752: an invite's code tried again while the key can't be read says so in its form", async () => {
+  await open(listed([OWNER]), { personCode: { kind: "no-key", why: "unreadable" } });
+  await press("Invite someoneThey can use your bots, with their own code.");
+  await type(0, "Sam");
+  await press("Make a code");
+  expect(text()).toContain("Clawtrate can't read the key your devices check.");
+  expect(text()).not.toContain("Tried again");
+  await press("Try again");
+  expect(text()).toContain("Tried again, with the same result.");
+  expect(sent("engineKeyRenew")).toEqual([]);
+});

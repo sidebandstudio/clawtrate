@@ -1,7 +1,8 @@
 // A stand-in for the desktop host's notifications in the fixture mode (docs/design/notifications.md):
 // no system notification is ever shown. `notify=` in the address chooses it: `on` (the system shows
 // them), `off` (notifications turned off on this Mac), `system-off` (the system has them off for
-// Clawtrate), `bot-off` (Otto's switch is off), `quiet` (quiet hours on, 22:00 to 08:00),
+// Clawtrate), `windows-failed` (Windows couldn't show one notification),
+// `bot-off` (Otto's switch is off), `quiet` (quiet hours on, 22:00 to 08:00),
 // `task-on` or `task-off` (the open task, Heat pump, has its own setting on the fixture's gateway),
 // `paused` (off for a while: Juniper and the open task until tomorrow morning; Pip is off until turned on),
 // `full` (as many tasks have their own setting as the host keeps, none of them the open one) or
@@ -24,6 +25,7 @@ const PARAMS = [
   "on",
   "off",
   "system-off",
+  "windows-failed",
   "bot-off",
   "quiet",
   "task-on",
@@ -52,12 +54,13 @@ export function fixtureNotifications(
   const own = param === "task-on" || param === "task-off" ? openTask() : null;
   const paused = param === "paused" ? openTask() : null;
   const morning = offUntil("morning", new Date(), QUIET_HOURS_DEFAULT);
+  const windowsFailed = param === "windows-failed";
   let snapshot: NotificationsSnapshot = {
     enabled: param !== "off",
     off:
       param === "bot-off" || param === "failing-off" ? ["otto"] : param === "paused" ? ["pip"] : [],
-    system: param === "system-off" ? "off" : "on",
-    platform: "darwin",
+    system: windowsFailed ? "failed" : param === "system-off" ? "off" : "on",
+    platform: windowsFailed ? "win32" : "darwin",
     quiet: { ...QUIET_HOURS_DEFAULT, on: param === "quiet" },
     tasks: own
       ? [{ ...own, on: param === "task-on" }]

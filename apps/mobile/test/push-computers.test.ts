@@ -1,0 +1,160 @@
+// One phone paired with more than one computer (#5925). The sender keeps one push address for each
+// phone, and a registration replaces the one before, so every computer is given the same address.
+// The extension has one key, so "Show what bots say" goes to every computer too. A set an engine
+// answers no to goes again until one is taken, so a switch says what the engine does.
+
+import { createStore, type ClawtrateState } from "@clawtrate/core";
+import { EngineRefusal } from "@clawtrate/engine-client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { Briefs, PushHost } from "../src/host/push.ts";
+import { createPush, PUSH_RETRY_MS } from "../src/push.ts";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+const KEY = { p256dh: "phone-key", auth: "phone-auth" };
+
+/** The phone, and the sender as it keeps addresses: each registration replaces the last one. */
+function phone(briefs: Briefs | null = null) {
+  const sender = { registrations: 0, live: "" };
+  vi.stubGlobal("fetch", async () => {
+    sender.live = `address-${++sender.registrations}`;
+    return Response.json({ address: sender.live });
+  });
+  const host: PushHost = {
+    sender: "https://push.example.invalid",
+    system: {
+      permission: async () => "granted",
+      ask: async () => "granted",
+      registration: async () => ({ apnsToken: "a1b2c3", environment: "development" }),
+    },
+    briefs,
+  };
+  const settings = new Map<string, string>();
+  const kept = {
+    get: (key: string) => settings.get(key) ?? null,
+    set: settings.set.bind(settings),
+  };
+  /** A computer this phone is paired with, as each machine's runtime makes its push. */
+  const computer = (engineId: string) => {
+    const taken: Record<string, unknown>[] = [];
+    const asked: Record<string, unknown>[] = [];
+    let refusals = 0;
+    const store = createStore({
+      connection: { gatewayId: engineId, pushKinds: true },
+      bots: [{ id: "bot-otto", name: "Otto" }],
+    } as unknown as ClawtrateState);
+    const call = async (kind: string, payload: Record<string, unknown>) => {
+      if (kind !== "device.push.set") return null;
+      asked.push(payload);
+      if (refusals > 0) {
+        refusals -= 1;
+        throw new EngineRefusal("failed");
+      }
+      taken.push(payload);
+      return null;
+    };
+    const push = createPush(host, { call, store, onShell: () => () => {} }, kept, engineId);
+    return { push, taken, asked, refuse: (times: number) => void (refusals = times) };
+  };
+  return { sender, computer };
+}
+
+describe("#5925: notifications on an iPhone paired with two computers", () => {
+  it("#5925: every computer is given the one address the sender keeps for this phone", async () => {
+    const { sender, computer } = phone();
+    const home = computer("engine-home");
+    const office = computer("engine-office");
+    home.push.connected();
+    office.push.connected();
+    await vi.waitFor(() => {
+      expect(home.taken.at(-1)).toEqual({ address: sender.live });
+      expect(office.taken.at(-1)).toEqual({ address: sender.live });
+    });
+    expect(sender.registrations).toBe(1);
+
+    // A computer paired later, and a reconnect, register nothing new.
+    const lab = computer("engine-lab");
+    lab.push.connected();
+    home.push.connected();
+    await vi.waitFor(() => {
+      expect(lab.taken.at(-1)).toEqual({ address: sender.live });
+      expect(home.taken).toHaveLength(2);
+    });
+    expect(home.taken.at(-1)).toEqual({ address: sender.live });
+    expect(sender.registrations).toBe(1);
+  });
+
+  it("#5925: Show what bots say reaches every computer, and its key goes first when turned off", async () => {
+    let forgot = Promise.withResolvers<void>();
+    const briefs = {
+      key: vi.fn(async () => KEY),
+      names: vi.fn(async (_json: string) => {}),
+      forget: vi.fn(() => forgot.promise),
+    };
+    const { sender, computer } = phone(briefs);
+    const home = computer("engine-home");
+    const office = computer("engine-office");
+    home.push.connected();
+    office.push.connected();
+    await vi.waitFor(() => expect(office.taken).toHaveLength(1));
+    await vi.waitFor(() => expect(home.taken).toHaveLength(1));
+
+    home.push.showWords!.set(true);
+    expect(office.push.showWords!.on.get()).toBe(true);
+    await vi.waitFor(() => {
+      expect(home.taken.at(-1)?.key).toEqual(KEY);
+      expect(office.taken.at(-1)?.key).toEqual(KEY);
+    });
+    expect(office.taken.at(-1)).toEqual({ address: sender.live, key: KEY });
+
+    office.push.showWords!.set(false);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(home.taken.at(-1)?.key).toEqual(KEY);
+    expect(office.taken.at(-1)?.key).toEqual(KEY);
+    forgot.resolve();
+    await vi.waitFor(() => {
+      expect(home.taken.at(-1)).toEqual({ address: sender.live });
+      expect(office.taken.at(-1)).toEqual({ address: sender.live });
+    });
+    expect(briefs.forget).toHaveBeenCalledOnce();
+
+    // A key that couldn't be let go of on the phone still goes from every engine.
+    home.push.showWords!.set(true);
+    await vi.waitFor(() => expect(office.taken.at(-1)?.key).toEqual(KEY));
+    forgot = Promise.withResolvers<void>();
+    forgot.reject(new Error("The keychain refused."));
+    home.push.showWords!.set(false);
+    await vi.waitFor(() => {
+      expect(home.taken.at(-1)).toEqual({ address: sender.live });
+      expect(office.taken.at(-1)).toEqual({ address: sender.live });
+    });
+  });
+
+  it("#5925: a choice an engine answers no to goes again, later each time, until it is taken", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { sender, computer } = phone();
+    const home = computer("engine-home");
+    home.push.connected();
+    await vi.waitFor(() => expect(home.taken).toHaveLength(1));
+
+    home.refuse(2);
+    home.push.setKind("finished", false);
+    await vi.waitFor(() => expect(home.asked).toHaveLength(2));
+    await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+    expect(home.asked).toHaveLength(3);
+    expect(home.taken).toHaveLength(1);
+    // The second wait is twice the first.
+    await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+    expect(home.asked).toHaveLength(3);
+    await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS);
+    expect(home.asked).toHaveLength(4);
+    expect(home.taken.at(-1)).toEqual({ address: sender.live, offKinds: ["finished"] });
+
+    // Once taken, nothing more goes.
+    await vi.advanceTimersByTimeAsync(PUSH_RETRY_MS * 8);
+    expect(home.asked).toHaveLength(4);
+  });
+});

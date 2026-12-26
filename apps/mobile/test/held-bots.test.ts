@@ -731,11 +731,14 @@ describe("#3475: Home's top in the system's navigation bar", () => {
     badge?: { value: string; style: { backgroundColor: string } };
     onPress: () => void;
   };
-  /** Home drawn under the bar: what it last set there, and its items on each side. */
-  const inBar = async (options: Parameters<typeof draw>[1] = {}) => {
+  /**
+   * Home drawn under the bar, on `made` or an engine of its own: what it last set there, and its
+   * items on each side.
+   */
+  const inBar = async (options: Parameters<typeof draw>[1] = {}, made?: Phone) => {
     const bar = vi.fn<(options: NativeStackNavigationOptions) => void>();
     const work = { allTasks: false, start: vi.fn(), toggle: vi.fn(), ...options.work };
-    const drawn = await draw(await phone(), { ...options, work, bar });
+    const drawn = await draw(made ?? (await phone()), { ...options, work, bar });
     const set = () => bar.mock.lastCall![0];
     const side = (which: "unstable_headerLeftItems" | "unstable_headerRightItems") =>
       (set()[which]?.({}) ?? []) as unknown as Item[];
@@ -792,7 +795,7 @@ describe("#3475: Home's top in the system's navigation bar", () => {
       // Pairing waits for the person, and the strip says nothing of it.
       [{ status: "pairing", retryAt: null }, LIGHT.warn, "Connecting to"],
     ] as const) {
-      const { drawn, left } = await inBar({ connection });
+      const { drawn, left } = await inBar({ connection }, made);
       const { state } = drawn.renderer.root.findByType("StatusStrip" as never).props as {
         state: ClawtrateState;
       };
@@ -852,9 +855,10 @@ describe("#3475: Home's top in the system's navigation bar", () => {
   });
 
   it("#1435: on the open Duo, the vertical bar's Settings shows the system bar's connection dot and says the same, and the sample bots show none", async () => {
+    const made = await phone();
     const work = { allTasks: false, start: vi.fn(), toggle: vi.fn() };
     const vertical = async (options: Parameters<typeof draw>[1]) =>
-      (await draw(await phone(), { ...options, shape: DUO_FOLDED, work })).renderer.root
+      (await draw(made, { ...options, shape: DUO_FOLDED, work })).renderer.root
         .findAllByType(NativeBar)
         .flatMap((bar) => (bar.props as BarProps).items)
         .find((item) => item.id === "settings-button")!;
@@ -864,12 +868,12 @@ describe("#3475: Home's top in the system's navigation bar", () => {
       { status: "reconnecting", retryAt: 1 },
       { status: "disconnected" },
     ] as const) {
-      const [system] = (await inBar({ connection })).left();
+      const [system] = (await inBar({ connection }, made)).left();
       const item = await vertical({ connection });
       expect(item.badge, connection.status).toBe(system!.badge!.style.backgroundColor);
       expect([item.label, item.value].join(", ")).toBe(system!.accessibilityLabel);
     }
-    const [sampleSystem] = (await inBar({ sample: true })).left();
+    const [sampleSystem] = (await inBar({ sample: true }, made)).left();
     expect(sampleSystem!.badge).toBeUndefined();
     expect(await vertical({ sample: true })).not.toHaveProperty("badge");
   });

@@ -4,7 +4,7 @@
 // this process.
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -133,6 +133,84 @@ it("#2195: a program that ended cleanly ends its connection though one it starte
   }
   expect(Buffer.concat(read).equals(readFileSync(whole))).toBe(true);
   expect(runs(holder())).toBe(true);
+});
+
+/**
+ * A stream whose program ended cleanly once it had written "first", while one it started still holds
+ * its output and does `then` (with `folder`): what is read of it, and `exited` and `ended`.
+ */
+function heldBy(then: string, folder: string) {
+  const pid = join(folder, "pid");
+  const child = spawn(
+    process.execPath,
+    [
+      "-e",
+      `const [then, folder] = process.argv.slice(1);
+       // Windows ends any other child of Node's together with it.
+       const holder = require("node:child_process").spawn(process.execPath, ["-e", then, folder],
+         { detached: true, stdio: ["ignore", "inherit", "ignore"], windowsHide: true });
+       holder.once("spawn", () => {
+         require("node:fs").writeFileSync(require("node:path").join(folder, "pid"), String(holder.pid));
+         process.stdout.write("first", () => process.exit(0));
+       });`,
+      then,
+      folder,
+    ],
+    { stdio: "overlapped", windowsHide: true },
+  );
+  const holds = () => runs(Number(readFileSync(pid, "utf8")));
+  onTestFinished(() => void (holds() && process.kill(Number(readFileSync(pid, "utf8")))));
+  const forward = streamForward({
+    ssh: () => child,
+    end: () => {},
+    timeoutMs: 20_000,
+    checkWaitMs: 20_000,
+  });
+  onTestFinished(() => forward.close());
+  const read: Buffer[] = [];
+  const stream = (forward as { dial(): Duplex }).dial();
+  stream.on("data", (chunk: Buffer) => void read.push(chunk));
+  const ended = once(stream, "end").then(() => "ended");
+  return { exited: once(child, "exit"), ended, holds, read: () => String(Buffer.concat(read)) };
+}
+
+it("#5687: a connection ends shortly after its program ended cleanly, though one it started goes on writing to its output", async () => {
+  const { exited, ended, holds, read } = heldBy(
+    `setInterval(() => process.stdout.write("."), 50);`,
+    tempDir("writes-"),
+  );
+  await exited;
+  expect(await Promise.race([ended, wait(6_000)])).toBe("ended");
+  expect(read()).toMatch(/^first/);
+  expect(holds()).toBe(true);
+});
+
+it("#5687: a last block that comes late, but before the connection ends, is read whole, also when the app is too busy to read it until then", async () => {
+  const folder = tempDir("late-");
+  const [go, wrote] = [join(folder, "go"), join(folder, "wrote")];
+  const { exited, ended, holds, read } = heldBy(
+    `const { existsSync, writeFileSync } = require("node:fs");
+     const at = (name) => require("node:path").join(process.argv[1], name);
+     const looks = setInterval(() => {
+       if (!existsSync(at("go"))) return;
+       clearInterval(looks);
+       process.stdout.write("x".repeat(32 * 1024), () => writeFileSync(at("wrote"), ""));
+       setInterval(() => {}, 1000);
+     }, 10);`,
+    folder,
+  );
+  await exited;
+  const since = Date.now();
+  await wait(500);
+  writeFileSync(go, "");
+  // Nothing is read meanwhile, until the time it has to end is over. After an immediate, Node runs
+  // the timers that are due before it reads.
+  await new Promise((resolve) => setImmediate(resolve));
+  while (Date.now() - since < 10_000 && (!existsSync(wrote) || Date.now() - since < 2_500))
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+  expect(await ended).toBe("ended");
+  expect(read()).toBe(`first${"x".repeat(32 * 1024)}`);
+  expect(holds()).toBe(true);
 });
 
 it("#2195: when `ssh` ends first, the app notices, says it is connecting again, and does, with no new code", async () => {

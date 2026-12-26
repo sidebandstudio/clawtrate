@@ -215,6 +215,19 @@ describe("a table's cells' clean form", () => {
       "<table><tbody><tr><td>Paid ⟨U+202E⟩321</td></tr></tbody></table>",
     );
   });
+
+  it("#1514: an empty cell keeps its row in a copied HTML column", () => {
+    expect(htmlTable(null, [[""]])).toBe("<table><tbody><tr><td></td></tr></tbody></table>");
+    expect(htmlTable(null, [[""], ["A"]])).toBe(
+      "<table><tbody><tr><td></td></tr><tr><td>A</td></tr></tbody></table>",
+    );
+    expect(htmlTable(null, [["A"], [""], ["B"]])).toBe(
+      "<table><tbody><tr><td>A</td></tr><tr><td></td></tr><tr><td>B</td></tr></tbody></table>",
+    );
+    expect(htmlTable(null, [["A"], [""]])).toBe(
+      "<table><tbody><tr><td>A</td></tr><tr><td></td></tr></tbody></table>",
+    );
+  });
 });
 
 describe("the clipboard", () => {

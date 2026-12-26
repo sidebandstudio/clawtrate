@@ -80,8 +80,13 @@ export function isFileInside(folder: string, path: string): boolean {
 
 /** What `systemPath` and `sameEntry` look at: the file system by default, a stand-in in a test. */
 export interface Lookups {
-  /** The entry at `path` itself, never what a link points at; undefined when none can be looked at. */
-  readonly entry: (path: string) => Pick<Stats, "isSymbolicLink" | "dev" | "ino"> | undefined;
+  /**
+   * The entry at `path` itself, never what a link points at; undefined when none can be looked at.
+   * Its id is exact: a Windows file's can be past 2^53, where two files' ids can be one number.
+   */
+  readonly entry: (
+    path: string,
+  ) => (Pick<Stats, "isSymbolicLink"> & { readonly dev: bigint; readonly ino: bigint }) | undefined;
   /** A link's target, as the link holds it. */
   readonly target: (path: string) => string;
 }
@@ -89,7 +94,7 @@ export interface Lookups {
 export const SYSTEM_LOOKUPS: Lookups = {
   entry: (path) => {
     try {
-      return lstatSync(path);
+      return lstatSync(path, { bigint: true });
     } catch {
       return undefined;
     }
@@ -186,7 +191,8 @@ export function leadsOut(folder: string, from: string, path: string): boolean {
     path.startsWith("~") ||
     [resolve(from, path), isAbsolute(path) ? path : `${from}${sep}${path}`].some((each) => {
       const to = systemPath(each);
-      return to !== root && !isPathInside(root, to);
+      // Compared as the system does: on Windows a drive or a folder in another case is the same.
+      return relative(root, to) !== "" && !isPathInside(root, to);
     })
   );
 }

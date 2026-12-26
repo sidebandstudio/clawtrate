@@ -26,6 +26,8 @@ export type UpdateInstallRefusal =
   | "no-verified-download"
   | "build-not-signed"
   | "windows-install-pending-trial"
+  | "windows-all-users"
+  | "windows-registration-failed"
   | "no-installer-path"
   /**
    * Windows: the path of this copy's folder holds a single quote, which an installer built before

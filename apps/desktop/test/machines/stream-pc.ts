@@ -46,7 +46,7 @@ export async function pc(
         keyedSocket(new WebSocket("ws://127.0.0.1:1/key") as unknown as EngineSocket, key ?? ""),
       deviceName: "Study PC",
     }),
-    transport: { ...fake.transport, ...(more.forward && { forward: more.forward }) },
+    transport: more.forward ? { ...fake.transport, forward: more.forward } : fake.transport,
     store: sealedMachineStore(path, plainBox),
     pkg: PKG,
     deviceName: "Study PC",

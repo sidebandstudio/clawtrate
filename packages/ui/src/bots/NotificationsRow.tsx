@@ -79,7 +79,7 @@ export function NotificationsSwitch({
     : until === null
       ? null
       : OFF_FOR_A_WHILE.off(until, now, snapshot.clock);
-  const systemOff = !deviceOff && snapshot.system === "off";
+  const systemWarning = !deviceOff && (snapshot.system === "off" || snapshot.system === "failed");
   return (
     <>
       {/* One row that carries the card's name: no label above it (rule 14). */}
@@ -93,7 +93,7 @@ export function NotificationsSwitch({
             <span className="b-row-main">
               <span className="b-notify-name">
                 <span id="bot-notify-label">Notifications</span>
-                {systemOff && (
+                {systemWarning && (
                   <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
                 )}
                 <InfoTip id="bot-notify-note" about="Notifications" />
@@ -103,7 +103,9 @@ export function NotificationsSwitch({
           ) : (
             <span className="b-notify-name">
               <span id="bot-notify-label">Notifications</span>
-              {systemOff && <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />}
+              {systemWarning && (
+                <WarnIcon className="b-notify-warn" data-testid="system-notify-off" />
+              )}
               <InfoTip id="bot-notify-note" about="Notifications" />
             </span>
           )}

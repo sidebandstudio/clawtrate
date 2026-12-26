@@ -558,7 +558,8 @@ export function BotProfile({
   );
   // The bot's own effort, null for none: read again when it changes, here or on another device, so
   // the menu shows it and a choice is held to it (#1707).
-  const ownEffort = state.accounts.bindings.find((each) => each.botId === bot.id)?.effort ?? null;
+  const own = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const ownEffort = own?.effort ?? null;
   const settingsKey = scope === null ? null : JSON.stringify([scope, bot.model, ownEffort]);
   const [settings, retrySettings] = useKeyedRead(settingsKey, () =>
     ask(
@@ -1231,7 +1232,13 @@ export function BotProfile({
                       shown={
                         modelKey !== null && details.status === "loading" ? null : identityStamp
                       }
-                      setting={settings.value}
+                      // On the engine the switch follows the bot as the state holds it, so a change
+                      // on another device shows, with no read again under a press.
+                      setting={
+                        engine && own
+                          ? { ...settings.value, fast: own.fast ?? null }
+                          : settings.value
+                      }
                       model={details.status === "ready" ? details.value : null}
                       refused={fastRefusedNow}
                       onRefused={() =>
