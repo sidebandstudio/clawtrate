@@ -107,7 +107,7 @@ export const libraryCopyBlocked = (path: string): string =>
 
 /** Why a copy was left as it was, as a person's sentence. */
 class CopyLeft extends Error {}
-/** A folder in the bot's that couldn't be listed, by its path there. */
+/** A folder in the bot's whose entries couldn't be listed or looked at, by its path there. */
 class Unlisted extends Error {
   readonly code: unknown;
   readonly folder: string;
@@ -291,34 +291,41 @@ export function createCopies(options: {
   const givenOf = ({ has, placing }: Pick<BotCopy, "has" | "placing">): string[] =>
     [has, placing].flatMap((version) => (version === null ? [] : [version.hash]));
 
-  /** What the bot has of its own at the name, in any case, wherever its skills are kept. */
-  const takenBy = (botId: string, name: string, except: readonly string[] = []): string[] => {
-    const folder = folderOf(botId);
-    return [["skills"], ...SKILL_PLACES].flatMap((place) => {
-      let at: string;
-      try {
-        const folders = walk(folder, place, false);
-        if (folders === undefined) return [];
-        at = folders.at(-1)!.path;
-      } catch (error) {
-        if (place.length === 1) throw error;
-        return []; // A link in the way of a place: nothing goes through it.
-      }
-      let names: string[];
-      try {
-        names = readdirSync(at);
-      } catch (error) {
-        throw new Unlisted(place.join("/"), error);
-      }
-      return names
+  /** Where a bot's skills are kept, each by its parts. */
+  const KEPT_IN: readonly (readonly string[])[] = [["skills"], ...SKILL_PLACES];
+  /** What the bot has of its own at the name, in any case, in one of these; `Unlisted` when unknown. */
+  const takenIn = (
+    botId: string,
+    place: readonly string[],
+    name: string,
+    except: readonly string[],
+  ): string[] => {
+    let at: string;
+    try {
+      const folders = walk(folderOf(botId), place, false);
+      if (folders === undefined) return [];
+      at = folders.at(-1)!.path;
+    } catch (error) {
+      if (place.length === 1) throw error;
+      return []; // A link in the way of a place: nothing goes through it.
+    }
+    try {
+      return readdirSync(at)
         .filter(
           (each) =>
             folded(each) === folded(name) &&
-            (place.length === 1 ? !except.includes(each) : !isEngineSkillEntry(at, place, each)),
+            (place.length === 1 ? !except.includes(each) : !isEngineSkillEntry(at, place, each)) &&
+            // Gone since it was listed, or, when this throws, not known: it may be the engine's own.
+            entryAt(join(at, each)) !== undefined,
         )
         .map((each) => [...place, each].join("/"));
-    });
+    } catch (error) {
+      throw new Unlisted(place.join("/"), error);
+    }
   };
+  /** The same wherever its skills are kept. */
+  const takenBy = (botId: string, name: string, except: readonly string[] = []): string[] =>
+    KEPT_IN.flatMap((place) => takenIn(botId, place, name, except));
   const isTaken = (botId: string, name: string): boolean => takenBy(botId, name).length > 0;
 
   /** The engine's links to a skill that left go, unless they lead to another one, as in another case. */
@@ -398,33 +405,45 @@ export function createCopies(options: {
     }
   };
   /**
-   * Where the bot has something of the name again that keeps one from where it stood, `made` aside.
-   * Throws when that can't be told, on Windows by what is said of it.
+   * Where the bot has something of the name again that keeps one from where it stood, `made` aside
+   * (`at`), or else the folder that couldn't be checked for it (`unknown`) and what is said of that.
+   * What another original's place holds under the name stood beside this one: a folder like that
+   * keeps back only its own.
    */
-  const takenAgain = (
+  const lookAgain = (
     botId: string,
     own: OwnMove,
     entry: OwnAside,
     made?: string,
-  ): string | undefined => {
+  ): { at?: string; unknown?: { folder: string; error: unknown } } => {
     // Those that stood there side by side do again, beside a shared one too.
     const beside = [...own.places, ...rows.copyNames(botId).map((name) => `skills/${name}`)];
-    const again = () =>
-      takenBy(botId, basename(entry.at), made === undefined ? [] : [made]).find(
-        (at) => folded(at) === folded(entry.at) || !beside.includes(at),
-      );
-    if (process.platform !== "win32") return again();
-    let folder: string | undefined;
-    try {
-      const at = again();
-      folder = at && dirname(at);
-      // Listed, and still not known when it can't be looked at: it may be the engine's own junction.
-      if (at !== undefined) entryAt(join(folderOf(botId), at));
-      return at;
-    } catch (error) {
-      folder ??= error instanceof Unlisted ? error.folder : "skills";
-      throw new CopyLeft(libraryOwnUnchecked(folder));
+    const name = basename(entry.at);
+    let unknown: { folder: string; error: unknown } | undefined;
+    for (const place of KEPT_IN) {
+      const folder = place.join("/");
+      try {
+        const at = takenIn(botId, place, name, made === undefined ? [] : [made]).find(
+          (each) => folded(each) === folded(entry.at) || !beside.includes(each),
+        );
+        if (at !== undefined) return { at };
+      } catch (error) {
+        const isOther =
+          folder !== dirname(entry.at) &&
+          own.places.some((at) => dirname(at) === folder && folded(basename(at)) === folded(name));
+        if (isOther) continue;
+        const said =
+          process.platform === "win32" ? new CopyLeft(libraryOwnUnchecked(folder)) : error;
+        unknown ??= { folder, error: said };
+      }
     }
+    return unknown === undefined ? {} : { unknown };
+  };
+  /** `lookAgain`'s `at`; throws what is said when it isn't known. */
+  const takenAgain = (...look: Parameters<typeof lookAgain>): string | undefined => {
+    const { at, unknown } = lookAgain(...look);
+    if (unknown !== undefined) throw unknown.error;
+    return at;
   };
   /**
    * The junction where an original stood, in the folders `place`, when it leads to the bot's unchanged
@@ -508,12 +527,17 @@ export function createCopies(options: {
     let unknown: string | undefined;
     for (const entry of waitingOf(botId, own, copy)) {
       try {
-        const again = takenAgain(botId, own, entry, copy.has?.name);
-        // A junction looks like the engine's own link to takenBy, but Windows keeps it in place.
-        const place = again === undefined ? standing(botId, entry) : undefined;
-        if (again === undefined && place === undefined) continue;
+        const again = lookAgain(botId, own, entry, copy.has?.name);
+        if (again.unknown !== undefined) {
+          unknown ??= whyLeft(again.unknown.error);
+          // Of another folder it only waits: its own junction goes now, while it can still be told.
+          if (again.unknown.folder === dirname(entry.at)) continue;
+        }
+        // A junction looks like the engine's own link to takenIn, but Windows keeps it in place.
+        const place = again.at === undefined ? standing(botId, entry) : undefined;
+        if (again.at === undefined && place === undefined) continue;
         const link = going && place ? linkInWay(botId, copy, place, entry) : undefined;
-        if (link === undefined) taken ??= again ?? entry.at;
+        if (link === undefined) taken ??= again.at ?? entry.at;
         else links.push(link);
       } catch (error) {
         unknown ??= whyLeft(error);
@@ -810,6 +834,18 @@ export function createCopies(options: {
     }
   };
 
+  /** Whether one of its own that would go back as the skill is now is in the archive, for sure. */
+  const isHeldBack = (botId: string, skillId: string): boolean => {
+    const own = rows.owns(botId)[skillId];
+    if (own === undefined) return false;
+    try {
+      const waits = waitingOf(botId, own, rows.copy(skillId, botId));
+      return waits.some(({ as }) => isArchived(botId, as));
+    } catch {
+      return false;
+    }
+  };
+
   /**
    * One skill as it should be in the bot's folder, with what stood aside for it, and what is there; or
    * the version to build before that, when `built` isn't it.
@@ -872,6 +908,9 @@ export function createCopies(options: {
       ran = settleCopy(botId, copy, late, room, built, links);
     } catch (error) {
       if (copy.on) leftOut(botId, skillId);
+      // A new name that couldn't be checked keeps the old one here, and with it the originals aside.
+      if (windows && error instanceof Unlisted && isHeldBack(botId, skillId))
+        throw new CopyLeft(libraryOwnUnchecked(error.folder));
       throw error;
     }
     if ("build" in ran) return ran;
@@ -1106,8 +1145,9 @@ export function createCopies(options: {
           ? undefined
           : "another";
       } catch (error) {
-        // No folder, or a link in its place: the bot's next run says so.
-        if (error instanceof BotError) return undefined;
+        // No folder, a link in its place or one that can't be checked: the bot's next run says so,
+        // and puts nothing over what is there.
+        if (error instanceof BotError || error instanceof Unlisted) return undefined;
         throw error;
       }
     },
