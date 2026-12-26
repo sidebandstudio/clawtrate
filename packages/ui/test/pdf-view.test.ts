@@ -33,6 +33,7 @@ import {
   pagesNear,
   pageTop,
   pinchScale,
+  readyPageSizes,
   scaleOf,
   scrollKeeping,
   ZOOM_MAX,
@@ -45,6 +46,26 @@ import {
 } from "../src/work/pdf-view.ts";
 
 const letter = { width: 612, height: 792 };
+
+describe("Opening a PDF", () => {
+  it("#1511: a selection cannot span a gap in the measured pages", () => {
+    const measured = [letter];
+    measured[2] = letter;
+    expect(readyPageSizes(measured, 0)).toEqual([letter]);
+    measured[1] = letter;
+    expect(readyPageSizes(measured, 0)).toEqual([letter, letter, letter]);
+  });
+
+  it("#1511: a saved offset waits for the tall last page and every page above it", () => {
+    const tall = { width: 612, height: 3000 };
+    const measured = [letter];
+    expect(readyPageSizes(measured, 2)).toBeNull();
+    measured[2] = tall;
+    expect(readyPageSizes(measured, 2)).toBeNull();
+    measured[1] = letter;
+    expect(readyPageSizes(measured, 2)).toEqual([letter, letter, tall]);
+  });
+});
 
 describe("#1370: the PDF viewer's zoom", () => {
   it("#1370: steps from 50% to 400%, in and out, and stops at each end", () => {

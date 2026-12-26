@@ -58,6 +58,7 @@ import {
   pageWindow,
   pageTop,
   pinchScale,
+  readyPageSizes,
   scaleOf,
   scrollKeeping,
   textLayerTransform,
@@ -143,6 +144,14 @@ export function PdfPages({
 }) {
   const [file, setFile] = useState<PdfFile | null>(null);
   const [sizes, setSizes] = useState<PageSize[] | null>(null);
+  const openingPage = useEffectEvent((shown: number) => {
+    const place = zoom?.place;
+    if (!place) return 0;
+    const named = place.start?.page();
+    if (named && named <= shown) return named - 1;
+    const kept = keptPage(place.where, place.version);
+    return kept && kept.at < shown ? kept.at : 0;
+  });
   const failRef = useRef(onFail);
   useEffect(() => {
     failRef.current = onFail;
@@ -161,14 +170,19 @@ export function PdfPages({
         // Lay out the first page without waiting for distant pages. Batch the sizes that
         // arrive together so a long document doesn't need a layout for every page.
         const shown = Math.min(Math.max(0, Math.floor(pdf.pages)), MAX_PDF_PAGES);
+        const opening = openingPage(shown);
         const measured: PageSize[] = [];
+        let ready = 0;
         const record = (index: number, size: PageSize) => {
           if (!live) return;
           measured[index] = size;
-          if (frame || !measured[0]) return;
+          if (frame || !measured[ready]) return;
           frame = requestAnimationFrame(() => {
             frame = 0;
-            setSizes(measured.slice());
+            const next = readyPageSizes(measured, opening);
+            if (!next) return;
+            ready = next.length;
+            setSizes(next);
           });
         };
         if (!shown) setSizes([]);
@@ -316,7 +330,8 @@ export function PdfPageList({
     left: 0,
     top: 0,
   });
-  const previousSizes = useRef(sizes);
+  // Finish a jump to an unmeasured page once, unless the reader moves on first.
+  const pendingJump = useRef<number | null>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -325,15 +340,14 @@ export function PdfPageList({
       const at = zoomAnchor(pointer.current, scroller.clientWidth);
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
       scroller.scrollLeft = next.left;
-      // A page requested at the end may have been too short to reach before its size arrived.
-      scroller.scrollTop =
-        previousSizes.current !== sizes && askedNow.current !== null
-          ? pageTop(layout, askedNow.current)
-          : next.top;
+      const target = pendingJump.current;
+      if (target !== null && sizes?.[target]) {
+        scroller.scrollTop = pageTop(layout, target);
+        pendingJump.current = null;
+      } else scroller.scrollTop = next.top;
       // A zoom isn't the person scrolling on: a page asked for by number still holds.
       if (askedNow.current !== null) jumped.current = scroller.scrollTop;
     }
-    previousSizes.current = sizes;
     pointer.current = null;
     keptScroll.current = {
       layout,
@@ -408,6 +422,7 @@ export function PdfPageList({
     if (at && restored.current) keepPage(at.where, at.version, pageShare(layout, top));
     if (jumped.current !== null) {
       jumped.current = null;
+      pendingJump.current = null;
       askedNow.current = null;
       setAsked(null);
     }
@@ -443,6 +458,7 @@ export function PdfPageList({
       if (!event.ctrlKey) return;
       event.preventDefault();
       const box = scroller.getBoundingClientRect();
+      pendingJump.current = null;
       pointer.current = { x: event.clientX - box.left, y: event.clientY - box.top };
       const { scale: now, onZoom: set } = zoomTo.current;
       set(pinchScale(now, event.deltaY));
@@ -570,6 +586,7 @@ export function PdfPageList({
       left: scroller.scrollLeft,
       top: scroller.scrollTop,
     };
+    pendingJump.current = sizes?.[to] ? null : to;
     askedNow.current = to;
     setAsked(to);
     // Kept now: a jump the scroll can't follow sends no scroll event to keep it by.
@@ -711,8 +728,8 @@ export function PdfPageList({
                   total={total}
                   width={layout.widths[index]!}
                   height={layout.heights[index]!}
-                  drawWidth={drawn.layout.widths[index] ?? 0}
-                  pixels={sizes?.[index] ? (plan.get(index) ?? 0) : 0}
+                  drawWidth={sizes?.[index] ? (drawn.layout.widths[index] ?? 0) : 0}
+                  pixels={plan.get(index) ?? 0}
                   holdText={!textGoes(index, held)}
                   queueText={queueText}
                   onTextCut={onTextCut}
@@ -1092,17 +1109,17 @@ const PdfPage = memo(function PdfPage({
       aria-label={`Page ${number} of ${total}`}
       data-drawn={(draw && drawnAt === drawWidth) || undefined}
     >
-      <canvas ref={canvasRef} className="pdf-canvas" aria-hidden="true" />
-      {/* Turned as the page is, and scaled from the width it was written at to the width shown. */}
-      <div
-        ref={textRef}
-        className="pdf-text"
-        style={
-          (writtenAt || drawWidth) > 0
-            ? { transform: textLayerTransform(turn, width / (writtenAt || drawWidth)) }
-            : undefined
-        }
-      />
+      {/* Select All ends at the last text layer, before any unmeasured pages. */}
+      {drawWidth > 0 && (
+        <>
+          <canvas ref={canvasRef} className="pdf-canvas" aria-hidden="true" />
+          <div
+            ref={textRef}
+            className="pdf-text"
+            style={{ transform: textLayerTransform(turn, width / (writtenAt || drawWidth)) }}
+          />
+        </>
+      )}
     </li>
   );
 });

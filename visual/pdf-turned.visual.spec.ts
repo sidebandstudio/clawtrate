@@ -65,6 +65,24 @@ async function selectWord(page: Page, index: number) {
   return () => page.evaluate(() => getSelection()?.toString().trim() ?? "");
 }
 
+/** Let the worker answer out of order, with the second page held until releasePage. */
+async function holdSecondPage(page: Page) {
+  await page.addInitScript(() => {
+    Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
+      apply(post, worker, args) {
+        const [message] = args;
+        if (message?.action === "GetPage" && message.data.pageIndex === 1) {
+          window.addEventListener("releasePage", () => Reflect.apply(post, worker, args), {
+            once: true,
+          });
+          return;
+        }
+        Reflect.apply(post, worker, args);
+      },
+    });
+  });
+}
+
 for (const size of [WIDE, PHONE]) {
   test.describe(`pdf turned ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
@@ -72,34 +90,28 @@ for (const size of [WIDE, PHONE]) {
     test("#1511: a slow second page leaves the first readable and keeps a jump to the third", async ({
       page,
     }) => {
-      // Hold one size request at the pdf.js worker, leaving the other pages free to draw.
-      await page.addInitScript(() => {
-        Worker.prototype.postMessage = new Proxy(Worker.prototype.postMessage, {
-          apply(post, worker, args) {
-            const [message] = args;
-            if (message?.action === "GetPage" && message.data.pageIndex === 1) {
-              window.addEventListener("releasePage", () => Reflect.apply(post, worker, args), {
-                once: true,
-              });
-              return;
-            }
-            Reflect.apply(post, worker, args);
-          },
-        });
-      });
+      await holdSecondPage(page);
       await openNotes(page);
       const pages = viewer(page).locator(".pdf-page");
       await expect(pages.first()).toHaveAttribute("data-drawn", "true");
       await expect(pages.first()).toContainText("bearing");
-      await expect(pages.last()).toContainText("cairns");
-      await expect(pages.nth(1).locator(".pdf-text")).toBeEmpty();
+      await expect(viewer(page).locator(".pdf-text")).toHaveCount(1);
       await expect(viewer(page)).toHaveScreenshot(`pdf-opening-dark-${size.name}.png`);
+
+      // The selection a quote uses ends on page 1. It cannot skip over page 2 to page 3.
+      await viewer(page).getByTestId("pdf-scroll").focus();
+      await page.keyboard.press("ControlOrMeta+a");
+      const selected = await page.evaluate(() => getSelection()?.toString());
+      expect(selected).toContain("bearing");
+      expect(selected).not.toContain("cairns");
+      await page.evaluate(() => getSelection()?.removeAllRanges());
 
       const field = reader(page).getByTestId("pdf-page-input");
       await field.fill("3");
       await field.press("Enter");
       await page.evaluate(() => window.dispatchEvent(new Event("releasePage")));
       await expect(pages.nth(1)).toContainText("ford");
+      await expect(pages.last()).toContainText("cairns");
       await expect(field).toHaveValue("3");
       await expect(pages.last()).toBeInViewport({ ratio: 0.95 });
     });
@@ -119,6 +131,33 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("pdf turned behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1511: a late page size keeps the pinch position after a jump", async ({ page }) => {
+    await holdSecondPage(page);
+    await openNotes(page);
+    const field = reader(page).getByTestId("pdf-page-input");
+    await expect(viewer(page).locator(".pdf-text")).toHaveCount(1);
+    await field.fill("01");
+    await field.press("Enter");
+    const scroll = viewer(page).getByTestId("pdf-scroll");
+    await scroll.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      element.dispatchEvent(
+        new WheelEvent("wheel", {
+          ctrlKey: true,
+          deltaY: -80,
+          clientX: box.left + 100,
+          clientY: box.top + 150,
+        }),
+      );
+    });
+    const top = () => scroll.evaluate((element) => element.scrollTop);
+    await expect.poll(top).toBeGreaterThan(50);
+    const pinched = await top();
+    await page.evaluate(() => window.dispatchEvent(new Event("releasePage")));
+    await expect(scroll.locator(".pdf-text")).toHaveCount(3);
+    expect(await top()).toBe(pinched);
+  });
 
   test("F-307: on a page turned a quarter, one upside down and one of two-point units, the text lies over the page and the word selected is the word under the pointer", async ({
     page,

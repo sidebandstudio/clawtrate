@@ -32,6 +32,16 @@ export type Zoom = "fit" | number;
 export type PageSize = { width: number; height: number };
 
 /**
+ * Only pages up to the first missing size can form a continuous selection. Wait for the
+ * opening page too, so a saved position is never fitted to a temporary page height.
+ */
+export function readyPageSizes(measured: readonly PageSize[], opening: number): PageSize[] | null {
+  const gap = measured.findIndex((size) => !size);
+  const end = gap < 0 ? measured.length : gap;
+  return opening < end ? measured.slice(0, end) : null;
+}
+
+/**
  * The zoom that fits the widest page to `available` CSS pixels, never wider than `widest` (the
  * pane's `FIT_WIDEST`; the reading view's page opens at its full width, so has none).
  */
