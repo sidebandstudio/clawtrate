@@ -86,6 +86,55 @@ const putBack = (root: string, own: boolean) =>
   });
 
 describe("a bot missing its folder", () => {
+  it.each(["linux", "win32"])(
+    "#2112: startup on %s waits for queued writes and checks the bot's own folder before repair",
+    async (platform) => {
+      const { botsRoot, record } = missingBot((ready) => {
+        commit(ready, "bot.update", { botId: BOT_ID, model: "newer" }, "update");
+      });
+      const row = () => record.view((state) => state.bot(BOT_ID));
+      const missing = { status: "ready", failure: "missing", model: "newer" };
+      const folder = join(botsRoot, BOT_ID);
+      const file = join(folder, "CLAUDE.md");
+      putBack(botsRoot, true);
+      unlinkSync(file);
+      const scan = vi.spyOn(skills, "carriesLinksOutSync").mockReturnValue(true);
+      onTestFinished(() => void scan.mockRestore());
+      vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      checkBots({ record, botsRoot });
+      expect(row()).toMatchObject({ ...missing, pending: 1 });
+      expect(existsSync(file)).toBe(false);
+      expect(scan).not.toHaveBeenCalled();
+
+      // A write that could not finish leaves the newer model in the record.
+      const payload = { botId: BOT_ID, work: "change", ok: false, failure: "unavailable" };
+      const handlers = { "bot.change": async () => ({ kind: "bot.settle", payload }) };
+      await record.startWorker({ handlers }).drain();
+      expect(row()).toMatchObject({ ...missing, pending: 0 });
+      const aside = join(botsRoot, ".aside");
+      renameSync(folder, aside);
+      putBack(botsRoot, false);
+      unlinkSync(file);
+      checkBots({ record, botsRoot });
+      expect(row()?.failure).toBe("missing");
+      expect(existsSync(file)).toBe(false);
+      renameSync(folder, join(botsRoot, ".other"));
+      renameSync(aside, folder);
+      if (platform === "win32") {
+        checkBots({ record, botsRoot });
+        expect(row()).toMatchObject(missing);
+        expect(existsSync(file)).toBe(false);
+        expect(scan).toHaveBeenCalledOnce();
+        scan.mockReturnValue(false);
+      }
+      checkBots({ record, botsRoot });
+      expect(row()).toMatchObject({ status: "ready", failure: null, model: "newer" });
+      expect(existsSync(file)).toBe(true);
+      expect(scan).toHaveBeenCalledTimes(platform === "win32" ? 2 : 0);
+    },
+  );
+
   it("#3149: a queued change never writes into another bot's folder put at its path, and stays missing", async () => {
     const botsRoot = tempDir("bots-");
     const record = testRecord(recordPath(), { botsRoot });
