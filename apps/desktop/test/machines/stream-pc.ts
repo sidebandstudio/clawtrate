@@ -24,9 +24,14 @@ const plainBox: SecretBox = {
 /** The app on a Windows PC, and a computer with one bot, Ada, that it can reach. */
 export async function pc(
   say: Say = {},
-  more: { joinWaitMs?: number; forward?: Transport["forward"] } = {},
+  more: {
+    joinWaitMs?: number;
+    forward?: Transport["forward"];
+    /** How that computer's engine is started. */
+    boxed?: Parameters<typeof engineBox>[0];
+  } = {},
 ) {
-  const box = await engineBox();
+  const box = await engineBox(more.boxed);
   await seedBox(box.owner);
   const fake = boxTransport(box, { streams: true, key: box.owner.engineKey!, ...say });
   const path = join(tempDir("kept-"), "machine");

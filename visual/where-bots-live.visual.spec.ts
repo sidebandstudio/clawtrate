@@ -627,6 +627,44 @@ for (const theme of ["dark", "light"] as const) {
 }
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
+  test.describe(`Where your bots live, on a PC, dark, at ${size.name}`, () => {
+    test.use(contextFor(size));
+
+    /** An add that stopped as `reach` says, on a Windows PC. */
+    const stoppedOnPc = async (page: Page, reach: Record<string, unknown>) => {
+      await open(page);
+      await setState(page, { computer: "this PC" });
+      const shown = await added(page);
+      await machineRun(page, run("homelab", "connected", "stopped", { reach }));
+      return shown;
+    };
+
+    test("#5657: 5: a PC without OpenSSH says so, and how to add it in Windows' settings", async ({
+      page,
+    }) => {
+      const shown = await stoppedOnPc(page, { state: "ssh-failed", why: "no-ssh" });
+      await expect(
+        shown.getByRole("heading", { name: "Clawtrate couldn't find OpenSSH on this PC." }),
+      ).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `where-bots-live-no-ssh-windows-dark-${size.name}.png`);
+    });
+
+    test("#5657: 5: a key that needs its passphrase says how to put it in Windows' SSH agent", async ({
+      page,
+    }) => {
+      const shown = await stoppedOnPc(page, { state: "sign-in-failed", why: "passphrase" });
+      await expect(
+        shown.getByRole("heading", { name: "Your SSH key for homelab needs its passphrase." }),
+      ).toBeVisible();
+      await expect(shown.getByText("Get-Service ssh-agent")).toBeVisible();
+      await expect(shown.getByRole("button", { name: "Try again" })).toBeVisible();
+      await picture(page, `where-bots-live-passphrase-windows-dark-${size.name}.png`);
+    });
+  });
+}
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`Where your bots live, a long machine name, dark, at ${size.name}`, () => {
     test.use(contextFor(size));
 
