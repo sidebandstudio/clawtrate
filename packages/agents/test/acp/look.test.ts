@@ -391,6 +391,14 @@ describe("`opencode auth list`, read", () => {
     expect(openCodeSignedIn(SIGNED_OUT)).toBe(false);
   });
 
+  it("#3024: reads the mark a Windows console gives each of them", () => {
+    const none = "T  Credentials \u001b[90mD:\\somewhere\\auth.json\n|\n—  0 credentials\n\n";
+    const kept = none.replace("—  0", "\u001b[34m•\u001b[39m  Bravo api\n|\n—  1");
+    const byEnvironment = `${none}T  Environment\n|\n•  Bravo BRAVO_KEY\n|\n—  1 environment variable\n`;
+    expect([none, kept, byEnvironment].map(openCodeSignedIn)).toEqual([false, true, true]);
+    expect(openCodeSignedIn("•  Bravo api\n")).toBeUndefined();
+  });
+
   it("reads nothing from output that isn't that list", () => {
     for (const stdout of ["", "Unknown command: auth\n", "●  Anthropic api\n"])
       expect(openCodeSignedIn(stdout), stdout).toBeUndefined();

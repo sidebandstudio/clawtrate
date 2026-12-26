@@ -728,8 +728,9 @@ const ESCAPE = /\u001b\[[0-?]*[ -/]*[@-~]/gu;
 
 /**
  * `opencode auth list`, read: whether it lists any provider, a credential it keeps or one its
- * environment gives, each a line marked `●`. Only those marks are counted; nothing of a line is
- * kept. Undefined when the output isn't that list: no credentials heading, or no count of them.
+ * environment gives, each a line marked `●`, or `•` on Windows. Only those marks are counted;
+ * nothing of a line is kept. Undefined when the output isn't that list: no credentials heading, or
+ * no count of them.
  */
 export function openCodeSignedIn(stdout: string): boolean | undefined {
   const lines = stdout
@@ -739,7 +740,7 @@ export function openCodeSignedIn(stdout: string): boolean | undefined {
   const heading = lines.some((line) => /^\S+\s+Credentials(\s|$)/u.test(line));
   const counted = lines.some((line) => /^\S+\s+\d+ credentials?$/u.test(line));
   if (!heading || !counted) return undefined;
-  return lines.some((line) => line.startsWith("●"));
+  return lines.some((line) => /^[●•]/u.test(line));
 }
 
 export const OPENCODE: AcpAgent = {
@@ -747,6 +748,8 @@ export const OPENCODE: AcpAgent = {
   name: "OpenCode",
   program: "opencode",
   args: ["acp"],
+  // Where 1.19.6 has it.
+  npmProgram: ["opencode-ai", "bin", "opencode.exe"],
   // On its first start OpenCode installs a package of its own, and npm's check of it can keep
   // OpenCode from answering for minutes.
   npmSettings: { [NPM_AUDIT]: "false" },
