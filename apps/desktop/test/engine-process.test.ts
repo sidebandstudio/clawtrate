@@ -120,7 +120,7 @@ class FakeChild extends EventEmitter implements EngineChild<FakePort> {
 
 function supervised(
   portTaken?: (port: number) => boolean,
-  held?: (held: { why: "failing" | "no-copy" }) => boolean,
+  held?: (held: { why: "failing" | "no-copy" | "no-space" }) => boolean,
   computerHost?: ComputerHost,
 ) {
   const { clock, move, pending } = handClock();
@@ -792,6 +792,29 @@ describe("what the app says when its engine can't start", () => {
     expect(heldDetail({ why: "failing", failures: 3, copyGone: true })).toBe(
       `${gone} Try again. ${after}`,
     );
+  });
+
+  it("#5907: says there is not enough space to update the chats, with Try again", async () => {
+    quietErrors();
+    const { engine, channels } = supervised();
+    channels[0]!.port2.postMessage({ type: "failed", code: "HELD", why: "no-space" });
+    const full = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    expect(full).toMatchObject({ code: "HELD", held: { why: "no-space" } });
+    const { dialog, boxes, errors } = fakeDialog([0]);
+    const start = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(full)
+      .mockResolvedValueOnce("runtime");
+    expect(await startSayingWhy(start, dialog, () => false)).toBe("runtime");
+    expect(boxes).toMatchObject([
+      {
+        message: "Clawtrate couldn't start",
+        detail:
+          "Not enough space to update your chats. Free up some space, then try again. Your chats are safe.",
+        buttons: ["Try again", quitWord(process.platform)],
+      },
+    ]);
+    expect(errors).toEqual([]);
   });
 
   it("leaves on its other button, Esc or a close box", async () => {

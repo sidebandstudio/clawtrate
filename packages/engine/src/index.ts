@@ -242,6 +242,7 @@ export {
   signInWithoutPluginsLine,
   withInstallerFolders,
 } from "./agents/installers.ts";
+export { NO_SPACE_LINE } from "./record-copy.ts";
 export { INSTALLER_FETCH_MS, INSTALLER_MAX_BYTES, type InstallerGet } from "./agents/install.ts";
 export {
   EngineHeldError,

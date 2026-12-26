@@ -2427,7 +2427,8 @@ export function transaction<T>(
     db.exec("COMMIT");
     return result;
   } catch (error) {
-    db.exec("ROLLBACK");
+    // SQLite may have rolled it back itself, as it can on a full disk: `error` is what went wrong.
+    if (db.isTransaction) db.exec("ROLLBACK");
     throw error;
   }
 }

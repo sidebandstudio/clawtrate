@@ -21,7 +21,7 @@ import {
   readAttempt,
 } from "../../../packages/engine/src/record-switch.ts";
 import { openDatabase } from "../../../packages/engine/src/schema.ts";
-import { BEFORE_LAST_MIGRATION } from "../../../packages/engine/test/helpers.ts";
+import { BEFORE_LAST_MIGRATION, noRoomToMigrate } from "../../../packages/engine/test/helpers.ts";
 import { EARLY_GOOGLE_FILE } from "../../../packages/engine/src/connections/mac.ts";
 import { ENGINE_PROTOCOL } from "../../../packages/engine/src/wire/frames.ts";
 import { EARLY_BUILD, googleFrom } from "../../../packages/engine/test/google-module.ts";
@@ -579,6 +579,32 @@ describe("the app's own engine after an app update that changes its record", () 
     });
     held.main.emit("message", { data: { type: "stop" } });
     await expect(held.closed).rejects.toMatchObject({ code: "ENGINE_HELD", copyGone: true });
+    const clock = handClock();
+    const again = serve({ home: where, secret: secret() }, () => ({ clock }));
+    expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);
+    await again.main.ready();
+    again.main.emit("close");
+    await again.closed;
+  });
+
+  it("#5907: sends that there is no room, by its code alone, at each start until there is, then opens", async () => {
+    const where = home();
+    const first = serve({ home: where, secret: secret() });
+    await first.main.ready();
+    first.main.emit("close");
+    await first.closed;
+    fromBefore(where);
+    const free = noRoomToMigrate();
+    // Three that fail, and the one that holds after them.
+    for (const code of ["NO_SPACE", "NO_SPACE", "NO_SPACE", "ENGINE_HELD"]) {
+      const { main, closed } = serve({ home: where, secret: secret() }, () => ({
+        clock: handClock(),
+      }));
+      expect(await main.answer()).toEqual({ type: "failed", code: "HELD", why: "no-space" });
+      main.emit("message", { data: { type: "stop" } });
+      await expect(closed).rejects.toMatchObject({ code });
+    }
+    free();
     const clock = handClock();
     const again = serve({ home: where, secret: secret() }, () => ({ clock }));
     expect(await movedUntilAnswered(again.main, clock)).toBeGreaterThanOrEqual(CLOSED_MS);

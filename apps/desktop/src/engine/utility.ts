@@ -8,6 +8,7 @@ import type { AgentAdapter } from "@clawtrate/agents";
 import {
   defaultWorkHome,
   FILE_NOT_REMOVED_LINE,
+  NO_SPACE_LINE,
   ownEnvironment,
   realAgents,
   realEngineOptions,
@@ -60,13 +61,14 @@ export interface EnginePortTaken {
 /**
  * Sent back when the engine holds its record closed and does not start: it changed the record for
  * this version and failed to start after it three times in a row (`failing`), or could not keep a
- * copy of it first (`no-copy`). Its code alone, never the engine's words. The process then waits
+ * copy of it first (`no-copy`), or the disk was full while it changed the record or put it back
+ * (`no-space`). Its code alone, never the engine's words. The process then waits
  * for the main process's stop, as for a taken port; the next start tries again.
  */
 export interface EngineHeld {
   type: "failed";
   code: "HELD";
-  why: "failing" | "no-copy";
+  why: "failing" | "no-copy" | "no-space";
   /** Its starts that failed in a row (`failing`). */
   failures?: number;
   /** The last failure's reason (`failing`), or why the copy could not be made (`no-copy`). */
@@ -183,8 +185,8 @@ export function fromThisComputer(
 }
 
 /**
- * What the engine's held outcome says by its fields (`EngineHeldError`), as the main process is
- * sent it: never its message. Undefined for any other failure.
+ * What the engine's held outcome says by its fields (`EngineHeldError`), or its code for a full disk
+ * (`NoSpaceError`), as the main process is sent it: never its message. Undefined for any other failure.
  */
 function heldOf(error: unknown): EngineHeld | undefined {
   const { code, why, failures, detail, room, copyGone } = (error ?? {}) as {
@@ -195,6 +197,10 @@ function heldOf(error: unknown): EngineHeld | undefined {
     room?: { needed?: unknown; free?: unknown };
     copyGone?: unknown;
   };
+  // A start held after failing for want of room says so too: more room is what it needs.
+  if (code === "NO_SPACE" || (code === "ENGINE_HELD" && detail === NO_SPACE_LINE)) {
+    return { type: "failed", code: "HELD", why: "no-space" };
+  }
   if (code !== "ENGINE_HELD" || (why !== "failing" && why !== "no-copy")) return undefined;
   const whole = (value: unknown): value is number => Number.isSafeInteger(value);
   return {
