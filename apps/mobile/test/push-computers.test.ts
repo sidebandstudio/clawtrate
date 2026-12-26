@@ -91,7 +91,8 @@ describe("#5925: notifications on an iPhone paired with two computers", () => {
     let forgot = Promise.withResolvers<void>();
     const briefs = {
       key: vi.fn(async () => KEY),
-      names: vi.fn(async (_json: string) => {}),
+      names: vi.fn(async (_engineId: string, _json: string) => {}),
+      forgetNames: vi.fn(async (_engineId: string) => {}),
       forget: vi.fn(() => forgot.promise),
     };
     const { sender, computer } = phone(briefs);

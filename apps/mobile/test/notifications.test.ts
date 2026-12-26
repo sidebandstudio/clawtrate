@@ -522,7 +522,7 @@ it("#5925: forgetting the computer takes its bots' names from the notification e
   const runtime = await pair();
   runtime.push!.showWords!.set(true);
   const engineId = runtime.client.state.connection.gatewayId!;
-  expect(briefs.names).toHaveBeenCalledWith(engineId, expect.any(String));
+  await vi.waitFor(() => expect(briefs.names).toHaveBeenCalledWith(engineId, expect.any(String)));
 
   await runtime.engineSession!.forget();
   expect(briefs.forgetNames.mock.calls).toEqual([[engineId]]);

@@ -71,10 +71,11 @@ describe("#5925: the bots' names the extension titles a notification with", () =
   const written = (briefs: ReturnType<typeof fakeBriefs>) =>
     briefs.names.mock.calls.map(([engineId, json]) => [engineId, JSON.parse(json)]);
 
-  it("are written by each paired engine's connection under its own id, side by side", () => {
+  it("are written by each paired engine's connection under its own id, side by side", async () => {
     const briefs = fakeBriefs();
     const { push, pair, store } = setUp(briefs);
     push.showWords!.set(true);
+    await vi.waitFor(() => expect(written(briefs)).toHaveLength(1));
     pair("engine-2", engineStore("engine-2", "Iris"));
     store.set({ ...store.get(), bots: [{ id: "bot-otto", name: "Otto Two" }] } as ClawtrateState);
     expect(written(briefs)).toEqual([
@@ -84,21 +85,28 @@ describe("#5925: the bots' names the extension titles a notification with", () =
     ]);
   });
 
-  it("go when their engine is removed, which writes none again, and the other engine's stay", () => {
+  it("go when their engine is removed, which writes none again, and the other engine's stay", async () => {
     const briefs = fakeBriefs();
     const { push, pair, store } = setUp(briefs);
     push.showWords!.set(true);
+    await vi.waitFor(() => expect(written(briefs)).toHaveLength(1));
     const other = engineStore("engine-2", "Iris");
     pair("engine-2", other).forget("engine-2");
     expect(briefs.forgetNames.mock.calls).toEqual([["engine-2"]]);
     other.set({ ...other.get(), bots: [{ id: "bot-otto", name: "Iris Two" }] } as ClawtrateState);
     store.set({ ...store.get(), bots: [{ id: "bot-otto", name: "Otto Two" }] } as ClawtrateState);
-    expect(written(briefs).map(([engineId]) => engineId)).toEqual([
-      "engine-1",
-      "engine-2",
-      "engine-1",
-    ]);
     expect(briefs.forget).not.toHaveBeenCalled();
+    // The switch is one for every engine: turned on again, only the engine still paired writes.
+    push.showWords!.set(false);
+    push.showWords!.set(true);
+    await vi.waitFor(() =>
+      expect(written(briefs).map(([engineId]) => engineId)).toEqual([
+        "engine-1",
+        "engine-2",
+        "engine-1",
+        "engine-1",
+      ]),
+    );
   });
 });
 
