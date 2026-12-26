@@ -37,6 +37,7 @@ import type {
   ModelList,
   ModelRefresh,
   ProviderLimits,
+  ReplyQuote,
   Routine,
   RoutineRemove,
   RoutineRestore,
@@ -116,7 +117,12 @@ type ChainRest<C extends BridgeCommand> = C extends { type: "sendMessage" }
         : C extends { type: "sendAgain" }
           ? { messageId: string }
           : C extends { type: "takeBackMessage" }
-            ? { text: string; attachments: AttachmentInfo[]; links?: string[] }
+            ? {
+                text: string;
+                attachments: AttachmentInfo[];
+                links?: string[];
+                quotes?: ReplyQuote[];
+              }
             : C extends { type: "createTask" }
               ? { key: string }
               : C extends { type: "readStepRaw" }

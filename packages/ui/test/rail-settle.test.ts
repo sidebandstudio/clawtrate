@@ -4,7 +4,11 @@
 // Runs the real Rail and useSelection over a real in-process engine.
 import { createElement, useEffect } from "react";
 import { RailNoticeLine, useActionRunner } from "../src/RailActions.tsx";
-import { refusedActiveRun } from "@clawtrate/core";
+import { ACTIVE_RUN_MESSAGE, refusedActiveRun, type ClawtrateBridge } from "@clawtrate/core";
+import { readDraft, writeDraft } from "../src/kept-drafts.ts";
+import { keptFilesOf } from "../src/kept-files.ts";
+import { quotesAt } from "../src/quotes.ts";
+import { takeBackBeforeSettling } from "../src/settle-waiting.ts";
 import { describe, expect, it } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
 import {
@@ -63,6 +67,62 @@ describe("F-769: the desktop's settle words", () => {
     expect(TASK_MENU_WORDS.delete).toBe("Delete…");
     expect(TASK_SAID.deleted("Disk space")).toBe("Deleted Disk space.");
   });
+});
+
+it("#5883: Stop and settle counts only what goes back in this chat's message box", () => {
+  expect(stopAndSettleQuestion("Beds", "Otto", 1).body[1]).toBe(
+    "Your waiting message goes back into this chat's message box.",
+  );
+  expect(stopAndSettleQuestion("Beds", "Otto", 2).body[1]).toBe(
+    "Your 2 waiting messages go back into this chat's message box.",
+  );
+});
+
+it("#5883: on an older engine the rail checks again when Stop and settle is confirmed", async () => {
+  const stamp = { gatewayId: "garden", target: 1 };
+  const asked = { count: 0, last: null, older: true } as const;
+  const calls: string[] = [];
+  const invoke = async ({ type }: { type: string }) => {
+    calls.push(type);
+    throw new Error(ACTIVE_RUN_MESSAGE);
+  };
+  const bridge = { invoke, getState: () => ({ connection: stamp }) } as unknown as ClawtrateBridge;
+  await expect(takeBackBeforeSettling(bridge, "beds", stamp, asked)).rejects.toThrow(
+    ACTIVE_RUN_MESSAGE,
+  );
+  expect(calls).toEqual(["waitingToSettle"]);
+});
+
+it("#5883: after a failed settle, words, files, links and quotes stay in order once", async () => {
+  const stamp = { gatewayId: "garden", target: 1 };
+  const place = { gatewayId: "garden", taskKey: "beds", sessionId: "beds" };
+  const home = "engine:garden|beds";
+  writeDraft(home, "New words");
+  const queue = ["First", "Second"];
+  const read = () => ({ count: queue.length, last: queue.at(-1) ?? null });
+  const invoke = async ({ type, messageId }: { type: string; messageId?: string }) => {
+    if (type === "waitingToSettle") return read();
+    const text = type === "prepareEdit" ? queue.at(-1)! : queue.pop()!;
+    expect(messageId).toBe(text);
+    return {
+      text,
+      attachments: [{ id: text, fileName: text, sizeBytes: 1, mimeType: "text/plain" }],
+      links: [text],
+      quotes: [{ messageId: text, text, comment: text, at: 0 }],
+    };
+  };
+  const bridge = { invoke, getState: () => ({ connection: stamp }) } as unknown as ClawtrateBridge;
+  const settle = async () => {
+    await takeBackBeforeSettling(bridge, "beds", stamp, read());
+    throw new Error("Disconnected");
+  };
+  await expect(settle()).rejects.toThrow("Disconnected");
+  await expect(settle()).rejects.toThrow("Disconnected");
+  expect(readDraft(home)).toBe("First\n\nSecond\n\nNew words");
+  const names = keptFilesOf("engine:garden", "beds").map((file) => file.name);
+  expect(names).toEqual(["First", "Second"]);
+  expect(storage.get(`clawtrate.draft-tasks.${home}`)).toBe(JSON.stringify(["First", "Second"]));
+  expect(quotesAt(place).map((quote) => quote.reply?.comment)).toEqual(["First", "Second"]);
 });
 
 const ROW = { getBoundingClientRect: () => ({ left: 0, right: 200, top: 0, bottom: 30 }) };

@@ -122,10 +122,14 @@ export const settleNote = (task: Pick<Task, "status">) =>
 
 export type TaskQuestion = { title: string; body: string[]; confirm: string };
 
-export function stopAndSettleQuestion(title: string, botName: string): TaskQuestion {
+export function stopAndSettleQuestion(title: string, botName: string, waiting = 0): TaskQuestion {
+  const body = [`${botName} is still working on this task. Settling it will stop this run.`];
+  if (waiting === 1) body.push("Your waiting message goes back into this chat's message box.");
+  if (waiting > 1)
+    body.push(`Your ${waiting} waiting messages go back into this chat's message box.`);
   return {
     title: `Stop and settle “${title}”?`,
-    body: [`${botName} is still working on this task. Settling it will stop this run.`],
+    body,
     confirm: "Stop and settle",
   };
 }

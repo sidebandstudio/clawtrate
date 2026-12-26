@@ -6,7 +6,7 @@ import {
   unsureSend,
   type QuestionAnswer,
 } from "@clawtrate/core";
-import type { AgentRequest } from "@clawtrate/engine/wire";
+import type { AgentRequest, Message } from "@clawtrate/engine/wire";
 import { arrivedSend, type EngineClient, type Outgoing } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError, Withdrawn } from "../errors.ts";
 import { NOT_CONNECTED } from "../requests.ts";
@@ -290,15 +290,22 @@ export const TASK_COMMANDS = {
   },
   // Read before anything is sent: the engine gives nothing back but the files, under their ids.
   async takeBackMessage(command, { client, mine, taken }) {
-    const key = mine(command.key);
-    const going = client.going(key, command.messageId);
+    const { settling, messageId } = command;
+    const key = settling ? command.key : mine(command.key);
+    const going = settling ? undefined : client.going(key, messageId);
     if (going?.quotes?.length && !command.replyQuotes) throw new Error(QUOTES_KEPT);
     if (going?.files.length === 0 && client.endWait(key, command.messageId, new Withdrawn())) {
       const links = [...(going.links ?? [])];
       const text = wordsOf({ text: going.text, links: links.map((taskId) => ({ taskId })) });
       return { text, attachments: [], links };
     }
-    const message = client.record(key)?.messages.find((each) => each.id === command.messageId);
+    let message: Pick<Message, "id" | "text" | "files" | "links" | "quotes"> | undefined;
+    if (settling) {
+      heldTo(client, settling);
+      const read = await client.read("task.waiting", { taskId: key, messageId });
+      heldTo(client, settling);
+      message = (read as { message?: Message }).message;
+    } else message = client.record(key)?.messages.find((each) => each.id === messageId);
     if (message === undefined) throw new Error(NOT_WAITING);
     await client.command("queued.take-back", {
       messageId: message.id,
@@ -317,6 +324,7 @@ export const TASK_COMMANDS = {
         sizeBytes: file.size,
       })),
       links: message.links.map((link) => link.taskId),
+      ...(settling && message.quotes && { quotes: message.quotes }),
     };
   },
   // The chip's state comes from the engine's record, never from the press.

@@ -31,7 +31,7 @@ import { readMadeOn } from "../turns/made-on.ts";
 import { titlePerson } from "../turns/speaker.ts";
 import { ITEMS, toItem } from "../turns/state.ts";
 import { questionStart } from "../question-words.ts";
-import { cutAtWord, graphemes } from "./commands.ts";
+import { cutAtWord, graphemes, waitingToSettle } from "./commands.ts";
 import { markAs, markRead } from "./marks.ts";
 import { ANYONES, LAST_SHOWN } from "./shown.ts";
 import { drawnWords } from "./words.ts";
@@ -822,6 +822,17 @@ export const TASK_READERS: Record<string, Reader> = {
     // through the whole of it by itself.
     const next = end === undefined ? null : cursor(end);
     return { value: { hits, next, stoppedEarly, quick: true } };
+  },
+
+  // The count for the question, and at most one message to put ahead of the draft.
+  "task.waiting"(_db, { taskId, messageId }, state) {
+    if (typeof taskId !== "string") return { refused: "Bad read." };
+    const waiting = waitingToSettle(state, taskId);
+    const last = waiting[0] ?? null;
+    const summary = { count: waiting.length, last };
+    if (last === null || last !== messageId) return { value: summary };
+    const { id, text, files, links, quotes } = state.message(last)!;
+    return { value: { ...summary, message: { id, text, files, links, quotes } } };
   },
 
   "task.history"(db, payload) {

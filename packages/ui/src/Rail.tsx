@@ -127,6 +127,7 @@ import {
   useAllBots,
 } from "./RailParts.tsx";
 import { useNamesFirst } from "./rail-width.ts";
+import { takeBackBeforeSettling } from "./settle-waiting.ts";
 import { fromSidebar, type Arrangement } from "./arrangement.ts";
 import { arrange, readRoster, rosterScope, SORT_ORDERS, useRoster } from "./roster.ts";
 import { edgeWords, placeWords, useRowDrag, type DragGroup } from "./row-drag.ts";
@@ -1776,21 +1777,36 @@ export const Rail = memo(function Rail({
       });
       await afterRemoval(bot, task, remaining, next);
     };
-    const question = stopAndSettleQuestion(task.title, bot.name);
-    const askStop = () =>
+    const askStop = async () => {
+      const stamp = await screenStamp(bridge, shown);
+      const waiting = connection.engine
+        ? await bridge.invoke({ type: "waitingToSettle", key: task.key, stamp })
+        : { count: 0, last: null };
+      const question = stopAndSettleQuestion(task.title, bot.name, waiting.count);
       setDialog({
         botId: bot.id,
         title: question.title,
         body: question.body.map((line) => <p key={line}>{line}</p>),
         confirm: { label: question.confirm },
-        onConfirm: () => act(true),
+        onConfirm: async () => {
+          try {
+            await takeBackBeforeSettling(bridge, task.key, stamp, waiting);
+            await act(true);
+          } catch (failure) {
+            // A row started or went elsewhere, or a new one arrived before the archive.
+            // Ask again about what still waits. A retry never takes a draft back twice.
+            await askStop();
+            throw failure;
+          }
+        },
         returnTo: trigger,
       });
+    };
     // Nothing failed: the ordinary notice, which is its own status, says why and goes by itself.
     const busy = () => runner.show({ tone: "info", text: SETTLE_BUSY });
     if (isActive(task)) {
       if (fromCircle) busy();
-      else askStop();
+      else void runner.run(TASK_FAILED.archive(task.title), askStop);
       return;
     }
     // The task may have started working since its row was drawn: the engine sends nothing then,
@@ -1803,7 +1819,7 @@ export const Rail = memo(function Rail({
       } catch (failure) {
         if (!refusedActiveRun(failure)) throw failure;
         if (fromCircle) busy();
-        else askStop();
+        else await askStop();
       }
     });
   };

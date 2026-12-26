@@ -502,6 +502,8 @@ export interface StateView
    * The same condition the reach of its links goes by.
    */
   personWrote(id: string): boolean;
+  /** Ordinary waiting messages in send order, newest first, across all history pages. */
+  queuedForSettle(taskId: string): string[];
   /** Whether the message was given to the agent's program: it has the handover mark. */
   given(id: string): boolean;
   /**

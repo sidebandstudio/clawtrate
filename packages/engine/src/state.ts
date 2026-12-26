@@ -387,6 +387,12 @@ const SQL_RECEIPT =
 const SQL_START_OF = `SELECT made_json FROM receipts WHERE kind = 'task.start' AND status = 'accepted'
              AND json_extract(made_json, '$[1]') = ?`;
 const SQL_PERSON_WROTE = `SELECT 1 FROM messages WHERE id = ? AND ${PERSON_WROTE}`;
+const SQL_QUEUED_FOR_SETTLE = `SELECT messages.id FROM turns
+  JOIN messages ON messages.id = turns.message_id
+  WHERE turns.task_id = ? AND turns.status = 'queued' AND ${PERSON_WROTE}
+    AND messages.answers_json IS NULL
+    AND NOT EXISTS (SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id)
+  ORDER BY messages.ordinal DESC`;
 const SQL_GIVEN = "SELECT handed_at FROM messages WHERE id = ?";
 // A turn's message and the replies given with it are marked at the same time (`turn.handed`), so a
 // retry finds those the attempt before it was given by its own message's mark. An answer goes too
@@ -646,6 +652,11 @@ export function stateView(
     },
     personWrote(id) {
       return stmt(db, SQL_PERSON_WROTE).get(id) !== undefined;
+    },
+    queuedForSettle(taskId) {
+      return stmt(db, SQL_QUEUED_FOR_SETTLE)
+        .all(taskId)
+        .map((row) => String(row.id));
     },
     given(id) {
       const row = stmt(db, SQL_GIVEN).get(id);

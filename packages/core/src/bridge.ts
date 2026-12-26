@@ -638,7 +638,14 @@ export type BridgeCommand =
   | { type: "cancelQueued"; key: string; messageId: string }
   | { type: "sendQueuedNow"; key: string; messageId: string }
   /** Take a held or queued message back to edit it: its words and files, files held again under new ids. */
-  | { type: "takeBackMessage"; key: string; messageId: string; replyQuotes?: true }
+  | {
+      type: "takeBackMessage";
+      key: string;
+      messageId: string;
+      replyQuotes?: true;
+      /** From the rail, for the last waiting message even if the task isn't open. */
+      settling?: GatewayStamp;
+    }
   /**
    * On the engine: end a sent message's link to a thread (`taskId`), held to where the chip was
    * drawn (`stamp`). The message stays; its chip says the thread is no longer linked.
@@ -1715,6 +1722,7 @@ export type BridgeCommand =
    * listed the task: a restored copy has the same keys, so nothing goes anywhere else.
    */
   | { type: "archiveTask"; key: string; stop: boolean; stamp: GatewayStamp }
+  | { type: "waitingToSettle"; key: string; stamp: GatewayStamp }
   /** Restore an archived task; with `stamp` (where the list was read), as for archiving. */
   | { type: "restoreTask"; key: string; stamp?: GatewayStamp }
   /**
@@ -2151,7 +2159,12 @@ export type BridgeResultByType = {
   cancelQueued: void;
   sendQueuedNow: void;
   /** `links`: on the engine, the threads the message linked, by key, to put back as chips. */
-  takeBackMessage: { text: string; attachments: AttachmentInfo[]; links?: string[] };
+  takeBackMessage: {
+    text: string;
+    attachments: AttachmentInfo[];
+    links?: string[];
+    quotes?: ReplyQuote[];
+  };
   unlinkThread: void;
   startCall: { callId: string };
   endCall: void;
@@ -2385,6 +2398,7 @@ export type BridgeResultByType = {
   pinTask: void;
   markTask: void;
   archiveTask: ArchiveResult;
+  waitingToSettle: { count: number; last: string | null; older?: true };
   restoreTask: void;
   archiveTasks: ArchivedMany;
   restoreTasks: string[];
@@ -5563,6 +5577,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         messageId: id(command.messageId, "message id"),
         ...(command.type === "takeBackMessage" &&
           command.replyQuotes === true && { replyQuotes: true as const }),
+        ...(command.type === "takeBackMessage" &&
+          command.settling !== undefined && { settling: gatewayStampOf(command.settling) }),
         ...(command.type === "sendAgain" && pastWeekLimitOf(command.pastWeekLimit)),
       };
     case "sendAtReset":
@@ -6055,9 +6071,10 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
         stop: flag(command.stop),
         stamp: gatewayStampOf(command.stamp),
       };
+    case "waitingToSettle":
     case "deleteTask":
       return {
-        type: "deleteTask",
+        type: command.type,
         key: sessionKey(command.key),
         stamp: gatewayStampOf(command.stamp),
       };

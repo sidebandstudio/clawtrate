@@ -121,3 +121,60 @@ test("F-769: Settle: the circle on a working task stops nothing and settles noth
   await expect(working).toHaveCount(0);
   await expect(settledToggle(page, "Quince")).toHaveText("Settled1");
 });
+
+async function settleWithDraft(page: Page, bot: string, away: boolean) {
+  const botId = await seedBot(SHARED, bot);
+  await seedTask(SHARED, botId, "Other notes");
+  await seedTask(SHARED, botId, "Watering");
+  await openBot(page, bot);
+  const row = taskRow(page, bot, "Watering");
+  const field = page.getByTestId("composer-input");
+  await row.click();
+  await field.fill("Please wait");
+  await field.press("Enter");
+  await expect(page.getByTestId("transcript").getByText("Working on it.")).toBeVisible();
+  for (const words of ["First", "Second"]) {
+    await field.fill(words);
+    await field.press("Alt+Enter");
+    // Its Edit is offered once the engine has it, after the local row on its way.
+    const waiting = page.getByTestId("shelf-row").filter({ hasText: words });
+    await expect(waiting.getByRole("button", { name: "Edit" })).toBeVisible();
+  }
+  await field.fill("Still typing");
+  if (away) {
+    await taskRow(page, bot, "Other notes").click();
+    await field.fill("Other draft");
+  }
+  await row.focus();
+  await page.keyboard.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Stop and settle…" }).click();
+  const dialog = page.getByRole("dialog", { name: /Stop and settle/ });
+  await expect(dialog).toContainText(
+    "Your 2 waiting messages go back into this chat's message box.",
+  );
+  await dialog.getByRole("button", { name: "Stop and settle" }).click();
+  await expect(row).toHaveCount(0);
+  if (away) {
+    await expect(field).toHaveValue("Other draft");
+    await notice(page).getByRole("button", { name: "Undo" }).click();
+    await row.click();
+  } else {
+    await settledToggle(page, bot).click();
+    await settledRow(page, bot, "Watering").click();
+    await expect(row).toHaveAttribute("aria-current", "true");
+  }
+  await expect(field).toHaveValue("First\n\nSecond\n\nStill typing");
+  await expect(page.getByTestId("shelf-row")).toHaveCount(0);
+}
+
+test("#5883: Undo finds waiting messages ahead of the draft in the chat settled from the rail", async ({
+  page,
+}) => {
+  await settleWithDraft(page, "Sorrel", true);
+});
+
+test("#5883: settling the open chat keeps its waiting messages and typed words on Reopen", async ({
+  page,
+}) => {
+  await settleWithDraft(page, "Nettle", false);
+});

@@ -3,6 +3,7 @@
 import { randomUUID } from "node:crypto";
 import type { ScriptStep } from "@clawtrate/agents";
 import {
+  ACTIVE_RUN_MESSAGE,
   AttachmentStore,
   CHANGED_WHILE_CHOOSING,
   validateAttachmentMeta,
@@ -10,7 +11,7 @@ import {
   type BridgeSession,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { createEngineSession } from "../src/index.ts";
+import { createEngineSession, NotAvailable } from "../src/index.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 class HostStore extends AttachmentStore {
@@ -115,6 +116,34 @@ describe("unlinking a sent thread on the engine", () => {
 });
 
 describe("taking a queued message back on the engine", () => {
+  it("#5883: the rail takes a closed chat's files and links back just once", async () => {
+    const { me, session, store, key, bed, release } = await setUp(true);
+    await send(session, key, "First");
+    const file = store.add({ fileName: "seeds.txt", mimeType: "text/plain" }, 5, () =>
+      Buffer.from("seeds").toString("base64"),
+    ).id;
+    const { messageId } = await send(session, key, "Then this", [bed], [file]);
+    const queued = await until(me.client, () => message(me, key, messageId));
+    await session.apply({ type: "closeSession", key });
+    const settling = stamp(me.client);
+    const read = () => session.apply({ type: "waitingToSettle", key, stamp: settling });
+    expect(await read()).toEqual({ count: 1, last: messageId });
+    const edit = { type: "takeBackMessage", key, messageId, settling } as const;
+    await expect(session.apply({ ...edit, key: bed })).rejects.toThrow("not waiting");
+    expect(sent(me, "queued.take-back")).toHaveLength(0);
+    expect(await session.apply(edit)).toMatchObject({
+      text: "Then this",
+      attachments: [{ id: queued.files[0]!.id, fileName: "seeds.txt" }],
+      links: [bed],
+    });
+    // A second window answering the same question gets no copy.
+    await expect(session.apply(edit)).rejects.toThrow("not waiting");
+    expect(sent(me, "queued.take-back")).toHaveLength(1);
+    expect(await read()).toEqual({ count: 0, last: null });
+    expect(session.openTasks().has(key)).toBe(false);
+    release();
+  });
+
   it("gives its words, its files under the same ids and its links, and leaves the queue", async () => {
     const { me, session, store, key, bed } = await setUp(true);
     await send(session, key, "First");
@@ -177,6 +206,39 @@ describe("taking a queued message back on the engine", () => {
     await expect(session.apply({ type: "takeBackMessage", key, messageId })).rejects.toThrow(
       "That message is not waiting.",
     );
+    await expect(
+      session.apply({ type: "takeBackMessage", key, messageId, settling: stamp(me.client) }),
+    ).rejects.toThrow("That message is not waiting.");
     expect(message(me, key, messageId)?.text).toBe("Then this");
   });
+});
+
+it("#5883: an older engine can settle a known running chat only while no words wait", async () => {
+  const { me, session, key, bed, release } = await setUp(true);
+  await send(session, key, "First");
+  await until(me.client, () =>
+    me.client.record(key)?.turns.some((turn) => turn.status === "running"),
+  );
+  const read = me.client.read.bind(me.client);
+  me.client.read = (kind, payload) =>
+    kind === "task.waiting" ? Promise.reject(new NotAvailable()) : read(kind, payload);
+  const waiting = (task: string) =>
+    session.apply({ type: "waitingToSettle", key: task, stamp: stamp(me.client) });
+  expect(await waiting(key)).toEqual({ count: 0, last: null, older: true });
+  await expect(waiting(bed)).rejects.toThrow(ACTIVE_RUN_MESSAGE);
+  const { messageId } = await send(session, key, "Then this");
+  await until(me.client, () => message(me, key, messageId));
+  await expect(waiting(key)).rejects.toThrow(ACTIVE_RUN_MESSAGE);
+  const record = me.client.record(key)!;
+  const queued = record.messages.find((each) => each.id === messageId)!;
+  for (const from of [{ fromBot: "other" }, { checkInId: "routine" }]) {
+    me.client.record = () => ({ ...record, messages: [{ ...queued, ...from }] });
+    expect(await waiting(key)).toEqual({ count: 0, last: null, older: true });
+  }
+  // The task snapshot includes queued turns even for a message beyond the loaded page.
+  me.client.record = () => ({ ...record, earlier: true, messages: [] });
+  await expect(waiting(key)).rejects.toThrow(ACTIVE_RUN_MESSAGE);
+  expect(sent(me, "queued.take-back")).toHaveLength(0);
+  expect(sent(me, "task.archive")).toHaveLength(0);
+  release();
 });

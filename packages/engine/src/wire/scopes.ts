@@ -129,6 +129,7 @@ export const READ_SCOPES: Readonly<Record<string, Scope>> = {
   "bot.picture": "read",
   "tasks.archived": "read",
   "messages.search": "read",
+  "task.waiting": "read",
   "task.history": "read",
   // What the task's bot handed over with send_file, newest first: names, types and sizes.
   "task.handed": "read",

@@ -8,6 +8,7 @@ import {
   taskLabel,
   type ArchivedTask,
   type ArchivedTogether,
+  type BridgeResultByType,
   type ChatServiceName,
   type GatewayStamp,
   type MessageHit,
@@ -18,7 +19,7 @@ import {
 } from "@clawtrate/core";
 import type { Payload, Task } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
-import { OutcomeUnknownError } from "../errors.ts";
+import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { EngineRefusal, NOT_CONNECTED, type Committed } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { randomHex } from "../start-recovery.ts";
@@ -160,6 +161,36 @@ export const TASK_LIST_COMMANDS = {
         return;
     } else heldTo(client, command.stamp);
     await client.command("task.mark", { taskId: command.key, unread: command.unread });
+  },
+  async waitingToSettle({ key, stamp }, { client }) {
+    heldTo(client, stamp);
+    const waiting = await client.read("task.waiting", { taskId: key }).catch((error: unknown) => {
+      if (!(error instanceof NotAvailable)) throw error;
+      // An older engine still includes every queued turn in the open chat, even one whose
+      // message is off the page. Without the record or that message we cannot rule a loss out.
+      heldTo(client, stamp);
+      const record = client.record(key);
+      if (!record?.task || !client.sendsNow()) throw new ActiveRunError();
+      for (const turn of record.turns) {
+        if (turn.status !== "queued" || turn.retryOf !== undefined) continue;
+        const message = record.messages.find((each) => each.id === turn.messageId);
+        if (
+          !message ||
+          (message.role === "person" &&
+            !message.fromBot &&
+            !message.checkInId &&
+            !message.answers &&
+            !message.via &&
+            !message.broughtOver &&
+            !record.task.cantWrite &&
+            (!message.from || message.from.you || message.from.unknown))
+        )
+          throw new ActiveRunError();
+      }
+      return { count: 0, last: null, older: true };
+    });
+    heldTo(client, stamp);
+    return waiting as BridgeResultByType["waitingToSettle"];
   },
   async archiveTask(command, { client }) {
     heldTo(client, command.stamp);

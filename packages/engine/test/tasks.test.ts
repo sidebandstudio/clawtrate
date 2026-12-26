@@ -303,27 +303,43 @@ describe("archiving and deleting", () => {
     expect(listed(record, running)).toBeUndefined();
   });
 
-  it("stops as a stop does: a queued turn goes with its message", () => {
+  it("#5883: a late message holds off Stop and settle until taken back", () => {
     const record = testRecord();
     const taskId = newTask(record);
     const running = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
     run(record, "turn.begin", { turnId: running, canSteer: false });
-    say(record, taskId, "Waiting");
+    const waiting = () => record.readers()["task.waiting"]!({ taskId });
+    expect(waiting()).toEqual({ value: { count: 0, last: null } });
+    const messageId = String(say(record, taskId, "Waiting").events[0]?.payload.messageId);
+    const refused = run(record, "task.archive", { taskId, stop: true });
+    expect(refused.receipt).toMatchObject({ status: "refused", refusedKind: "active-run" });
+    expect(refused.events).toEqual([]);
+    expect(waiting()).toEqual({ value: { count: 1, last: messageId } });
+    expect(record.snapshot(taskId).messages.map((m) => m.text)).toEqual(["Hi", "Waiting"]);
+    run(record, "queued.take-back", { messageId });
     const archived = run(record, "task.archive", { taskId, stop: true });
-    expect(archived.events.map((event) => event.kind)).toEqual([
-      "turn.stopping",
-      "turn.cancelled",
-      "task.archived",
-    ]);
-    const shown = record.snapshot(taskId);
-    expect(shown.messages.map((message) => message.text)).toEqual(["Hi"]);
-    expect(shown.turns.map((turn) => turn.status)).toEqual(["running"]);
+    expect(archived.events.map((event) => event.kind)).toEqual(["turn.stopping", "task.archived"]);
+    run(record, "task.restore", { taskId });
+    expect(record.snapshot(taskId).messages.map((m) => m.text)).toEqual(["Hi"]);
+  });
 
-    // A task with only a queued turn is left as it was before the message, not stopped.
-    const queued = newTask(record);
-    say(record, queued, "Never seen");
-    run(record, "task.archive", { taskId: queued, stop: true });
-    expect(record.snapshot(queued)).toMatchObject({ task: { status: "idle" }, messages: [] });
+  it("#5883: a waiting message outside the page counts, even as the only turn left", () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const send = (text: string) => String(say(record, taskId, text).events[0]?.payload.messageId);
+    const first = send("First");
+    const last = send("Last");
+    expect(record.snapshot(taskId, 1).messages.map((m) => m.id)).toEqual([last]);
+    const read = (messageId: string) => record.readers()["task.waiting"]!({ taskId, messageId });
+    expect(read(first)).toEqual({ value: { count: 2, last } });
+    run(record, "queued.take-back", { messageId: last });
+    expect(read(first)).toMatchObject({
+      value: { count: 1, last: first, message: { id: first, text: "First" } },
+    });
+    expect(run(record, "task.archive", { taskId, stop: true }).receipt.status).toBe("refused");
+    // Stop outside an archive still cancels the queued turn.
+    run(record, "turn.stop", { turnId: record.snapshot(taskId).turns[0]!.id });
+    expect(record.snapshot(taskId).messages).toEqual([]);
   });
 
   it("takes no message or answer once archived, and is never marked unread", async () => {
