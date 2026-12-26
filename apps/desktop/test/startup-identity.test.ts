@@ -1471,6 +1471,54 @@ it("#5901: a start that takes long shows the small window until the app's own is
   expect(recorded.quits).toBe(0);
 });
 
+/** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
+async function pageWaits() {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let engineReady!: () => void;
+  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  // The app's own pictures are there for any window it opens meanwhile.
+  Object.assign(recorded, { appPath: join(import.meta.dirname, "..") });
+  await import("../src/main/index.ts");
+  while (recorded.windows.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const window = recorded.windows[0]!;
+  const sender = window.webContents;
+  const send = vi.spyOn(sender, "send");
+  const hello = () => recorded.handlers.get("clawtrate:hello")!({ sender });
+  /** A change on the engine, and what the page is told of it. */
+  const change = (botId: string) => {
+    send.mockClear();
+    recorded.store!.update((state) => ({ ...state, tasksByBot: { [botId]: [] } }));
+    vi.advanceTimersByTime(20);
+    return send.mock.calls.filter(([channel]) => channel === "clawtrate:state-patch");
+  };
+  return { window, hello, first: hello(), engineReady, change };
+}
+
+it("#6109: after a start that takes long, the app's window is told of every change", async () => {
+  const { first, engineReady, change } = await pageWaits();
+  vi.advanceTimersByTime(10_000);
+  engineReady();
+  await first;
+  expect(change("a")).toEqual([
+    ["clawtrate:state-patch", { tasksByBot: { set: { a: [] } } }, expect.any(String)],
+  ]);
+});
+
+it("#6109: a page replaced while it waited is told nothing until it asks for itself", async () => {
+  const { window, hello, first, engineReady, change } = await pageWaits();
+  commit(window, PAGE);
+  engineReady();
+  await first;
+  expect(change("a")).toEqual([]);
+  await hello();
+  expect(change("b")).toEqual([
+    ["clawtrate:state-patch", { tasksByBot: { set: { b: [] }, del: ["a"] } }, expect.any(String)],
+  ]);
+});
+
 /** A quit as Electron begins one, and whether the app held it. */
 function quit(): boolean {
   let held = false;
