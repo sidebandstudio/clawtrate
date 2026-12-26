@@ -1418,11 +1418,12 @@ export function Chat({
       : null;
   const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
   // Words set aside for an answer come back once the box answers nothing and is empty: the
-  // question was answered or closed, Clear was pressed, or the box turned to a message.
+  // question was answered or closed, Clear was pressed, or the box turned to a message. Not
+  // before the chat is read, as after a relaunch: its question may still be open.
   const aside = useSyncExternalStore(drafts.subscribe, () =>
     drafts.get(draftKey) ? "" : drafts.aside(draftKey),
   );
-  const backNow = answering ? "" : aside;
+  const backNow = answering || !ready ? "" : aside;
   useEffect(() => {
     if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
   }, [backNow, drafts, draftKey]);
