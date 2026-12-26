@@ -28,8 +28,9 @@ const during = vi.hoisted(() => ({
   first: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
   open: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
 }));
-// Every file the import opened.
+// Every file the import opened, and every folder it listed.
 const opened = vi.hoisted(() => [] as string[]);
+const listed = vi.hoisted(() => [] as string[]);
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof Sync>();
   return {
@@ -42,6 +43,10 @@ vi.mock("node:fs", async (importOriginal) => {
       if (step?.when === "after") step.act();
       return fd;
     },
+    readdirSync: ((...args: Parameters<typeof original.readdirSync>) => {
+      listed.push(String(args[0]));
+      return original.readdirSync(...args);
+    }) as typeof original.readdirSync,
   };
 });
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -74,7 +79,7 @@ vi.mock("@clawtrate/import", async (importOriginal) => {
 });
 afterEach(() => {
   during.read = during.first = during.open = undefined;
-  opened.length = 0;
+  opened.length = listed.length = 0;
 });
 
 /** An engine that finds the made-up home, and a run of its import to the end. */
@@ -231,6 +236,28 @@ describe("a skill's files when bots come over", () => {
     expect(copied(row)).toEqual(["SKILL.md", "scripts/run.sh"]);
     const inBrew = opened.filter((path) => path.startsWith(brew + sep));
     expect(inBrew.sort()).toEqual([join(brew, "SKILL.md"), join(brew, "scripts", "run.sh")]);
+  });
+
+  it("#2112: a program's own folder for sign-ins is named once as one, and not looked into", async () => {
+    const { bringOver, brew, copied } = await withBrew({
+      ".ssh/config": "Host garden\n",
+      ".ssh/keys/work.txt": "Ask Sam.\n",
+      "docs/.aws/README.md": "Ask Sam.\n",
+      "docs/notes.md": "Grind.\n",
+      ".github/notes.md": "Ask Sam.\n",
+    });
+    const row = await bringOver();
+    expect(left(row)).toEqual([
+      "skillOtherFiles workspace/skills/brew/.github",
+      "skillSecretFiles workspace/skills/brew/.ssh",
+      "skillSecretFiles workspace/skills/brew/docs/.aws",
+    ]);
+    expect(row.bots[0]?.left).toMatchObject({ skillSecretFiles: 2, skillOtherFiles: 1 });
+    expect(copied(row)).toEqual(["SKILL.md", "docs/notes.md"]);
+    const inBrew = [...opened, ...listed].filter((path) => path.startsWith(brew + sep));
+    expect(inBrew.sort()).toEqual(
+      ["SKILL.md", "docs", "docs/notes.md"].map((name) => join(brew, name)).sort(),
+    );
   });
 
   it("#2112: a key file in a Hermes skill stays behind the same way", async () => {

@@ -17,7 +17,7 @@ import {
   type NameSays,
 } from "./names.ts";
 
-export type { KeyKind } from "./names.ts";
+export { folderNameSays, type KeyKind } from "./names.ts";
 
 /** A file larger than this is not parsed: its text is searched, and any sign of a key counts. */
 const MAX_PARSED_BYTES = 2 * 1024 * 1024;
