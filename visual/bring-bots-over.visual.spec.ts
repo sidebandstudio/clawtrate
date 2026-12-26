@@ -983,6 +983,31 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left-unsupported"));
       });
 
+      test("#2112: bots whose own folder is missing or can't be confirmed, named, with what helps", async ({
+        page,
+      }) => {
+        // Juniper's folder was swapped part way; Marlow and Pip got nothing.
+        const doubt = [{ folderReplaced: 1 }, { botMissing: 1 }, { botUnconfirmed: 1 }];
+        const left: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot, at) => ({
+            ...bot,
+            left: at === 0 ? {} : doubt[at - 1]!,
+            ...(at > 1 && { botId: null, came: {}, paused: 0 }),
+          })),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: left });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "3 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveText([
+          /^Folders of some bots are missingJuniper, MarlowNothing was changed in any folder that's/,
+          /^A bot's folder can't be confirmedPipThe folder's settings file \(bot\.json\) is damaged/,
+        ]);
+        await picture(page, name("left-folders"));
+      });
+
       test("two homes of one product, named apart", async ({ page }) => {
         const opened = await sheet(page, theme, { hermes: false, two: true });
         await expect(opened.getByTestId("bring-source")).toHaveText([

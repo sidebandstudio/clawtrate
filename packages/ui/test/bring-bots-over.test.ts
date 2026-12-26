@@ -1403,3 +1403,77 @@ describe("bots on an agent this version can't run", () => {
     );
   });
 });
+
+describe("#2112: a bot whose folder is missing or can't be confirmed", () => {
+  const MISSING_OPENCLAW =
+    "The bot's chats are still in OpenClaw. Put the bot's own folder back, then bring it over again.";
+  const doubt =
+    "The folder's settings file (bot.json) is damaged or missing, so Clawtrate can't tell whether the folder is this bot's.";
+  const backup =
+    "The bot's chats are still in OpenClaw. Put back the bot's own folder from a backup, then bring it over again.";
+
+  it.each([
+    [{ botMissing: 1 }, "A bot's folder is missing", MISSING_OPENCLAW],
+    [
+      { folderReplaced: 1 },
+      "A bot's folder is missing",
+      `Nothing was changed in the folder that's there now. ${MISSING_OPENCLAW}`,
+    ],
+    [
+      { botUnconfirmed: 1 },
+      "A bot's folder can't be confirmed",
+      `${doubt} Nothing was changed in it. ${backup}`,
+    ],
+    // Stopped part way, when some of it had come.
+    [
+      { folderUnconfirmed: 1 },
+      "A bot's folder can't be confirmed",
+      `${doubt} Nothing more was changed in it. ${backup}`,
+    ],
+    [
+      { botMissing: 1, botReplaced: 1 },
+      "Folders of some bots are missing",
+      "Nothing was changed in any folder that's there now. The bots' chats are still in OpenClaw. Put each bot's own folder back, then bring them over again.",
+    ],
+    [
+      { botUnconfirmed: 2 },
+      "Folders of some bots can't be confirmed",
+      "The folders' settings files (bot.json) are damaged or missing, so Clawtrate can't tell whether the folders are these bots'. Nothing was changed in them. The bots' chats are still in OpenClaw. Put back each bot's own folder from a backup, then bring them over again.",
+    ],
+  ] as [Record<string, number>, string, string][])("says what helps: %j", (left, title, line) => {
+    const { groups, total } = leftGroups({ ...left, unreadableChats: 1 }, "openclaw");
+    expect(groups.map((group) => [group.title, group.count])).toEqual([
+      [title, total - 1],
+      ["Couldn't be read", 1],
+    ]);
+    expect(groups[0]!.line).toBe(line);
+    const hermes = leftGroups(left, "hermes").groups[0]!.line;
+    expect(hermes).toBe(line.replace("OpenClaw", "Hermes"));
+  });
+
+  it("names the bots, and one that got nothing isn't among the bots here", () => {
+    const wren = { ...OTTO, source: "oc:wren", name: "Wren", agent: "codex" as const };
+    const run: BringRun = {
+      home: HOME,
+      product: "openclaw",
+      bots: [{ ...OTTO, agent: "codex" }, wren],
+      current: null,
+      stopped: false,
+      undoing: false,
+      result: {
+        id: "i1",
+        status: "done",
+        bots: [
+          { source: OTTO.source, botId: "otto", came: { files: 1 }, left: { folderReplaced: 1 } },
+          { source: wren.source, botId: null, came: {}, left: { botMissing: 1 } },
+        ],
+      },
+    };
+    const here = text(sheet({ run }));
+    expect(here).toContain("\n1 bot is here\n");
+    expect(here).not.toContain("Wren");
+    expect(text(sheet({ run, left: true }))).toContain(
+      "\nFolders of some bots are missing\nOtto, Wren\nNothing was changed in any folder",
+    );
+  });
+});
