@@ -127,6 +127,28 @@ async function look(fs: SaveFs, path: string): Promise<"absent" | "unreadable" |
 const besideOf = (target: string) =>
   join(dirname(target), `.${randomBytes(6).toString("hex")}.part`);
 
+/** A scanner can hold a file briefly on Windows. Retry only the rename, for half a second. */
+async function replace(
+  fs: SaveFs,
+  temp: string,
+  target: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  for (let retries = 0; ; retries++) {
+    signal?.throwIfAborted();
+    try {
+      return await fs.rename(temp, target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES") throw error;
+      if (retries === 5) {
+        throw new Error("Another program may have this file open. Close it there and try again.");
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
 /**
  * Write `data` to `target` exactly, marked (`mark`) before it takes its name, and say what is
  * there afterwards when it fails.
@@ -136,6 +158,7 @@ export async function writeExactly(
   target: string,
   data: Uint8Array,
   mark: Mark,
+  signal?: AbortSignal,
 ): Promise<SaveResult> {
   const wanted = digest(data);
   const before = await look(fs, target);
@@ -144,7 +167,7 @@ export async function writeExactly(
   try {
     await fs.writeFile(temp, data, { flag: "wx", mode: 0o644 });
     await mark(temp);
-    await fs.rename(temp, target);
+    await replace(fs, temp, target, signal);
   } catch (error) {
     failure = error;
     await fs.rm(temp, { force: true }).catch(() => {});
@@ -271,6 +294,7 @@ export async function writePieces(
   size: number,
   pieces: AsyncIterable<Uint8Array>,
   mark: Mark,
+  signal?: AbortSignal,
 ): Promise<SaveResult> {
   const before = await look(fs, target);
   const temp = besideOf(target);
@@ -279,7 +303,7 @@ export async function writePieces(
   try {
     wanted = await receive(fs, temp, size, pieces);
     await mark(temp);
-    await fs.rename(temp, target);
+    await replace(fs, temp, target, signal);
   } catch (error) {
     failure = error;
     await fs.rm(temp, { force: true }).catch(() => {});

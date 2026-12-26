@@ -40,6 +40,11 @@ import {
 import type * as Save from "../src/main/save.ts";
 import type * as LowPower from "../src/main/low-power.ts";
 
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename) };
+});
+
 /**
  * Each file the main process marked as a download, in order, with what it held then: its own mark
  * stands in here.
@@ -233,6 +238,55 @@ describe("saving a file the Work pane holds", () => {
       name: "usage.png",
     });
     expect(new Uint8Array(readFileSync(target))).toEqual(bytes);
+  });
+
+  it("#6117: an export replaces the old file once another program lets go, without writing it twice", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.clawtrate-bot.json");
+    writeFileSync(target, "earlier");
+    const move = vi.fn<SaveFs["rename"]>(rename);
+    for (const code of ["EBUSY", "EPERM", "EACCES"]) {
+      move.mockRejectedValueOnce(Object.assign(new Error("held"), { code }));
+    }
+    const mark = vi.fn(noMark);
+    expect(await writeExactly({ ...real, rename: move }, target, bytes, mark)).toEqual({
+      status: "saved",
+      name: basename(target),
+    });
+    expect(move).toHaveBeenCalledTimes(4);
+    expect(mark).toHaveBeenCalledTimes(1);
+    for (const [from, to] of move.mock.calls) {
+      expect([from, to]).toEqual([mark.mock.calls[0]![0], target]);
+    }
+    expect(readFileSync(target).equals(bytes)).toBe(true);
+    expect(readdirSync(dir)).toEqual([basename(target)]);
+  });
+
+  it("#6117: a file that stays open keeps its bytes and the save explains how to try again without naming a path", async () => {
+    const dir = folder();
+    const target = join(dir, "plan.txt");
+    writeFileSync(target, "earlier");
+    const move = vi.fn<SaveFs["rename"]>(async (from, to) => {
+      throw Object.assign(new Error(`EBUSY: rename ${from} to ${to}`), { code: "EBUSY" });
+    });
+    const pieces = (async function* () {
+      yield bytes;
+    })();
+    const result = await writePieces(
+      { ...real, open, rename: move },
+      target,
+      bytes.length,
+      pieces,
+      noMark,
+    );
+    expect(result).toEqual({
+      status: "failed",
+      message: "Another program may have this file open. Close it there and try again.",
+      target: "unchanged",
+    });
+    expect(move).toHaveBeenCalledTimes(6);
+    expect(readFileSync(target, "utf8")).toBe("earlier");
+    expect(readdirSync(dir)).toEqual(["plan.txt"]);
   });
 
   it("F-319: a failed write that left the earlier file says it is unchanged only after reading it back", async () => {
@@ -949,6 +1003,28 @@ describe("the main process's save handler", () => {
       expect(await stopped).toMatchObject({ status: "failed", target: "absent" });
       expect(failing.reads()).toBe(2);
       expect(marks).toHaveLength(1);
+    });
+
+    it("#6117: closing the window stops a pending retry for an export or a file a bot sent", async () => {
+      for (const handed of [false, true]) {
+        const dir = folder();
+        const target = join(dir, "kept.bin");
+        writeFileSync(target, "earlier");
+        const sender = await opened();
+        if (handed) serving(4, [piece(4, 1)]);
+        const pending = handed
+          ? saveHanded(sender, named())
+          : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        vi.mocked(rename).mockImplementationOnce(async () => {
+          sender.emit("destroyed");
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+        answer({ canceled: false, filePath: target });
+        expect(await pending).toEqual({ status: "cancelled" });
+        expect(readdirSync(dir)).toEqual(["kept.bin"]);
+        expect(readFileSync(target, "utf8")).toBe("earlier");
+      }
     });
 
     it("#4313: a window that closes while its file is marked leaves the target as it was", async () => {

@@ -903,7 +903,11 @@ async function saveHeld(
   contents: WebContents,
   name: string,
 ): Promise<SaveResult> {
-  const drop = () => saves.release(ticket);
+  const gone = new AbortController();
+  const drop = () => {
+    gone.abort();
+    saves.release(ticket);
+  };
   const navigated = (details: { isMainFrame: boolean; isSameDocument: boolean }) => {
     if (details.isMainFrame && !details.isSameDocument) drop();
   };
@@ -914,12 +918,14 @@ async function saveHeld(
     const chosen = await askWhere(contents, name);
     const data = saves.get(ticket);
     if (chosen.canceled || !chosen.filePath || !data) return { status: "cancelled" };
-    return await writeExactly(
+    const result = await writeExactly(
       { readFile, writeFile, rename, rm, stat },
       chosen.filePath,
       new Uint8Array(data),
       markDownloaded,
+      gone.signal,
     );
+    return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
   } finally {
     contents.removeListener("destroyed", drop);
     contents.removeListener("render-process-gone", drop);
@@ -966,11 +972,8 @@ async function saveHanded(
       chosen.filePath,
       file.size,
       untilStopped(file.pieces(), gone.signal),
-      // A page that went while the file was marked stops the save too.
-      async (path) => {
-        await markDownloaded(path);
-        gone.signal.throwIfAborted();
-      },
+      markDownloaded,
+      gone.signal,
     );
     // A page that went is answered as one whose dialog was closed: nothing is said there.
     return gone.signal.aborted && result.status === "failed" ? { status: "cancelled" } : result;
