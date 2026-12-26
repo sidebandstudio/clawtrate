@@ -288,7 +288,7 @@ describe("memory edge cases", () => {
     expect(readFileSync(join(tasks, `${other}.md`), "utf8")).toBe("- Keep this.\n");
   });
 
-  it("#6115: a linked notes folder stays untouched and the engine retries even notes it never saw", () => {
+  it("#6115: a linked notes folder stays untouched until the original notes return", () => {
     const { place, record, botsRoot, id, home } = setUp();
     const outside = join(home, "outside");
     mkdirSync(outside);
@@ -298,6 +298,7 @@ describe("memory edge cases", () => {
     const notes = join(tasks, `${TASK}.md`);
     mkdirSync(tasks, { recursive: true });
     writeFileSync(notes, "Delete this.");
+    seeMemory(place, id, TASK);
     const saved = join(home, "saved");
     renameSync(tasks, saved);
     symlinkSync(outside, tasks, "junction");
@@ -315,6 +316,129 @@ describe("memory edge cases", () => {
     expect(existsSync(notes)).toBe(false);
     expect(record.memoryRows().files()).not.toContain(key);
     expect(readFileSync(other, "utf8")).toBe("Leave this alone.");
+  });
+
+  it.each([
+    ["a heading", "# Plans"],
+    ["a comment", "<!-- Plans -->"],
+    ["an empty file", ""],
+    ["an image", "![](plan.png)"],
+    ["an unchanged item", "# Plans\n- Same item."],
+  ])("#6130: an older build's record of %s cannot identify deleted notes", (_kind, text) => {
+    const { place, record, botsRoot, id } = setUp();
+    const key = `bot/${id}/memory/tasks/${TASK}.md`;
+    record.memoryRows().seen(key, "- Same item.", 1000);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    mkdirSync(tasks, { recursive: true });
+    const notes = join(tasks, `${TASK}.md`);
+    writeFileSync(notes, text);
+    // A previous build took the person's file for notes and recorded its new hash.
+    record.memoryRows().seen(key, text, 3000);
+    watchMemory(place, () => 4000)();
+    expect(readFileSync(notes, "utf8")).toBe(text);
+  });
+
+  it.each(["immediate", "held", "edited", "replaced"])(
+    "#6130: a deletion binds cleanup to unseen notes as they are at deletion, %s",
+    (what) => {
+      const { place, record, botsRoot, id, home, path } = setUp();
+      const tasks = join(botsRoot, id, "memory", "tasks");
+      mkdirSync(tasks, { recursive: true });
+      const notes = join(tasks, `${TASK}.md`);
+      const text = "- Original.";
+      writeFileSync(notes, text);
+      const stop = watchMemory(place, () => 3000);
+      if (what !== "immediate") held.path = notes;
+      try {
+        record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+      } finally {
+        held.path = undefined;
+        stop();
+      }
+      expect(existsSync(notes)).toBe(what !== "immediate");
+      expect(record.prune(3000 + EVENT_RETENTION_MS)).toBeGreaterThan(0);
+      if (what === "replaced") {
+        // The save reached disk, but the engine stopped before it recorded the replacement.
+        const replacement = join(home, "new.md");
+        writeFileSync(replacement, text);
+        expect(() =>
+          writtenByPerson(place, id, `memory/tasks/${TASK}.md`, text, 3000, () => {
+            renameSync(replacement, notes);
+            throw new Error("Stopped after save");
+          }),
+        ).toThrow("Stopped after save");
+      }
+      record.close();
+      if (what === "edited") writeFileSync(notes, "- Personal.");
+      const restarted = testRecord(path);
+      watchMemory({ ...place, record: restarted }, () => 4000)();
+      if (what === "edited") expect(readFileSync(notes, "utf8")).toBe("- Personal.");
+      else if (what === "replaced") expect(readFileSync(notes, "utf8")).toBe(text);
+      else expect(existsSync(notes)).toBe(false);
+      expect(restarted.memoryRows().files()).not.toContain(`bot/${id}/memory/tasks/${TASK}.md`);
+    },
+  );
+
+  it("#6130: an outside edit after deletion but before the engine handles the event stays", () => {
+    const { place, record, botsRoot, id } = setUp();
+    addItem(place, id, "task", "Original.", TASK, 1000);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    writeFileSync(notes, "- Personal.");
+    watchMemory(place, () => 3000)();
+    expect(readFileSync(notes, "utf8")).toBe("- Personal.");
+  });
+
+  it.each(["event", "retry"])(
+    "#6130: a previous bot's deletion %s cannot remove a file inherited by a new bot with its id",
+    (what) => {
+      const { place, record, botsRoot, id, path } = setUp();
+      addItem(place, id, "task", "Original.", TASK, 1000);
+      const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+      const stop = what === "retry" ? watchMemory(place, () => 3000) : undefined;
+      held.path = notes;
+      try {
+        record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+      } finally {
+        held.path = undefined;
+        stop?.();
+      }
+      // A new bot has taken over the folder. Its creation sequence distinguishes it even
+      // when the clock went back and the very same file is still there.
+      const db = new DatabaseSync(path);
+      try {
+        db.prepare("UPDATE bots SET bot_sequence = ?, created_at = 1 WHERE id = ?").run(
+          record.shell().sequence + 1,
+          id,
+        );
+      } finally {
+        db.close();
+      }
+      watchMemory(place, () => 4000)();
+      expect(readFileSync(notes, "utf8")).toBe("- Original.\n");
+    },
+  );
+
+  it("#6130: a file that first appears after a linked folder is removed stays", () => {
+    const { place, record, botsRoot, id, home } = setUp();
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    mkdirSync(join(botsRoot, id, "memory"), { recursive: true });
+    const outside = join(home, "outside");
+    mkdirSync(outside);
+    const other = join(outside, `${TASK}.md`);
+    writeFileSync(other, "Outside.");
+    symlinkSync(outside, tasks, "junction");
+    const stop = watchMemory(place, () => 3000);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    stop();
+    unlinkSync(tasks);
+    mkdirSync(tasks);
+    const notes = join(tasks, `${TASK}.md`);
+    writeFileSync(notes, "Personal.");
+    watchMemory(place, () => 4000)();
+    expect(readFileSync(notes, "utf8")).toBe("Personal.");
+    expect(readFileSync(other, "utf8")).toBe("Outside.");
   });
 
   it("#6130: an older build's file records and another bot's deleted chat never authorize removal", () => {

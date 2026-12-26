@@ -5,7 +5,7 @@
 // whenever the engine looks: as a turn starts and ends, as a tool or the app writes, and as the app
 // lists them. A change seen at a turn's end is that turn's.
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, statSync, type BigIntStats } from "node:fs";
 import { join } from "node:path";
 import {
   addMemoryItem,
@@ -15,6 +15,7 @@ import {
   type MemoryItem,
 } from "./items.ts";
 import type { KeptItem, NotesRemoval } from "./rows.ts";
+import { BOT_FOLDER } from "../bots/bot.ts";
 import {
   MEMORY_ARCHIVE_FILE,
   PROFILE_FILE,
@@ -29,6 +30,8 @@ import {
   BotError,
   codeOf,
   hashText,
+  idAt,
+  isDeviceName,
   PLAIN_NAME,
   readFile,
   walk,
@@ -160,15 +163,39 @@ function chatNotesAt(place: MemoryPlace, botId: string, path: string): MemoryFil
 
 const timeOf = (path: string): number => lstatSync(path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
 
+/** A remount can change the device number. A new file can reuse an inode. */
+function notesIdentity(entry: BigIntStats | undefined): string | undefined {
+  if (!entry?.isFile() || entry.nlink !== 1n || entry.ino === 0n || entry.birthtimeNs <= 0n)
+    return undefined;
+  const { ino, birthtimeNs, mtimeNs, ctimeNs, size } = entry;
+  return hashText(`${ino}:${birthtimeNs}:${mtimeNs}:${ctimeNs}:${size}`);
+}
+
+/** Only a write to a live chat's notes can identify them for a later cleanup. */
+function savedNotes(place: MemoryPlace, botId: string, file: MemoryFile): string | undefined {
+  const { taskId } = file;
+  if (taskId === undefined || place.record.view((state) => state.task(taskId)?.botId) !== botId)
+    return undefined;
+  try {
+    return notesIdentity(idAt(join(place.botsRoot, botId, file.path)));
+  } catch {
+    // The write succeeded. Without its identity a later cleanup leaves the file alone.
+    return undefined;
+  }
+}
+
 /** The file's text and hash (empty and null when it is not there) and when it last changed. */
 function read(
   place: MemoryPlace,
   botId: string,
   file: MemoryFile,
-): { text: string; hash: string | null; time: number } {
+): { text: string; hash: string | null; time: number; identity?: string | undefined } {
   if (file.scope !== "personal") {
     const { text, hash } = readBotFile(place.botsRoot, botId, file.path);
-    return { text, hash, time: timeOf(join(place.botsRoot, botId, file.path)) };
+    const path = join(place.botsRoot, botId, file.path);
+    if (file.taskId === undefined || hash === null) return { text, hash, time: timeOf(path) };
+    const entry = idAt(path);
+    return { text, hash, time: Number(entry?.mtimeMs ?? 0n), identity: notesIdentity(entry) };
   }
   const profile = profileOf(place);
   let folders;
@@ -225,7 +252,11 @@ function look(
   by?: { source: MemorySource; at: number },
 ) {
   const found = read(place, botId, file);
-  place.record.memoryRows().seen(keyOf(botId, file), found.text, found.time, by);
+  const { taskId } = file;
+  const live =
+    taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) === botId;
+  const identity = live ? found.identity : undefined;
+  place.record.memoryRows().seen(keyOf(botId, file), found.text, found.time, by, identity);
   return found;
 }
 
@@ -254,7 +285,8 @@ function change(
   const save = () => write(place, botId, file, next, before.hash);
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
-  place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at });
+  const identity = savedNotes(place, botId, file);
+  place.record.memoryRows().seen(keyOf(botId, file), next, at, { source, at }, identity);
 }
 
 /** A text as one line: how an item is saved, and how a text is matched to an item. */
@@ -1572,8 +1604,46 @@ export function writtenByPerson<T>(
     return written;
   const key = keyOf(botId, file);
   if (ownFile) place.record.memoryRows().replacedNotes(key);
-  else place.record.memoryRows().seen(key, text, at, { source: PERSON, at });
+  else {
+    const identity = savedNotes(place, botId, file);
+    place.record.memoryRows().seen(key, text, at, { source: PERSON, at }, identity);
+  }
   return written;
+}
+
+/** At deletion remove the chat's own notes. On retry require the same file and contents. */
+function dropNotesFile(
+  place: MemoryPlace,
+  botId: string,
+  taskId: string,
+  notes: MemoryFile,
+  retry: NotesRemoval | undefined,
+): NotesRemoval | undefined {
+  if (retry === "archive") return;
+  const { botsRoot } = place;
+  if (!BOT_FOLDER.test(botId) || isDeviceName(botId) || isDeviceName(`${taskId}.md`)) return;
+  const folders = walk(join(botsRoot, botId), ["memory", "tasks"], false);
+  if (!folders) return;
+  const entry = idAt(join(folders.at(-1)!.path, `${taskId}.md`));
+  if (!entry?.isFile()) return;
+  const identity = notesIdentity(entry);
+  if (retry !== undefined) {
+    if (retry.identity !== identity) return;
+    if (retry.hash !== null && readBotFile(botsRoot, botId, notes.path).hash !== retry.hash) return;
+  } else if (identity !== undefined) {
+    let hash = null;
+    try {
+      hash = readBotFile(botsRoot, botId, notes.path).hash;
+    } catch {
+      // A program can block reads as well as deletion. Keep the file identity in that case.
+    }
+    retry = { identity, hash };
+  }
+  try {
+    removeTaskNotes(botsRoot, botId, taskId);
+  } catch {
+    return retry ?? "archive";
+  }
 }
 
 /**
@@ -1584,10 +1654,14 @@ export function writtenByPerson<T>(
 export function watchMemory(place: MemoryPlace, now: () => number): () => void {
   const { record } = place;
   const rows = record.memoryRows();
-  const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step: NotesRemoval) => {
+  const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step?: NotesRemoval) => {
     const key = keyOf(botId, notes);
     try {
-      if (step === "notes") removeTaskNotes(place.botsRoot, botId, taskId);
+      const pending = dropNotesFile(place, botId, taskId, notes, step);
+      if (pending !== undefined) {
+        rows.keepForRemoval(key, botId, pending);
+        return;
+      }
       step = "archive";
       // What the bot forgot from them goes too: the person deleted the task with its notes.
       changeArchive(place, botId, BOT_ARCHIVE, (text) =>
@@ -1597,7 +1671,7 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
       );
     } catch {
       // Never remove a new file in place of notes when only the archive needs another try.
-      rows.keepForRemoval(key, step);
+      rows.keepForRemoval(key, botId, step);
       return;
     }
     rows.forget(key);
@@ -1619,8 +1693,7 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
     if (event.kind === "task.deleted" && taskId != null) {
       const { botId } = event.payload;
       const notes = notesOf(taskId);
-      if (typeof botId === "string" && notes !== undefined)
-        dropNotes(botId, taskId, notes, "notes");
+      if (typeof botId === "string" && notes !== undefined) dropNotes(botId, taskId, notes);
       return;
     }
     if (event.kind !== "turn.ended" || taskId == null) return;
