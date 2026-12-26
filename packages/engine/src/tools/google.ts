@@ -510,7 +510,7 @@ export function calendarAsked(
   const range = calendarRange(input);
   if (range === undefined) return undefined;
   // Around a change of the clocks the same time can come twice.
-  const change = clockIn(range.from, -HOUR_MS) !== clockIn(range.to, HOUR_MS);
+  const change = clockIn(range.from, 0) !== clockIn(range.to, 0);
   const events = `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}.`;
   return read(input.query ? `${events} Only those that match a search.` : events);
 }
