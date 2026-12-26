@@ -9,6 +9,8 @@ import type { CodexLaunch } from "./launch.ts";
 /** The running program: its frames, and a way to end it. */
 export interface CodexProcess {
   readonly transport: AgentTransport;
+  /** The child's own exit, independent of what the transport reported first. */
+  readonly exited?: Promise<true>;
   stop(): void;
   /** Each JSON line of its error output, for a launch that has it read (`CodexLaunch.traces`). */
   onTrace?(listener: (line: unknown) => void): void;
@@ -22,6 +24,17 @@ export interface CodexProcess {
  */
 export const childEnded = (exit: ProgramExit): boolean =>
   exit.status !== "error" || (typeof exit.error === "object" && exit.error !== null);
+
+/** A transport without a child handle can still report a confirmed exit. */
+export function exitOf(process: CodexProcess): Promise<true> {
+  if (process.exited) return process.exited;
+  const { promise, resolve } = Promise.withResolvers<true>();
+  const off = process.transport.onExit((exit) => {
+    if (childEnded(exit)) resolve(true);
+  });
+  void promise.then(off);
+  return promise;
+}
 
 /**
  * The longest line read from the program, in characters; past it, the program is ended. A line is
@@ -48,6 +61,7 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
     stdio: ["pipe", "pipe", launch.traces ? "pipe" : "ignore"],
     ...(launch.windowsVerbatimArguments ? { windowsVerbatimArguments: true } : {}),
   }) as ChildProcessByStdio<Writable, Readable, Readable | null>;
+  const childExit = Promise.withResolvers<true>();
   const frameListeners = new Set<(frame: unknown) => void>();
   const traceListeners = new Set<(line: unknown) => void>();
   const exitListeners = new Set<(exit: ProgramExit) => void>();
@@ -75,7 +89,9 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
   };
   child.on("error", (error) => exit({ status: "error", error: error.message }));
   child.on("exit", (code, signal) => {
+    childExit.resolve(true);
     ended = { code, signal };
+    if (exited) return;
     // Nothing more it wrote is wanted after a stop, or after a line too long.
     if (stopped || tooLong) return reportEnd();
     // Its own end is reported once everything it wrote has been read, when its output closes
@@ -94,7 +110,11 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
       OUTPUT_CLOSE_WAIT_MS,
     );
   });
-  child.on("close", reportEnd);
+  child.on("close", () => {
+    // A failed spawn has no exit event. A failed kill alone proves nothing until the child ends.
+    childExit.resolve(true);
+    reportEnd();
+  });
   // A write after the program ended fails here instead of throwing.
   child.stdin.on("error", () => {});
 
@@ -157,6 +177,7 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
   });
 
   return {
+    exited: childExit.promise,
     onTrace: (listener) => void traceListeners.add(listener),
     transport: {
       send(frame) {

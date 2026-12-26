@@ -18,7 +18,6 @@ import {
   UnansweredError,
   UNHEARD_NOTICES,
 } from "../adapter.ts";
-import { exitOf } from "../acp/session.ts";
 import type { Clock } from "../clock.ts";
 import { forConversation } from "../context.ts";
 import { CantAskEveryTimeError, ProgramNeedsError, RulesNotTakenError } from "../find.ts";
@@ -105,7 +104,7 @@ import {
 import { homeOf } from "../paths.ts";
 import { OWN_SETTINGS_RULE, OwnSettings, WORK_SETTINGS_REFUSAL } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
-import { childEnded, type CodexProcess } from "./transport.ts";
+import { childEnded, exitOf, type CodexProcess } from "./transport.ts";
 import { newTurn, type Ending, type Turn } from "./turn.ts";
 
 /** Whether a command started during an earlier turn than `turn`; one not known to did not. */
@@ -501,12 +500,8 @@ export class CodexSession implements AgentSession {
   }
 
   /** Resolves once the program of a closed session has ended, or `END_WAIT_MS` later. */
-  ended(): Promise<void> {
-    const { promise, resolve } = Promise.withResolvers<void>();
-    this.#process.transport.onExit((exit) => {
-      if (childEnded(exit)) resolve();
-    });
-    return Promise.race([promise, this.#clock.sleep(END_WAIT_MS)]);
+  async ended(): Promise<void> {
+    await Promise.race([exitOf(this.#process), this.#clock.sleep(END_WAIT_MS)]);
   }
 
   /** The session has ended: one still opening waits for no server any more. */

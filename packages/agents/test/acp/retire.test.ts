@@ -53,6 +53,36 @@ const sessionEvents = (heard: Heard) =>
   heard.of("session").map(({ status, retired }) => (retired ? `${status} retired` : status));
 
 describe("a process retired for a setting it left unanswered", () => {
+  it("#6117: the engine can wait for both the original ACP program and its replacement", async () => {
+    const ended: boolean[] = [];
+    const { session, agents, clock } = await restartable(
+      {
+        model: "local/large",
+        programStarted(exit) {
+          const index = ended.push(false) - 1;
+          void exit.then(() => {
+            ended[index] = true;
+          });
+        },
+      },
+      (agent, index) => {
+        if (index === 0) agent.on(SET, undefined);
+        else agent.exitsOnStop = false;
+      },
+    );
+    expect(ended).toEqual([false]);
+    const first = session.startTurn({ turnId: "t1", text: "hi", files: [] });
+    await agents[0]!.next(SET);
+    clock.pass(ANSWER_WAIT_MS);
+    await first;
+    await session.startTurn({ turnId: "t2", text: "again", files: [] });
+    await session.close();
+    expect(ended).toEqual([true, false]);
+    agents[1]!.exit({ status: "cancelled" });
+    await flush();
+    expect(ended).toEqual([true, true]);
+  });
+
   it("takes a turn started from the failed turn's end to a new process on the same conversation", async () => {
     const { session, heard, agents, clock } = await restartable(
       { model: "local/large" },

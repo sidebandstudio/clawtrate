@@ -5,7 +5,12 @@ import { EventEmitter } from "node:events";
 import type { spawn } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ProgramExit } from "../../src/index.ts";
-import { MAX_LINE_CHARS, OUTPUT_CLOSE_WAIT_MS, spawnCodex } from "../../src/codex/transport.ts";
+import {
+  exitOf,
+  MAX_LINE_CHARS,
+  OUTPUT_CLOSE_WAIT_MS,
+  spawnCodex,
+} from "../../src/codex/transport.ts";
 
 /** A child the test plays: what it writes, its exit, and the close of its output. */
 function scriptedChild() {
@@ -106,6 +111,30 @@ describe("a program's end", () => {
     write('{"late":true}\n');
     expect(child.kills).toEqual([]);
     expect(heard).toEqual([{ end: { status: "success" } }, { late: true }]);
+  });
+
+  it("#6117: a transport error leaves Delete waiting until the child itself exits", async () => {
+    const { program, child, exit, heard } = scriptedChild();
+    const ended = vi.fn();
+    void exitOf(program).then(ended);
+    child.emit("error", new Error("kill EPERM"));
+    await Promise.resolve();
+    expect(ended).not.toHaveBeenCalled();
+    exit(null, "SIGTERM");
+    await Promise.resolve();
+    expect(ended).toHaveBeenCalledWith(true);
+    expect(ends(heard)).toHaveLength(1);
+    expect(await exitOf(program)).toBe(true);
+  });
+
+  it("#6117: a failed spawn leaves no child for Delete to wait for after close", async () => {
+    const { program, child, close } = scriptedChild();
+    const ended = vi.fn();
+    void exitOf(program).then(ended);
+    child.emit("error", new Error("spawn agent ENOENT"));
+    close();
+    await Promise.resolve();
+    expect(ended).toHaveBeenCalledWith(true);
   });
 
   it("is told at once when it could not be started", () => {

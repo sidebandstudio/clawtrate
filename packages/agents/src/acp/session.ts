@@ -24,7 +24,7 @@ import { refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { childEnded, type CodexProcess as AgentProcess } from "../codex/transport.ts";
+import { exitOf, type CodexProcess as AgentProcess } from "../codex/transport.ts";
 import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
@@ -284,6 +284,7 @@ export class AcpSession implements AgentSession {
 
   /** The protocol over `process`; it reaches the session only while it is the current one. */
   #connect(process: AgentProcess): AcpRpc {
+    this.#input.programStarted?.(exitOf(process));
     return new AcpRpc(
       this.#agent.name,
       process.transport,
@@ -1386,21 +1387,4 @@ function ranCall(update: Record<string, unknown>): string | undefined {
   const { status, content } = update;
   const shows = status === "in_progress" && Array.isArray(content) && content.length > 0;
   return status === "completed" || shows ? text(update.toolCallId) : undefined;
-}
-
-/**
- * Resolves once `process` itself has ended, whenever that is. A failure only of its transport (a
- * kill that failed) proves no end: then this never resolves, and the wait's bound decides.
- */
-export function exitOf(process: AgentProcess): Promise<true> {
-  return new Promise((resolve) => {
-    let heard = false;
-    const off = process.transport.onExit((exit) => {
-      if (!childEnded(exit)) return;
-      heard = true;
-      resolve(true);
-    });
-    // Heard at once (it had already ended): nothing more to hear.
-    if (heard) off();
-  });
 }
