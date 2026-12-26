@@ -8,7 +8,7 @@ import {
   type ClawtrateState,
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
-import { beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it } from "vitest";
 import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
 import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -91,17 +91,32 @@ const queued = (text: string) =>
 
 /** What the engine says of the subscriptions a theme can be asked of; null where it takes no `/theme`. */
 let askable: { subscriptions: string[] } | null = null;
+/** What the reading of a message's linked chats waits for. */
+let linking: Promise<unknown> | undefined;
+/** What the engine says became of a message that an app which ended had left on its way. */
+let became: Promise<unknown> | undefined;
+/** The line over the box while something waits for the person, and what its Review does. */
+let needs: { kind: string; text: string } | null = null;
+let reviews = 0;
+afterEach(() => {
+  linking = undefined;
+  became = undefined;
+  needs = null;
+  reviews = 0;
+});
 
 let boxes = 0;
 /**
  * One composer over the question of `record`. What it sends is refused once `refuse` is called.
  * `beside`: what is kept beside its draft, by part. `words`: what the browser kept of its draft.
+ * `left`: a message an app that ended had on its way there.
  */
 async function box(
   record: ReturnType<typeof asked>,
   beside: Record<string, unknown> = {},
   words = "",
   engine = true,
+  left?: object,
 ) {
   storage.clear();
   const sent: BridgeCommand[] = [];
@@ -122,9 +137,10 @@ async function box(
     invoke: (command: BridgeCommand) => {
       const { type } = command;
       if (type === "linkTasks")
-        return Promise.resolve(
+        return Promise.resolve(linking).then(() =>
           command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
         );
+      if (type === "findSent" && became) return became;
       if (type === "listAskableSubscriptions") return Promise.resolve(askable);
       if (type === "takeBackMessage") return Promise.resolve({ text: takenBack, attachments: [] });
       if (type !== "answerQuestion" && type !== "sendMessage" && type !== "createTask")
@@ -138,6 +154,7 @@ async function box(
   for (const [part, value] of Object.entries(beside))
     storage.set(`clawtrate.draft-${part}.${gateway}|t1`, JSON.stringify(value));
   if (words) storage.set(`clawtrate.draft.${home}`, words);
+  if (left) storage.set(`clawtrate.draft-sending.${home}|left`, JSON.stringify(left));
   const none = () => {};
   /** Its record as the box is given it. A gateway holds a message back until its run ends. */
   const given = (now: typeof record) => {
@@ -145,14 +162,16 @@ async function box(
     const outbox = transcript.outbox.map((each) => ({ ...each, status: "held" as const }));
     return engine ? transcript : { ...transcript, outbox };
   };
+  let last = record;
   const draw = (now: typeof record) => {
+    last = now;
     const composer = createElement(Composer, {
       ...{ bot: { id: "ada", name: "Ada" }, gateway, gatewayId: "e1", taskKey: "t1" },
       ...{ transcript: given(now), connected, canAnswer: connected },
       ...{
         notesHost: {},
         notices: [],
-        needsYou: null,
+        needsYou: needs,
         limits: null,
         focusRef: { current: null },
       },
@@ -161,7 +180,7 @@ async function box(
         notices.push(notice);
         if (back) sayWhy(home, notice);
       },
-      ...{ onReview: none, onDismissNotice: none, onClearNotices: none },
+      ...{ onReview: () => (reviews += 1), onDismissNotice: none, onClearNotices: none },
       onAnnounce: none,
     } as unknown as ComponentProps<typeof Composer>);
     const children = createElement(
@@ -212,8 +231,24 @@ async function box(
       return line ? textOf(line.findAllByProps({ className: "shelf-text" })[0]!) : null;
     },
     async clear() {
-      const { onClick } = found("secret-stays")!.findAll(({ type }) => type === "button")[0]!.props;
-      await act(() => (onClick as () => void)());
+      await this.over("Clear");
+    },
+    /** Presses `name` in the line about words that stay in the box. */
+    async over(name: string) {
+      const [button] = found("secret-stays")!.findAll(
+        (node) => node.type === "button" && textOf(node).trim() === name,
+      );
+      await act(() => (button!.props.onClick as () => void)());
+    },
+    /** Whether the line that a question waits stands over the box too. */
+    asksAbove: () => found("needs-you") !== undefined,
+    /** Another window of the app writes the chat's draft. */
+    elsewhere: (words: string) => void storage.set(`clawtrate.draft.${home}`, words),
+    /** The chat is left and opened again, as it is now. */
+    async reopen() {
+      await act(() => tree.unmount());
+      await act(() => void (tree = create(draw(last))));
+      await settle();
     },
     canSend: () => found("send")!.props.disabled === false,
     async press(testId: string) {
@@ -844,5 +879,208 @@ it("#4124: a secret answer refused once a message was begun stands alone in the 
   expect([on.value(), on.says(), kept()]).toEqual([KEY, CLOSED, BEGUN]);
   await on.clear();
   expect([on.value(), on.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
+  await on.end();
+});
+
+/** The pairs whose secret isn't the message itself, letter by letter. */
+const APART = ALIKE.filter(([secret, message]) => secret !== message);
+/** A message an app that ended had on its way, with a linked chat and a file. */
+const LEFT = {
+  ...{ id: "left", at: 1, handTo: null, chips: [], tasks: ["t2"], quotes: [] },
+  files: [{ name: "plan.txt", mimeType: "text/plain", bytes: 2, info: null }],
+};
+const tasks = () => under("clawtrate.draft-tasks.");
+
+it("#4124: a secret answer typed over a message whose linked chats can't be read stays alone, and the message is back with Clear", async () => {
+  for (const [secret, message] of APART) {
+    const read = Promise.withResolvers<void>();
+    linking = read.promise;
+    const on = await box(applyEvents(empty, []), { tasks: ["t2"] });
+    await on.type(message);
+    await on.send();
+    await on.show(asked(true));
+    await on.typeOver(secret);
+    await act(async () => read.reject(new Error("Not now.")));
+    await settle();
+    expect(on.sent()).toEqual([]);
+    expect(on.notices()).toEqual([
+      "Couldn't send this message. Its tasks couldn't be read. Send it again.",
+    ]);
+    expect([on.value(), draft(), sends(), tasks()]).toEqual([secret, message, "", '["t2"]']);
+    await on.clear();
+    expect([on.value(), on.says(), draft()]).toEqual([message, null, message]);
+    await on.end();
+  }
+});
+
+it("#4124: a message whose linked chats are read as a secret is typed in the chat opened again goes alone, and the secret to its question", async () => {
+  for (const [secret, message] of APART) {
+    const read = Promise.withResolvers<void>();
+    linking = read.promise;
+    const on = await box(applyEvents(empty, []), { tasks: ["t2"] });
+    await on.type(message);
+    await on.send();
+    await on.reopen();
+    await on.show(asked(true));
+    await on.typeOver(secret);
+    await act(async () => read.resolve());
+    await settle();
+    const [went, ...more] = on.sent();
+    expect([went, more]).toMatchObject([{ type: "sendMessage", linkKeys: ["t2"] }, []]);
+    expect((went as { text: string }).text.startsWith(message)).toBe(true);
+    expect([on.value(), on.says(), draft(), tasks()]).toEqual([secret, null, "", ""]);
+    expect(JSON.parse(sends())).toMatchObject({ text: message, emptied: true });
+    await on.send();
+    expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+    expect(on.value()).toBe("");
+    await on.end();
+  }
+});
+
+it("#4124: once the message in front of a secret answer is out, what is left there is the whole answer, or nothing of it goes", async () => {
+  for (const [typed, left, says] of [
+    [`${BEGUN} ${KEY}`, KEY, null],
+    // Nothing tells for certain where the answer begins.
+    [`${BEGUN}${KEY}`, `${BEGUN}${KEY}`, OPEN],
+  ] as const) {
+    const read = Promise.withResolvers<void>();
+    linking = read.promise;
+    const on = await box(applyEvents(empty, []), { tasks: ["t2"] });
+    await on.type(BEGUN);
+    await on.send();
+    await on.show(asked(true));
+    await on.type(typed);
+    await act(async () => read.resolve());
+    await settle();
+    expect(on.sent()).toMatchObject([{ type: "sendMessage" }]);
+    expect([on.value(), on.says(), draft()]).toEqual([left, says, ""]);
+    expect(kept()).not.toContain(KEY);
+    await on.send();
+    expect(on.sent()).toMatchObject(says ? [] : [{ type: "answerQuestion" }]);
+    await on.end();
+  }
+});
+
+it("#4124: a message that comes back while a secret answer is on its way waits beside it, and is back once both are free", async () => {
+  for (const [secret, message] of ALIKE) {
+    const said = Promise.withResolvers<unknown>();
+    became = said.promise;
+    const on = await box(asked(true), {}, "", true, { ...LEFT, text: message, emptied: true });
+    await on.type(secret);
+    await on.send();
+    expect(on.sent().at(-1)).toMatchObject({ type: "answerQuestion" });
+    await act(async () => said.resolve({ found: "not-sent" }));
+    await settle();
+    const waits = () => {
+      expect([draft(), tasks()]).toEqual(["", ""]);
+      const why = { title: "This message wasn't sent." };
+      expect(JSON.parse(sends())).toMatchObject({ text: message, tasks: ["t2"], said: why });
+    };
+    expect(on.value()).toBe("");
+    waits();
+    await on.refuse();
+    expect(on.value()).toBe(secret);
+    waits();
+    await on.show(applyEvents(asked(true), [elsewhere]));
+    expect([on.value(), on.says()]).toEqual([secret, CLOSED]);
+    waits();
+    await on.clear();
+    for (let step = 0; step < 100 && sends() !== ""; step += 1) await settle();
+    expect([on.value(), draft(), sends(), tasks()]).toEqual([message, message, "", '["t2"]']);
+    await on.end();
+  }
+});
+
+it("#4124: a message still in its box as the app ended is told apart from the secret typed over it", async () => {
+  for (const found of ["sent", "not-sent"])
+    for (const [secret, message] of APART) {
+      const said = Promise.withResolvers<unknown>();
+      became = said.promise;
+      const left = { ...LEFT, text: message };
+      const on = await box(asked(true), { tasks: ["t2"] }, message, true, left);
+      await on.typeOver(secret);
+      expect(draft()).toBe(message);
+      await act(async () => said.resolve({ found }));
+      await settle();
+      const back = found === "sent" ? "" : message;
+      expect([on.value(), draft(), sends()]).toEqual([secret, back, ""]);
+      // What went with it is gone, and what is back is there once.
+      expect(tasks()).toBe(found === "sent" ? "" : '["t2"]');
+      if (found === "sent") {
+        await on.send();
+        expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      } else await on.clear();
+      expect([on.value(), draft()]).toEqual([back, back]);
+      await on.end();
+    }
+});
+
+it("#4124: a refused message is back whole beside a secret answer with its linked chats, and nothing goes", async () => {
+  const store = globalThis.localStorage;
+  const { setItem } = store;
+  for (const [secret, message] of ALIKE) {
+    const on = await box(applyEvents(empty, []), { tasks: ["t2"] });
+    await on.type(message);
+    store.setItem = (name, value) => {
+      if (name.startsWith("clawtrate.draft-sending.")) throw new Error("full");
+      setItem(name, value);
+    };
+    try {
+      await on.send();
+      await on.show(asked(true));
+      await on.type(secret);
+      await on.refuse();
+      expect([on.value(), on.says()]).toEqual([`${message}\n${secret}`, OPEN]);
+      expect([draft(), tasks(), sends()]).toEqual([message, '["t2"]', ""]);
+      on.sent();
+      for (const keys of KEYS) await on.send(keys);
+      expect(on.sent()).toEqual([]);
+    } finally {
+      store.setItem = setItem;
+    }
+    await on.end();
+  }
+});
+
+it("#4124: Clear leaves what another window of the app typed in the same chat", async () => {
+  for (const [first, others, back] of [
+    ["", "Rake the leaves", "Rake the leaves"],
+    [BEGUN, `${BEGUN}\nRake the leaves`, `${BEGUN}\nRake the leaves`],
+    [BEGUN, "Rake the leaves", `${BEGUN}\n\nRake the leaves`],
+  ] as const) {
+    const on = first ? await begun() : await box(asked(true));
+    await on.typeOver(KEY);
+    await on.show(applyEvents(asked(true), [elsewhere]));
+    on.elsewhere(others);
+    await on.clear();
+    expect([on.value(), on.says(), draft()]).toEqual([back, null, back]);
+    expect(kept()).not.toContain(KEY);
+    await on.end();
+  }
+});
+
+it("#4124: a message set aside for a secret in a new chat is there once as that chat is listed", () => {
+  for (const [at, [secret, message]] of APART.entries()) {
+    storage.clear();
+    const scope = `new-${at}`;
+    const [was, now] = [`${scope}|stand-in`, `${scope}|listed`];
+    writeWords(was, message, { answers: null });
+    writeWords(was, secret, { answers: "q1", at: { from: 0, to: secret.length } });
+    followDraft(scope, null, "stand-in", "listed");
+    expect([readDraft(now), earlierWords(now), draft()]).toEqual([secret, message, message]);
+    expect([secretAnswerTo(now), mayGo(now, "hold", { id: "q1" })]).toEqual(["q1", true]);
+  }
+});
+
+it("#4124: over a secret answer with something beside it one line says what to do, with Review and Clear", async () => {
+  needs = { kind: "question", text: "Ada asked a question." };
+  const on = await box(asked(true), { tasks: ["t2"] });
+  expect([on.asksAbove(), on.says()]).toEqual([true, null]);
+  await on.type(KEY);
+  expect([on.asksAbove(), on.says()]).toEqual([false, OPEN]);
+  await on.over("Review");
+  expect(reviews).toBe(1);
+  await on.clear();
+  expect([on.value(), on.asksAbove(), on.says()]).toEqual(["", true, null]);
   await on.end();
 });

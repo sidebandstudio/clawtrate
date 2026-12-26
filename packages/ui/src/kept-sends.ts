@@ -8,7 +8,9 @@ import {
   type BridgeCommand,
   type BridgeResultFor,
   type MenuRow,
+  type OutgoingMessage,
 } from "@clawtrate/core";
+import { useSyncExternalStore } from "react";
 import type { HandTo } from "./hand-to.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
 import type { HeldQuote } from "./quotes.ts";
@@ -85,6 +87,17 @@ const lockOf = (id: string) => `clawtrate.sending.${id}`;
 /** What every window of the app sees, and what ends with the window that holds it. */
 const locks = (): LockManager | undefined => globalThis.navigator?.locks;
 
+/** How long nothing is said of a message on its way. */
+const SLOW_MS = 5_000;
+/** Those on their way for that long that this device has no room to keep. */
+const noRoom = new Set<string>();
+/** Whether the row of a message on its way says so. */
+export function useNoRoom({ id, onItsWay }: OutgoingMessage): boolean {
+  const has = () => onItsWay === true && noRoom.has(id);
+  return useSyncExternalStore(onKeptSends, has, has);
+}
+export const NO_ROOM =
+  "Clawtrate has no room left to keep a copy of this message. If it closes before the message goes out, it's gone. Send or delete some unsent messages to make room.";
 /** Keeps `send` for the draft `key` until it is `settled`. */
 export function keepSend(key: string, send: KeptSend) {
   const name = `${START}${key}|${send.id}`;
@@ -95,10 +108,34 @@ export function keepSend(key: string, send: KeptSend) {
   locks()
     ?.request(lockOf(send.id), () => over)
     .catch(() => {});
-  let kept = put(name, send);
+  let now = send;
+  let kept = put(name, now);
   let ended = false;
+  const due = Date.now() + SLOW_MS;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  /** With no room for it, it is written once there is some; till then its row says so (`useNoRoom`). */
+  const seekRoom = () => {
+    clearTimeout(retry);
+    if (kept) {
+      if (noRoom.delete(send.id)) changed();
+      return;
+    }
+    const pause = Math.max(due - Date.now(), noRoom.has(send.id) ? SLOW_MS : 0);
+    retry = setTimeout(() => {
+      if (mine.dropped) return;
+      kept = put(name, now);
+      if (!kept && !noRoom.has(send.id)) {
+        noRoom.add(send.id);
+        changed();
+      }
+      seekRoom();
+    }, pause);
+  };
+  seekRoom();
   const end = () => {
     ended = true;
+    clearTimeout(retry);
+    if (noRoom.delete(send.id)) changed();
     here.delete(send.id);
     again.delete(send.id);
     free();
@@ -110,13 +147,14 @@ export function keepSend(key: string, send: KeptSend) {
     dropped: () => mine.dropped === true,
     /** Its words are out of the draft: a storage with no room for them twice has it for them once. */
     emptied() {
-      if (mine.dropped) return;
-      const now = { ...send, emptied: true as const };
+      if (ended || mine.dropped) return;
+      now = { ...send, emptied: true };
       if (put(name, now)) kept = true;
       else {
         remove(name);
         kept = put(name, now) || put(name, send);
       }
+      seekRoom();
     },
     /** Its engine answered, or its words are back in the box. */
     settled() {
@@ -213,13 +251,49 @@ export function keepsSend(id: string): boolean {
   return false;
 }
 
-/** One that is back and waits for its box to be free, and the name it is kept under. */
-export type WaitingSend = { name: string; send: KeptSend & { said: Why } };
+/**
+ * Those whose engine is to say what became of them, by id: how long it hasn't, how long of that
+ * there was a connection, and what ends the wait for the answer that is out.
+ */
+const unsaid = new Map<string, { since: number; connected: number; giveUp?: () => void }>();
+/** An engine that hasn't said it after this long with a connection isn't waited for any more. */
+const UNSURE_MS = 120_000;
+/** Counted by ticks, as the clock on the wall runs on while the computer sleeps. */
+const TICK_MS = 1_000;
+const CHECKING: Why = {
+  title: "This message isn't confirmed yet.",
+  reason: "Clawtrate is checking whether it arrived.",
+};
+/**
+ * One that is back and waits for its box to be free, and the name it is kept under. `asked`: not
+ * back yet, as its engine is still to say whether it arrived.
+ */
+export type WaitingSend = { name: string; send: KeptSend & { said: Why }; asked?: true };
 /** Those of the drafts `keys`, in the order they were pressed. */
 export const waitingSends = (keys: readonly string[]): WaitingSend[] =>
-  keptFor(keys).flatMap(({ name, send }) =>
-    send.said ? [{ name, send: { ...send, said: send.said } }] : [],
-  );
+  keptFor(keys).flatMap(({ name, send }): WaitingSend[] => {
+    if (send.said) return [{ name, send: { ...send, said: send.said } }];
+    // One the box still holds is there to read.
+    if (!send.emptied || (unsaid.get(send.id)?.since ?? 0) < SLOW_MS) return [];
+    return [{ name, send: { ...send, said: CHECKING }, asked: true }];
+  });
+/** Asks for `send`, until its engine has said or was given long enough. */
+async function askFor(send: KeptSend, ask: Ask): Promise<Became> {
+  const wait = unsaid.get(send.id) ?? { since: 0, connected: 0 };
+  unsaid.set(send.id, wait);
+  const over = new Promise<Became>((resolve) => {
+    wait.giveUp = () => resolve({ found: "unsure" });
+  });
+  try {
+    const became: Became =
+      wait.connected < UNSURE_MS ? await Promise.race([ask(send), over]) : { found: "unsure" };
+    unsaid.delete(send.id);
+    if (wait.since >= SLOW_MS) changed();
+    return became;
+  } finally {
+    delete wait.giveUp;
+  }
+}
 /** Ends one that waits, unless its box or another window has it now. False when it was gone by then. */
 export async function endWaiting(name: string, { id }: KeptSend): Promise<boolean> {
   if (here.has(id)) return false;
@@ -257,37 +331,66 @@ type Settle = (send: KeptSend, became: Became) => Why | null;
  * `ask` says what became of a message, each by itself, as one may still be on its way; one it can't
  * say of yet is asked for again, under the same id, until this is stopped. Each goes to `settle`
  * with that: null once it is over, else why it is back while it waits on. Then `stored` is told that
- * it is kept no more. Gives back what stops the asking again.
+ * it is kept no more. One nobody has said of in `UNSURE_MS` with a connection (`connected`) is over
+ * too, as one that may have arrived. Gives back what stops the asking again.
  */
 export function recoverSends(
   keys: readonly string[],
+  connected: boolean,
   ask: Ask,
   settle: Settle,
   stored: () => void,
 ): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let clock: ReturnType<typeof setInterval> | undefined;
+  const ids = new Set<string>();
   const look = async (pause: number) => {
     // Not before the shell has opened the chat, as it does once the box is first drawn.
     await null;
-    if ((await recoverOnce(keys, ask, settle, stored)) || stopped) return;
-    timer = setTimeout(() => void look(Math.min(pause * 2, ASK_AGAIN_MAX_MS)), pause);
+    const all = recoverOnce(keys, ids, ask, settle, stored);
+    if (ids.size > 0 && !stopped) clock ??= setInterval(tick, TICK_MS);
+    if ((await all) || stopped) return clearInterval(clock);
+    timer = setTimeout(() => {
+      timer = undefined;
+      void look(Math.min(pause * 2, ASK_AGAIN_MAX_MS));
+    }, pause);
+  };
+  const tick = () => {
+    for (const id of ids) {
+      const wait = unsaid.get(id);
+      if (!wait) continue;
+      wait.since += TICK_MS;
+      if (connected) wait.connected += TICK_MS;
+      if (wait.since === SLOW_MS) changed();
+      if (wait.connected < UNSURE_MS) continue;
+      if (wait.giveUp) wait.giveUp();
+      else if (timer !== undefined) {
+        // Between two questions: said now, not with the next one.
+        clearTimeout(timer);
+        timer = undefined;
+        void look(ASK_AGAIN_MS);
+      }
+    }
   };
   void look(ASK_AGAIN_MS);
   return () => {
     stopped = true;
     clearTimeout(timer);
+    clearInterval(clock);
   };
 }
-/** Asks for each once. False when one of them couldn't be said yet. */
+/** Asks for each once, and adds it to `ids`. False when one of them couldn't be said yet. */
 async function recoverOnce(
   keys: readonly string[],
+  ids: Set<string>,
   ask: Ask,
   settle: Settle,
   stored: () => void,
 ): Promise<boolean> {
   const over = async (name: string, send: KeptSend) => {
-    const became: Became = send.said || send.newTask ? { found: "unsure" } : await ask(send);
+    const became: Became =
+      send.said || send.newTask ? { found: "unsure" } : await askFor(send, ask);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return;
     const said = settle(send, became);
@@ -298,6 +401,7 @@ async function recoverOnce(
     } else if (!send.said) put(name, { ...send, emptied: true, said });
   };
   const recover = async (name: string, send: KeptSend): Promise<boolean> => {
+    if (!send.said && !send.newTask) ids.add(send.id);
     if (here.has(send.id)) {
       again.add(send.id);
       return false;

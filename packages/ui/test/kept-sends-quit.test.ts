@@ -339,3 +339,35 @@ it("#5864: a quit puts nothing in the box, and the next start puts back only wha
   expect(inChat(last, key)).toEqual(["Water the beds"]);
   await still.leave();
 }, 40_000);
+
+it.each([
+  ["is gone from it once it is in its chat", "sent", "And the pots", 0],
+  ["stands there once, with why, when it isn't", "not-sent", "All four of them\nAnd the pots", 1],
+] as const)(
+  "#5864: a reply its box still held as the app ended %s",
+  async (_, found, words, lines) => {
+    const home = await engine([[], []]);
+    const me = await peer(home.address);
+    const ada = await bot(me, "Ada");
+    const { key } = await me.apply({ type: "newTask", botId: ada, label: "Beds" });
+    const app = await start(me);
+    const beds = await app.chat(ada, key);
+    await beds.send("Which beds are dry?");
+    await waitUntil(() => sendings().length === 0 && inChat(me, key).length === 1, "its chat");
+    const root = me.client.record(key)!.messages.find(({ role }) => role === "person")!.id;
+    const { gatewayId } = me.client.state.connection;
+    const draft = JSON.stringify([`engine:${gatewayId}`, ada, key, root]);
+    const bare = { handTo: null, chips: [], tasks: [], files: [], quotes: [] };
+    const left = { id: "send-1", at: 1, text: "All four of them", ...bare };
+    kept.set(`clawtrate.draft-sending.${draft}|send-1`, JSON.stringify(left));
+    kept.set(`clawtrate.draft.${draft}`, "All four of them\nAnd the pots");
+    vi.spyOn(me, "apply").mockImplementation((async () => ({ found })) as never);
+    const replies = await app.thread(ada, key, root);
+    await waitUntil(() => sendings().length === 0, "the reply");
+    expect(replies.words()).toBe(words);
+    expect(replies.says()).toHaveLength(lines);
+    await replies.leave();
+    await beds.leave();
+  },
+  40_000,
+);

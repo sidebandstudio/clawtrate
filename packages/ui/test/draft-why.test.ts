@@ -1,6 +1,8 @@
 // Why a message is back in its box stays with its draft (#5864): while nothing draws the chat, and
 // across a restart, until its words are sent or changed or it is dismissed. No page, no browser.
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BACK } from "../../engine-client/src/client.ts";
+import { CAME_BACK } from "../src/Composer.tsx";
 
 const kept = new Map<string, string>();
 beforeEach(() => {
@@ -90,4 +92,62 @@ it("#5864: of a message with no words it is said while its files are there, and 
   later.forgetWords("e1", "t1");
   expect(later.whyBack(CHAT)).toEqual([]);
   expect(kept.size).toBe(0);
+});
+
+const COULDNT = "Couldn't send this message.";
+it.each([
+  [
+    CAME_BACK["not-sent"],
+    "These messages weren't sent.",
+    "Clawtrate closed before they went out. They're back here.",
+  ],
+  [
+    { title: COULDNT, reason: BACK.lost },
+    "Couldn't send these messages.",
+    "The connection was lost. They're back here.",
+  ],
+  [
+    CAME_BACK.unsure,
+    "Couldn't confirm these messages.",
+    "They may have arrived. Look in the chat before you send them again.",
+  ],
+])(
+  "#5864: of several messages back for the same reason one line speaks: %j",
+  async (one, title, reason) => {
+    const app = await start();
+    const all = { title, reason };
+    app.writeDraft(CHAT, "First");
+    app.sayWhy(CHAT, one);
+    expect(app.whyBack(CHAT)).toMatchObject([one]);
+    for (const words of ["First\nSecond", "First\nSecond\nThird"]) {
+      app.writeDraft(CHAT, words);
+      app.sayWhy(CHAT, one);
+      expect(app.whyBack(CHAT)).toHaveLength(1);
+      expect(app.whyBack(CHAT)).toMatchObject([all]);
+    }
+    // Also with one that comes back after a restart, and where a draft joins another.
+    const later = await start();
+    later.sayWhy(CHAT, one);
+    later.writeDraft("engine:e1|t2", "Fourth");
+    later.sayWhy("engine:e1|t2", one);
+    later.moveWhy("engine:e1|t2", CHAT);
+    expect(later.whyBack(CHAT)).toHaveLength(1);
+    expect(later.whyBack(CHAT)).toMatchObject([all]);
+  },
+);
+
+it("#5864: messages back for different reasons have a line each, and the one that may have arrived always stands", async () => {
+  const app = await start();
+  app.writeDraft(CHAT, "All of them");
+  const [closed, unsure] = [CAME_BACK["not-sent"], CAME_BACK.unsure];
+  const lost = { title: COULDNT, reason: BACK.lost };
+  const old = { title: COULDNT, reason: BACK.old };
+  for (const each of [unsure, closed, lost, old]) app.sayWhy(CHAT, each);
+  expect(app.whyBack(CHAT)).toMatchObject([unsure, closed, lost, old]);
+  for (const each of [closed, lost, unsure]) app.sayWhy(CHAT, each);
+  const lines = app.whyBack(CHAT).map(({ title }) => title);
+  expect(lines).toEqual([
+    ...[COULDNT, "These messages weren't sent."],
+    ...["Couldn't send these messages.", "Couldn't confirm these messages."],
+  ]);
 });

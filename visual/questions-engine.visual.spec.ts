@@ -347,6 +347,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await input.press("End");
       await input.pressSequentially(" made-up-key-2");
       await expect(notice).toContainText("That question is still open.");
+      // It is all that is said over the box, and the question can still be opened from there.
+      await expect(page.getByTestId("needs-you")).toHaveCount(0);
+      await expect(notice.getByRole("button", { name: "Review" })).toBeVisible();
       await expect(page.getByTestId("send")).toBeDisabled();
       await shoot(page, `engine-question-secret-open-dark-${size.name}.png`);
       await notice.getByRole("button", { name: "Clear" }).click();

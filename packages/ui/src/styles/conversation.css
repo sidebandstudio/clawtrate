@@ -774,6 +774,7 @@ button.status-line[data-tool]:hover > .status-meter {
 
 .turn[data-role="user"] > .msg-caption {
   justify-content: flex-end;
+  text-align: end;
 }
 
 /* That a message is its plain text: at the message's own edge, as a reply has no bubble around it. */

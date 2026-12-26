@@ -1335,11 +1335,20 @@ export function ThreadView({
     if (!engine || taskKey === undefined) return;
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     const settle = (send: KeptSend, became: Became) => {
-      if (became.found !== "sent") putBack(send.at, send.text, whyCameBack(became));
+      // Ended before the box was emptied: its words are there still.
+      const box = readDraft(draftKey).trimStart();
+      const there = !send.emptied && box.startsWith(send.text);
+      if (became.found !== "sent") {
+        if (there) sayWhy(draftKey, whyCameBack(became));
+        else putBack(send.at, send.text, whyCameBack(became));
+      } else if (there) {
+        writeDraft(draftKey, box.slice(send.text.length).trimStart());
+        threadListeners.forEach((listener) => listener());
+      }
       return null;
     };
     const stored = () => writeDraft(draftKey, readDraft(draftKey));
-    return recoverSends([draftKey], ask, settle, stored);
+    return recoverSends([draftKey], online, ask, settle, stored);
   }, [engine, online, taskKey, draftKey, bridge, putBack]);
   const [errors, setErrors] = useState<Record<string, string | null>>({});
   const error = errors[draftKey];

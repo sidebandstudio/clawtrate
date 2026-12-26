@@ -1,7 +1,8 @@
 // The messages that came back and wait for the box to be free (#5864), at the end of their chat: with
 // their words, the bot they go to and why they are back. Each goes into the box by itself once that
 // is free, and is sent from there. Until then, and in a chat with no box, it can be copied or
-// deleted here.
+// deleted here. One whose engine is slow to say whether it arrived stands here too, to be read and
+// copied meanwhile.
 import { withThreadLinks, type LinkedThread } from "@clawtrate/core";
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useBridge } from "./bridge.tsx";
@@ -44,7 +45,9 @@ const missingOf = ({ name, info, missing = "gone" }: KeptSendFile) => ({
 });
 
 const FILE_MISSING = "A file from this message is missing.";
-const BACK_TO_BOX = "The message goes back to the message box once that is empty.";
+/** How a reason ends that is said beside the box. The row says itself where its message goes. */
+const BACK_HERE = / (?:Your message is|Yours is|It's) back here\.$/;
+const BACK_TO_BOX = "goes back to the message box once that's empty.";
 
 type Chat = {
   taskKey: string;
@@ -67,6 +70,7 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
     const ask = ({ id }: KeptSend) => bridge.invoke({ type: "findSent", key: taskKey, sendId: id });
     return recoverSends(
       names.split("\n"),
+      connected,
       ask,
       (send, became) => (became.found === "sent" ? null : (send.said ?? whyCameBack(became))),
       () => {},
@@ -75,7 +79,7 @@ export function WaitingSends({ waiting, ...chat }: Chat & { waiting: readonly Wa
   return waiting.map((each) => <WaitingRow key={each.name} waiting={each} {...chat} />);
 }
 
-function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: WaitingSend }) {
+function WaitingRow({ waiting: { name, send, asked }, ...chat }: Chat & { waiting: WaitingSend }) {
   const bridge = useBridge();
   const { box, connected, onAnnounce } = chat;
   const { copied, copy } = useCopied();
@@ -97,8 +101,12 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
     .filter((each) => each.trim() !== "")
     .join("\n\n");
   const missing = missingFilesReason(send.files.map(missingOf));
-  // What the box says of its files is said there: nothing can be added to them here.
-  const reason = send.said.reason === missing ? null : send.said.reason;
+  // What the box says of its files is said there: nothing can be added to them here. And nothing is
+  // being checked with no connection.
+  const reason =
+    send.said.reason === missing || (asked && !connected)
+      ? null
+      : (send.said.reason?.replace(BACK_HERE, "") ?? null);
   const bubble = (shown: ReactNode) => (
     <div className="msg" data-role="user" data-pending="held" role="group" aria-label="You">
       <div className="bubble">{shown}</div>
@@ -134,11 +142,14 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
           <PersonText text={words} bubble={bubble} />
         </MessageWords>
       )}
-      <div className="msg-caption" data-tone="danger">
+      <div className="msg-caption" data-tone={asked ? undefined : "danger"}>
         <span>{send.said.title}</span>
         {reason !== null && <span>{reason}</span>}
-        {missing !== null && <span>{FILE_MISSING}</span>}
-        {box && <span>{BACK_TO_BOX}</span>}
+        {!asked && missing !== null && <span>{FILE_MISSING}</span>}
+        {!asked && box && (
+          // Behind the sentence of a file "It" would be that.
+          <span>{`${missing === null ? "It" : "The message"} ${BACK_TO_BOX}`}</span>
+        )}
         {own !== "" && (
           <button
             type="button"
@@ -152,9 +163,11 @@ function WaitingRow({ waiting: { name, send }, ...chat }: Chat & { waiting: Wait
             <CopyFace copied={copied}>Copy</CopyFace>
           </button>
         )}
-        <button type="button" className="link-button" onClick={() => void drop()}>
-          Delete
-        </button>
+        {!asked && (
+          <button type="button" className="link-button" onClick={() => void drop()}>
+            Delete
+          </button>
+        )}
       </div>
     </div>
   );

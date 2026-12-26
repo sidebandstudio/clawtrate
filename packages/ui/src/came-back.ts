@@ -31,6 +31,28 @@ export function asPressed(key: string, at: number, text: string): void {
   front.set(key, [{ at, text }]);
 }
 
+/** By draft key, when each file, link, chip or quote that came back to it was pressed. */
+const pressedAt = new Map<string, Map<string, number>>();
+/**
+ * `back`, what a message pressed `at` held, among `there` in the draft `key`: after what an earlier
+ * one brought back, before the rest. As its words go in (`cameBack`).
+ */
+export function inOrder<T>(
+  key: string,
+  at: number,
+  back: readonly T[],
+  there: readonly T[],
+  idOf: (each: T) => string,
+): T[] {
+  const known = pressedAt.get(key) ?? new Map<string, number>();
+  pressedAt.set(key, known);
+  const later = there.findIndex((each) => (known.get(idOf(each)) ?? Infinity) > at);
+  const from = later < 0 ? there.length : later;
+  for (const each of back) known.set(idOf(each), at);
+  return [...there.slice(0, from), ...back, ...there.slice(from)];
+}
+
 onDropped((which) => {
-  for (const key of [...front.keys()]) if (which(key)) front.delete(key);
+  for (const kept of [front, pressedAt])
+    for (const key of [...kept.keys()]) if (which(key)) kept.delete(key);
 });
