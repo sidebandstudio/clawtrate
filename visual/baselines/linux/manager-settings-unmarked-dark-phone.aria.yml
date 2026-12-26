@@ -14,6 +14,7 @@
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - text: This device isn't marked as yours, so it can't show these. Mark it in Settings › Computers on studio.
+  - text: Engine 0.1.0
   - button "Details"
   - button "Remove studio from this Mac…"
   - status

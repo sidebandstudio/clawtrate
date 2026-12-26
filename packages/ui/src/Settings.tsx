@@ -663,6 +663,7 @@ export function Settings({
     phoneAsk,
     onPhone: () => setSection("gateway", true),
     machineAsk,
+    pages: { open: setSection, updates: updateReading },
   });
 
   // This copy's version, beside Updates in the list and on its page. A Beta build numbered with

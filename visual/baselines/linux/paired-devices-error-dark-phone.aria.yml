@@ -19,6 +19,8 @@
     - heading "Paired devices" [level=4]
     - text: Clawtrate couldn't read the paired devices.
     - button "Try again"
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

@@ -29,6 +29,8 @@
     - textbox "New name for iPad": Kitchen iPad
     - button "Save"
     - button "Cancel"
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

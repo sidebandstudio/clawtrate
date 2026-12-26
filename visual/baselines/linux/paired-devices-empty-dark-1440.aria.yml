@@ -43,6 +43,8 @@
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - text: No phones or computers are paired with homelab.
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

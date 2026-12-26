@@ -27,6 +27,8 @@
     - text: iPhone 15 Connected · Joined Nov 4, 5:40 PM This iPhone can't be marked as yours yet. It needs a newer version of the app.
     - button "Rename iPhone 15": Rename
     - button "Remove iPhone 15": Remove
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

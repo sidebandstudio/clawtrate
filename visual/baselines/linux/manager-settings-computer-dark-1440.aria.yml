@@ -39,6 +39,7 @@
   - region "Paired devices":
     - heading "Paired devices" [level=4]
     - text: MacBook ProThis device Connected · Joined Nov 7, 5:40 PM Ana's Mac Connected · Joined Oct 7, 6:40 PM iPhone Last seen yesterday 5:40 PM · Joined Nov 10, 5:40 PM
+  - text: Engine 0.1.0
   - button "Details"
   - button "Remove studio from this Mac…"
   - status

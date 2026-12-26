@@ -53,6 +53,8 @@
       - paragraph: On Phone, go to Settings › Computers, choose Studio and press Mark as yours. If the button isn't there, update Clawtrate on Phone.
       - button "Cancel"
       - button "Yes, it's mine"
+  - text: Engine 0.1.0
+  - button "View updates"
   - button "Details"
   - status
 - status

@@ -59,6 +59,8 @@
       - paragraph: iPhone, joined Oct 17, 6:40 PM, will no longer open the bots on homelab. To use it again, pair it with a new code.
       - button "Cancel"
       - button "Remove"
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status

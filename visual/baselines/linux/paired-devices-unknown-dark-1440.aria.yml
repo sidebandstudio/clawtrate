@@ -45,6 +45,8 @@
     - alert: Clawtrate couldn't confirm whether iPhone was removed, and couldn't read the list again.
     - text: Clawtrate couldn't read the paired devices.
     - button "Try again"
+  - text: Engine 0.1.0
+  - button "Check for updates"
   - button "Details"
   - button "Remove Clawtrate from homelab…"
   - status
