@@ -1159,11 +1159,12 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      // The older records' check reads its record by path.
+      // The older records' check reads its record by path, and Kiro's starts its stand-in so.
       windows: [
         ...tests("windows"),
         ...tracked(":(glob)**/*.windows.test.ts"),
         "packages/engine/test/fixtures/waited-handoff-74.json",
+        "packages/agents/test/acp/fake-kiro.mjs",
         ...updates,
         ...app,
       ],

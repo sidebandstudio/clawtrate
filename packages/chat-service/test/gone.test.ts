@@ -37,7 +37,8 @@ const leaves = async (engine: StandInEngine) => {
   await world.host.settled();
 };
 const asks = async (engine: StandInEngine, text = "What's next?", more: object = {}) => {
-  await world.post(world.event(world.direct(text, more)));
+  const message = world.direct(text, more);
+  await world.post(world.event(message, { event_id: `Ev.question.${message.ts}` }));
   const delivery = await engine.seen("event", (one) => "text" in one && one.text === text);
   await world.host.settled();
   return delivery;
@@ -424,7 +425,8 @@ describe("what the watch costs", () => {
   it("#4187: what is open is kept as ids alone, and only once its engine is gone", async () => {
     const engine = await start();
     await world.link(engine);
-    const { eventId } = await asks(engine, "canary question");
+    const marker = "canary.question";
+    const { eventId } = await asks(engine, `${marker} for the bot`);
     const open = () =>
       world.host
         .everything()
@@ -434,7 +436,7 @@ describe("what the watch costs", () => {
     await leaves(engine);
     expect(open()).toHaveLength(1);
     expect(open()[0]).toContain(eventId);
-    expect(world.host.everything()).not.toContain("canary");
+    expect(world.host.everything()).not.toContain(marker);
     const again = await start();
     await again.seen("ready");
     expect(open()).toEqual([]);

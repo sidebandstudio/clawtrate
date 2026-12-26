@@ -572,6 +572,7 @@ export function startNotifications(options: {
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
+  const failureStatus = windows ? "failed" : "off";
   const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
   const inHome = (key: string, homeId: string | undefined): string[] => {
@@ -820,7 +821,7 @@ export function startNotifications(options: {
         failed: () => {
           done(kept);
           if (stopped) return;
-          setSystem("off");
+          setSystem(failureStatus);
           next();
         },
         closed: () => {
@@ -868,7 +869,7 @@ export function startNotifications(options: {
         },
         failed: () => {
           done();
-          if (!stopped) setSystem("off");
+          if (!stopped) setSystem(failureStatus);
         },
         // On Windows a banner that goes leaves its toast in Action Center.
         closed: () => {

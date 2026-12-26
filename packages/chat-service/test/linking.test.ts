@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CALLS_A_MINUTE, CLOSED, FRAMES_A_MINUTE, STARTS_A_DAY } from "../src/engine-room.ts";
 import { LINES, PAGES } from "../src/words.ts";
 import { connectEngine, engineKey, slackRequest, type StandInEngine } from "./stand-ins.ts";
-import { ANA, createWorld, FACE, ORIGIN, TEAM, type World } from "./world.ts";
+import { ANA, createWorld, FACE, ORIGIN, TEAM, TEAM_NAME, type World } from "./world.ts";
 
 let world: World;
 beforeEach(async () => void (world = await createWorld()));
@@ -136,7 +136,7 @@ describe("linking", () => {
     expect(finished).toMatchObject({
       ok: true,
       value: {
-        workspace: "Team",
+        workspace: TEAM_NAME,
         // The way to that person's conversation with the app.
         appId: "A0CLAWTRATE",
         places: [

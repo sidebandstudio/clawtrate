@@ -473,7 +473,10 @@ describe("your message on its way to the engine", () => {
       // With no chat to look in, the task.create goes again under its id: the engine runs it once.
       await settle(() => first().length === (alone ? 1 : 2));
       expect(new Set(first().map((frame) => frame.id)).size).toBe(1);
-      await act(async () => void (await chat.me.client.idle()));
+      // The client looks for idle on its own clock, and the test's moves only when told.
+      let idle = false;
+      void chat.me.client.idle().then(() => (idle = true));
+      await settle(() => (chat.me.clock.advance(0), idle));
       expect(tasks()).toHaveLength(before + 1);
       expect(all(renderer, "composer-notice")).toHaveLength(0);
       expect(one(renderer, "composer-field").props.value).toBe("");

@@ -3737,7 +3737,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "ready",
       update: available,
       title: "Clawtrate 1.2.0 is available for Garden Mac",
-      line: "Updating restarts Clawtrate on Garden Mac for about a minute.",
+      line: "This usually takes about a minute. With a long chat history it can take longer.",
       buttons: [["Update Clawtrate on Garden Mac", { type: "updateEngine" }]],
     },
     {

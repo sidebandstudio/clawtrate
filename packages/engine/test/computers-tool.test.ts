@@ -206,7 +206,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     const e = await engineWith({ [LIST]: [tool("list", "list_computers")] });
     await e.say(LIST);
     expect(replies(await e.ended(1))).toEqual([
-      "Open Clawtrate on your Mac to see your computers.",
+      "Open the Clawtrate app on your computer to see your computers.",
     ]);
   });
 
@@ -237,7 +237,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     expect(taken).toMatchObject({ ok: true });
     const [said] = replies(await e.ended(1)) as string[];
     expect(said).toMatch(
-      /^The computers in Clawtrate on Studio:\n- mini-2 \(id c[0-9a-f]{12}\): not connected, added over SSH\nFound on that Mac and not added yet:\n- pi$/u,
+      /^The computers in Clawtrate on Studio:\n- mini-2 \(id c[0-9a-f]{12}\): not connected, added over SSH\nFound on Studio and not added yet:\n- pi$/u,
     );
     expect(said).not.toContain("home-1");
   });
@@ -329,7 +329,7 @@ describe("#3873: a bot's tools for the person's computers, carried out by their 
     );
     await e.say(LIST);
     expect(replies(await e.ended(1))).toEqual([
-      "Open Clawtrate on your Mac to see your computers.",
+      "Open the Clawtrate app on your computer to see your computers.",
     ]);
     expect(askedEver(device)).toBe(false);
   });
@@ -1639,8 +1639,9 @@ describe("#3873: a change to the computers an app on another computer asks the p
     e.plays[REMOVE] = [tool("only", "remove_computer", { computer: "mini-2", only_here: true })];
     await e.say(REMOVE, e.app);
     expect(replies(await e.ended(1))).toEqual([
-      "The person does this in Clawtrate on their Mac: Settings › Computers, mini-2, Remove. " +
-        "If that fails, it offers to only remove it from that Mac.",
+      "The person does this in Clawtrate on the computer they use it on: Settings › Computers, " +
+        "mini-2, Remove. If that fails, it offers to only remove it from the computer they use " +
+        "Clawtrate on.",
     ]);
     expect(requests(e.app)).toEqual([]);
   });

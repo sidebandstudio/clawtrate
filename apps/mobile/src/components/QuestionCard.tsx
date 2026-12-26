@@ -421,7 +421,7 @@ function Pending({
   othersChat?: boolean;
 }) {
   const { send, redact, questions } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const stack = accessibilitySize(useWindowDimensions().fontScale);
   const live = source.kind === "live" ? source.card : null;
   const late = source.kind === "late" ? source.card : null;
@@ -715,7 +715,6 @@ function Pending({
                   accessibilityLabel={ownAnswerName(several, number)}
                   placeholder={W.ownAnswer}
                   placeholderTextColor={c["text-muted"]}
-                  keyboardAppearance={scheme}
                   value={draft.own}
                   editable={!busy}
                   onChangeText={(text) => type(item, text)}
