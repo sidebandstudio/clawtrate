@@ -147,6 +147,10 @@ export const MACOS_PACKAGE_PATHS = [
   "playwright.packaged.config.ts",
   "e2e-packaged/*.ts",
   "e2e-packaged/first-run/computer.ts",
+  // sign-in-start.spec.ts reads a person's own start with the upgrade trial's helpers.
+  "e2e-packaged/windows-beta/app.ts",
+  "e2e-packaged/windows-beta/first-window.ts",
+  "e2e-packaged/real-update/verdict.ts",
   "e2e/global-setup.ts",
   "e2e/pick-from.ts",
   "e2e/ports.ts",
