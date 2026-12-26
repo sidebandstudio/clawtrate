@@ -30,7 +30,6 @@ import { feedFor, feedServer, json, payload } from "../apps/desktop/test/update/
 import { fileKeyFor, FILE_EXTENSION } from "../apps/desktop/src/main/update/feed.ts";
 import { PRIVATE_DIRECTORIES_TIMEOUT_MS } from "../apps/desktop/src/main/private-update-directory.ts";
 import { appEnv, debuggingPort, ownWindow } from "../e2e-packaged/desktop-driver.ts";
-import { exitOf } from "../e2e-packaged/overlay-diagnostics.ts";
 import { powershellAsync } from "../e2e-packaged/windows-beta/app.ts";
 import {
   lookScript,
@@ -181,7 +180,11 @@ const test = base.extend<{
             playwright.chromium.connectOverCDP("http://127.0.0.1:" + port),
           );
           cleanup.defer(() => browser.close());
-          const page = await ownWindow(browser, () => exitOf(app));
+          const page = await ownWindow(browser, () =>
+            app.exitCode === null && app.signalCode === null
+              ? "not reported"
+              : { code: app.exitCode, signal: app.signalCode },
+          );
           shown = page;
           page.on("request", (r) => {
             if (/^https?:/.test(r.url())) rendererRequests.push(r.url());
