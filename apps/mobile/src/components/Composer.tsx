@@ -977,7 +977,8 @@ export function Composer({
       return setNotice({ title: W.notSent, reason: M.stillSending });
     }
     // Kept until the gateway accepts what they become, so iOS ending the app loses none; the
-    // field and the chip empty, and how many files went with them is kept, in the same change.
+    // field and the chip empty in the same change. Their files stay kept with the draft until the
+    // engine has them, and then how many went (`drafts.ts`).
     const held = drafts.hold(
       where,
       words,

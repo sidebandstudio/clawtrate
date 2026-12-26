@@ -53,7 +53,7 @@ const native = vi.hoisted(() => ({
   /** The menus "+" opened, the latest last. */
   sheets: [] as Sheet[],
   /** What Expo's modules were asked, in order (the pickers' own checks). */
-  asked: [] as Array<[string, unknown]>,
+  asked: [] as Array<[string, ...unknown[]]>,
   /** The camera's answer when it is asked for. */
   camera: { granted: true },
   /** Whether the device has a camera (modules/clawtrate-camera). */
@@ -181,9 +181,12 @@ vi.mock("expo-document-picker", () => ({
 vi.mock("expo-file-system", () => {
   const CACHE = "file:///cache/";
   class File {
-    readonly uri: string;
-    constructor(uri: string) {
-      this.uri = uri;
+    uri: string;
+    constructor(at: string | { uri: string }, name?: string) {
+      this.uri = typeof at === "string" ? at : `${at.uri}/${name}`;
+    }
+    get name() {
+      return this.uri.slice(this.uri.lastIndexOf("/") + 1);
     }
     get size() {
       return native.sizes.get(this.uri) ?? 0;
@@ -195,6 +198,12 @@ vi.mock("expo-file-system", () => {
       native.asked.push(["delete", this.uri]);
       native.exists.delete(this.uri);
     }
+    moveSync(to: { uri: string }) {
+      native.asked.push(["move", this.uri, to.uri]);
+      native.exists.delete(this.uri);
+      native.exists.add(to.uri);
+      this.uri = to.uri;
+    }
     base64() {
       native.asked.push(["base64", this.uri]);
       return Promise.resolve("Ynl0ZXM=");
@@ -202,18 +211,32 @@ vi.mock("expo-file-system", () => {
   }
   class Directory {
     readonly uri: string;
-    constructor(parent: { uri: string }, name: string) {
-      this.uri = `${parent.uri}${name}`;
+    constructor(parent: { uri: string }, ...names: string[]) {
+      this.uri = `${parent.uri}${names.join("/")}`;
     }
     get exists() {
       return native.exists.has(this.uri);
+    }
+    create() {
+      native.asked.push(["create", this.uri]);
+      native.exists.add(this.uri);
+    }
+    list() {
+      const inside = `${this.uri}/`;
+      return [...native.exists]
+        .filter((each) => each.startsWith(inside) && !each.slice(inside.length).includes("/"))
+        .map((each) => new File(each));
     }
     delete() {
       native.asked.push(["delete", this.uri]);
       native.exists.delete(this.uri);
     }
   }
-  return { File, Directory, Paths: { cache: { uri: CACHE } } };
+  return {
+    File,
+    Directory,
+    Paths: { cache: { uri: CACHE }, document: { uri: "file:///documents/" } },
+  };
 });
 
 const BOT = {
@@ -252,6 +275,9 @@ type FakePickers = Pickers & {
   unreadable: Set<string>;
   /** Who listens for pasted images now: the field, while it is focused. */
   pasting: Array<(paste: Pasted) => void>;
+  /** Copies moved into a folder of the app's own (`keep`), and each launch's look at one (`kept`). */
+  moved: Array<[string, string]>;
+  swept: Array<[string, string[]]>;
 };
 
 function fakePickers(): FakePickers {
@@ -287,6 +313,19 @@ function fakePickers(): FakePickers {
     write: async () => "file:///cache/Edited/1",
     remove: (uri) => void pickers.removed.push(uri),
     sweep: () => {},
+    moved: [],
+    swept: [],
+    keep: (uri, folder) => {
+      pickers.moved.push([uri, folder]);
+      const to = `file:///documents/Drafts/${folder}/${pickers.moved.length}`;
+      const content = pickers.content.get(uri);
+      if (content !== undefined) pickers.content.set(to, content);
+      return to;
+    },
+    kept: (folder, names) => {
+      pickers.swept.push([folder, [...names]]);
+      return names.map((name) => `file:///documents/Drafts/${folder}/${name}`);
+    },
   };
   return pickers;
 }
@@ -340,6 +379,8 @@ async function draw(
     /** What a command waits for before it is answered or refused. */
     wait?: (command: BridgeCommand) => Promise<void> | null;
     engine: EngineChat;
+    /** Files are kept with the drafts across launches, their copies in folder "f", as the app's are. */
+    keep?: true;
   },
 ): Promise<Drawn> {
   const pickers = fakePickers();
@@ -347,7 +388,7 @@ async function draw(
   const session = options.engine.session;
   const drafts = options.drafts ?? createDrafts(memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
-  const attached = createAttached(store, pickers);
+  const attached = createAttached(store, pickers, options.keep && { drafts, pickers, folder: "f" });
   const runtime = {
     client,
     send: (command: BridgeCommand) => {
@@ -709,6 +750,31 @@ describe("the system's pickers (host/pickers.ts)", () => {
     ]);
     expect(await pickers.read("file:///cache/DocumentPicker/D4.pdf")).toBe("Ynl0ZXM=");
   });
+
+  it("#6052: a copy kept with a draft moves out of the cache into the app's own folder for its session, under a name of its own; a later launch keeps there only the copies still named, and the cache's sweep leaves them", () => {
+    const pickers = createPickers(device, paste);
+    native.exists = new Set(["file:///cache/Pasted/A1.png"]);
+    const kept = pickers.keep("file:///cache/Pasted/A1.png", "f0");
+    expect(kept).toMatch(/^file:\/\/\/documents\/Drafts\/f0\/\d+-1$/);
+    expect(native.asked).toEqual([
+      ["create", "file:///documents/Drafts/f0"],
+      ["move", "file:///cache/Pasted/A1.png", kept],
+    ]);
+    native.asked = [];
+    native.exists.add("file:///documents/Drafts/f0/left-by-a-crash");
+    native.exists.add("file:///documents/Drafts/other/1-1");
+    const name = kept.slice(kept.lastIndexOf("/") + 1);
+    expect(pickers.kept("f0", [name, "gone-1"])).toEqual([
+      kept,
+      "file:///documents/Drafts/f0/gone-1",
+    ]);
+    expect(native.asked).toEqual([["delete", "file:///documents/Drafts/f0/left-by-a-crash"]]);
+    native.asked = [];
+    pickers.sweep();
+    expect(native.exists.has(kept)).toBe(true);
+    pickers.remove(kept);
+    expect(native.asked).toEqual([["delete", kept]]);
+  });
 });
 
 // On the engine ---------------------------------------------------------------------------------
@@ -729,6 +795,7 @@ async function onEngine(
     drafts?: Drafts | ((chat: EngineChat) => Promise<Drafts>);
     refuse?: (command: BridgeCommand) => Error | null;
     wait?: (command: BridgeCommand) => Promise<void> | null;
+    keep?: true;
   } = {},
 ) {
   const chat = await engineChat([[SAY], [SAY], [SAY]], {
@@ -742,6 +809,7 @@ async function onEngine(
     ...(drafts ? { drafts } : {}),
     ...(options.refuse ? { refuse: options.refuse } : {}),
     ...(options.wait ? { wait: options.wait } : {}),
+    ...(options.keep && { keep: options.keep }),
   });
   /** Your messages as the engine keeps them: words and file names. */
   const kept = () =>
@@ -1597,15 +1665,56 @@ describe("files follow their draft", () => {
 });
 
 describe("files and the end of the app, on the engine", () => {
-  it("never go into the drafts item, which keeps only how many went with words not known to have gone, in the same store change as the words", async () => {
+  const A = "engine-test|agent:otto:disk-space";
+  /** A launch of the app over `storage`: its drafts, and the files kept with them in folder "f". */
+  async function launch(storage: ReturnType<typeof memoryStorage>) {
+    const pickers = fakePickers();
+    const drafts = createDrafts(storage);
+    const attached = createAttached(
+      new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
+      pickers,
+      { drafts, pickers, folder: "f" },
+    );
+    await drafts.ready;
+    return { drafts, attached, pickers };
+  }
+  /** The files the drafts item keeps, by draft. */
+  const keptFiles = (storage: ReturnType<typeof memoryStorage>) =>
+    (JSON.parse(storage.data.get(DRAFTS_KEY) ?? "{}") as { files?: unknown }).files;
+
+  it("#6052: a file in the box is kept in the app's own folder with its draft and is back in the box after iOS ends the app; removed, it goes from both", async () => {
     const storage = memoryStorage();
-    // Every write of the drafts item, in order.
-    const writes: string[] = [];
-    const set = storage.set.bind(storage);
-    storage.set = (key, value) => {
-      if (key === DRAFTS_KEY) writes.push(value);
-      return set(key, value);
-    };
+    const first = await launch(storage);
+    first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
+    // Out of the cache iOS may clear, into the app's own folder for this session's drafts.
+    expect(first.pickers.moved).toEqual([["file:///cache/DocumentPicker/shelf.png", "f"]]);
+    await until(() => keptFiles(storage) !== undefined);
+    expect(keptFiles(storage)).toEqual({ [A]: [["1", "shelf.png", "image/png", SHOT.length]] });
+    expect(storage.data.get(DRAFTS_KEY)).not.toMatch(/file:|cache|documents/);
+    const second = await launch(storage);
+    expect(second.attached.get(A)).toMatchObject([
+      {
+        name: "shelf.png",
+        mimeType: "image/png",
+        bytes: SHOT.length,
+        uri: "file:///documents/Drafts/f/1",
+        error: null,
+      },
+    ]);
+    // Only the copies a draft still holds stay in the folder.
+    expect(second.pickers.swept).toEqual([["f", ["1"]]]);
+    second.attached.remove(A, second.attached.get(A)[0]!.key);
+    expect(second.pickers.removed).toEqual(["file:///documents/Drafts/f/1"]);
+    await until(() => keptFiles(storage) === undefined);
+    const third = await launch(storage);
+    expect(third.attached.get(A)).toEqual([]);
+    // The session forgotten, every copy kept for it goes.
+    third.attached.forget();
+    expect(third.pickers.swept.at(-1)).toEqual(["f", []]);
+  });
+
+  it("#6052: a message held with its files when iOS ends the app is back in the box with its words and files; once the engine has them, their copies go", async () => {
+    const storage = memoryStorage();
     const { chat, drawn, mine } = await onEngine(
       {},
       {
@@ -1614,6 +1723,7 @@ describe("files and the end of the app, on the engine", () => {
           await drafts.ready;
           return drafts;
         },
+        keep: true,
       },
     );
     await type(drawn, "Check the shelf");
@@ -1631,18 +1741,48 @@ describe("files and the end of the app, on the engine", () => {
     await settle(() => drawn.pickers.reads.length === 2);
     await act(() => sleep(10));
     const key = mine();
-    const kept = storage.data.get(DRAFTS_KEY)!;
-    expect(JSON.parse(kept)).toEqual({
+    expect(JSON.parse(storage.data.get(DRAFTS_KEY)!)).toEqual({
       drafts: {},
-      held: [[key, "Check the shelf", 2]],
+      held: [[key, "Check the shelf"]],
       returned: [],
+      files: {
+        [key]: [
+          ["1", "shelf.png", "image/png", SHOT.length],
+          ["2", "notes.txt", "text/plain", NOTES.length],
+        ],
+      },
     });
-    expect(kept).not.toMatch(/shelf\.png|notes\.txt|file:|cache/);
-    // No write held the words without their files, or the words twice.
-    const holding = writes.map((each) => JSON.parse(each) as { held: unknown[] });
-    expect(holding.filter((each) => each.held.length > 0)).toEqual([
-      { drafts: {}, held: [[key, "Check the shelf", 2]], returned: [] },
+    // iOS ends the app now: the next launch finds the words and the files in the box, and no line
+    // says the files are gone.
+    const again = await launch(memoryStorage({ [DRAFTS_KEY]: storage.data.get(DRAFTS_KEY)! }));
+    expect(again.drafts.get(key)).toBe("Check the shelf");
+    expect([again.drafts.returned(key), again.drafts.lostFiles(key)]).toEqual([true, false]);
+    expect(again.attached.get(key).map((chip) => [chip.name, chip.uri])).toEqual([
+      ["shelf.png", "file:///documents/Drafts/f/1"],
+      ["notes.txt", "file:///documents/Drafts/f/2"],
     ]);
+    // Had the app gone on, the engine takes them: their copies go, and the draft keeps none.
+    await act(() => chat.held.release());
+    await settle(() => drawn.pickers.removed.length === 2);
+    expect(drawn.pickers.removed).toEqual([
+      "file:///documents/Drafts/f/1",
+      "file:///documents/Drafts/f/2",
+    ]);
+    await settle(() => keptFiles(storage) === undefined);
+  });
+
+  it("#6052: files beside words typed for a secret live only while the app runs, as those words do (#6045)", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.drafts.set(A, "hunter2", undefined, undefined, { answer: "question-1", secret: true });
+    first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
+    await sleep(10);
+    expect(storage.data.get(DRAFTS_KEY) ?? "").not.toMatch(/hunter2|shelf/);
+    expect(keptFiles(storage)).toBeUndefined();
+    const second = await launch(storage);
+    expect(second.attached.get(A)).toEqual([]);
+    // Kept by nothing, its copy goes.
+    expect(second.pickers.swept).toEqual([["f", []]]);
   });
 
   it("words iOS ended the app on come back saying their files weren't kept; files alone say so too; the line stays until the field is emptied or a message is sent", async () => {

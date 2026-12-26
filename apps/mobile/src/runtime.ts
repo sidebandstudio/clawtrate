@@ -4,6 +4,8 @@
 import {
   AttachmentStore,
   createStore,
+  sha256Hex,
+  utf8Bytes,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
@@ -273,6 +275,13 @@ function createRuntime(
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
   const scope = joined ? sessionScope(joined) : undefined;
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
+  // Files chosen for a draft go with it: kept with it across launches where it is, their copies in
+  // a folder of this session's own.
+  const attached = createAttached(
+    attachments,
+    pickers,
+    scope === undefined ? undefined : { drafts, pickers, folder: sha256Hex(utf8Bytes(scope)) },
+  );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
   // What the phone read, the bots it folded or unfolded, and the bots' names its notifications show
@@ -307,6 +316,7 @@ function createRuntime(
         })
         .then(() => {
           void drafts.forget().catch(() => {});
+          attached.forget();
         });
     await drop();
     client.stop();
@@ -320,6 +330,7 @@ function createRuntime(
       keepMachine(READS_STORE, scope!, null);
       void ios.engineSessions.forget(joined).catch(() => {});
       void drafts.forget().catch(() => {});
+      attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
       if (machines.get().length > 1) removeMachine(ios, shown);
     });
@@ -393,7 +404,6 @@ function createRuntime(
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
-  const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
@@ -556,6 +566,10 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     pasted: () => () => {},
     read: unavailable,
     write: unavailable,
+    keep: () => {
+      throw new Error(SAMPLE_READ_ONLY);
+    },
+    kept: () => [],
     remove: () => {},
     sweep: () => {},
   };

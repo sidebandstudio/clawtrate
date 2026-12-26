@@ -1,14 +1,18 @@
 // Files chosen with "+" and not sent yet (F-284, F-285), kept per draft under the same key as
 // its words (`drafts.ts`: the gateway by its identity, and the task), so they follow the draft
-// and are never shown, or sent, on another gateway or task. They are kept in this launch's
-// memory only, never in the Keychain or anywhere that outlasts the app: after iOS ends it the
-// words come back and the files don't, and copies an earlier launch left are deleted
-// (`Pickers.sweep`). A file is the app's copy in its cache (`host/pickers.ts`), read only as its
-// message is sent: into core's store (`AttachmentStore`), whose room core checks before the
-// bytes are read, and from there, as the message takes it, into core's outbox. So no file's
-// content waits in memory with a draft, and the store's time limit never runs out under one. A
-// copy whose content isn't the size it was chosen at goes back marked unreadable. Forget ends
-// what was under way: a pick or a send that lands after it keeps nothing, and deletes its copies.
+// and are never shown, or sent, on another gateway or task. Where the drafts outlast the app
+// (`keeping`), a file stays as long as it stands in the box, and until the engine has a message
+// sent with it: its copy moves to the session's own folder (`Pickers.keep`) and the draft keeps
+// it by name (`Drafts.setFiles`), so after iOS ends the app it is back in its box with the words;
+// copies no draft names any more are deleted then (`Pickers.kept`). A draft's words typed for a
+// secret, and so its files, are kept only while the app runs (`drafts.ts`). Elsewhere, files live
+// while the app runs, their copies in the cache, which the next launch sweeps (`Pickers.sweep`).
+// A file is read only as its message is sent: into core's store (`AttachmentStore`), whose room
+// core checks before the bytes are read, and from there, as the message takes it, into core's
+// outbox. So no file's content waits in memory with a draft, and the store's time limit never
+// runs out under one. A copy whose content isn't the size it was chosen at, or that is gone, goes
+// back marked unreadable. Forget ends what was under way, and every copy kept for the session: a
+// pick or a send that lands after it keeps nothing, and deletes its copies.
 // A deleted task's draft goes the same way on its own (`drop`): its files and their copies, and
 // a pick or send for that draft that lands after it; every other draft's are as they were. Files
 // a held message holds are written to new copies before it is given back to be edited (`copy`),
@@ -23,7 +27,7 @@ import {
 import type { PickedFile, Pickers } from "./host/pickers.ts";
 import { ATTACH_WORDS } from "./presentation/attachments.ts";
 
-import { gatewayOf } from "./drafts.ts";
+import { gatewayOf, type Drafts } from "./drafts.ts";
 
 /** One chosen file in the composer. */
 export type Chip = {
@@ -124,8 +128,18 @@ export function createAttached(
   store: AttachmentStore,
   /** Without `write`, a file given back to be edited comes back marked unreadable. */
   pickers: Pick<Pickers, "read" | "remove"> & Partial<Pick<Pickers, "write">>,
+  /** Files kept with `drafts` across launches, their copies in the session's own `folder`. */
+  keeping?: {
+    drafts: Pick<Drafts, "files" | "setFiles" | "subscribe">;
+    pickers: Pick<Pickers, "keep" | "kept">;
+    folder: string;
+  },
 ): Attached {
   const drafts = new Map<string, readonly Chip[]>();
+  /** Each send's files, by draft, until the engine has them or they are back in the box. */
+  const going = new Set<{ draft: string; chips: readonly Chip[] }>();
+  // Nothing is saved until the kept drafts are read, and what they kept is back (`restore`).
+  let restored = false;
   const listeners = new Set<() => void>();
   let next = 0;
   let generation = 0;
@@ -141,12 +155,79 @@ export function createAttached(
   const notify = () => {
     for (const listener of listeners) listener();
   };
+  const order = (chip: Chip) => Number(chip.key.slice("file-".length));
+  const copyOf = (chip: Chip) => chip.uri.slice(chip.uri.lastIndexOf("/") + 1);
+  const save = (draft: string) => {
+    if (!keeping || !restored) return;
+    const sending = [...going].flatMap((each) => (each.draft === draft ? each.chips : []));
+    keeping.drafts.setFiles(
+      draft,
+      [...sending, ...get(draft)]
+        .sort((a, b) => order(a) - order(b))
+        .map((chip) => ({
+          copy: copyOf(chip),
+          name: chip.name,
+          mimeType: chip.mimeType,
+          bytes: chip.bytes,
+        })),
+    );
+  };
   const put = (draft: string, chips: readonly Chip[]) => {
     if (chips.length === 0) drafts.delete(draft);
     else drafts.set(draft, chips);
+    save(draft);
     notify();
   };
   const get = (draft: string) => drafts.get(draft) ?? NONE;
+  const chipOf = (file: PickedFile): Chip => {
+    let error: string | null = null;
+    try {
+      validateAttachmentMeta(file.name, file.mimeType);
+    } catch {
+      error = ATTACH_WORDS.cannotName;
+    }
+    next += 1;
+    return { key: `file-${next}`, ...file, error };
+  };
+  /** A copy to keep with its draft, moved to the session's folder. */
+  const own = (file: PickedFile): PickedFile => {
+    if (!keeping) return file;
+    try {
+      return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder) };
+    } catch {
+      // Left in the cache, it serves this launch; a later one finds it gone and marks it unreadable.
+      return file;
+    }
+  };
+
+  if (keeping) {
+    const restore = () => {
+      const kept = keeping.drafts.files();
+      if (restored || kept === null) return;
+      restored = true;
+      stop();
+      const chosen = [...drafts.values(), ...[...going].map((each) => each.chips)].flat();
+      const back = [...kept].flatMap(([draft, files]) => files.map((file) => ({ draft, file })));
+      const uris = keeping.pickers.kept(keeping.folder, [
+        ...back.map(({ file }) => file.copy),
+        ...chosen.map(copyOf),
+      ]);
+      const changed = new Set([
+        ...kept.keys(),
+        ...drafts.keys(),
+        ...[...going].map((e) => e.draft),
+      ]);
+      // After any chosen before the kept drafts were read.
+      for (const [at, { draft, file }] of back.entries()) {
+        const { name, mimeType, bytes } = file;
+        drafts.set(draft, [...get(draft), chipOf({ uri: uris[at]!, name, mimeType, bytes })]);
+      }
+      for (const draft of changed) save(draft);
+      notify();
+    };
+    const stop = keeping.drafts.subscribe(restore);
+    restore();
+  }
 
   return {
     get,
@@ -157,17 +238,7 @@ export function createAttached(
       const kept = files.slice(0, room);
       for (const file of files.slice(kept.length)) pickers.remove(file.uri);
       if (kept.length === 0) return live ? files.length : 0;
-      const added = kept.map((file): Chip => {
-        let error: string | null = null;
-        try {
-          validateAttachmentMeta(file.name, file.mimeType);
-        } catch {
-          error = ATTACH_WORDS.cannotName;
-        }
-        next += 1;
-        return { key: `file-${next}`, ...file, error };
-      });
-      put(draft, [...get(draft), ...added]);
+      put(draft, [...get(draft), ...kept.map((file) => chipOf(own(file)))]);
       return files.length - kept.length;
     },
     remove: (draft, key) => {
@@ -183,6 +254,8 @@ export function createAttached(
     send: async (draft, deliver) => {
       const at = generation;
       const taken = get(draft);
+      const sending = { draft, chips: taken };
+      going.add(sending);
       if (taken.length > 0) put(draft, NONE);
       const ids: string[] = [];
       try {
@@ -206,12 +279,16 @@ export function createAttached(
         if (ended(draft, at)) throw new Forgotten();
         const result = await deliver(ids);
         for (const chip of taken) pickers.remove(chip.uri);
+        going.delete(sending);
+        if (taken.length > 0) save(draft);
         return result;
       } catch (error) {
+        going.delete(sending);
         // The message took nothing: what the store holds for it is let go.
         store.release(ids);
         if (ended(draft, at)) {
           for (const chip of taken) pickers.remove(chip.uri);
+          if (taken.length > 0) save(draft);
           throw new Forgotten();
         }
         if (taken.length > 0) {
@@ -221,7 +298,6 @@ export function createAttached(
               : chip,
           );
           // Each comes back to its place in the order the files were chosen (`next`).
-          const order = (chip: Chip) => Number(chip.key.slice("file-".length));
           put(
             draft,
             [...back, ...get(draft)].sort((a, b) => order(a) - order(b)),
@@ -258,7 +334,11 @@ export function createAttached(
           if (written.length === 0) return;
           put(draft, [
             ...get(draft),
-            ...written.map((file): Chip => ({ key: `file-${(next += 1)}`, ...file, error: null })),
+            ...written.map((file): Chip => ({
+              key: `file-${(next += 1)}`,
+              ...own(file),
+              error: null,
+            })),
           ]);
         },
         discard,
@@ -268,6 +348,7 @@ export function createAttached(
       generation += 1;
       forgotAt = generation;
       for (const chips of drafts.values()) for (const chip of chips) pickers.remove(chip.uri);
+      keeping?.pickers.kept(keeping.folder, []);
       drafts.clear();
       notify();
     },

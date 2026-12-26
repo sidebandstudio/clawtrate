@@ -215,6 +215,13 @@ function fakePickers() {
     },
     remove: (uri: string) => void pickers.removed.push(uri),
     sweep: () => {},
+    // Kept where they are, for the app's own folder.
+    keep: (uri: string) => uri,
+    swept: [] as Array<[string, readonly string[]]>,
+    kept: (folder: string, names: readonly string[]) => {
+      pickers.swept.push([folder, names]);
+      return names.map((name) => `file:///cache/DocumentPicker/${name}`);
+    },
   };
   return pickers;
 }
@@ -253,7 +260,7 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
     pickers,
-    attached: createAttached(chat.files, pickers),
+    attached: createAttached(chat.files, pickers, { drafts, pickers, folder: "f" }),
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
   return { renderer, commands: chat.commands, drafts, pickers, runtime };
@@ -1509,7 +1516,7 @@ describe("F-061: Edit on a queued message, on the engine (#2588)", () => {
 });
 
 describe("after a relaunch", () => {
-  it("a queued message's words come back with their chip, and its files, kept in memory only, are said to be gone", async () => {
+  it("#6052: a queued message's words come back with their chip, and its files, which the engine has, are no longer kept here and said to be gone", async () => {
     const storage = memoryStorage();
     const task = await opened();
     const drawn = await draw(task, storage);
@@ -1522,9 +1529,13 @@ describe("after a relaunch", () => {
     await settle(() => queued(task).length === 1);
     await act(() => sleep(20));
     const again = createDrafts(storage);
+    const pickers = fakePickers();
+    const files = createAttached(task.chat.files, pickers, { drafts: again, pickers, folder: "f" });
     await again.ready;
     expect(again.get(key)).toBe("Then the forecast");
     expect(again.chip(key)).toMatchObject({ insert: "/weather" });
+    expect(files.get(key)).toEqual([]);
+    expect(pickers.swept).toEqual([["f", []]]);
     expect(again.lostFiles(key)).toBe(true);
     expect(again.returned(key)).toBe(true);
   });
