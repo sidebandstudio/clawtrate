@@ -363,7 +363,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
   });
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
-  test.describe(`#4551: Add a computer while the engine's key is gone, at ${size.name}`, () => {
+  test.describe(`#4551: Add a computer while the engine's key is gone or can't be read, at ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
     const add = async (page: Page, owner: boolean, why: "gone" | "unreadable" = "gone") => {
       const settings = await open(page, "dark", { kind: "no-key", why }, owner);

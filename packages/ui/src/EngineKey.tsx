@@ -1,7 +1,8 @@
 // The engine's own key, which devices check, is gone or can't be read: what a screen that needs it
 // says, and Make a new key, which asks first. One that can't be read is asked for once more by Try
-// again, the main button, and Make a new key stands under its sentence (#5752). Only the person at this computer has one made here;
-// for another computer the sentence names it, and how a new one is made there.
+// again, the main button, and Make a new key stands under its sentence (#5752). Only the person at
+// this computer has one made here; for another computer the sentence names it, and how a new one is
+// made there.
 import type {
   BackgroundEngineAnswer,
   BotHome,

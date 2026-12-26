@@ -500,35 +500,44 @@ describe("#5752: a key that can't be read is asked for once more before a new on
   it("#5752: the Sharing card tries the key again, and says what that try was answered", async () => {
     const lan = { on: true, listening: false, reason: "key-unreadable" } as const;
     const card = { ...mine, lan };
-    const first = later();
+    const [first, second] = [later(), later()];
     await mount(
       createElement(ThisMacSharing, { connection: card }),
       {
-        phoneWifiOn: [first.promise, { kind: "port-taken", port: 4791 }, gone],
+        phoneWifiOn: [first.promise, second.promise, { kind: "port-taken", port: 4791 }, gone],
         engineKeyRenew: [{ kind: "made" }],
       },
       card,
     );
     expect(text()).toContain(KEY_UNREADABLE);
     expect(choices()).toEqual(["Try again", "Make a new key", "Turn off sharing…"]);
+    // Only what a try was answered is an alert, and it goes while the next one asks.
+    expect(alerts()).toEqual([]);
     await press("Try again");
     expect(choices()).toEqual(["Turning on…", "Make a new key", "Turn off sharing…"]);
+    expect(text()).not.toContain(KEY_UNREADABLE);
     await press("Turning on…");
     await press("Make a new key");
     expect(text()).not.toContain("Make a new key?");
     await first.answer(unreadable);
     expect(asked).toEqual(["phoneWifiOn"]);
-    expect(text()).toContain(AGAIN);
+    expect(alerts()).toEqual([AGAIN]);
+    await press("Try again");
+    expect(alerts()).toEqual([]);
+    await second.answer(unreadable);
+    expect(alerts()).toEqual([AGAIN]);
     // The key can be read now, and something else is in the way: no words of the key any more.
     await press("Try again");
-    expect(text()).toContain("Another program on this Mac is in the way (port 4791).");
+    expect(alerts()).toEqual([
+      expect.stringContaining("Another program on this Mac is in the way (port 4791)."),
+    ]);
     expect(choices()).toEqual(["Try again", "Turn off sharing…"]);
     await press("Try again");
     expect(text()).toContain(KEY_GONE);
     expect(choices()).toEqual(["Make a new key", "Turn off sharing…"]);
     await press("Make a new key");
     await press("Make a new key");
-    expect(asked.slice(3)).toEqual(["engineKeyRenew"]);
+    expect(asked.slice(4)).toEqual(["engineKeyRenew"]);
   });
 
   it("#5752: a device's and a computer's code on this Mac's bots have Try again, and Make a new key under it", async () => {

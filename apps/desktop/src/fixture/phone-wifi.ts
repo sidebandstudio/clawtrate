@@ -170,11 +170,11 @@ export function phoneWifiAnswer(
 // way; `retry`, the first Turn on `slow`, the next a code; `new-code-fails`, a code, then Make a
 // new code `slow`; `no-key`, the engine's key gone, so Turn on makes no code until Make a new key;
 // `key-unreadable`, one that Turn on and the first Try again can't read, and the next one can;
-// `joined`, a code, then the phone that joined with it; `expiring`, a code that expires as it is shown; `off-fails`, `off-changed` and
-// `off-not-running`, on, with Turn off refused or the entry left; `off-fails-once`, on, the first
-// Turn off refused and the next one taking it down; `off-pending`, on, with Turn off answered while
-// Tailscale may still be adding the address, which the engine then shows pending. The address is
-// made up.
+// `joined`, a code, then the phone that joined with it; `expiring`, a code that expires as it is
+// shown; `off-fails`, `off-changed` and `off-not-running`, on, with Turn off refused or the entry
+// left; `off-fails-once`, on, the first Turn off refused and the next one taking it down;
+// `off-pending`, on, with Turn off answered while Tailscale may still be adding the address, which
+// the engine then shows pending. The address is made up.
 
 /** The made-up address Tailscale serves this computer's engine at, in the pictures. */
 export const tailnetHost = (wifi: string | null | undefined) =>

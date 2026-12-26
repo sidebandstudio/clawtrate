@@ -312,7 +312,8 @@ export const linkHost = (link: string) =>
 
 /**
  * Why the Wi-Fi is on and doesn't listen, as the engine already says it to its owner: its port taken
- * by another program, its key gone or unreadable, or anything else. Null while it listens, while it is off, or with no reason.
+ * by another program, its key gone or unreadable, or anything else. Null while it listens, while it
+ * is off, or with no reason.
  */
 export function knownProblem(
   lan: ConnectionState["lan"],
@@ -528,7 +529,18 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   const problem =
     known !== null && answered?.over === connection.lan?.reason ? answered!.why : known;
   const gone = problem?.kind === "no-key" && !keyUnreadable(problem);
-  const main = useRef<HTMLButtonElement>(null);
+  // Said aloud once a try was answered, and gone while the next one asks, so the same answer is said
+  // again; not as the page opens.
+  const [tried, setTried] = useState(false);
+  const title = useRef<HTMLSpanElement>(null);
+  const pressed = useRef(false);
+  // The button pressed goes once the Wi-Fi is on: the line that says so has the keyboard's place.
+  useEffect(() => {
+    if (!listening || !pressed.current) return;
+    pressed.current = false;
+    if ([null, document.body].includes(document.activeElement as HTMLElement | null))
+      title.current?.focus();
+  }, [listening]);
   // While the look runs long, or when it couldn't tell, Tailscale's line says so, on or off,
   // except while Turn off still waits: its own line stays.
   const looking = useTailscaleLook(connection);
@@ -540,6 +552,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
   );
   const turnOn = () => {
     if (turning) return;
+    pressed.current = true;
     setTurning(true);
     // Listening is in the shell. Why not is too, but as it was when the Wi-Fi last started by itself.
     void bridge
@@ -553,7 +566,15 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
           ),
         () => setAnswered(null),
       )
-      .finally(() => setTurning(false));
+      .finally(() => {
+        setTurning(false);
+        setTried(true);
+      });
+  };
+  const askKey = () => {
+    if (turning) return;
+    pressed.current = true;
+    setAskingKey(true);
   };
   const card = (
     <>
@@ -564,6 +585,8 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             <span className="settings-card-text">
               <span
                 className="settings-card-title other-wrap"
+                ref={title}
+                tabIndex={-1}
                 data-state={listening ? undefined : "not-listening"}
               >
                 {listening ? WIFI_WORDS.reachable : WIFI_WORDS.notReachable}
@@ -571,7 +594,10 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
               {listening ? (
                 <small>{WIFI_WORDS.reachableLine(here)}</small>
               ) : (
-                problem && <small>{problemLine(problem, here)}</small>
+                problem &&
+                !turning && (
+                  <small role={tried ? "alert" : undefined}>{problemLine(problem, here)}</small>
+                )
               )}
             </span>
             {listening && tunnel === null && offButton}
@@ -583,9 +609,8 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
             <button
               type="button"
               className="button"
-              ref={main}
               aria-disabled={turning || undefined}
-              onClick={gone ? () => setAskingKey(true) : turnOn}
+              onClick={gone ? askKey : turnOn}
             >
               {turning ? WIFI_WORDS.turningOn : gone ? KEY_WORDS.make : WIFI_WORDS.tryAgain}
             </button>
@@ -594,9 +619,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
                 type="button"
                 className="button"
                 aria-disabled={turning || undefined}
-                onClick={() => {
-                  if (!turning) setAskingKey(true);
-                }}
+                onClick={askKey}
               >
                 {KEY_WORDS.make}
               </button>
@@ -659,7 +682,7 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
         <TurnOffTailscale connection={connection} onClose={() => setAskingTailscale(false)} />
       )}
       {/* The engine listens again by itself once it has one. */}
-      {askingKey && <MakeNewKey here={here} after={main} onClose={() => setAskingKey(false)} />}
+      {askingKey && <MakeNewKey here={here} after={title} onClose={() => setAskingKey(false)} />}
     </>
   );
 }
@@ -1073,8 +1096,8 @@ export function WifiOffer({
 /**
  * Panel 4's With Tailscale row: Turn on while the engine's look sees no entry serving it, Make a
  * code once one does, Turning on… or Making a code… while its ask is under way, Try again after it
- * made none, also for a key that can't be read, and Make a new key when it is gone. The filled button only when it is
- * the sheet's first way.
+ * made none, also for a key that can't be read, and Make a new key when it is gone. The filled
+ * button only when it is the sheet's first way.
  */
 function TailscaleRow({
   step,
