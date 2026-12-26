@@ -8,7 +8,7 @@
 import type { Bot, ClawtrateState, Store, Task } from "@clawtrate/core";
 import type { ComputerHost } from "@clawtrate/engine";
 import type { MenuItemConstructorOptions, Rectangle } from "electron";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { duplexPair } from "node:stream";
@@ -1546,7 +1546,14 @@ it("#6091: on Windows somebody is at a chat only in a window that can be seen, o
   }
 });
 
+/** Clawtrate ran here before: its engine has a record, and so there are chats to get ready. */
+function ranBefore() {
+  mkdirSync(join(dataDir, "engine"));
+  writeFileSync(join(dataDir, "engine", "record.sqlite"), "");
+}
+
 it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
+  ranBefore();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   let engineReady!: () => void;
@@ -1573,8 +1580,18 @@ it("#5901: a start that takes long shows the small window until the app's own is
   expect(recorded.quits).toBe(0);
 });
 
+it("#5901: the very first start shows no small window, however long it takes", async () => {
+  const { window, first, engineReady } = await pageWaits(false);
+  vi.advanceTimersByTime(60_000);
+  expect(recorded.windows).toEqual([window]);
+  engineReady();
+  await first;
+  expect(recorded.windows).toEqual([window]);
+});
+
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
-async function pageWaits() {
+async function pageWaits(before = true) {
+  if (before) ranBefore();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   let engineReady!: () => void;

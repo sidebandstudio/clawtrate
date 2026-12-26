@@ -56,7 +56,7 @@ import {
   openPermission,
 } from "@clawtrate/engine/mac";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
-import { lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import {
   link,
   lstat,
@@ -1589,6 +1589,12 @@ async function startInterface(): Promise<void> {
     () => new BrowserWindow(startingOptions(nativeTheme.shouldUseDarkColors)),
     join(RESOURCES, "icon.png"),
     () => quitting || endingSession,
+    existsSync(
+      join(
+        engineHome(SETUP.kind, STARTUP.userData, () => app.getPath("userData")),
+        "record.sqlite",
+      ),
+    ),
   );
   const starting = startOnEngine();
   // Opened by macOS at login (#4123), or again by its updater after a quit with no window (#4317):

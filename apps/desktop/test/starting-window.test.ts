@@ -14,7 +14,7 @@ import {
 } from "../src/main/starting-window.ts";
 
 /** A start followed from now, with every window it opened. */
-function followed() {
+function followed(hasRecord = true) {
   vi.useFakeTimers();
   onTestFinished(() => void vi.useRealTimers());
   const icon = join(tempDir("starting-window-"), "icon.png");
@@ -38,7 +38,7 @@ function followed() {
     } as unknown as BrowserWindow;
   };
   return {
-    slow: slowStart(open, icon, () => ending),
+    slow: slowStart(open, icon, () => ending, hasRecord),
     windows,
     /** The windows that stand now. */
     standing: () => windows.filter((each) => !each.gone).length,
@@ -82,6 +82,16 @@ describe("the small window while a start takes long", () => {
     // Nothing brings it back.
     long.slow.opened();
     expect(long.windows).toHaveLength(1);
+  });
+
+  it("#5901: a first start, with no chats to get ready, shows none however long it takes", () => {
+    const { slow, windows } = followed(false);
+    slow.opened();
+    vi.advanceTimersByTime(SLOW_START_MS * 10);
+    slow.opened();
+    expect(windows).toHaveLength(0);
+    expect(slow.shown()).toBe(false);
+    slow.through(null);
   });
 
   it("#5901: opening Clawtrate again brings the same window to the front", () => {
@@ -138,6 +148,7 @@ describe("the small window while a start takes long", () => {
       () => win as unknown as BrowserWindow,
       none,
       () => false,
+      true,
     );
     slow.opened();
     expect(() => vi.advanceTimersByTime(SLOW_START_MS)).not.toThrow();

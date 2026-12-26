@@ -30,11 +30,15 @@ export interface SlowStart {
   shown(): boolean;
 }
 
-/** Follows a start from now on. `open` makes the window that `showSmallWindow` fills. */
+/**
+ * Follows a start from now on. `open` makes the window that `showSmallWindow` fills. A first start
+ * has no record (`hasRecord`), so no chats to get ready: it shows none, however long it takes.
+ */
 export function slowStart(
   open: () => BrowserWindow,
   icon: string,
   ending: () => boolean,
+  hasRecord: boolean,
 ): SlowStart {
   let wanted = false;
   let slow = false;
@@ -43,7 +47,7 @@ export function slowStart(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let up: { win: BrowserWindow; away: () => void } | null = null;
   const look = () => {
-    if (over || !slow || !wanted || ending()) return;
+    if (!hasRecord || over || !slow || !wanted || ending()) return;
     if (up) return void (up.win.isVisible() && up.win.show());
     let win: BrowserWindow | undefined;
     try {
