@@ -811,6 +811,20 @@ describe("a bot that asks before changes", () => {
     for (const call of quiet) expect(await e.says(...call), JSON.stringify(call)).toBe(AS_IS);
   });
 
+  it("#6016: asks before looking for names beside its folder, and not before looking in it", async () => {
+    // In a folder that isn't plain, and in one that is.
+    for (const files of [{ ".claude/settings.json": "{}" }, {}]) {
+      const e = await session(files);
+      await e.turn();
+      for (const pattern of [`${e.folder}*`, `${e.folder}{,-2}/*`, `{${e.folder},/etc}/*`]) {
+        expect(await e.says("Glob", { pattern }), pattern).toBe("ask");
+        expect(await e.says("Glob", { pattern, path: e.folder }), pattern).toBe("ask");
+      }
+      for (const pattern of [`${e.folder}/*`, `${e.folder}/**/*.md`, "**/*.{md,txt}", "{a,b}/*"])
+        expect(await e.says("Glob", { pattern }), pattern).toBe(AS_IS);
+    }
+  });
+
   it("#5080: asks from the next call on when it has to", async () => {
     const e = await session({});
     await e.turn();

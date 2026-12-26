@@ -248,6 +248,58 @@ const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
  * spelling alone.
  */
 const onShare = (path: string): boolean => sep === "\\" && /^[\\/]{2}/u.test(path);
+/** The whole folders a pattern starts with: behind its last separator may be half a name. */
+const FOLDERS = sep === "\\" ? /^.*[\\/]/su : /^.*\//su;
+/** The folders above the last name in a path, whether or not a separator ends it. */
+const ABOVE = sep === "\\" ? /^.*[\\/](?=[^\\/])/su : /^.*\/(?=[^/])/su;
+/**
+ * The most groups in braces a pattern may have, the most patterns they may stand for, and the most
+ * characters in all of those together, so that a check stays quick.
+ */
+const BRACES_MAX = { groups: 63, patterns: 1000, length: 100_000 };
+/** `pattern` with its plain characters alone: `[.]`, `[.-.]` and `\.` are each a dot. */
+const unsigned = (pattern: string): string =>
+  (sep === "\\" ? pattern : pattern.replaceAll("\\", ""))
+    .replace(/\[(.)-\1\]/gsu, "$1")
+    .replace(/[[\]]/gu, "");
+/** What such signs hold: a set in brackets, ended or not, or the character behind a `\`. */
+const HELD = sep === "\\" ? /\[[!^]?\]?[^\]]*/gu : /\\.|\[[!^]?\]?(?:\\.|[^\]\\])*/gsu;
+/** A pattern, or a choice in its braces, that starts with a `\`: where it leads isn't sure. */
+const SIGNED = sep === "\\" ? undefined : /^\\|[{,]\\/u;
+/**
+ * The patterns that `pattern` stands for, each group in braces spelled out; none for too many, or
+ * when a brace or a comma may be a plain character, so that where a group ends isn't sure.
+ */
+function spelledOut(pattern: string): string[] | undefined {
+  if (!pattern.includes("{")) return [pattern];
+  let depth = 0;
+  for (const char of pattern) {
+    if (char === "{") depth += 1;
+    else if (char === "}") depth -= 1;
+    // One with no group open: some programs end a group there, and others an earlier one.
+    if (depth < 0) return undefined;
+  }
+  if (pattern.match(HELD)?.some((held) => /[{},]/u.test(held))) return undefined;
+  if (pattern.split("{").length - 1 > BRACES_MAX.groups) return undefined;
+  const whole: string[] = [];
+  const left = [pattern];
+  let { length } = pattern;
+  for (let each = left.pop(); each !== undefined; each = left.pop()) {
+    const group = /\{([^{}]*)\}/u.exec(each);
+    if (group === null) {
+      whole.push(each);
+      continue;
+    }
+    const before = each.slice(0, group.index);
+    const after = each.slice(group.index + group[0].length);
+    const choices = group[1]!.split(",");
+    length += choices.length * (before.length + after.length) + group[1]!.length - each.length;
+    const patterns = whole.length + left.length + choices.length;
+    if (patterns > BRACES_MAX.patterns || length > BRACES_MAX.length) return undefined;
+    left.push(...choices.map((one) => before + one + after));
+  }
+  return whole;
+}
 /** What a tool that goes online is given to open or look up, as its card shows it. */
 const WEB_ASKED = new Map([
   ["WebFetch", "url"],
@@ -996,8 +1048,9 @@ export class Asks {
   /**
    * What a session kept to the bot's folder tells the bot of a read outside it; none for any other
    * call. A path goes by where it leads, links followed, with a `..` taken before a link or after
-   * it; a pattern by its part before the first wildcard. Paths are taken as Claude Code takes them:
-   * trimmed, from `cwd`. One file handed to the task isn't outside.
+   * it; a pattern by its part before the first wildcard, and by the last whole folder in that part,
+   * which the program may look from. Paths are taken as Claude Code takes them: trimmed, from
+   * `cwd`. One file handed to the task isn't outside.
    */
   #outside(tool: string, given: unknown, cwd?: string): string | undefined {
     if (!this.#kept) return undefined;
@@ -1030,9 +1083,19 @@ export class Asks {
     if (far(path) || leadsOut(folder, from, path)) return true;
     if (tool !== "Glob") return false;
     const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
-    const start = pattern.split(WILDCARD, 1)[0]!;
-    if (pattern.includes("..") || far(start)) return true;
-    return leadsOut(folder, resolve(from, path), start);
+    if (SIGNED?.test(pattern)) return true;
+    const all = spelledOut(pattern);
+    if (all === undefined) return true;
+    const base = resolve(from, path);
+    // As written too: a program may look from the last folder before the braces. And each without
+    // its brackets and escapes, as a program may take what they hold for plain characters.
+    const places = new Set<string>();
+    for (const each of [pattern, ...all].flatMap((one) => [one, unsigned(one)])) {
+      if (each.includes("..")) return true;
+      const start = each.split(WILDCARD, 1)[0]!;
+      places.add(start).add((start === each ? ABOVE : FOLDERS).exec(start)?.[0] ?? "");
+    }
+    return [...places].some((at) => far(at) || leadsOut(folder, base, at));
   }
 
   /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */

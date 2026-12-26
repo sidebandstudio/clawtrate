@@ -112,6 +112,19 @@ describe.each([KEPT, PLAIN, STRICT])("a bot %s", (bot) => {
     ]);
   });
 
+  it(`#6016: a bot ${bot} ${looks} for names beside its folder`, async () => {
+    for (const at of [folder, slashed(folder), folder.toLowerCase()]) {
+      const open = [`${at}*`, `${at}?\\*`, `${at}{,-2}\\*.md`, `{${at}-2,notes}/*`];
+      open.push(`${at}\\[.][.]\\*`, "[.][.]\\*", ".[.]/*", "[.][.]\\bot-2/*", "{[}],.}.\\*");
+      open.push("[.-.][.-.]\\*", "{a},.}./*", "{a},.}.\\*");
+      for (const pattern of [...open, at, `${at}\\`, `${at}/`, `${at}\\/`])
+        for (const path of [undefined, folder, "notes"])
+          expect(await said(bot, ["Glob", { pattern, ...(path && { path }) }]), pattern).toBe(
+            elsewhere,
+          );
+    }
+  });
+
   it(`#2110: a bot ${bot} ${looks} above its folder, with either slash`, async () => {
     await goesOut(["..\\", "../", "notes\\..\\..\\", "notes/..\\../", `${folder}\\..\\`]);
   });
@@ -151,8 +164,17 @@ describe.each([KEPT, PLAIN, STRICT])("a bot %s", (bot) => {
     ];
     for (const call of own.flatMap((place) => reads(bot, place)))
       expect(await said(bot, call), JSON.stringify(call)).toBe("let be");
-    for (const pattern of ["**\\*.md", "**/*.md", `${folder}\\*`, `${slashed(folder)}/*.md`])
+    const usual = ["**\\*.md", "**/*.md", "*.{md,txt}", "{notes,plans}\\**", "notes*"];
+    const whole = [`${folder}\\*`, `${slashed(folder)}/*.md`, `${folder}\\{notes,plans}\\*`];
+    whole.push(`${folder}\\notes\\`, `${slashed(folder)}/notes/`);
+    // The drive and the folder in another case are the same place.
+    whole.push(`${folder.toLowerCase()}\\notes*`, `${folder.toUpperCase()}\\*`);
+    whole.push("[a-z]*.md", "src\\[!.]*", "app\\[id]\\*", "src\\{a,b}[0-9].md");
+    for (const pattern of [...usual, ...whole])
       expect(await said(bot, ["Glob", { pattern }]), pattern).toBe("let be");
+    for (const path of [folder.toLowerCase(), slashed(folder).toUpperCase()])
+      for (const tool of ["Glob", "Grep"])
+        expect(await said(bot, [tool, { pattern: "a", path }]), path).toBe("let be");
   });
 });
 

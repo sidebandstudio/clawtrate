@@ -186,7 +186,8 @@ export function leadsOut(folder: string, from: string, path: string): boolean {
     path.startsWith("~") ||
     [resolve(from, path), isAbsolute(path) ? path : `${from}${sep}${path}`].some((each) => {
       const to = systemPath(each);
-      return to !== root && !isPathInside(root, to);
+      // Compared as the system does: on Windows a drive or a folder in another case is the same.
+      return relative(root, to) !== "" && !isPathInside(root, to);
     })
   );
 }
