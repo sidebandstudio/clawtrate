@@ -1961,7 +1961,8 @@ export async function withOtherComputer(
             if (command.preview !== true) held.reading = command.key;
             // Left, and kept only for the way back.
             else if (command.spare && held.reading === command.key) held.reading = null;
-          }
+          } else if (command.type === "closeSession" && held.reading === command.key)
+            held.reading = null;
           return held.inner.apply(command);
         },
         openTasks: () => held.inner.openTasks(),
