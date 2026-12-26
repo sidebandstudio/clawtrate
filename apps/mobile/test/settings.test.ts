@@ -23,7 +23,7 @@ import {
   type ProviderLimits,
   type UsageReport,
 } from "@clawtrate/core";
-import { NotAvailable } from "@clawtrate/engine-client";
+import { NotAvailable, RESTART_WAIT_MS } from "@clawtrate/engine-client";
 import {
   asOf,
   LIMITS_ERROR,
@@ -3879,7 +3879,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Clawtrate on Garden Mac hasn't come back after 5 minutes.",
+      line: `Clawtrate on Garden Mac hasn't come back after ${RESTART_WAIT_MS / 60_000} minutes.`,
       buttons: [again],
     },
   ];
