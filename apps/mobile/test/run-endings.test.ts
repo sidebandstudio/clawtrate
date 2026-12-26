@@ -1278,6 +1278,55 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     expect(label(skipped.drawn)).toBe("Run now");
   });
 
+  it("#5276: a newer routine chat keeps Run now off an older failure even after a skip and reset", async () => {
+    const { drawn, store } = await drawCard([ROUTINE]);
+    const old = one(drawn, "turn-error-run-now").props.onPress;
+    const next = {
+      ...TASK,
+      key: "chat-2",
+      routine: { id: ROUTINE.id, name: ROUTINE.name, at: 20 },
+    };
+    const later = { ...ROUTINE, lastRunAt: 20, lastStatus: "ok" as const };
+    const update = (routine: Routine) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          tasksByBot: { otto: [TASK, next] },
+          routines: { ...state.routines, routines: [routine] },
+        })),
+      );
+    await update(later);
+    expect(label(drawn)).toBeUndefined();
+    await update({ ...later, lastRunAt: 30, lastStatus: "skipped", lastSkip: "plan-out" });
+    expect(label(drawn)).toBeUndefined();
+    await act(async () => old({ nativeEvent: {} }));
+    expect(drawn.commands).toEqual([]);
+  });
+
+  it("#5276: a failed routine waits for the current plan's reset and rechecks it on press", async () => {
+    vi.useFakeTimers({ now: 100, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { drawn, store } = await drawCard([ROUTINE]);
+    const old = one(drawn, "turn-error-run-now").props.onPress;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: [{ id: "work", out: { skips: true, until: 200 } } as GatewayAccount],
+          bindings: [{ botId: BOT.id, account: "work" } as BotBinding],
+        },
+      })),
+    );
+    expect(label(drawn)).toBeUndefined();
+    await act(async () => old({ nativeEvent: {} }));
+    expect(drawn.commands).toEqual([]);
+    await act(async () => void vi.advanceTimersByTime(100));
+    expect(label(drawn)).toBe("Run now");
+    await press(one(drawn, "turn-error-run-now"));
+    expect(of(drawn, "runRoutineNow")).toHaveLength(1);
+  });
+
   it("#5276: the person's own failed message keeps Try again, and offers no Run now", async () => {
     expect(cardOf(true)).toMatchObject({ tryAgain: "offered", routine: null });
     const { drawn } = await drawCard([ROUTINE], { own: true });
@@ -1404,7 +1453,7 @@ describe("#5276: a routine skipped while its plan was used up on iPhone", () => 
     runningAt: null,
   } as Routine;
 
-  async function skipped(now: number) {
+  async function skipped(now: number, answer?: () => Promise<unknown>) {
     vi.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const line = {
@@ -1458,6 +1507,7 @@ describe("#5276: a routine skipped while its plan was used up on iPhone", () => 
       engine: true,
       send: async (command: BridgeCommand) => {
         commands.push(command);
+        if (command.type === "runRoutineNow" && answer) return answer();
         return { status: "started", runId: null };
       },
       redact: (text: string) => text,
@@ -1512,6 +1562,42 @@ describe("#5276: a routine skipped while its plan was used up on iPhone", () => 
     ]);
     expect(all(drawn, "skipped-run-now")).toHaveLength(0);
     expect(native.announced).toContain("Queued");
+    // The previous result can still say "skipped" while the new run is in progress.
+    await act(async () =>
+      drawn.client.set((state) => ({
+        ...state,
+        routines: { ...state.routines, routines: [{ ...routine, runningAt: reset }] },
+      })),
+    );
+    expect(textOf(drawn.renderer.root)).toContain("Running…");
+  });
+
+  it("#5276: confirming a lost start leaves a later skip for a separate press", async () => {
+    const confirmation = deferred<unknown>();
+    const answer = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "unknown", error: "Reply lost." })
+      .mockReturnValueOnce(confirmation.promise)
+      .mockResolvedValueOnce({ status: "started", runId: null });
+    const drawn = await skipped(reset, answer);
+    const button = () => one(drawn, "skipped-run-now");
+    await press(button());
+    expect(textOf(drawn.renderer.root)).toContain("Not confirmed.");
+    await press(button());
+    // The refreshed routine still has a skipped slot, under the same notice.
+    await act(async () => {
+      drawn.client.set((state) => ({
+        ...state,
+        routines: { ...state.routines, routines: [{ ...routine, lastRunAt: dueAt + 1000 }] },
+      }));
+      confirmation.resolve({ status: "started", runId: null, retried: true });
+    });
+    expect(answer).toHaveBeenCalledTimes(2);
+    expect(button().props.accessibilityLabel).toBe("Run now");
+    expect(textOf(drawn.renderer.root)).not.toContain("Queued");
+    await press(button());
+    expect(answer).toHaveBeenCalledTimes(3);
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
   });
 
   it("#5276: the skipped line takes Run now from the earlier failure in the same chat", async () => {

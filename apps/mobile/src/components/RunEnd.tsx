@@ -183,6 +183,8 @@ function useRoutineRunNow(id: string | undefined) {
   );
   // Its bot's chats before the press that started a run: the run's own is the new one.
   const [before, setBefore] = useState<ReadonlySet<string> | null>(null);
+  // A retry can confirm an earlier start. A later skip still needs its own press.
+  if (before && !run.pending && held?.lastStatus === "skipped") setBefore(null);
   const chats = (held && state.tasksByBot[held.botId]) ?? NO_TASKS;
   return {
     ...run,
@@ -217,6 +219,29 @@ function skippedUntil({ bots, accounts }: ClawtrateState, botId: string) {
   const binding = accounts.bindings.find((each) => each.botId === botId);
   const out = accounts.accounts.find((each) => each.id === binding?.account)?.out;
   return out?.skips ? out.until : null;
+}
+
+/** A later skip can hide a successful run in the routine's last status. Its chat still names it. */
+function canRunFailed(
+  state: ClawtrateState,
+  { routine, runId }: TurnErrorRow,
+  { taskKey, botId }: EndingEnv,
+) {
+  if (!routine || Date.now() < (skippedUntil(state, botId) ?? 0)) return false;
+  const held = failedRunOffer(routine.id, routine.at, state.routines.routines, state.connection);
+  if (held?.botId !== botId || !routineActionTarget(state, held)) return false;
+  const newer = state.tasksByBot[botId]?.some(
+    ({ key, routine: made }) => key !== taskKey && made?.id === routine.id && made.at > routine.at,
+  );
+  if (newer) return false;
+  // A later skip in this same chat owns Run now, including the wait for its plan's reset.
+  const transcript = state.transcripts[taskKey];
+  if (!transcript) return true;
+  const run = transcript.runs.find((each) => each.id === runId);
+  const lastSkip = transcript.items.findLastIndex(
+    (item) => item.missedRun?.plan && item.missedRun.routineId === routine.id,
+  );
+  return lastSkip <= transcript.items.findIndex((item) => item.id === run?.anchorItemId);
 }
 
 export function SkippedRoutine({
@@ -338,7 +363,13 @@ export function TurnError({
   const binding = state.accounts.bindings.find((each) => each.botId === env.botId);
   const used = binding && limit ? usedUpOf({ error: limit }, accounts, now) : null;
   // The card wakes as the reset the run reported comes, or its subscription's own, if sooner.
-  useWakeAtReset(now, setNow, limit?.resetsAt, used?.account.out?.until);
+  useWakeAtReset(
+    now,
+    setNow,
+    limit?.resetsAt,
+    used?.account.out?.until,
+    row.routine && skippedUntil(runNow.state, env.botId),
+  );
   const runsOn = binding && accounts.find((each) => each.id === binding.account);
   const movedTo = used && runsOn?.id !== used.account.id ? runsOn : undefined;
   // Its writes only on a connection that is connected and may manage, as the engine's other writes.
@@ -377,24 +408,8 @@ export function TurnError({
       );
   // Try again and Run now only where they wouldn't just stop again: once moved. No Raw, as the Mac.
   const retries = row.tryAgain !== null && (!used || (movedTo !== undefined && live));
-  // A later skip in this chat owns Run now, including the wait for its plan's reset.
-  const laterSkip =
-    row.routine &&
-    transcript &&
-    transcript.items.findLastIndex(
-      (item) => item.missedRun?.plan && item.missedRun.routineId === row.routine?.id,
-    ) > transcript.items.findIndex((item) => item.id === run?.anchorItemId);
   const runsNow =
-    row.routine &&
-    !laterSkip &&
-    !runNow.started &&
-    (!used || movedTo !== undefined) &&
-    failedRunOffer(
-      row.routine.id,
-      row.routine.at,
-      runNow.state.routines.routines,
-      runNow.state.connection,
-    );
+    !runNow.started && (!used || movedTo !== undefined) && canRunFailed(runNow.state, row, env);
   const helps = row.help && !movedTo;
   const raw = row.raw && !used;
   const pressing = useRef(false);
@@ -752,7 +767,9 @@ export function TurnError({
               variant={row.tryAgainLeads ? "primary" : "default"}
               busy={runNow.starting}
               disabled={runNow.starting}
-              onPress={() => void runNow.press()}
+              onPress={() => {
+                if (canRunFailed(client.store.get(), row, env)) void runNow.press();
+              }}
             />
           )}
           {chat && (
