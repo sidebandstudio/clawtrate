@@ -337,7 +337,7 @@ describe("import.settle, one decision", () => {
       deciders: { "other.kind": () => ({ events: [], effects: [], seal: target }) },
     });
     expect(() => record.commit({ id: "other-1", kind: "other.kind", payload: {}, at: 1 })).toThrow(
-      "other.kind can't settle a start",
+      "other.kind can't settle a command",
     );
     const db = new DatabaseSync(path, { readOnly: true });
     try {

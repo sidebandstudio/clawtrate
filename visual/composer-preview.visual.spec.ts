@@ -596,6 +596,8 @@ test.describe("an attached picture's thumbnail", () => {
         mode: "auto",
         // The ids the host gave each file, in the order the files were chosen.
         attachmentIds: chosen.map((file) => byName.get(file.name)!.id),
+        // The id it goes under, kept with its words until the engine has it (#5864).
+        sendId: expect.stringMatching(/^message-send:[0-9a-f]{32}$/),
         // None is one the engine keeps with the draft already.
         engineFiles: [],
       },

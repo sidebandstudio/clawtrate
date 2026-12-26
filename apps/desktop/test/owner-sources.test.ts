@@ -144,6 +144,9 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
   "apps/desktop/src/main/sends-going.ts:SENDS":
     "static, the commands that carry a person's words to a bot",
+  "apps/desktop/src/main/sends-going.ts:KEPT": "static, the sends whose words the page keeps",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>going":
+    "one per send the windows wait on, gone with its answer",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":
