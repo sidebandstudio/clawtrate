@@ -1146,7 +1146,7 @@ it("#4187: only an Owner links a bot, from a device that may manage, and nothing
 
 it("#5851: says which agent keeps a bot from being linked, and nothing of one that can be", async () => {
   const f = await open();
-  const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };
+  const kiro = { agent: "kiro", subscription: "kiro", model: "auto", effort: null };
   f.commit("bot.update", { botId: "maple", ...kiro }, APP);
   expect(f.chat.notLinkable("maple")).toBeUndefined();
   f.limits = false;

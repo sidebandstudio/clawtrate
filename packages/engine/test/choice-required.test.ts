@@ -76,14 +76,58 @@ describe("a bot moved to a subscription whose models aren't known, of an agent t
   };
   const there = { known: true, runs: true, connected: true, reported: true, ready: ["opencode"] };
 
-  it.each([
-    ["bot.update", { agent: "opencode", subscription: "opencode" }],
-    ["bot.relocate", { worksOn: "machine-1", subscription: "opencode", there }],
-  ])("#5230: %s from another agent keeps none of that agent's model", (kind, move) => {
+  it("#5968: a required program uses its own list or a typed model, even with the same id as before", () => {
+    const botId = "bot-1";
+    const model = (id: string, isDefault = false) => ({
+      id,
+      name: id,
+      isDefault,
+      efforts: [],
+      defaultEffort: null,
+      fast: false,
+    });
+    const first = model("bravo/small");
+    const own = model("bravo/large", true);
+    for (const [models, patch, expected] of [
+      [[first, own], { model: null }, own.id],
+      [[first], {}, first.id],
+      [[], { model: "garden/custom/one" }, "garden/custom/one"],
+    ] as const) {
+      const made = testRecord(undefined, { newId: randomUUID });
+      commit(made, "bot.update", { botId, model: expected, effort: "high" });
+      commit(made, "subscription.models", { subscriptionId: "opencode", models });
+      const move = commit(made, "bot.update", { botId, agent: "opencode", ...patch });
+      expect(refusal(move)).toBeNull();
+      expect(made.view((state) => state.bot(botId))).toMatchObject({
+        agent: "opencode",
+        model: expected,
+        modelSubscription: "opencode",
+        effort: null,
+      });
+      expect(after(made, botId).why).toBeNull();
+    }
+  });
+
+  it("#5968: a program that can choose starts without the previous program's model or effort", () => {
+    const made = testRecord();
+    const botId = "bot-1";
+    commit(made, "bot.update", { botId, model: "garden", effort: "high" });
+    expect(refusal(commit(made, "bot.update", { botId, agent: "claude" }))).toBeNull();
+    expect(made.view((state) => state.bot(botId))).toMatchObject({
+      agent: "claude",
+      model: null,
+      modelSubscription: null,
+      effort: null,
+    });
+    expect(after(made, botId).why).toBeNull();
+  });
+
+  it("#5230: a move to another computer keeps none of the previous program's model", () => {
     const made = testRecord(undefined, { newId: randomUUID });
     const botId = "bot-1";
     expect(refusal(commit(made, "bot.update", { botId, model: "gpt-x" }))).toBeNull();
-    expect(refusal(commit(made, kind, { botId, ...move }))).toBeNull();
+    const move = { botId, worksOn: "machine-1", subscription: "opencode", there };
+    expect(refusal(commit(made, "bot.relocate", move))).toBeNull();
     const { bot, why } = after(made, botId);
     expect(bot).toMatchObject({ agent: "opencode", subscription: "opencode", model: null });
     expect(why).toBe(CHOICE_NEEDED_LINE);

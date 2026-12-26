@@ -20,6 +20,7 @@ import {
   isServerForm,
   leftToAsk,
   notAsked,
+  OPENCODE,
   RULES_ENFORCED,
   ruleStatuses,
   sameAllowed,
@@ -1670,10 +1671,23 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return { refused: onAMachineLine(row.name) };
       }
       const subscription = there ? undefined : named;
-      // Moved to a subscription of an agent that needs a model chosen, with none named: it starts
-      // on that one's own, as a new bot does, since a choice made elsewhere is no choice there. With
-      // none known, another agent's model goes too: it is none of this one's.
-      if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
+      // A local change of program has to work for a chat that inherits everything. Always
+      // write the destination model, even if its id happens to match the old program's.
+      const switching = agent !== row.agent && command.kind !== "bot.relocate";
+      if (switching) {
+        const required = CHOICE_REQUIRED[agent];
+        const choice =
+          (change.model as string | null | undefined) ??
+          (required ? startingModel(state, subscription ?? agent) : null);
+        if (required && (choice === null || (agent === "opencode" && !OPENCODE.bind?.(choice)))) {
+          return {
+            refused: `${AGENT_NAMES[agent]} needs a model before ${row.name} can switch. Try again once its models have loaded.`,
+          };
+        }
+        change.model = choice;
+        change.effort ??= null;
+      } else if (CHOICE_REQUIRED[agent] && subscription !== undefined && !("model" in payload)) {
+        // Another subscription or computer keeps its own rules for starting without a choice.
         const starting = startingModel(state, subscription);
         if (starting !== null || agent !== row.agent) change.model = starting;
       }

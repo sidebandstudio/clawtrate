@@ -545,6 +545,10 @@ describe("Kiro, offered", () => {
         "Kira asks before changes, but Kiro decides that by itself. To use Kiro, turn off Ask before changes first. Nothing was changed.",
     });
     expect(await update({ ...move, withoutAsking: "kiro" })).toMatchObject({ ok: true });
+    const changed = await shellWith(peer, (frame) =>
+      (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.agent === "kiro"),
+    );
+    expect((changed.bots as Frame[]).find((bot) => bot.id === botId)?.model).toBe("auto");
     expect(await update({ permissions: "full" })).toMatchObject({ ok: true });
     expect(await update({ permissions: "ask" })).toMatchObject({
       ok: false,
