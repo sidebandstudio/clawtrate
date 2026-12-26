@@ -1418,11 +1418,12 @@ export function Chat({
       : null;
   const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
   // Words set aside for an answer come back once the box answers nothing and is empty: the
-  // question was answered or closed, Clear was pressed, or the box turned to a message.
+  // question was answered or closed, Clear was pressed, or the box turned to a message. Not
+  // before the chat is read, as after a relaunch: its question may still be open.
   const aside = useSyncExternalStore(drafts.subscribe, () =>
     drafts.get(draftKey) ? "" : drafts.aside(draftKey),
   );
-  const backNow = answering ? "" : aside;
+  const backNow = answering || !ready ? "" : aside;
   useEffect(() => {
     if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
   }, [backNow, drafts, draftKey]);
@@ -2174,7 +2175,12 @@ export function Chat({
     openedEvent,
     following,
     closedEvent,
-    hold: setHolding,
+    // The list also follows its end by itself, and turning `maintainScrollAtEnd` off doesn't stop
+    // that: still following, it would go to the end as the hold ends, when a card closes.
+    hold: (held) => {
+      if (held) scroller.current?.cancelScroll();
+      setHolding(held);
+    },
     keep: (key, held) => keepRow.current(key, held),
   });
 
@@ -3035,12 +3041,15 @@ export function Chat({
                 held.newBelow = true;
                 setAtEnd(false);
               }
-              // Closing can leave the reader at the end without a scroll event to say so.
+              // Closing can leave the reader at the end without a scroll event to say so. As on a
+              // scroll, the margin only keeps an end already followed, so a card closing near the
+              // end leaves the chat where it is.
+              const left = height - (scrollY.current + visibleHeight());
               if (
                 closedEvent.current &&
                 openedEvent.current === null &&
                 unseenAt === null &&
-                height - (scrollY.current + visibleHeight()) <= NEAR_END
+                (left < 1 || (atEnd && left <= NEAR_END))
               ) {
                 following.current = true;
                 setAtEnd(true);

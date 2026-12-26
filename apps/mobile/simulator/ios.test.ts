@@ -7181,7 +7181,7 @@ describe("the iOS app", () => {
   );
 
   it(
-    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… opens the share sheet with the bot's file, and New bot's Import a bot file… opens the import sheet",
+    "on the engine: F-048 F-049 F-265: on iPhone, a held bot's Duplicate… keeps a refused name with its reason and opens the copy, Share… shows what the bot's file holds and its Share opens the share sheet with it, and New bot's Import a bot file… opens the import sheet",
     { tags: ["engine"] },
     async () => {
       const engine = env.engine;
@@ -7237,11 +7237,16 @@ describe("the iOS app", () => {
           waitFor(row, 20_000),
           ...holdUntilShown(row, "Share…", "Hold Vervain to share"),
           tap("Share…"),
+          waitFor({ id: "share-bot-name", text: "Vervain" }, 20_000),
+          see({ id: "share-bot-job-text", text: lit("Vervain looks after the garden.") }),
+          capture("bot-copy-share-preview", "dark"),
+          tap({ id: "share-bot-send" }),
           waitFor("Save to Files", SHARE_SHEET_MS),
           capture("bot-copy-share-sheet", "dark"),
 
-          // Last: on iOS 27 the tap that closes the sheet also reaches Home under it.
-          ...tapUntilGone({ point: "75%,11%" }, "Save to Files", "Tap outside the share sheet"),
+          // Last: on iOS 27 the tap that closes the sheet also reaches the sheet under it, whose
+          // title, centred, does nothing.
+          ...tapUntilGone({ point: "50%,11%" }, "Save to Files", "Tap outside the share sheet"),
         ]);
       } finally {
         await reset(() => simctlOnce(["ui", env.device, "appearance", "light"]));
@@ -10162,14 +10167,13 @@ describe("the iOS app", () => {
             tap({ id: "message-actions" }),
             waitFor("Reply", 10_000),
             capture(`engine-profile-long-held-${tag}`, "dark"),
-            // At the largest size the menu's last rows are below the screen: the menu scrolls.
-            {
-              repeat: {
-                times: 4,
-                while: { notVisible: "Select Text" },
-                commands: [{ swipe: { start: "50%,92%", end: "50%,72%", duration: 600 } }],
-              },
-            },
+            // At the largest size the menu, from the button under the reply, is taller than the
+            // room above it, and Select Text is cut off at its foot: Maestro counts the row on
+            // screen, but a tap there lands outside the menu and closes it. A drag up from the
+            // menu's middle scrolls it to its end.
+            ...(tag === "ax5"
+              ? [{ swipe: { start: "50%,60%", end: "50%,30%", duration: 600 } }, still]
+              : []),
             tap("Select Text"),
             waitFor({ id: "select-text-field" }, 20_000),
           ]);

@@ -15,7 +15,7 @@ import {
   type ScriptStep,
   type TurnFailure,
 } from "@clawtrate/agents";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -581,6 +581,106 @@ describe("a task's new agent conversation", () => {
     expect(claude.opened).toHaveLength(1);
     expect(handedIn(claude.prompts[1])).toBeUndefined();
     expect(await e.lines()).toEqual([carriedOnLine("claude")]);
+  });
+
+  it.each([
+    ["agent", "linking"],
+    ["subscription", "linking"],
+    ["agent", "opening"],
+    ["agent", "a refused open"],
+  ])(
+    "#2112: only the new %s gets a message after a switch during %s before the turn starts",
+    async (change, during) => {
+      const opening = Promise.withResolvers<void>();
+      onTestFinished(() => opening.resolve());
+      const first = agent("first", [[say("Previous.")]], {
+        open: async () => {
+          if (during === "linking") throw new Error("Previous program unavailable.");
+          await opening.promise;
+          if (during === "a refused open") throw new Error("Previous program unavailable.");
+        },
+      });
+      const next = agent("next", [[say("Current.")]]);
+      const home = realpathSync(tempDir("other-subscription-"));
+      const closed = vi.fn();
+      const e = await engine({
+        codex: {
+          ...first.adapter,
+          async openSession(input) {
+            if (input.home === home) return next.adapter.openSession(input);
+            const session = await first.adapter.openSession(input);
+            return {
+              ...session,
+              close() {
+                closed();
+                return session.close();
+              },
+            };
+          },
+        },
+        claude: next.adapter,
+      });
+      const add = { agent: "codex", name: "Other", home };
+      const update =
+        change === "agent"
+          ? { agent: "claude" }
+          : { subscription: made(await command(e.peer, "subscription.add", add)) };
+      if (during === "linking") hold();
+      await e.send("Make a chart", undefined, async () => {
+        const waiting = during === "linking" ? skillSteps.waiting : first.opened;
+        await vi.waitFor(() => expect(waiting).toHaveLength(1));
+        await command(e.peer, "bot.update", { botId: e.botId, ...update });
+        letGo();
+        opening.resolve();
+      });
+      expect(first.opened).toHaveLength(during === "linking" ? 0 : 1);
+      expect(first.prompts).toEqual([]);
+      expect(closed).toHaveBeenCalledTimes(during === "opening" ? 1 : 0);
+      expect(next.prompts).toHaveLength(1);
+      expect(next.prompts[0]).toContain("Make a chart");
+    },
+  );
+
+  describe.each(["linking", "opening"])("while %s", (during) => {
+    const rules = { deny: ["web"] };
+    const askFirst = ["mcp__clawtrate__message_bot"];
+    it.each([
+      { change: "asking on", set: { permissions: "ask" }, want: { permissionMode: "ask" } },
+      { change: "new rules", set: { rules }, want: { rules } },
+      { change: "tools to ask about", set: { askFirst }, want: { askFirst } },
+      {
+        change: "asking off with new rules",
+        set: { permissions: "full", rules },
+        want: { permissionMode: "full-access", rules },
+      },
+      { change: "asking off alone", set: { permissions: "full" }, want: { permissionMode: "ask" } },
+    ])(
+      "#2112: the session gets the right settings after switching $change",
+      async ({ set, want }) => {
+        const opening = Promise.withResolvers<void>();
+        onTestFinished(() => opening.resolve());
+        const codex = agent("codex", [[say("Done.")]], {
+          open: async () => {
+            if (during === "opening") await opening.promise;
+          },
+        });
+        const e = await engine({ codex: codex.adapter });
+        const permissions = "permissions" in set && set.permissions === "full" ? "ask" : "full";
+        await command(e.peer, "bot.update", { botId: e.botId, permissions });
+        if (during === "linking") hold();
+        await e.send("Make a chart", undefined, async () => {
+          const waiting = during === "linking" ? skillSteps.waiting : codex.opened;
+          await vi.waitFor(() => expect(waiting).toHaveLength(1));
+          await command(e.peer, "bot.update", { botId: e.botId, ...set });
+          letGo();
+          opening.resolve();
+        });
+        const { permissionMode, rules: activeRules, askFirst: tools } = codex.opened.at(-1)!;
+        expect({ permissionMode, rules: activeRules, askFirst: tools }).toMatchObject(want);
+        expect(codex.prompts).toHaveLength(1);
+        expect(codex.prompts[0]).toContain("Make a chart");
+      },
+    );
   });
 
   it("#2112: a skill added in Settings during linking reaches the next session once", async () => {

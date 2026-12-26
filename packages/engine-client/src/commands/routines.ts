@@ -109,6 +109,7 @@ interface CheckInRun {
   slot?: number;
   firedAt: number;
   taskId: string | null;
+  turnId: string | null;
   status: string;
   reason: string | null;
   turn: Turn;
@@ -286,6 +287,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     sessionKey: run.taskId,
     manual: false,
     ...(state === undefined ? {} : { turn: state }),
+    ...(run.turnId === null ? {} : { turnId: run.turnId }),
     ...waitOf(run.turn),
     ...(run.turn?.waiting ? { waiting: true } : {}),
   };

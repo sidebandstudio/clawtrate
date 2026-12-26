@@ -9,6 +9,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  readlinkSync,
   rmSync,
   statSync,
   symlinkSync,
@@ -1289,6 +1290,191 @@ describe("a bot's own skill of a shared one's name", () => {
     expect(libraryOwnSkill(["Wren", "Otto", "Pip"], "tide")).toBe(
       `Wren, Otto and Pip already have their ${rule}`,
     );
+  });
+
+  it("#2112: Windows Undo recognizes a shared copy installed just before a restart", async () => {
+    const at = await withOwn();
+    at.give();
+    const stops = await stopsOf(at);
+    const installed = stops.find((home) =>
+      existsSync(join(home, "bots/bot-2/skills/tide/scripts/read.sh")),
+    );
+    expect(installed).toBeDefined();
+    const next = open(installed!);
+    expect(next.row(at.tide.id)).toMatchObject({ version_id: null, placing_id: at.tide.version });
+    expect(Object.values(next.archived())).toEqual([MINE]);
+    valueOf(next.call("library.undo", { skillId: at.tide.id, botId: "bot-2" }));
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await next.library.copies.place("bot-2", "undo", false);
+    expect(next.why(at.tide.id)).toBeUndefined();
+    expect(next.skills()).toEqual({ "tide/SKILL.md": MINE });
+    expect(next.archived()).toEqual({});
+  });
+
+  it.each(["skills", ".agents/skills"])(
+    "#2112: Windows Undo leaves the shared copy's replacement junction and the original from %s alone",
+    async (place) => {
+      const at = await withOwn(`${place}/tide`);
+      at.give();
+      await at.library.copies.place("bot-2", "share", false);
+      const archived = at.archived();
+      expect(Object.values(archived)).toEqual([MINE]);
+      const link = join(at.folder(), "skills/tide");
+      const target = tempDir("other-skill-");
+      writeFileSync(join(target, "SKILL.md"), "Other.\n");
+      rmSync(link, { recursive: true });
+      symlinkSync(target, link, "junction");
+      const before = lstatSync(link).ino;
+      at.undo();
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      await at.library.copies.place("bot-2", "undo", false);
+      expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+      expect(at.archived()).toEqual(archived);
+      expect(lstatSync(link).ino).toBe(before);
+      expect(readlinkSync(link)).toBe(target);
+      expect(tree(target)).toEqual({ "SKILL.md": "Other.\n" });
+      at.off();
+      await at.library.copies.place("bot-2", "off", false);
+      expect(lstatSync(link).ino).toBe(before);
+      expect(at.archived()).toEqual(archived);
+    },
+  );
+
+  it.each([
+    ["Off", "directly"],
+    ["Delete", "directly"],
+    ["Off", "after a blocked Undo"],
+    ["Delete", "after a blocked Undo"],
+  ])(
+    "#2112: Windows %s removes the shared copy %s despite a retained junction",
+    async (action, when) => {
+      const at = await withOwn(".agents/skills/tide");
+      at.give();
+      await at.run();
+      const target = join(at.folder(), "skills/tide");
+      const link = join(at.folder(), ".agents/skills/tide");
+      for (const place of PLACES) {
+        const path = join(at.folder(), place, "tide");
+        rmSync(path);
+        symlinkSync(target, path, "junction");
+      }
+      const before = lstatSync(link).ino;
+      const archived = at.archived();
+      expect(Object.values(archived)).toEqual([MINE]);
+      if (when !== "directly") at.undo();
+      const next = open(at.home);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      if (when !== "directly") {
+        await next.library.copies.place("bot-2", "undo", false);
+        expect(next.why(at.tide.id)).toBe(skillBackTaken("tide"));
+        expect(next.skills()).toEqual(copy("One."));
+        expect(next.archived()).toEqual(archived);
+      }
+      if (action === "Off") valueOf(next.call("library.switch", { ...at.ask, on: false }));
+      else valueOf(next.call("library.delete", { skillId: at.tide.id }));
+      await next.library.copies.place("bot-2", "remove", false);
+      expect(next.skills()).toEqual({});
+      expect(next.why(at.tide.id)).toBe(skillBackTaken("tide"));
+      expect(next.archived()).toEqual(archived);
+      expect(lstatSync(link).ino).toBe(before);
+      expect(readlinkSync(link)).toBe(target);
+      rmSync(link);
+      await next.library.copies.place("bot-2", "restore", false);
+      expect(next.why(at.tide.id)).toBeUndefined();
+      expect(next.archived()).toEqual({});
+      expect(at.mine()).toBe(MINE);
+    },
+  );
+
+  it.each(["Off", "Delete"])(
+    "#2112: %s reports a shared skill still in use only to readers of that skill until removal succeeds",
+    async (action) => {
+      const at = setUp();
+      await at.run();
+      const skillId = at.tide.id;
+      const botId = "bot-2";
+      const deleted = action === "Delete";
+      if (deleted) valueOf(at.call("library.delete", { skillId }));
+      else at.off();
+      const owner = {
+        deviceId: undefined,
+        host: "",
+        from: { allowed: "owner", owner: true },
+      } as const;
+      const read = () => at.library.readers["library.skills"]({ deleted, botId }, undefined, owner);
+      onTestFinished(() => void (disk.before = undefined));
+      disk.before = (what, path) => {
+        if (what === "renameSync" && path === join(at.folder(), "skills/tide"))
+          throw new Error("Held open.");
+      };
+      await at.run();
+      expect(at.skills()).toEqual(copy("One."));
+      const left =
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.";
+      expect(await read()).toMatchObject({
+        value: { skills: [{ bots: [{ botId, on: false, left }] }] },
+      });
+      if (deleted)
+        expect(await at.library.readers["library.skills"]({ deleted, botId })).toEqual({
+          value: { skills: [] },
+        });
+      disk.before = undefined;
+      await at.run();
+      expect(at.skills()).toEqual({});
+      expect(JSON.stringify(await read())).not.toContain(left);
+    },
+  );
+
+  it("#2112: when archiving a changed copy fails the next run tries again", async () => {
+    const at = setUp();
+    await at.run();
+    at.put("skills/tide/SKILL.md", "Edited.");
+    at.off();
+    onTestFinished(() => void (disk.before = undefined));
+    disk.before = (what, path) => {
+      if (what === "renameSync" && path === join(at.folder(), "skills/tide"))
+        throw new Error("Held open.");
+    };
+    await at.run();
+    expect(at.skills()["tide/SKILL.md"]).toBe("Edited.");
+    expect((await at.stands(at.tide.id))[1]?.left).toBe(
+      "Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.",
+    );
+    disk.before = undefined;
+    await at.run();
+    expect(at.skills()).toEqual({});
+    expect(Object.values(at.archived())).toContain("Edited.");
+    expect(await at.stands(at.tide.id)).toHaveLength(1);
+  });
+
+  it("#2112: a retained Windows junction blocks Undo before either original moves", async () => {
+    const at = await withOwn();
+    const link = join(at.folder(), ".agents/skills/tide");
+    rmSync(link);
+    at.put(".agents/skills/tide/SKILL.md", "The other.\n");
+    at.give();
+    await at.run();
+    const archived = at.archived();
+    expect(Object.values(archived).sort()).toEqual([MINE, "The other.\n"]);
+    const target = join(at.folder(), "skills/tide");
+    for (const place of PLACES) {
+      const path = join(at.folder(), place, "tide");
+      rmSync(path);
+      symlinkSync(target, path, "junction");
+    }
+    const before = lstatSync(link).ino;
+    at.undo();
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    await at.library.copies.place("bot-2", "undo", false);
+    expect(at.why(at.tide.id)).toBe(skillBackTaken("tide"));
+    expect(at.archived()).toEqual(archived);
+    expect(at.skills()).toEqual(copy("One."));
+    expect(lstatSync(link).ino).toBe(before);
+    expect(readlinkSync(link)).toBe(target);
   });
 
   it("#4321: two folders of the name that stood side by side both go back to where they were", async () => {

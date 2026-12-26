@@ -605,10 +605,7 @@ describe("what a bot that asks first works with", () => {
       SHARED,
       "A settings file in Otto's folder can't be read (.claude/settings.json). Fix or remove it, then try again.",
     ],
-    [
-      "unchecked",
-      "Otto's folder can't be checked right now. Try again, or turn off Ask before changes.",
-    ],
+    ["unchecked", "Otto's folder can't be checked right now. Try again."],
   ] as const)("#5080: says it in a sentence, %#", (given, words) => {
     expect(settingsRefusalText("Otto", given)).toBe(words);
   });
@@ -1186,8 +1183,7 @@ describe("a bot that asks before changes", () => {
     expect(failed).toMatchObject({
       name: "FolderSettingsError",
       refusal: "unchecked",
-      message:
-        "This bot's folder can't be checked right now. Try again, or turn off Ask before changes.",
+      message: "This bot's folder can't be checked right now. Try again.",
     });
   });
 
