@@ -3,7 +3,7 @@
 // program and the name a person gave it ("Claude Code · Work", `providerName`), with its plan in the
 // grey line; the iPhone by the plan a person pays for ("Your Claude plan · Work", `subscriptionName`).
 
-import type { BotBinding, GatewayAccount, ProviderLimit } from "@clawtrate/core";
+import type { Bot, BotBinding, GatewayAccount, ProviderLimit, RunsOnWas } from "@clawtrate/core";
 import {
   DEFAULT_NAME,
   ownPart,
@@ -22,11 +22,44 @@ import {
   uncheckedLine,
 } from "./words.ts";
 
+/** Capture the binding on this render. Only a different program resets chat choices. */
+export function drawnRunsOn(
+  binding: BotBinding | undefined,
+  bot?: Pick<Bot, "taskChoices" | "tasksAtReset">,
+  destination?: string,
+): { runsOnWas?: RunsOnWas } {
+  if (!binding?.provider || !binding.account) return {};
+  const { provider, account } = binding;
+  return {
+    runsOnWas: {
+      provider,
+      account,
+      ...(bot?.taskChoices && destination !== provider && { taskChoices: bot.taskChoices }),
+      ...(bot?.tasksAtReset !== undefined && { tasksAtReset: bot.tasksAtReset }),
+    },
+  };
+}
+
 export const RUNS_ON_WORDS = {
   row: "Runs on",
   sheetTitle: (bot: string) => `${bot} runs on`,
   moves: (bot: string) =>
-    `${bot} moves from its next task. A task that's running finishes where it started.`,
+    `${bot} uses this from the next message on, also in the chats you already have. What's running now finishes where it started.`,
+  atReset: (count?: number) => {
+    if (!count) return null;
+    const who = count === 1 ? "1 chat is" : `${count} chats are`;
+    return `${who} set to try again when the old plan resets. Switching stops that.`;
+  },
+  programChange: (agent: string, bot: string, choices?: Bot["taskChoices"]) => {
+    const reads = `${agent} then reads the earlier messages of a chat you continue.`;
+    if (!choices?.total) return reads;
+    if (choices.total === 1) {
+      const what = choices.effortOnly ? "effort" : "model";
+      return `${reads} 1 chat has its own ${what}. It goes back to ${bot}'s.`;
+    }
+    const what = choices.effortOnly ? "model or effort" : "model";
+    return `${reads} ${choices.total} chats have their own ${what}. They go back to ${bot}'s.`;
+  },
   /** The iPhone's name for its page of subscriptions; this app's Settings calls it Providers. */
   section: "Subscriptions",
   name: "Name",

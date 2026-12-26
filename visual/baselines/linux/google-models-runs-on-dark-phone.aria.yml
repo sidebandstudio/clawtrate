@@ -103,13 +103,16 @@
       - dialog "Otto runs on":
         - heading "Otto runs on" [level=2]
         - button "Close"
+        - paragraph: Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.
         - radiogroup "Codex · Uses its default model":
           - heading "Codex · Uses its default model" [level=4]
+          - paragraph: Codex then reads the earlier messages of a chat you continue.
           - list:
             - listitem:
               - radio "Codex"
         - radiogroup "Claude Code · Uses its default model":
           - heading "Claude Code · Uses its default model" [level=4]
+          - paragraph: Claude Code then reads the earlier messages of a chat you continue.
           - list:
             - listitem:
               - radio "Claude Code"
@@ -118,12 +121,12 @@
           - list:
             - listitem:
               - radio "OpenCode" [checked]
-        - radiogroup "Kiro · Uses its default model":
-          - heading "Kiro · Uses its default model" [level=4]
+        - radiogroup "Kiro":
+          - heading "Kiro" [level=4]
+          - paragraph: Kiro then reads the earlier messages of a chat you continue.
           - list:
             - listitem:
               - radio "Kiro Turn off Otto's Google access first. Kiro may use chats to improve its AI." [disabled]
-        - paragraph: Otto moves from its next task. A task that's running finishes where it started.
       - 'button "Model: Fern"': Fern
     - region "Routines":
       - button "Routines"

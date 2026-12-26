@@ -28,6 +28,7 @@ import { useEffect, useRef, useState } from "react";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { isNotAvailable, notAvailable } from "./NotAvailable.tsx";
+import { drawnRunsOn } from "./bots/runs-on-words.ts";
 import { ModelsUnknown } from "./bots/ModelPair.tsx";
 import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
@@ -232,6 +233,7 @@ export function TaskModel({
     try {
       const receipt = await bridge.invoke({
         type: "setTaskModel",
+        ...(engine && ("model" in patch || "thinkingLevel" in patch) && drawnRunsOn(runsOn)),
         task: target,
         stamp,
         patch,

@@ -12,7 +12,13 @@ import {
 import { clockTime, computerLabel, daysAgo, machineName, stampTime } from "../format.ts";
 import { MACHINES_WORDS } from "../setup/machine-words.ts";
 import { tooOldLine } from "./rule-words.ts";
-import { RUNS_ON_WORDS, signedOut, subscriptionGroups, subscriptionName } from "./runs-on-words.ts";
+import {
+  drawnRunsOn,
+  RUNS_ON_WORDS,
+  signedOut,
+  subscriptionGroups,
+  subscriptionName,
+} from "./runs-on-words.ts";
 import { engineState, ENGINE_AGENT_NAMES } from "./words.ts";
 
 export const WORKS_ON_WORDS = {
@@ -207,7 +213,18 @@ export function moveSheet({
   picked,
   nameOf = subscriptionName,
 }: {
-  bot: Pick<Bot, "id" | "name" | "worksOn" | "needsSubscription" | "askFirst" | "rules">;
+  bot: Pick<
+    Bot,
+    | "id"
+    | "name"
+    | "worksOn"
+    | "needsSubscription"
+    | "askFirst"
+    | "rules"
+    | "taskChoices"
+    | "tasksAtReset"
+    | "arriving"
+  >;
   to: string | null;
   machines: readonly WorkMachine[];
   accounts: Pick<AccountsState, "accounts" | "bindings">;
@@ -238,10 +255,8 @@ export function moveSheet({
             .filter((each) => each.state === "ready")
             .map(({ agent }) => ({ account: `${agent}:${agent}`, agent, name: agentWord(agent) }))
         : [];
-  const current =
-    same && bot.needsSubscription !== true
-      ? (accounts.bindings.find((each) => each.botId === bot.id)?.account ?? null)
-      : null;
+  const binding = accounts.bindings.find((each) => each.botId === bot.id);
+  const current = same && bot.needsSubscription !== true ? (binding?.account ?? null) : null;
   const pick = picked === undefined ? current : picked;
   const away = target !== undefined && !runsThere(target) ? awayLine(target) : null;
   const kept = choices.find((each) => each.account === pick);
@@ -265,7 +280,18 @@ export function moveSheet({
           : target?.agents?.length
             ? target.agents.map(({ agent }) => WORKS_ON_WORDS.notSignedIn(agentWord(agent), name))
             : [WORKS_ON_WORDS.nothingSignedIn(name)];
+  const local = same && to === null;
+  const destination = choices.find((each) => each.account === chosen);
+  if (local && !bot.arriving && destination && chosen !== current) {
+    const reset = RUNS_ON_WORDS.atReset(bot.tasksAtReset);
+    if (reset) states.push(reset);
+    if (binding?.provider && destination.agent !== binding.provider)
+      states.push(
+        RUNS_ON_WORDS.programChange(agentWord(destination.agent), bot.name, bot.taskChoices),
+      );
+  }
   return {
+    ...(local && destination && drawnRunsOn(binding, bot, destination.agent)),
     name,
     same,
     choices,
@@ -275,9 +301,13 @@ export function moveSheet({
     away,
     canMove: chosen !== null && chosen !== current && tooOld === null && connection.canManage,
     title: same ? RUNS_ON_WORDS.sheetTitle(bot.name) : WORKS_ON_WORDS.moveTitle(bot.name, name),
-    lead: same
-      ? WORKS_ON_WORDS.runsOnLead(bot.name)
-      : WORKS_ON_WORDS.moveLead(bot.name, name, from),
+    lead: local
+      ? bot.arriving
+        ? ""
+        : RUNS_ON_WORDS.moves(bot.name)
+      : same
+        ? WORKS_ON_WORDS.runsOnLead(bot.name)
+        : WORKS_ON_WORDS.moveLead(bot.name, name, from),
     confirm: same ? RUNS_ON_WORDS.confirm : WORKS_ON_WORDS.moveTo(name),
   };
 }

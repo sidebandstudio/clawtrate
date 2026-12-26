@@ -15,6 +15,7 @@ import type { RunNowParts } from "../routines/RunNow.tsx";
 import { requestProvidersPage } from "./providers-page.ts";
 import {
   carryOnWith,
+  drawnRunsOn,
   RUNS_ON_WORDS as W,
   providerName,
   untilWords,
@@ -192,6 +193,7 @@ export function UsedUp({
     try {
       await bridge.invoke({
         type: "changeBotAccount",
+        ...drawnRunsOn(binding),
         botId: binding.botId,
         account: other.id,
         provider: other.provider,

@@ -26,7 +26,7 @@ import {
   subscriptionModels,
 } from "../fold/accounts.ts";
 import type { Handlers } from "../session.ts";
-import { agentOf, heldTo } from "./bots.ts";
+import { agentOf, heldTo, runsOnGuard } from "./bots.ts";
 
 /** An agent's models as the accounts were last folded. */
 const foldedModels = (client: EngineClient, agent: string): CatalogModel[] =>
@@ -159,6 +159,8 @@ export const MODEL_COMMANDS = {
     const before = client.state.tasksByBot[botId]?.find((each) => each.key === key);
     await client.command("task.model.set", {
       taskId: key,
+      ...((model !== undefined || thinkingLevel !== undefined) &&
+        runsOnGuard(client, botId, command.runsOnWas)),
       ...(model === undefined ? {} : { model: own ? null : id }),
       ...(thinkingLevel === undefined ? {} : { effort: thinkingLevel }),
       ...(fastMode === undefined ? {} : { fast: fastMode }),

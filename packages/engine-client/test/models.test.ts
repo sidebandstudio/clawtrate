@@ -2,8 +2,15 @@
 // fast mode, Refresh and a turn the agent refused to run on its model, against a real engine in
 // this process.
 import { realpathSync } from "node:fs";
-import type { AgentLook, AgentModel, LookInput } from "@clawtrate/agents";
-import { NO_FAST_MODE, withModelsOf, type ClawtrateState, type Transcript } from "@clawtrate/core";
+import { ScriptedAgent, type AgentLook, type AgentModel, type LookInput } from "@clawtrate/agents";
+import {
+  CHANGED_WHILE_CHOOSING,
+  NO_FAST_MODE,
+  parseBridgeCommand,
+  withModelsOf,
+  type ClawtrateState,
+  type Transcript,
+} from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { LOOK_AGAIN_MS } from "../../engine/src/agents/setup.ts";
 import { MODEL_REFUSED_LINE } from "../../engine/src/turns/runner.ts";
@@ -195,6 +202,104 @@ describe("models on the engine", () => {
     });
     expect(row()?.modelOverride).toBeUndefined();
     expect(row()?.inheritedModel).toBe("codex/default");
+  });
+
+  it("#5918: an open chat follows its bot's new program in the picker and the followed record", async () => {
+    const { address } = await engine([], {
+      agents: new Map([
+        ["codex", Object.assign(new ScriptedAgent({ turns: [] }), listing(LISTED))],
+        ["claude", Object.assign(new ScriptedAgent({ turns: [] }), listing())],
+      ]),
+    });
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "newTask", botId, label: "Garden" });
+    const task = { key, botId, sessionId: key };
+    const runsOnWas = { provider: "codex", account: "codex:codex" };
+    const change = { type: "setTaskModel" as const, task, runsOnWas, stamp: stamp(me.client) };
+    const patch = { model: "codex/gpt-a", thinkingLevel: "high", fastMode: true };
+    await me.apply({ ...change, patch });
+    // Open after choosing so the snapshot itself has all three choices.
+    await me.apply({ type: "openSession", key });
+    const followed = () => me.client.record(key)?.task;
+    const row = () => me.client.state.tasksByBot[botId]?.find((each) => each.key === key);
+    await until(me.client, followed);
+    expect(followed()).toMatchObject({ model: "gpt-a", effort: "high", fast: true });
+    expect(row()?.modelOverride).toBe(patch.model);
+
+    const other = await peer(address);
+    const summary = () => other.client.bot(botId)?.taskChoices;
+    await until(other.client, () => summary()?.total === 1);
+    const switchTo = () => ({
+      type: "changeBotAccount" as const,
+      botId,
+      account: "claude:claude",
+      provider: "claude",
+      model: "sonnet",
+      effort: "low",
+      stamp: stamp(other.client),
+      runsOnWas: { ...runsOnWas, taskChoices: summary()!, tasksAtReset: 0 },
+    });
+    const drawn = switchTo();
+    expect(parseBridgeCommand(drawn)).toEqual(drawn);
+    const choice = () => other.client.state.tasksByBot[botId]?.find((each) => each.key === key);
+    await me.apply({ ...change, patch: { model: "codex/gpt-b" } });
+    await until(other.client, () => choice()?.modelOverride === "codex/gpt-b");
+    expect(summary()).toMatchObject({ total: 1, effortOnly: 0 });
+    expect(summary()!.mark).not.toBe(drawn.runsOnWas.taskChoices.mark);
+    await expect(other.apply(drawn)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    const revised = switchTo();
+    await me.apply({ ...change, patch: { thinkingLevel: "medium" } });
+    await until(other.client, () => choice()?.effort === "medium");
+    expect(summary()!.mark).not.toBe(revised.runsOnWas.taskChoices.mark);
+    await expect(other.apply(revised)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(other.client.bot(botId)?.agent).toBe("codex");
+    await other.apply(switchTo());
+    await until(
+      me.client,
+      () => row()?.inheritedModel === "claude/sonnet" && followed()?.model === null,
+    );
+    expect(row()?.modelOverride).toBeUndefined();
+    expect(row()?.effort).toBeUndefined();
+    expect(row()?.fast).toMatchObject({ mode: true, own: true });
+    expect(followed()).toMatchObject({ model: null, effort: null, fast: true });
+
+    // Both the app and the engine check the drawn source, including effort by itself.
+    const old = { botId, stamp: change.stamp, runsOnWas };
+    for (const press of [
+      { ...change, patch },
+      { ...change, patch: { thinkingLevel: "high" } },
+      { ...old, type: "setBotModel" as const, model: "gpt-a", effort: null },
+      {
+        ...old,
+        type: "setBotEffort" as const,
+        provider: "codex",
+        model: "gpt-a",
+        effort: "high",
+        shownEffort: null,
+      },
+    ]) {
+      expect(parseBridgeCommand(press)).toMatchObject({ runsOnWas });
+      await expect(me.apply(press)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    }
+    const source = { agent: "codex", subscription: "codex" };
+    for (const stale of [{ model: "gpt-b" }, { effort: "high" }]) {
+      await expect(
+        me.client.command("task.model.set", { taskId: key, ...stale, runsOnWas: source }),
+      ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+      await expect(
+        me.client.command("bot.update", { botId, ...stale, runsOnWas: source }),
+      ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    }
+    expect(followed()).toMatchObject({ model: null, effort: null, fast: true });
+    // Fast alone is independent. A typed model keeps every slash inside its id.
+    await me.apply({ ...change, patch: { fastMode: false } });
+    const now = { ...change, runsOnWas: { provider: "claude", account: "claude:claude" } };
+    await me.apply({ ...now, patch: { model: "bravo/custom/v2" } });
+    await until(me.client, () => followed()?.model === "bravo/custom/v2");
+    expect(followed()).toMatchObject({ effort: null, fast: false });
+    await me.apply({ ...now, patch: { model: "claude/bravo/custom/v3" } });
+    await until(me.client, () => followed()?.model === "bravo/custom/v3");
   });
 
   it("turns a bot's fast mode on, in the bot and its binding", async () => {

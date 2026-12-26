@@ -1,20 +1,22 @@
 // On the engine, a bot's Runs on row: its agent and subscription, and the tightest limit left on
 // it. Pressing it opens a sheet with every subscription and what is left on each; one press moves
-// the bot, from its next task.
+// the bot, from its next message.
 
 import {
+  CHANGED_WHILE_CHOOSING,
   withModelsOf,
   type AccountsState,
   type BotBinding,
   type ConnectionState,
   type GatewayAccount,
 } from "@clawtrate/core";
+import { CHOICE_REQUIRED, isKnown } from "@clawtrate/engine/wire";
 import { useState } from "react";
 import { AgentLogo } from "../AgentLogo.tsx";
 import { engineAgentLogo } from "../agent-logos.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
-import { screenStamp, shownStamp } from "../stamp.ts";
+import { sameShown, screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
@@ -22,6 +24,7 @@ import { Dialog } from "./Dialog.tsx";
 import { moveLine } from "./rule-words.ts";
 import {
   agentName,
+  drawnRunsOn,
   limitLine,
   openLabel,
   providerName,
@@ -147,19 +150,35 @@ export function RunsOnSheet({
       ? (of?.google?.agents?.[account.provider] ?? of?.google?.choice)
       : undefined;
   const [moving, setMoving] = useState<string | null>(null);
-  // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
-  const [asking, setAsking] = useState<GatewayAccount | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Where the list shown was read: a move goes with its stamp.
   const shownOn = accounts.readOn ?? shownStamp(connection);
-  const move = async (account: GatewayAccount, yes = false) => {
+  const pressFor = (account: GatewayAccount) => ({
+    account,
+    shownOn,
+    ...drawnRunsOn(binding, bot, account.provider),
+  });
+  type Press = ReturnType<typeof pressFor>;
+  const [asking, setAsking] = useState<Press | null>(null);
+  // The question belongs to the press that opened it, even across a shell refresh.
+  if (
+    asking &&
+    moving === null &&
+    (!sameShown(asking.shownOn, shownOn) ||
+      JSON.stringify(asking.runsOnWas) !== JSON.stringify(pressFor(asking.account).runsOnWas))
+  ) {
+    setAsking(null);
+    setError(CHANGED_WHILE_CHOOSING);
+  }
+  const reset = !bot?.arriving && W.atReset(bot?.tasksAtReset);
+  const move = async (press: Press, yes = false) => {
+    const { account, shownOn: read, ...guard } = press;
     if (moving !== null || (chosen && account.id === binding.account)) return;
     // Held since the question opened: the question goes, and the row says why.
     if (held(account) !== undefined) return setAsking(null);
-    if (!yes && needsYes(state, bot, account.provider)) return setAsking(account);
+    if (!yes && needsYes(state, bot, account.provider)) return setAsking(press);
     setMoving(account.id);
     setError(null);
-    // The same agent keeps the bot's model; another starts on that agent's own default.
+    // Keep the bot's model within a program if the destination allows it.
     const offered = withModelsOf(accounts, account.id);
     const only = bot?.google?.choice !== undefined;
     const same =
@@ -168,6 +187,7 @@ export function RunsOnSheet({
     try {
       await bridge.invoke({
         type: "changeBotAccount",
+        ...guard,
         botId,
         account: account.id,
         provider: account.provider,
@@ -175,7 +195,7 @@ export function RunsOnSheet({
           (same ? binding.model : null) ?? firstModel(offered, account.provider, false, only) ?? "",
         effort: same ? binding.effort : null,
         ...(yes && { withoutAsking: account.provider }),
-        stamp: await screenStamp(bridge, shownOn),
+        stamp: await screenStamp(bridge, read),
       });
       announce(`${botName} now runs on ${providerName(account, accounts.accounts)}`);
       onClose();
@@ -185,7 +205,7 @@ export function RunsOnSheet({
       const moved = now.bots.find((each) => each.id === botId);
       // Set to ask first since this was drawn: it asks now.
       if (!yes && held(account, moved) === undefined && needsYes(now, moved, account.provider))
-        return setAsking(account);
+        return setAsking(press);
       setAsking(null);
       setError(failure instanceof Error ? failure.message : String(failure));
     }
@@ -208,15 +228,47 @@ export function RunsOnSheet({
           </button>
         </header>
         <div className="b-body">
+          {!bot?.arriving && (
+            <p className="b-hint" id="b-runs-on-lead">
+              {W.moves(botName)}
+            </p>
+          )}
+          {reset && (
+            <p className="b-hint" id="b-runs-on-reset">
+              {reset}
+            </p>
+          )}
           {subscriptionGroups(accounts.accounts).map((group) => {
+            const program = agentName(group.accounts[0]!);
+            const changes = group.agent !== binding.provider && !bot?.arriving;
+            const picks = isKnown(group.agent) && !CHOICE_REQUIRED[group.agent];
+            const changeId = `b-runs-on-change-${group.agent}`;
             const stops = cantAsk(group.agent);
             const stopsId = `b-runs-on-stops-${group.agent}`;
             return (
-              <div key={group.agent} role="radiogroup" aria-labelledby={`b-runs-on-${group.agent}`}>
+              <div
+                key={group.agent}
+                role="radiogroup"
+                aria-labelledby={`b-runs-on-${group.agent}`}
+                aria-describedby={
+                  [
+                    !bot?.arriving && "b-runs-on-lead",
+                    reset && "b-runs-on-reset",
+                    changes && changeId,
+                  ]
+                    .filter(Boolean)
+                    .join(" ") || undefined
+                }
+              >
                 <h4 className="b-group" id={`b-runs-on-${group.agent}`}>
-                  {agentName(group.accounts[0]!)}
-                  {group.agent !== binding.provider && " · Uses its default model"}
+                  {program}
+                  {changes && picks && " · Uses its default model"}
                 </h4>
+                {changes && (
+                  <p className="b-hint" id={changeId}>
+                    {W.programChange(program, botName, bot?.taskChoices)}
+                  </p>
+                )}
                 {stops && (
                   <p className="b-hint" id={stopsId}>
                     {stops}
@@ -246,7 +298,7 @@ export function RunsOnSheet({
                           data-account={account.id}
                           data-b-focus={current ? "" : undefined}
                           onClick={() => {
-                            if (admin) void move(account);
+                            if (admin) void move(pressFor(account));
                           }}
                         >
                           {logo && <AgentLogo logo={logo} className="b-agent-logo" />}
@@ -284,15 +336,13 @@ export function RunsOnSheet({
               {error}
             </p>
           )}
-          {/* One whose move here hasn't ended goes to none of these yet. */}
-          {!bot?.arriving && <p className="b-hint">{W.moves(botName)}</p>}
         </div>
       </div>
       {asking && (
         <DecidesItselfConfirm
           bot={botName}
-          agent={asking.provider}
-          subscription={providerName(asking, accounts.accounts)}
+          agent={asking.account.provider}
+          subscription={providerName(asking.account, accounts.accounts)}
           busy={moving !== null}
           onChange={() => void move(asking, true)}
           onCancel={() => setAsking(null)}

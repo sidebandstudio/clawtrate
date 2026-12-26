@@ -58,6 +58,20 @@ describe("an agent that needs a chosen model", () => {
     expect(refusal(create())).toBe(CHOICE_NEEDED_LINE);
   });
 
+  it("#5918: a guarded return to the bot keeps the chat's working model if the bot lost its choice", () => {
+    const { record: made, taskId, choose } = record();
+    const runsOnWas = { agent: "opencode", subscription: "opencode" };
+    const own = { taskId, model: "garden/custom", effort: "high", fast: false };
+    expect(refusal(commit(made, "task.model.set", own))).toBeNull();
+    choose("garden/small", "elsewhere");
+    const reset = { taskId, runsOnWas, model: null, effort: null };
+    expect(refusal(commit(made, "task.model.set", reset))).toBe(CHOICE_NEEDED_LINE);
+    expect(made.snapshot(taskId).task).toMatchObject({ model: own.model, effort: own.effort });
+    choose("garden/small", "opencode");
+    expect(refusal(commit(made, "task.model.set", reset))).toBeNull();
+    expect(made.snapshot(taskId).task).toMatchObject({ model: null, effort: null, fast: false });
+  });
+
   it("runs once a model is chosen for its subscription, or the task has its own", () => {
     const { db, taskId, choose, send, create } = record();
     db.prepare("UPDATE tasks SET model = 'large' WHERE id = ?").run(taskId);

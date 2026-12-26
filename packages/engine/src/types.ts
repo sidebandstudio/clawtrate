@@ -37,6 +37,7 @@ import type {
   Payload,
   RefusalKind,
   ShellAsking,
+  ShellBot,
   StoredEvent,
   TargetEnd,
   Task,
@@ -198,6 +199,10 @@ export interface StateView
   chain(taskId: string): TaskChain;
   /** The bot's main task, if it has one. */
   mainTask(botId: string): Task | undefined;
+  tasksWithChoices(botId: string): {
+    ids: string[];
+    summary: NonNullable<ShellBot["taskChoices"]>;
+  };
   messages(taskId: string): Message[];
   /**
    * The task's messages from here on: in one holding a conversation brought over, only what came

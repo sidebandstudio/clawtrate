@@ -43,7 +43,7 @@ import {
   markRead,
   unreadOf,
 } from "./tasks/marks.ts";
-import { askingFrom, TASK_PROJECTORS, toTask } from "./tasks/state.ts";
+import { askingFrom, TASK_PROJECTORS, tasksWithChoices, toTask } from "./tasks/state.ts";
 import { copyFiles, linkFiles, PUT_PROJECTORS, putView, toStored } from "./tools/put.ts";
 import { TOOL_PROJECTORS, toolView } from "./tools/record.ts";
 import {
@@ -600,6 +600,7 @@ export function stateView(
     chain(taskId) {
       return chainOf(stmt(db, SQL_TASK_CHAIN).get(taskId)?.chain_json);
     },
+    tasksWithChoices: (botId) => tasksWithChoices(db, botId),
     mainTask(botId) {
       const row = stmt(db, SQL_MAIN_TASK).get(botId);
       return row === undefined ? undefined : toTask(row);

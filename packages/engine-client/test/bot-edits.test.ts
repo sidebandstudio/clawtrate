@@ -33,7 +33,10 @@ async function twoDevices(older = false) {
   const phone = await peer(address, {
     withhold: (frame) => is.lost && frame.kind === "bot.update",
     reshape(frame) {
-      if (is.older && frame.t === "welcome") delete frame.botEdits;
+      if (is.older && frame.t === "welcome") {
+        delete frame.botEdits;
+        delete frame.programChanges;
+      }
     },
   });
   const mac = await peer(address);
@@ -67,6 +70,49 @@ async function dropsWhile(
   phone.clock.advance(RETRY_FIRST_MS);
   return pressed;
 }
+
+describe("a choice made on another subscription", () => {
+  const runsOnWas = { provider: "codex", account: "codex:codex" };
+  const press = { type: "setBotModel", model: "small", effort: null, runsOnWas };
+
+  it("#5918: an older engine gets the usual change, and a guarded write stays guarded on reconnect", async () => {
+    const old = await twoDevices(true);
+    await old.send(old.phone, press);
+    expect(old.sent()).toEqual([{ botId: old.ada, model: "small" }]);
+    const two = await twoDevices();
+    const outcome = await dropsWhile(
+      two,
+      () => two.send(two.phone, press),
+      async () => {
+        two.is.older = true;
+      },
+    );
+    expect(outcome).toBeInstanceOf(OutcomeUnknownError);
+    expect(two.sent()).toHaveLength(1);
+    expect(two.mac.client.bot(two.ada)?.model).toBeNull();
+  });
+
+  it("#5918: a same-program press that would switch programs after reconnect is refused", async () => {
+    const two = await twoDevices();
+    const { phone, mac, send, ada } = two;
+    const outcome = await dropsWhile(
+      two,
+      () =>
+        send(phone, {
+          ...press,
+          type: "changeBotAccount",
+          provider: "codex",
+          account: "codex:codex",
+        }),
+      () => mac.client.command("bot.update", { botId: ada, agent: "claude" }),
+    );
+    expect(outcome).toBeInstanceOf(Error);
+    expect((outcome as Error).message).toContain(CHANGED_WHILE_CHOOSING);
+    expect(two.sent()).toHaveLength(2);
+    expect(two.sent()[1]).toEqual(two.sent()[0]);
+    expect(mac.client.bot(ada)?.agent).toBe("claude");
+  });
+});
 
 describe("#4486: a change to a bot's list sends what the person changed", () => {
   it("#4486: a rule sent again after a dropped connection keeps the rule another device added in between", async () => {

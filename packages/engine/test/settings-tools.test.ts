@@ -347,6 +347,26 @@ describe("a bot's tools for Settings › Providers", () => {
     ]);
   });
 
+  it("#5918: set_bot_model and Undo both clear a chat's choices when they change programs", async () => {
+    const s = await settings();
+    await s.run(listSubscriptions, {});
+    const choose = (model: string) =>
+      s.commit("task.model.set", { taskId: s.taskId, model, effort: "high", fast: true });
+    const chat = () => s.record.snapshot(s.taskId).task;
+    const follows = { model: null, effort: null, fast: true };
+    expect(choose("sonnet").receipt.error).toBeNull();
+    await s.run(setBotModel, { subscription: "codex", model: "gpt-b" });
+    const [line] = s.lines();
+    if (line?.kind !== "runs-on-changed") throw new Error("no line");
+    expect(s.bot("ada").agent).toBe("codex");
+    expect(chat()).toMatchObject(follows);
+    expect(choose("gpt-a").receipt.error).toBeNull();
+    const undo = s.commit("bot.runs-on.undo", { botId: "ada", changeId: line.changeId });
+    expect(undo.receipt.error).toBeNull();
+    expect(s.bot("ada").agent).toBe("claude");
+    expect(chat()).toMatchObject(follows);
+  });
+
   it("#4093: Undo of a bot's move puts back what it ran on, once, and not after another change", async () => {
     const s = await settings();
     await s.run(listSubscriptions, {});

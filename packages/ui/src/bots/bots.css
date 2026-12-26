@@ -184,6 +184,11 @@
   color: var(--text-faint);
 }
 
+/* A line between a group's heading and its rows stands as far from them as the heading does. */
+[role="radiogroup"] > .b-hint + .b-choices {
+  margin-top: 8px;
+}
+
 /* new: a note on a soft fill, for something to know before choosing. */
 .b-note {
   display: flex;

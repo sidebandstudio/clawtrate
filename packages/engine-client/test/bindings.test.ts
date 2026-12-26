@@ -144,6 +144,71 @@ describe("bots' account bindings on the engine", () => {
     expect(homes).toEqual([undefined, expect.any(String)]);
   });
 
+  it("#5918: a change of subscription within a program also invalidates an old model press", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const work = await workAccount(me);
+    const runsOnWas = { provider: "codex", account: "codex:codex" };
+    const source = { agent: "codex", subscription: "codex" };
+    const shown = { botId, runsOnWas, stamp: stamp(me.client) };
+    await me.apply({
+      ...shown,
+      type: "changeBotAccount",
+      provider: "codex",
+      account: work,
+      model: DEFAULT_MODEL,
+      effort: null,
+    });
+    await bindingWhen(me, botId, (each) => each.account === work);
+    await expect(
+      me.apply({ ...shown, type: "setBotModel", model: "small", effort: null }),
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    await expect(
+      me.client.command("bot.update", { botId, model: "small", runsOnWas: source }),
+    ).rejects.toThrow(CHANGED_WHILE_CHOOSING);
+    expect(me.client.bot(botId)?.model).toBeNull();
+  });
+
+  it("#5918: a new app can switch on an older engine without sending or promising a chat reset", async () => {
+    const { address } = await engine([]);
+    const me = await peer(address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.programChanges;
+        if (frame.t === "shell" && Array.isArray(frame.bots)) {
+          for (const bot of frame.bots as Record<string, unknown>[]) {
+            delete bot.taskChoices;
+            delete bot.tasksAtReset;
+          }
+        }
+      },
+    });
+    const botId = await bot(me);
+    await bindingWhen(me, botId, (each) => each.provider === "codex");
+    expect(me.client.state.bots.find((bot) => bot.id === botId)).not.toHaveProperty("taskChoices");
+    await me.apply({
+      type: "changeBotAccount",
+      botId,
+      account: "claude:claude",
+      provider: "claude",
+      runsOnWas: { provider: "codex", account: "codex:codex" },
+      model: DEFAULT_MODEL,
+      effort: null,
+      stamp: stamp(me.client),
+    });
+    const sent = me.sockets
+      .flatMap((socket) => socket.sent)
+      .find((frame) => frame.kind === "bot.update");
+    expect(sent?.payload).toEqual({
+      botId,
+      agent: "claude",
+      subscription: "claude",
+      model: null,
+      effort: null,
+    });
+    await bindingWhen(me, botId, (each) => each.provider === "claude");
+  });
+
   it("#5968: Runs on switches only once the destination has a model", async () => {
     const own = {
       id: "bravo/large",
@@ -175,6 +240,12 @@ describe("bots' account bindings on the engine", () => {
         botId,
         account: "opencode:opencode",
         provider: "opencode",
+        runsOnWas: {
+          provider: "codex",
+          account: "codex:codex",
+          taskChoices: { total: 0, effortOnly: 0, mark: "" },
+          tasksAtReset: 0,
+        },
         model: DEFAULT_MODEL,
         effort: null,
         stamp: stamp(me.client),
