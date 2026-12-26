@@ -242,11 +242,9 @@ async function main(): Promise<Verdict> {
     });
     const targets = (await listed.json()) as {
       type: string;
-      url: string;
       webSocketDebuggerUrl: string;
     }[];
-    // Never the small window of a start that takes long, whose page is its own address.
-    return targets.find((t) => t.type === "page" && !t.url.startsWith("data:")) ?? null;
+    return targets.find((t) => t.type === "page") ?? null;
   });
   const page = await Page.open(target.webSocketDebuggerUrl);
   try {

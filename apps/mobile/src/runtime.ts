@@ -4,6 +4,8 @@
 import {
   AttachmentStore,
   createStore,
+  sha256Hex,
+  utf8Bytes,
   type BridgeCommand,
   type BridgeResultFor,
   type BridgeSession,
@@ -109,6 +111,8 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
+  opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
   answers?: IosHost["answers"];
   /**
@@ -184,13 +188,18 @@ export function startRuntime(): Runtime {
   const ios = createIosHost();
   arrangements = createArrangements(READS_STORE);
   if (ios.devEngine) return (runtime = createRuntime(ios, ios.devEngine));
-  const saved = ios.engineSessions
+  const sessions = ios.engineSessions
     .read()
-    .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null)
-    .map((joined) => createRuntime(ios, { joined }));
+    .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null);
+  // Kept files of sessions this phone no longer has, as after a restore from a backup, go.
+  ios.pickers.keptFolders(sessions.map(keptFolder));
+  const saved = sessions.map((joined) => createRuntime(ios, { joined }));
   machines.set(saved);
   return (runtime = saved[0] ?? createRuntime(ios, null));
 }
+
+/** The folder a session's drafts keep their files' copies in (`Pickers.keep`). */
+const keptFolder = (joined: EngineSession) => sha256Hex(utf8Bytes(sessionScope(joined)));
 
 function addMachine(ios: IosHost, joined: EngineSession, replaced?: Runtime) {
   const next = createRuntime(ios, { joined });
@@ -216,7 +225,8 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, answers } = ios;
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, opened, answers } =
+    ios;
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
@@ -273,6 +283,20 @@ function createRuntime(
   // its own item; the Simulator's engine and the app before any engine keep them while it runs.
   const scope = joined ? sessionScope(joined) : undefined;
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
+  // Files chosen for a draft go with it: kept with it across launches where it is, their copies in
+  // a folder of this session's own.
+  const attached = createAttached(
+    attachments,
+    pickers,
+    joined
+      ? {
+          drafts,
+          pickers,
+          folder: keptFolder(joined),
+          device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
+        }
+      : undefined,
+  );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
   // What the phone read, the bots it folded or unfolded, and the bots' names its notifications show
@@ -291,7 +315,8 @@ function createRuntime(
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      return forgetEngine(engine, joined.id, drop, dials)
+      // A computer that wasn't told would keep sending this phone's alerts.
+      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew())
         .catch(async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
@@ -307,6 +332,7 @@ function createRuntime(
         })
         .then(() => {
           void drafts.forget().catch(() => {});
+          attached.forget();
         });
     await drop();
     client.stop();
@@ -320,6 +346,7 @@ function createRuntime(
       keepMachine(READS_STORE, scope!, null);
       void ios.engineSessions.forget(joined).catch(() => {});
       void drafts.forget().catch(() => {});
+      attached.forget();
       forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
       if (machines.get().length > 1) removeMachine(ios, shown);
     });
@@ -393,7 +420,6 @@ function createRuntime(
     if (command.type === "sendMessage" || command.type === "createTask") push?.sent();
     return result;
   };
-  const attached = createAttached(attachments, pickers);
   const questions = createQuestionDrafts(client.store);
 
   const profilePictures = createStore<readonly ProfilePictureSave[]>([]);
@@ -511,6 +537,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
     // takes none.
@@ -556,6 +583,11 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
     pasted: () => () => {},
     read: unavailable,
     write: unavailable,
+    keep: () => {
+      throw new Error(SAMPLE_READ_ONLY);
+    },
+    kept: () => [],
+    keptFolders: () => {},
     remove: () => {},
     sweep: () => {},
   };

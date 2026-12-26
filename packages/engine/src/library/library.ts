@@ -19,7 +19,7 @@ import {
   SKILL_NAME_REFUSED,
 } from "../bots/skill-edits.ts";
 import { keepShared } from "../bots/changes.ts";
-import { createCopies, type LibraryCopies } from "./copies.ts";
+import { createCopies, libraryOnUnchecked, type LibraryCopies } from "./copies.ts";
 import {
   LIBRARY_SKILL_FILES_MAX,
   givesWay,
@@ -234,7 +234,8 @@ export function createLibrary(options: {
       .filter((id) => botId === undefined || id === botId);
   /**
    * The bots whose own skill of the name gives way, or a refusal naming those a person hasn't said it
-   * for. One that is the shared one in every file asks nothing.
+   * for. One that is the shared one in every file asks nothing. Refused too while a folder can't be
+   * looked in: nobody can say yes to what isn't known, and a run may not look again.
    */
   const givingWay = (
     botIds: readonly string[],
@@ -246,6 +247,11 @@ export function createLibrary(options: {
     if (asks.length > 0 && !archiveOwn) {
       const names = asks.map((botId) => record.view((state) => state.bot(botId))!.name);
       throw new OwnSkillRefusal(libraryOwnSkill(names, skill.name), asks);
+    }
+    for (const { botId, has } of own) {
+      if (typeof has !== "object") continue;
+      const { name } = record.view((state) => state.bot(botId))!;
+      throw new LibraryRefusal(libraryOnUnchecked(name, has.unchecked));
     }
     return own.filter(({ has }) => has !== undefined).map(({ botId }) => botId);
   };

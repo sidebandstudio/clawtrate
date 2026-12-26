@@ -598,6 +598,8 @@ describe("a bringing over's writes, on the connection they were asked on", () =>
 
   it.each([
     ["one it couldn't make", { botFailed: 1 }, ["pebble"]],
+    ["one whose folder was missing", { botMissing: 1 }, ["pebble"]],
+    ["one stopped part way", { folderReplaced: 1 }, ["pebble", "scout"]],
     ["two ready ones", {}, ["pebble", "scout"]],
   ])(
     "removes only bots a window may see, %s included, whatever it is asked",

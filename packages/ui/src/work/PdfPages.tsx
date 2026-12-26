@@ -27,9 +27,12 @@ import type { PdfFindControl } from "./ReaderFind.tsx";
 import { ARTIFACT_WORDS } from "./artifact.ts";
 import { keepPage, keptPage, type PlaceWhere, type Top } from "./read-places.ts";
 import {
+  allLayers,
   heldCopy,
   heldPages,
   pageOfEnd,
+  readSelection,
+  sameSelection,
   selectedPages,
   textGoes,
   type Selected,
@@ -521,16 +524,57 @@ export function PdfPageList({
     () => heldPages(selected, (page) => textChars.get(page) ?? 0, MAX_PDF_HELD_TEXT_CHARS),
     [selected, textChars],
   );
-  useEffect(() => {
+  const heldRef = useRef(held);
+  useLayoutEffect(() => {
+    heldRef.current = held;
+  });
+  const [copyNote, setCopyNote] = useState("");
+  const [copyLimit, setCopyLimit] = useState("");
+  useLayoutEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    let all: {
+      matches: ReturnType<typeof sameSelection>;
+      controller: AbortController;
+      done: ReturnType<typeof readSelection>;
+      text?: string | null;
+    } | null = null;
+    // Select all brackets the layers themselves. A passage instead ends inside their text.
+    // Read only for a selection with pages missing, and keep plain text instead of pinning
+    // every layer the person scrolls past.
+    const prepare = (range: Range | null) => {
+      if (all?.matches(range)) return all;
+      if (all) {
+        all.controller.abort();
+        all = null;
+        setCopyNote("");
+        setCopyLimit("");
+      }
+      if (!range || !allLayers(range, scroller)) return null;
+      if (scroller.querySelectorAll(".pdf-text:not(:empty)").length === shown) return null;
+      const controller = new AbortController();
+      const done = readSelection(file, shown, controller.signal);
+      all = { matches: sameSelection(range), controller, done };
+      done.then(
+        ({ text, from, cut }) => {
+          if (all?.done !== done) return;
+          all.text = text;
+          if (from > 1) setCopyLimit(ARTIFACT_WORDS.pdfSelectionCut(from, shown));
+          for (const page of cut) onTextCut(page);
+        },
+        () => {
+          if (all?.done !== done) return;
+          all.text = null;
+          setCopyNote("Couldn't read the PDF. Select all again to retry.");
+        },
+      );
+      return all;
+    };
     const onChange = () => {
-      const scroller = scrollerRef.current;
       const selection = document.getSelection();
+      const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
       const next =
-        !scroller ||
-        !selection ||
-        selection.isCollapsed ||
-        selection.rangeCount === 0 ||
-        !selection.getRangeAt(0).intersectsNode(scroller)
+        prepare(range) || !selection || !range || range.collapsed || !range.intersectsNode(scroller)
           ? null
           : selectedPages(
               pageOfEnd(selection.anchorNode, scroller, shown),
@@ -543,24 +587,58 @@ export function PdfPageList({
           : next,
       );
     };
-    document.addEventListener("selectionchange", onChange);
-    return () => document.removeEventListener("selectionchange", onChange);
-  }, [shown]);
-  // A selection longer than the text it may hold copies the held pages' text alone, within the
-  // budget: pages drawn near the view outside them have their text, and the native copy would
-  // take it too.
-  const heldRef = useRef(held);
-  useLayoutEffect(() => {
-    heldRef.current = held;
-  });
-  useEffect(() => {
+    // Give the clipboard its promise during Copy, while the gesture still counts. A later
+    // copy or cut, leaving the window, or changing the selection invalidates that promise.
+    let version = 0;
+    const invalidate = () => {
+      version++;
+      if (all && all.text === undefined) setCopyNote("");
+    };
     const onCopy = (event: ClipboardEvent) => {
-      const scroller = scrollerRef.current;
       const selection = document.getSelection();
-      const now = heldRef.current;
-      if (!scroller || !selection || selection.rangeCount === 0 || !now) return;
+      if (!selection?.rangeCount || !event.clipboardData || event.defaultPrevented) return;
       const range = selection.getRangeAt(0);
-      if (!event.clipboardData || !range.intersectsNode(scroller)) return;
+      if (!range.intersectsNode(scroller)) return;
+      const reading = prepare(range);
+      if (reading) {
+        event.preventDefault();
+        if (reading.text === null) return;
+        if (reading.text !== undefined) {
+          event.clipboardData.setData("text/plain", reading.text);
+          setCopyNote("");
+          return;
+        }
+        const mine = version;
+        const current = () => all === reading && mine === version;
+        const retry = () => {
+          void reading.done.then(
+            () => {
+              if (current()) setCopyNote("The PDF text is ready. Copy again.");
+            },
+            () => {},
+          );
+        };
+        if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+          setCopyNote("Reading the PDF to copy its text…");
+          return retry();
+        }
+        const data = reading.done.then(({ text }) => {
+          const live = document.getSelection();
+          if (!current() || !live?.rangeCount || !reading.matches(live.getRangeAt(0)))
+            throw new Error("The copy was cancelled.");
+          return new Blob([text], { type: "text/plain" });
+        });
+        // A browser can refuse the write before it ever waits for the data.
+        void data.catch(() => {});
+        try {
+          void navigator.clipboard.write([new ClipboardItem({ "text/plain": data })]).catch(retry);
+        } catch {
+          retry();
+        }
+        return;
+      }
+      const now = heldRef.current;
+      if (!now) return;
       // A selection held whole copies as the browser copies it, unless that would pass the
       // budget all the same: the cap holds on both paths.
       if (now.whole && selection.toString().length <= MAX_PDF_HELD_TEXT_CHARS) return;
@@ -574,9 +652,22 @@ export function PdfPageList({
       event.clipboardData.setData("text/plain", heldCopy(pieces, now, MAX_PDF_HELD_TEXT_CHARS));
       event.preventDefault();
     };
-    document.addEventListener("copy", onCopy);
-    return () => document.removeEventListener("copy", onCopy);
-  }, []);
+    const listeners = new AbortController();
+    const { signal } = listeners;
+    document.addEventListener("selectionchange", onChange, { signal });
+    window.addEventListener("copy", invalidate, { capture: true, signal });
+    window.addEventListener("cut", invalidate, { capture: true, signal });
+    window.addEventListener("blur", invalidate, { signal });
+    document.addEventListener("copy", onCopy, { signal });
+    return () => {
+      listeners.abort();
+      all?.controller.abort();
+      all = null;
+    };
+  }, [file, shown, onTextCut]);
+
+  const copyCut =
+    held && !held.whole ? ARTIFACT_WORDS.pdfSelectionCut(held.from + 1, held.to + 1) : copyLimit;
 
   const go = (index: number) => {
     const scroller = scrollerRef.current;
@@ -672,9 +763,14 @@ export function PdfPageList({
           {ARTIFACT_WORDS.pagesCut(total)}
         </p>
       )}
-      {held && !held.whole && (
+      {copyNote && (
+        <p className="reader-why artifact-cut" role="status">
+          {copyNote}
+        </p>
+      )}
+      {copyCut && (
         <p className="reader-why artifact-cut" data-testid="pdf-selection-cut">
-          {ARTIFACT_WORDS.pdfSelectionCut(held.from + 1, held.to + 1)}
+          {copyCut}
         </p>
       )}
       {textCut.length > 0 && (

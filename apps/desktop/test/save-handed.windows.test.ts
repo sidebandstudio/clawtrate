@@ -7,7 +7,7 @@ import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promi
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { writeNew, writePieces } from "../src/main/save.ts";
+import { writeExactly, writeNew, writePieces } from "../src/main/save.ts";
 
 /** The disk's own calls, as the main process gives them. */
 const disk = { readFile, writeFile, rename, rm, stat, open, link };
@@ -21,15 +21,15 @@ async function* pieces() {
 }
 const save = (target: string) => writePieces(disk, target, TEXT.length, pieces(), unmarked);
 
-/** Holds `path` open in another program that lets others read and write it, until `release`. */
-async function heldOpen(path: string) {
+/** Hold the file against renames, optionally refusing reads and writes too. */
+async function heldOpen(path: string, sharing: "ReadWrite" | "None" = "ReadWrite") {
   const program = join(
     process.env.SystemRoot ?? "C:\\Windows",
     "System32/WindowsPowerShell/v1.0/powershell.exe",
   );
   const script =
     "$ErrorActionPreference='Stop'\n" +
-    "$f=[IO.File]::Open($env:CLAWTRATE_HELD,'Open','ReadWrite','ReadWrite')\n" +
+    `$f=[IO.File]::Open($env:CLAWTRATE_HELD,'Open','ReadWrite','${sharing}')\n` +
     "[Console]::Out.WriteLine('held')\n" +
     "[void][Console]::In.ReadToEnd()\n" +
     "$f.Close()";
@@ -83,12 +83,63 @@ describe.runIf(process.platform === "win32")("saving a file a bot sent back on W
     const target = join(folder, "plan.txt");
     writeFileSync(target, "an older plan");
     const { release } = await heldOpen(target);
-    expect(await save(target)).toMatchObject({ status: "failed", target: "unchanged" });
+    expect(await save(target)).toEqual({
+      status: "failed",
+      message: "Another program may have this file open. Close it there and try again.",
+      target: "unchanged",
+    });
     expect(readFileSync(target, "utf8")).toBe("an older plan");
     expect(readdirSync(folder)).toEqual(["plan.txt"]);
     await release();
     expect(await save(target)).toEqual({ status: "saved", name: "plan.txt" });
     expect(readFileSync(target, "utf8")).toBe(TEXT);
+  }, 60_000);
+
+  it.each(["streamed file", "bot export"])(
+    "#6117: a %s saves when the other program releases its exclusive hold after the first rename",
+    async (kind) => {
+      const folder = tempDir("save-held-");
+      const name = kind === "bot export" ? "plan.clawtrate-bot.json" : "plan.txt";
+      const target = join(folder, name);
+      writeFileSync(target, "earlier");
+      const { release } = await heldOpen(target, "None");
+      let refused = 0;
+      const fs = {
+        ...disk,
+        async rename(from: string, to: string) {
+          try {
+            await rename(from, to);
+          } catch (error) {
+            if (++refused === 1) await release();
+            throw error;
+          }
+        },
+      };
+      const result =
+        kind === "bot export"
+          ? await writeExactly(fs, target, Buffer.from(TEXT), unmarked)
+          : await writePieces(fs, target, TEXT.length, pieces(), unmarked);
+      expect(refused).toBeGreaterThan(0);
+      expect(result).toEqual({ status: "saved", name });
+      expect(readFileSync(target, "utf8")).toBe(TEXT);
+      expect(readdirSync(folder)).toEqual([name]);
+    },
+    60_000,
+  );
+
+  it("#6117: an exclusive hold leaves the previous file intact and explains how to save it", async () => {
+    const folder = tempDir("save-held-");
+    const target = join(folder, "plan.txt");
+    writeFileSync(target, "earlier");
+    const { release } = await heldOpen(target, "None");
+    expect(await save(target)).toEqual({
+      status: "failed",
+      message: "Another program may have this file open. Close it there and try again.",
+      target: "unknown",
+    });
+    await release();
+    expect(readFileSync(target, "utf8")).toBe("earlier");
+    expect(readdirSync(folder)).toEqual(["plan.txt"]);
   }, 60_000);
 
   it("#2111: files saved together never go over one whose name differs only by case", async () => {

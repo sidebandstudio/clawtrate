@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { readdirSync, realpathSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { normalizeAgentId } from "./agent-id.ts";
@@ -16,7 +15,9 @@ import {
   type HomePolicy,
   type Root,
 } from "./roots.ts";
+import { homeId as homeIdOf } from "./home-ids.ts";
 import { readSchedules } from "./schedules.ts";
+import { sameFolder } from "./same-folder.ts";
 import { readSkills } from "./skills.ts";
 import type {
   GoneReason,
@@ -83,7 +84,7 @@ type Context = {
  */
 export function readOpenClawHome(dir: string, options: ReadOptions = {}): OpenClawHomeRead {
   const skipped: Skipped[] = [];
-  const homeId = createHash("sha256").update(realpathSync(dir)).digest("hex").slice(0, 16);
+  const homeId = homeIdOf(dir);
   const gaveUp: GaveUp = new Set();
   const context: Context = { dir, homeId, policy: homePolicy(dir), options, skipped, gaveUp };
   const config = readConfig(dir, skipped);
@@ -369,7 +370,8 @@ function readBot(
   const given = entry.agentDir !== undefined && "path" in agentDir ? agentDir.path : undefined;
   // Set to the default folder itself: read once.
   const moved =
-    given !== undefined && realOrSelf(given) !== realOrSelf(join(dir, `agents/${id}/agent`))
+    given !== undefined &&
+    !sameFolder(realOrSelf(given), realOrSelf(join(dir, `agents/${id}/agent`)))
       ? given
       : undefined;
   const chats =

@@ -35,6 +35,7 @@ import {
   onDevice,
   parseClockText,
   QUIET_HOURS_NOTE,
+  useBotNotificationSaves,
   useNotificationsSnapshot,
 } from "../notify.ts";
 import {
@@ -106,7 +107,6 @@ export function NotificationsPage({
   const [pendingEnabled, setPendingEnabled] = useState<boolean | null>(null);
   const [pending, setPending] = useState<QuietHours | null>(null);
   const [failed, setFailed] = useState(false);
-  const [botError, setBotError] = useState<{ botId: string; text: string } | null>(null);
   const now = new Date(useMinuteClock());
   const deviceSwitch = useRef<HTMLButtonElement>(null);
   const field = useUntilField((whose) => {
@@ -115,6 +115,7 @@ export function NotificationsPage({
     return bots.some((bot) => bot.id === whose) ? botOffUntil(snapshot, whose) : undefined;
   });
   // Only the newest change puts a row back or clears what it shows.
+  const botSaves = useBotNotificationSaves(host, field.refused);
   const enabledChanges = useRef(0);
   const changes = useRef(0);
   if (!host || !snapshot) return null;
@@ -162,11 +163,6 @@ export function NotificationsPage({
       },
     );
   };
-  const botFailed = (bot: Bot) => (failure: unknown) =>
-    setBotError({
-      botId: bot.id,
-      text: `Couldn't keep this for ${bot.name}: ${failure instanceof Error ? failure.message : String(failure)}`,
-    });
   /** Says one off for a while: once it is kept, or, with its time field open, on leaving that. */
   const speak = (bot: Bot | null) => (until: number) =>
     announce(
@@ -175,13 +171,15 @@ export function NotificationsPage({
   /** One off for a while, a bot or this device (null); its end, or null where it wasn't kept. */
   const pause = (bot: Bot | null, offFor: OffFor): Promise<number | null> => {
     setFailed(false);
-    setBotError(null);
-    return host.setOffFor(bot ? { botId: bot.id } : "device", offFor).then(
-      (kept) => (bot ? botOffUntil(kept, bot.id) : (kept.forAWhile?.device ?? null)),
-      (failure: unknown) => {
-        field.refused();
-        if (bot) botFailed(bot)(failure);
-        else setFailed(true);
+    if (bot)
+      return botSaves
+        .save(bot.id, host.setOffFor({ botId: bot.id }, offFor), bot.name)
+        .then((kept) => kept && botOffUntil(kept, bot.id));
+    return host.setOffFor("device", offFor).then(
+      (kept) => kept.forAWhile?.device ?? null,
+      () => {
+        field.refused(DEVICE);
+        setFailed(true);
         return null;
       },
     );
@@ -194,15 +192,11 @@ export function NotificationsPage({
     });
   };
   const saveBot = (bot: Bot, on: boolean) => {
-    setBotError(null);
     field.close();
-    void host
-      .setBot(bot.id, on)
-      .then(
-        () =>
-          announce(on ? `Notifications on for ${bot.name}` : `Notifications off for ${bot.name}`),
-        botFailed(bot),
-      );
+    void botSaves.save(bot.id, host.setBot(bot.id, on), bot.name).then((kept) => {
+      if (kept)
+        announce(on ? `Notifications on for ${bot.name}` : `Notifications off for ${bot.name}`);
+    });
   };
   const time = (which: "from" | "to", label: string) => (
     <label className="quiet-hours-time">
@@ -386,9 +380,9 @@ export function NotificationsPage({
                             speak={speak(bot)}
                           />
                         )}
-                        {botError?.botId === bot.id && (
+                        {botSaves.errors.has(bot.id) && (
                           <p className="b-field-error" role="alert">
-                            {botError.text}
+                            {botSaves.errors.get(bot.id)}
                           </p>
                         )}
                       </>

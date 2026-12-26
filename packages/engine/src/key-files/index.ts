@@ -45,13 +45,15 @@ export function keyKindByName(parts: readonly string[]): Found {
 /**
  * The kind of key file the file at `parts`, with these bytes, is; undefined for any other file, and
  * "unreadable" for one that can't be judged, or not within `MAX_WORK_MS` of work and what is `left`
- * for the files it is kept with.
+ * for the files it is kept with. `isStopped` is asked each time the check gives way: once it says so,
+ * the check ends there with "stopped", and nothing is known of the file.
  */
 export async function keyKindOf(
   parts: readonly string[],
   bytes: Uint8Array,
   left: WorkLeft = workTogether(),
-): Promise<Found> {
+  isStopped: () => boolean = () => false,
+): Promise<Found | "stopped"> {
   const whole = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const work = kindOf(parts, whole, 0, roomToUnpack());
   const end = left.ms - MAX_WORK_MS;
@@ -68,6 +70,7 @@ export async function keyKindOf(
       left.ms -= performance.now() - from;
     }
     await new Promise<void>((resolve) => setImmediate(resolve));
+    if (isStopped()) return "stopped";
   }
   return "unreadable";
 }

@@ -246,6 +246,51 @@ it("#1691: a run the engine holds in its turn, with no running time, says it run
   expect(tree()).toContain("Running once. It stays paused.");
 });
 
+it("#1691: an active routine shows Starting only on the button and still announces it", async () => {
+  onEngine = true;
+  const pending = deferred<unknown>();
+  send.mockImplementation((command) =>
+    command.type === "runRoutineNow" ? pending.promise : Promise.resolve(EMPTY),
+  );
+  await render(fixture(true));
+  vi.mocked(AccessibilityInfo.announceForAccessibilityWithOptions).mockClear();
+  await press(labels("Run now")[0]!);
+  expect(labels("Starting…")).toHaveLength(1);
+  expect(
+    view!.root.findAllByType(nativeType("Text")).map((node) => node.props.children),
+  ).not.toContain("Starting…");
+  expect(AccessibilityInfo.announceForAccessibilityWithOptions).toHaveBeenCalledWith("Starting…", {
+    queue: true,
+  });
+  await act(async () => pending.resolve({ status: "refused", error: "Busy." }));
+  expect(tree()).toContain("Couldn't start a run: Busy.");
+});
+
+it("#1691: confirming a lost start after reconnect refreshes history without saying Queued again", async () => {
+  onEngine = true;
+  const state = fixture(true);
+  send.mockResolvedValue(EMPTY);
+  await render(state);
+  send.mockResolvedValueOnce({ status: "unknown", error: "Reply lost." });
+  await press(labels("Run now")[0]!);
+  send.mockResolvedValue({ runs: [{ ...run(NOW), turn: "done" }], nextOffset: null });
+  await render({
+    ...state,
+    connection: { ...state.connection, connectedAt: NOW + 1 },
+    routines: {
+      ...state.routines,
+      listedOn: 4,
+      routines: [{ ...active, lastRunAt: NOW, lastStatus: "ok" }],
+    },
+  });
+  send.mockClear();
+  send.mockResolvedValueOnce({ status: "started", runId: null, retried: true });
+  await press(labels("Run now")[0]!);
+  expect(tree()).not.toContain("Queued");
+  expect(tree()).toContain("Done");
+  expect(send).toHaveBeenLastCalledWith({ type: "readRoutineRuns", id: active.id, offset: 0 });
+});
+
 it("F-351: a queue reply arriving after a fast run leaves the confirmed result visible", async () => {
   const state = fixture(true);
   const pending = deferred<unknown>();

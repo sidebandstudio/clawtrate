@@ -40,6 +40,7 @@ import {
   WayInRow,
 } from "../src/OtherComputer.tsx";
 import { Settings } from "../src/Settings.tsx";
+import { stopWords } from "../src/setup/machine-words.ts";
 import { namesNone } from "../src/setup/WhereBotsLive.tsx";
 import { StatusStrip, stripFor } from "../src/StatusStrip.tsx";
 
@@ -549,18 +550,62 @@ describe("Settings › Machines", () => {
     expect(off).toContain("Can't reach studio.");
   });
 
-  it("covers the window while its bots load, and with no way back to an empty Mac", () => {
-    const cover = (connection: ConnectionState) =>
-      unescape(
-        renderToStaticMarkup(
-          createElement(BridgeProvider, {
-            bridge: bridgeOf({ ...initialState, connection }),
-            children: createElement(OtherComputerCover, {
-              state: { connection, discovery: initialState.discovery },
-            }),
+  const cover = (connection: ConnectionState) =>
+    unescape(
+      renderToStaticMarkup(
+        createElement(BridgeProvider, {
+          bridge: bridgeOf({ ...initialState, connection }),
+          children: createElement(OtherComputerCover, {
+            state: { connection, discovery: initialState.discovery },
           }),
-        ),
-      );
+        }),
+      ),
+    );
+
+  it("#6053: the window gives the add steps for a locked SSH key and an open chat points to them", () => {
+    const refused = (here: string, gaveUp: WaitGaveUp) =>
+      studio({
+        status: "reconnecting",
+        otherComputer: { name: "studio", host: "box", current: true, here },
+        machine: {
+          kept: { name: "studio", current: true, revoked: false, removal: null },
+          run: null,
+        },
+        wait: { since: 1, failed: 1, gaveUp },
+      });
+    const connection = refused("this PC", { why: "sign-in-failed", passphrase: true });
+    const result = { state: "sign-in-failed", why: "passphrase" };
+    const add = stopWords(
+      { name: "studio", step: "connected", status: "stopped", results: {} },
+      { call: "reach", result },
+      "this PC",
+      false,
+    );
+    const html = cover(connection);
+    const text = html.replace(/<[^>]+>/g, "");
+    expect(text).toContain(add.title);
+    expect(text).toContain(lineText(add.line!));
+    expect(text).toContain(lineText(add.info!));
+    expect(text).toContain(add.code!);
+    expect(html).toContain('aria-label="Copy command"');
+    expect(html).toContain(">Try again<");
+    expect(html).not.toContain("Terminal");
+    const strip = (connection: ConnectionState) =>
+      stripFor({ ...initialState, connection }, "dropped", null, "unreached");
+    expect(strip(connection)).toMatchObject({
+      text: "Your SSH key for studio needs its passphrase",
+      more: null,
+      action: "computer",
+    });
+    for (const here of ["this Mac", "this computer", "this PC"]) {
+      const unknown = refused(here, { why: "sign-in-failed" });
+      const line = "Check that ssh box works in Terminal, then press Try again.";
+      expect(cover(unknown).replace(/<[^>]+>/g, "")).toContain(line);
+      expect(strip(unknown)).toMatchObject({ more: line, action: "tryAgain" });
+    }
+  });
+
+  it("covers the window while its bots load, and with no way back to an empty Mac", () => {
     const opening = cover(studio({ status: "connecting", wait: { since: Date.now(), failed: 0 } }));
     expect(opening).toContain(">Loading your bots<");
     expect(opening).toContain("Connecting to studio…");

@@ -442,6 +442,24 @@ describe("a Word document read into plain kinds", () => {
     expect(doc.left).toContain("changes");
   });
 
+  it("#1517: a Word table drops a column deleted with Track Changes and keeps cells deleted only in earlier properties", async () => {
+    const cell = (text: string, properties = "") =>
+      `<w:tc><w:tcPr>${properties}</w:tcPr>${para(run(text))}</w:tc>`;
+    const deleted = (id: number) => `<w:cellDel w:id="${id}" w:author="Editor"/>`;
+    const previous = `<w:tcPrChange w:id="3" w:author="Editor"><w:tcPr>${deleted(4)}</w:tcPr></w:tcPrChange>`;
+    const body = `<w:tbl>
+      <w:tr>${cell("Trail")}${cell("Crew", deleted(1))}${cell("Day")}</w:tr>
+      <w:tr>${cell("Ridge loop")}${cell("North", deleted(2))}${cell("Monday", previous)}</w:tr>
+    </w:tbl>`;
+    const doc = await readDocx(zip(docxFiles({ body, deflate })));
+    const table = doc.blocks.find((block) => block.kind === "table");
+    expect(table?.rows.map((row) => row.cells.map((each) => textOf(each.blocks)))).toEqual([
+      ["Trail", "Day"],
+      ["Ridge loop", "Monday"],
+    ]);
+    expect(DOCX_WORDS.left(doc.left)).toBe("Tracked changes are shown as accepted.");
+  });
+
   it("F-650: a paragraph set to start a page starts one, except the document's first", async () => {
     const before = "<w:pageBreakBefore/>";
     const body = [

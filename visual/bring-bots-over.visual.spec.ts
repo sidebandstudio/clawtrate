@@ -411,12 +411,12 @@ async function holdFolderPicker(page: Page) {
       });
     host.clawtrateFixture.setState((state) => ({ ...state }));
   });
-  return () =>
-    page.evaluate(async () => {
-      (window as unknown as { pick: (path: string) => void }).pick("/Volumes/Backup/openclaw");
+  return (path = "/Volumes/Backup/openclaw") =>
+    page.evaluate(async (path) => {
+      (window as unknown as { pick: (path: string) => void }).pick(path);
       // Let the picker continuation run before counting requests that it could have sent.
       await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    }, path);
 }
 
 const chosenPaths = (page: Page) =>
@@ -983,6 +983,31 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("left-unsupported"));
       });
 
+      test("#2112: bots whose own folder is missing or can't be confirmed, named, with what helps", async ({
+        page,
+      }) => {
+        // Juniper's folder was swapped part way; Marlow and Pip got nothing.
+        const doubt = [{ folderReplaced: 1 }, { botMissing: 1 }, { botUnconfirmed: 1 }];
+        const left: ImportResult = {
+          ...DONE,
+          bots: DONE.bots.map((bot, at) => ({
+            ...bot,
+            left: at === 0 ? {} : doubt[at - 1]!,
+            ...(at > 1 && { botId: null, came: {}, paused: 0 }),
+          })),
+        };
+        const opened = await bringing(page, theme);
+        await answers(page, { importResult: left });
+        await running(page, null);
+        await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
+        await opened.getByRole("button", { name: "3 things stayed behind" }).click();
+        await expect(opened.getByTestId("bring-left")).toHaveText([
+          /^Folders of some bots are missingJuniper, MarlowNothing more was changed in any folder/,
+          /^A bot's folder can't be confirmedPipClawtrate can't tell whether the folder is this bot's/,
+        ]);
+        await picture(page, name("left-folders"));
+      });
+
       test("two homes of one product, named apart", async ({ page }) => {
         const opened = await sheet(page, theme, { hermes: false, two: true });
         await expect(opened.getByTestId("bring-source")).toHaveText([
@@ -1299,6 +1324,20 @@ for (const theme of ["dark", "light"] as const) {
             "That folder can't be used. Choose an OpenClaw or Hermes folder your user owns.",
           );
           await picture(page, name("folder-refused"));
+        });
+
+        test("#2112: a folder chosen on Windows says it isn't available there yet, and the engine isn't asked", async ({
+          page,
+        }) => {
+          const opened = await sheet(page, theme, { folder: true });
+          const finish = await holdFolderPicker(page);
+          await opened.getByRole("button", { name: "Choose folder" }).click();
+          await finish("D:\\Bot Archive\\.openclaw");
+          await expect(opened.getByTestId("bring-folder-note")).toHaveText(
+            "Bringing bots over from a folder you choose isn't available on Windows yet.",
+          );
+          expect(await chosenPaths(page)).toEqual([]);
+          await picture(page, name("folder-windows"));
         });
 
         test("a chosen folder with no bots", async ({ page }) => {

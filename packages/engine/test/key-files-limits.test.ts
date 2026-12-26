@@ -130,6 +130,22 @@ describe("the key check ends on every file", () => {
     expect(await check()).toBeUndefined();
   });
 
+  it("#2112: a check that is stopped ends the next time it gives way, and never says the file holds no key", async () => {
+    // A clock on which the check gives way after each step.
+    const now = performance.now.bind(performance);
+    let ahead = 0;
+    performance.now = () => now() + (ahead += 10);
+    onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
+    const lines = Buffer.from("a: b\n".repeat(200));
+    let asked = 0;
+    const check = (at: number) =>
+      keyKindOf(["a.yaml"], lines, workTogether(), () => (asked += 1) === at);
+    expect(await check(2)).toBe("stopped");
+    expect(asked).toBe(2);
+    expect(await check(0)).toBeUndefined();
+    expect(asked).toBeGreaterThan(4);
+  });
+
   it("#2112: other work goes on while a large file is checked", async () => {
     let turns = 0;
     let done = false;

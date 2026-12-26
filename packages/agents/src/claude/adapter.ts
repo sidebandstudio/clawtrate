@@ -300,6 +300,8 @@ export class ClaudeAdapter implements AgentAdapter {
       await goodVersion();
     }
     const said = asked && { said: await asked };
+    // The session starts the program as it is made: not for a turn stopped during the waits above.
+    input.signal?.throwIfAborted();
     return new ClaudeSession(input, {
       executable,
       run,
