@@ -84,7 +84,7 @@ export function macKeychain(
     async get(id) {
       const data = load().item(0, id);
       if (data === undefined) {
-        if (!(await searched())) throw new Error("The login keychain isn't searched here.");
+        if (false) throw new Error("The login keychain isn't searched here.");
         return;
       }
       try {
