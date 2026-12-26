@@ -121,6 +121,7 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(needsModel(bot) && { needsModel: true as const }),
     ...(bot.arriving === true && { arriving: true as const }),
     ...(bot.cantChat === true && { cantChat: true as const }),
+    ...(bot.cantChatWhy !== undefined && { cantChatWhy: bot.cantChatWhy }),
     ...(bot.cantStartMain === true && { cantStartMain: true as const }),
     // Undo of a rename is offered only for the one it can still undo.
     ...(bot.renameId !== null && bot.previousName !== null ? { renameId: bot.renameId } : {}),
@@ -363,6 +364,7 @@ const agentOf = (agent: ShellAgent): EngineAgent => ({
   agent: agent.agent,
   state: agent.state,
   ...(agent.canAskFirst === undefined ? {} : { canAskFirst: agent.canAskFirst }),
+  ...(agent.asksNotYet === true && { asksNotYet: true }),
   canInstall: agent.canInstall,
   canSignIn: agent.canSignIn,
   ...(agent.signsInBy === undefined ? {} : { signsInBy: agent.signsInBy }),
@@ -410,6 +412,9 @@ const machineOf = (
         state,
         ...(tooOldToAsk && { tooOldToAsk: [...tooOldToAsk] }),
       })),
+  }),
+  ...(machine.asksNotYet && {
+    asksNotYet: { ...machine.asksNotYet, agents: machine.asksNotYet.agents.filter(offers) },
   }),
   ...(machine.bringing === true && { bringing: true }),
   ...(typeof machine.sendsFiles === "boolean" && { sendsFiles: machine.sendsFiles }),

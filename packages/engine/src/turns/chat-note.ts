@@ -213,8 +213,9 @@ export function chatNoteEvents(
   const waiting = [...state.waitingMessages(chat.taskId)].filter(
     (id) => state.message(id)?.fromTask === undefined,
   );
+  const ungiven = [...waiting, ...state.stoppedUngiven(chat.taskId)];
   const given = state.chatNotesGiven(chat.taskId, target.id);
-  const without = [...waiting, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
+  const without = [...ungiven, ...given.flatMap(({ read }) => read.map(({ id }) => id))];
   const found = state.saidInChat(chat, without, HANDOFF_READ_MESSAGES + 1);
   const entries = found
     .slice(-HANDOFF_READ_MESSAGES)
@@ -241,7 +242,7 @@ export function chatNoteEvents(
   const left = entries.length - kept.length;
   const counts = { messages: kept.length, left, ...(more && { more: true as const }) };
   const chatGiven: ChatGiven = { kind: "team-chat-given", ...counts };
-  const { said, ...speaker } = chatSpeaker(state, chat.taskId, waiting, chat.name);
+  const { said, ...speaker } = chatSpeaker(state, chat.taskId, ungiven, chat.name);
   const googleFrom = googleReadOnly(
     state,
     kept.flatMap(({ id }) => writtenIn(state, chat.taskId, id) ?? []),
@@ -288,9 +289,13 @@ export function chatNoteText(
       "message you are given needs it.";
     return [HISTORY_OPEN, why, HISTORY_CLOSE].join("\n\n");
   }
-  const entries = note.read.flatMap(
-    (each) => entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? [],
-  );
+  // Stopped since, before any program had it.
+  const ungiven = state.stoppedUngiven(note.chatId);
+  const entries = note.read
+    .filter(({ id }) => !ungiven.has(id))
+    .flatMap(
+      (each) => entryOf(state, note.chatId, each, { reader, taskId: note.taskId }, elsewhere) ?? [],
+    );
   if (entries.length > 0) {
     return fitHandoff({ ...PARTS, intro: introOf(note), entries, timeZone })?.text;
   }

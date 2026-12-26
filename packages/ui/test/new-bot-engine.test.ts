@@ -328,6 +328,65 @@ describe("New bot on the engine", () => {
     expect(create(held)).toContain("disabled");
   });
 
+  describe("with an OpenCode whose bots can't ask before changes on its computer yet", () => {
+    const list = [
+      CODEX,
+      account("opencode:opencode", {
+        ...{ title: "OpenCode", detail: "Through OpenCode on this PC.", status: "ok" },
+        asksNotYet: true,
+      }),
+    ];
+    const models = { accounts: { models: [model("opencode", "OpenCode picks")] } };
+    const FACT = "Asking before changes doesn&#x27;t work with OpenCode on Windows yet.";
+    const choices = (html: string) =>
+      [...html.matchAll(/<button[^>]*role="radio"[^>]*>/g)]
+        .map(([tag]) => ({
+          name: /aria-label="([^"]*)"/.exec(tag)?.[1],
+          checked: tag.includes('aria-checked="true"'),
+          off: / disabled=""/.test(tag),
+        }))
+        .filter(({ name }) => name === "Ask me first" || name === "Let it work without asking");
+
+    it("New bot keeps Ask me first in sight and off, says why, and waits for the person to choose", () => {
+      const on = (permissions?: "ask" | "full") =>
+        draw({ engine: true, chosen: "opencode:opencode", permissions }, list, models);
+      for (const permissions of [undefined, "ask"] as const) {
+        const html = on(permissions);
+        expect(html).toContain(`${FACT} Choose another agent, or give Ada full access.`);
+        // Nothing is chosen in its place.
+        expect(choices(html)).toEqual([
+          { name: "Ask me first", checked: false, off: true },
+          { name: "Let it work without asking", checked: false, off: false },
+        ]);
+        expect(create(html)).toContain("disabled");
+        expect(html).not.toContain('data-testid="agent-update"');
+      }
+      const full = on("full");
+      expect(full).toContain(FACT);
+      expect(full).not.toContain("Choose another agent");
+      expect(choices(full).map(({ checked }) => checked)).toEqual([false, true]);
+      expect(create(full)).not.toContain("disabled");
+      // Another agent has both, as before.
+      const other = draw({ engine: true, chosen: "codex:codex" }, list, models);
+      expect(other).not.toContain(FACT);
+      expect(choices(other)).toEqual([
+        { name: "Ask me first", checked: true, off: false },
+        { name: "Let it work without asking", checked: false, off: false },
+      ]);
+    });
+
+    it("first setup has the same choice there, and nowhere else", () => {
+      const html = draw({ engine: true, first: true }, [list[1]!], models);
+      expect(html).toContain(`${FACT} Choose another agent, or give Juniper full access.`);
+      expect(choices(html).map(({ checked, off }) => [checked, off])).toEqual([
+        [false, true],
+        [false, false],
+      ]);
+      expect(create(html)).toContain("disabled");
+      expect(choices(draw({ engine: true, first: true }))).toEqual([]);
+    });
+  });
+
   describe("with an OpenCode too old", () => {
     const old = (programNeeds: "runs" | "asks") =>
       account("opencode:opencode", {

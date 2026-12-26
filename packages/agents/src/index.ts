@@ -1,5 +1,6 @@
 export type * from "./adapter.ts";
 export {
+  asksNotYet,
   COULD_NOT_LOOK,
   ASK_PARTS,
   FOLDER_PARTS,
@@ -67,6 +68,7 @@ export {
   unusedSkills,
 } from "./claude/plain.ts";
 export {
+  AsksNotYetError,
   CantAnswerOnlyError,
   CantAskEveryTimeError,
   RULES_NOT_TAKEN,

@@ -975,6 +975,20 @@ describe("#1458 a bot whose making stopped half way", () => {
     expect(me.client.bot(outcome.plan.botId)).toMatchObject({ model: null, effort: null });
   });
 
+  it("a bot from a file asks before changes, and has full access only where the person chose it", async () => {
+    const { me, store, session } = await setUp();
+    const add = async (name: string, chosen: { permissions?: "full" }) => {
+      const outcome = await session.apply({
+        ...{ type: "importBot", attachmentId: attach(store, FILE), stamp: read(me), name, job: "" },
+        ...chosen,
+      });
+      if (outcome.kind !== "made") throw new Error(`not made: ${JSON.stringify(outcome)}`);
+      return me.client.bot(outcome.plan.botId)?.permissions;
+    };
+    expect(await add("Robin", {})).toBe("ask");
+    expect(await add("Finch", { permissions: "full" })).toBe("full");
+  });
+
   it("#1458: while the agent has given no list of its models, a file's model can't be checked", async () => {
     const { address } = await engine([], { look: async () => ({ found: true, signedIn: true }) });
     const me = await peer(address);

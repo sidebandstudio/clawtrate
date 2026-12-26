@@ -10,6 +10,7 @@ export function BotAskFirst({
   permissions,
   admin,
   cant = null,
+  notYet = null,
   without = null,
   changed,
   save,
@@ -20,6 +21,8 @@ export function BotAskFirst({
   admin: boolean;
   /** Why this bot can't ask as its program is now, in place of what the switch does. */
   cant?: string | null;
+  /** That its agent can't ask where the bot works yet: then it can be turned off, never on. */
+  notYet?: string | null;
   /** What the bot works without while it asks, after what the switch does. */
   without?: string | null;
   /** Who last changed it, after what it does. */
@@ -39,12 +42,12 @@ export function BotAskFirst({
       line={
         error ??
         [
-          cant ?? askFirstLine(name),
-          ...(without === null || cant !== null || going === false ? [] : [without]),
+          notYet ?? cant ?? askFirstLine(name),
+          ...(without === null || (notYet ?? cant) !== null || going === false ? [] : [without]),
           ...(changed === null ? [] : [`${changed}.`]),
         ].join(" ")
       }
-      disabled={!admin || going !== null}
+      disabled={!admin || going !== null || (notYet !== null && permissions !== "ask")}
       onSwitch={(next) => {
         setError(null);
         setGoing(next);

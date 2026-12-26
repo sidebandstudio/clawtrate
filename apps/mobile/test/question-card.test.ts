@@ -439,6 +439,40 @@ describe("a question with more than four options (#3222)", () => {
   });
 });
 
+describe("a question with several answers", () => {
+  it("#1903: how many are chosen stands before Send answer, at the left", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], several: true }, ASKING[1]]);
+    const drawn = await asking.draw();
+    const order = () =>
+      drawn.renderer.root
+        .findAll(({ type, props }) => typeof type === "string" && typeof props.testID === "string")
+        .map(({ props }) => String(props.testID))
+        .filter((id) => ["question-progress", "question-send"].includes(id));
+    expect([...new Set(order())]).toEqual(["question-progress", "question-send"]);
+    expect(textOf(one(drawn, "question-progress"))).toBe("Nothing chosen yet");
+    await press(option(drawn, "A"));
+    await press(option(drawn, "C"));
+    expect(textOf(one(drawn, "question-progress"))).toBe("2 chosen");
+    const styles = [one(drawn, "question-progress").props.style].flat(9) as {
+      textAlign?: string;
+    }[];
+    expect(styles.map((style) => style?.textAlign)).not.toContain("center");
+  });
+
+  it("#6256: Send answer sends each one chosen, and a tap alone sends nothing", async () => {
+    const asking = await askedOnEngine([{ ...ASKING[0], several: true }, ASKING[1]]);
+    const drawn = await asking.draw();
+    await press(option(drawn, "A"));
+    await press(option(drawn, "C"));
+    expect(asking.sent()).toEqual([]);
+    await press(one(drawn, "question-send"));
+    await settle(() => asking.transcript().questions[0]?.status === "answered");
+    expect(asking.sent()).toMatchObject([{ answer: { optionIds: ["route-0", "route-2"] } }]);
+    const given = [ROUTES[0], ROUTES[2]];
+    expect(asking.transcript().questions[0]!.answers).toEqual({ answer: given });
+  });
+});
+
 describe("answering on the engine (F-113, F-303, F-302)", () => {
   it("F-113: a tap shows the choice at once and answers once; the card leaves, and the answer is your message under the question's muted line, which opens to the whole question", async () => {
     const asking = await askedOnEngine();

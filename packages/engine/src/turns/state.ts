@@ -316,6 +316,7 @@ function keptDetails(
   | "address"
   | "ruleAsked"
   | "secret"
+  | "several"
   | "unanswered"
   | "byOwner"
   | "t3Code"
@@ -325,7 +326,7 @@ function keptDetails(
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
   const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
-  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
+  const { unanswered, byOwner, t3Code, stopAsking, files, several, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
@@ -335,6 +336,7 @@ function keptDetails(
     ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
     ...(secret === true ? { secret: true as const } : {}),
+    ...(several === true ? { several: true as const } : {}),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
@@ -358,6 +360,7 @@ function detailsJson(payload: Record<string, unknown>): string | null {
     address,
     ruleAsked: ruleAsked === true ? true : undefined,
     secret: payload.secret === true ? true : undefined,
+    several: payload.several === true ? true : undefined,
     unanswered: undefined,
     accountsClosed: undefined,
     t3Code,
@@ -421,12 +424,15 @@ type TurnView = Pick<
   | "unfinishedTurns"
   | "givingAtStop"
   | "attempt"
+  | "everBegan"
   | "firstAttempt"
   | "recoveriesSince"
   | "turnStart"
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "stoppedUngiven"
+  | "keepsSaid"
   | "waitingTurns"
 >;
 
@@ -745,6 +751,11 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(turnId);
       return row === undefined ? undefined : toAttempt(row);
     },
+    everBegan: (turnId) =>
+      // `queued`: put back by a restart and not begun. Begun, an attempt never goes back to it.
+      db
+        .prepare("SELECT 1 FROM turn_attempts WHERE turn_id = ? AND phase <> 'queued' LIMIT 1")
+        .get(turnId) !== undefined,
     firstAttempt(turnId) {
       const row = db
         .prepare(
@@ -809,6 +820,25 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId, taskId)
           .map((row) => String(row.id)),
       ),
+    stoppedUngiven: (taskId) =>
+      new Set(
+        db
+          .prepare(
+            `SELECT messages.id FROM turns JOIN messages ON messages.id = turns.message_id
+             WHERE turns.task_id = ? AND messages.from_task IS NULL
+             GROUP BY messages.id HAVING max(turns.status <> 'stopped' OR ${HANDED}) = 0`,
+          )
+          .all(taskId)
+          .map((row) => String(row.id)),
+      ),
+    keepsSaid: (turnId) =>
+      db
+        .prepare(
+          `SELECT 1 FROM events WHERE task_id = (SELECT task_id FROM turns WHERE id = ?)
+             AND kind = 'turn.stopping' AND json_extract(payload_json, '$.turnId') = ?
+             AND json_extract(payload_json, '$.keepsSaid') = 1 LIMIT 1`,
+        )
+        .get(turnId, turnId) !== undefined,
     givingAtStop: () =>
       db
         .prepare(

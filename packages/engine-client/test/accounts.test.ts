@@ -237,6 +237,23 @@ describe("accounts' words on the engine", () => {
     expect(says(seen({ state: "ready" }, second))).toEqual([null, true]);
   });
 
+  it("OpenCode where its bots can't ask before changes yet says so to New bot, and can still be chosen", () => {
+    const seen = (more: Partial<ShellAgent>) => {
+      const shell = shellOf([subscription("opencode")], [agentRow("opencode", more)]);
+      return foldShell(foldAccounts(welcomedOn(MAC), shell, READ, 10), shell, READ);
+    };
+    const cant = seen({ state: "ready", asksNotYet: true });
+    expect(cant.engineAgents?.[0]).toMatchObject({ asksNotYet: true });
+    const [account] = cant.accounts.accounts;
+    expect(engineState(account!, "this PC")).toBeNull();
+    expect(cantAskLine(account!, "this PC", "Ada")).toBe(
+      "Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give Ada full access.",
+    );
+    const can = seen({ state: "ready" });
+    expect(can.engineAgents?.[0]).not.toHaveProperty("asksNotYet");
+    expect(cantAskLine(can.accounts.accounts[0]!, "this PC", "Ada")).toBeNull();
+  });
+
   it("#5658: an old OpenCode's row carries how it is updated, and where that stands", () => {
     const seen = (more: Partial<ShellAgent>) =>
       foldShell(

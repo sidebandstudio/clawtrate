@@ -20,6 +20,7 @@ import { mount, waitForScreen as waitFor } from "./fixtures/render.ts";
 import { sleep } from "./fixtures/waits.ts";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket } from "ws";
+import type { PermissionMode } from "../../../packages/agents/src/index.ts";
 import { engine, peer, SECRET, until } from "../../../packages/engine-client/test/engine.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { DeleteBotSheet } from "../src/components/DeleteBotSheet.tsx";
@@ -86,11 +87,18 @@ const SKILLS = [
  * A bot named Pip on garden-small, made through the phone's own engine client on an engine whose
  * agent lists `MODELS`; `prune` is a skill of the bot's own folder. Once `skills` is set, a task's
  * turn has run and the agent has said what it offers. With `decides`, its agent decides by itself
- * when it asks.
+ * when it asks. With `asksNotYet`, the bot was there before its agent stopped offering to ask, as one
+ * moved to Windows with its settings.
  */
 async function pip(
-  options: { skills?: boolean; turns?: Parameters<typeof engine>[0]; decides?: true } = {},
+  options: {
+    skills?: boolean;
+    turns?: Parameters<typeof engine>[0];
+    decides?: true;
+    asksNotYet?: true;
+  } = {},
 ) {
+  let modes: readonly PermissionMode[] = ["ask", "full-access"];
   const started = await engine(
     options.turns ?? [
       [
@@ -101,6 +109,15 @@ async function pip(
     {
       look: async () => ({ found: true, signedIn: true, models: MODELS }),
       ...(options.decides && { agent: { capabilities: { ownPermissions: true } } }),
+      ...(options.asksNotYet && {
+        agent: {
+          capabilities: {
+            get permissionModes() {
+              return modes;
+            },
+          },
+        },
+      }),
     },
   );
   // Every frame the phone's client sends the engine, as `peer` records them.
@@ -151,6 +168,11 @@ async function pip(
     await until(engineOf, (state) =>
       state.tasksByBot[botId]?.some((task) => task.key === key && task.status === "done"),
     );
+  }
+  if (options.asksNotYet) {
+    modes = ["full-access"];
+    await session.apply({ type: "refreshAccounts", fresh: true });
+    await until(engineOf, (state) => state.accounts.accounts.some((each) => each.asksNotYet));
   }
   const sent: BridgeCommand[] = [];
   runtime.mockReturnValue({
@@ -447,6 +469,22 @@ describe("a bot's profile on the engine", () => {
         connection: { ...state.connection, canManage: false },
       }));
     });
+    expect(modifierOf(toggle().props, "disabled")).toBe(true);
+  });
+
+  it("where the bot's agent can't ask yet, Ask before changes says why and can be turned off, and not on again", async () => {
+    const chosen = await pip({ asksNotYet: true });
+    const view = await profile(chosen);
+    const toggle = () => view.root.findByProps({ testID: "bot-ask-first" });
+    const says = (words: string) =>
+      view.root.findAll((node) => node.children.some((child) => child === words)).length > 0;
+    const fact = "Asking before changes doesn't work with Codex on Windows yet.";
+    expect(toggle().props.isOn).toBe(true);
+    expect(modifierOf(toggle().props, "disabled")).toBe(false);
+    expect(says(`${fact} Choose another agent, or give Pip full access.`)).toBe(true);
+    await act(async () => toggle().props.onIsOnChange(false));
+    await waitFor(() => chosen.client.state.bots[0]?.permissions === "full");
+    await waitFor(() => says(fact));
     expect(modifierOf(toggle().props, "disabled")).toBe(true);
   });
 

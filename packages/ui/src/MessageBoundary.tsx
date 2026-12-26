@@ -73,15 +73,19 @@ function inMarkdown(text: string, person: boolean): string[] {
 export function MessageWords({
   text,
   person = false,
+  plain: asText = false,
   bubble,
   children,
 }: {
   text: string;
+  /** The options a person chose (`TranscriptBlock.plain`): drawn here as text, line by line. */
+  plain?: boolean | undefined;
   /** Written by a person: its quotes stand above the words as text. */
   person?: boolean;
   bubble: (words: ReactNode) => ReactNode;
   children: ReactNode;
 }) {
+  if (asText) return <>{bubble(<p className="plain-words">{text}</p>)}</>;
   const plain = () => <PlainMessage text={text} bubble={bubble} />;
   if (inMarkdown(text, person).some((words) => nestingOf(words) > MAX_MARKDOWN_NESTING))
     return plain();

@@ -29,7 +29,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { TWO_CONNECTED } from "./devices/rows.ts";
+import { ASKS_NOT_YET, TWO_CONNECTED } from "./devices/rows.ts";
 import { flushToDrive } from "./schema.ts";
 import { birthTimesOwn } from "./subscriptions/home.ts";
 
@@ -836,12 +836,15 @@ export function restoreRecord(
             "INSERT OR IGNORE INTO main.machines_ended (token_hash, id) SELECT token_hash, id FROM aside.machines_ended",
           );
         }
-        // Which joins two computers have connected on, as the migrated record says it.
+        // Which joins two computers have connected on, and which computers' agents can't ask before
+        // changes yet, as the migrated record says it.
         if (hasTable(db, "main", "meta") && hasTable(db, "aside", "meta")) {
-          db.exec(`DELETE FROM main.meta WHERE key GLOB '${TWO_CONNECTED}*'`);
-          db.exec(
-            `INSERT INTO main.meta (key, value) SELECT key, value FROM aside.meta WHERE key GLOB '${TWO_CONNECTED}*'`,
-          );
+          for (const kept of [TWO_CONNECTED, ASKS_NOT_YET]) {
+            db.exec(`DELETE FROM main.meta WHERE key GLOB '${kept}*'`);
+            db.exec(
+              `INSERT INTO main.meta (key, value) SELECT key, value FROM aside.meta WHERE key GLOB '${kept}*'`,
+            );
+          }
         }
         const [before, after] = [headOf(db, "main"), headOf(db, "aside")];
         lost = Math.max(after - before, 0);

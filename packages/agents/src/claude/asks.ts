@@ -433,6 +433,7 @@ type Told = Pick<ToolOptions, "title" | "displayName" | "description">;
 interface Question {
   readonly question: string;
   readonly labels: readonly string[];
+  readonly several: boolean;
 }
 
 export class Asks {
@@ -1273,10 +1274,9 @@ export class Asks {
         questions.map((question, index) => {
           const id = single ? toolUseID : `${toolUseID}/${index + 1}`;
           const choices = question.labels.map((label, at) => ({ id: String(at + 1), label }));
-          const event = request(turnId, id, "question", question.question, [
-            ...choices,
-            DECLINE_OPTION,
-          ]);
+          const offered = [...choices, DECLINE_OPTION];
+          const more = question.several ? { several: true as const } : {};
+          const event = request(turnId, id, "question", question.question, offered, more);
           return this.#wait(event, true, options.signal);
         }),
       );
@@ -1813,7 +1813,7 @@ function request(
   options: readonly RequestOption[],
   extra: Pick<
     RequestEvent,
-    "action" | "itemId" | "within" | "text" | "textCut" | "ownerOnly" | "ruleAsked"
+    "action" | "itemId" | "within" | "text" | "textCut" | "ownerOnly" | "ruleAsked" | "several"
   > = {},
 ): RequestEvent {
   return { type: "request", turnId, id, kind, prompt, options, status: "open", ...extra };
@@ -1830,7 +1830,7 @@ function readQuestions(input: Record<string, unknown>): Question[] {
         typeof option === "object" && option ? Reflect.get(option, "label") : null,
       )
       .filter((label): label is string => typeof label === "string");
-    return [{ question, labels }];
+    return [{ question, labels, several: Reflect.get(entry as object, "multiSelect") === true }];
   });
 }
 

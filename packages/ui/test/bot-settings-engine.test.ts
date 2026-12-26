@@ -448,6 +448,33 @@ describe("Model and permissions", () => {
     expect(draw(true, "ready", bound())).not.toContain(line);
   });
 
+  it("a bot that asks where its agent can't yet has its switch on with the reason, and one with full access can't turn it on", () => {
+    const { accounts, ...more } = bound();
+    // Its program is too old to ask as well: an update of it wouldn't help here.
+    const both = { asksNotYet: true, programNeeds: "asks" } as const;
+    const cant = accounts.map((each) => ({ ...each, ...both }));
+    const row = { agent: "codex", state: "ready", programNeeds: "asks", canUpdate: true };
+    const engineAgents = [row as EngineAgent];
+    const drawn = (bot: Partial<Bot>) =>
+      draw(
+        ...([true, "ready", { ...more, accounts: cant }] as const),
+        ...[{ bot: { ...BOT, ...bot }, engineAgents }],
+      ).replaceAll("&#x27;", "'");
+    const fact = "Asking before changes doesn't work with Codex on Windows yet.";
+    const asks = drawn({ permissions: "ask" });
+    expect(asks).toContain(`${fact} Choose another agent, or give Ada full access.`);
+    expect(switchOf(asks)).toContain('aria-checked="true"');
+    expect(switchOf(asks)).not.toContain("disabled");
+    expect(asks).not.toContain('data-testid="agent-update"');
+    const full = drawn({ permissions: "full" });
+    expect(full).toContain(fact);
+    expect(full).not.toContain("Choose another agent");
+    expect(switchOf(full)).toContain('aria-checked="false"');
+    expect(switchOf(full)).toContain("disabled");
+    // What counts is the computer the bot works on.
+    expect(drawn({ permissions: "ask", worksOn: "m1" })).not.toContain(fact);
+  });
+
   it("#5658: has Update under that line, only for a bot that works here", () => {
     const { accounts, ...more } = bound();
     const old = accounts.map((each) => ({ ...each, programNeeds: "asks" as const }));

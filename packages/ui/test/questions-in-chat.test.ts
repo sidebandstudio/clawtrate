@@ -276,7 +276,7 @@ describe("a bot's questions in a long turn on the engine", () => {
       "I&#x27;ll look at the beds first.",
       "Only the back yard",
       `data-testid="question-quote"`,
-      "<p>Roses</p>",
+      `<p class="plain-words">Roses</p>`,
       "Roses it is.",
       "And a bench",
       `data-testid="question-card"`,
@@ -340,7 +340,7 @@ describe("a bot's questions in a long turn on the engine", () => {
       "Messaged",
       "Only the back yard",
       `data-testid="question-quote"`,
-      "<p>Roses</p>",
+      `<p class="plain-words">Roses</p>`,
     ]);
     expect(at.every((place) => place >= 0)).toBe(true);
     expect([...at].sort((a, b) => a - b)).toEqual(at);
@@ -392,7 +392,7 @@ describe("a bot's questions in a long turn on the engine", () => {
     const at = places(html, [
       "Plan the garden",
       `data-testid="question-quote"`,
-      "<p>Roses</p>",
+      `<p class="plain-words">Roses</p>`,
       "Roses it is.",
       `data-testid="run-line"`,
       ...["i1", "i2", "i3"].map((call) => `data-call="${call}"`),
@@ -412,7 +412,7 @@ describe("a bot's questions in a long turn on the engine", () => {
       const at = places(html, [
         "Plan the garden",
         `data-testid="question-quote"`,
-        "<p>Roses</p>",
+        `<p class="plain-words">Roses</p>`,
         "Roses it is.",
         `data-testid="run-line"`,
         ...calls,

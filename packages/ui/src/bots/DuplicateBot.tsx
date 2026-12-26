@@ -18,8 +18,9 @@ import {
   type ReadStamp,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { CloseIcon } from "../icons.tsx";
+import { cantGoHere } from "./asks-not-yet.ts";
 import {
   elsewhereLine,
   copyOffer,
@@ -52,7 +53,7 @@ export function DuplicateBot({
 }: {
   bot: { id: string; name: string };
   /** The bots the app holds: whether the engine's refusal is of the name. */
-  bots: readonly Pick<Bot, "id" | "name">[];
+  bots: readonly Pick<Bot, "id" | "name" | "permissions">[];
   connection: ConnectionState;
   /** Unused: the copy's account was the gateway's to choose. */
   accounts?: GatewayAccount[];
@@ -122,6 +123,12 @@ export function DuplicateBot({
   const offer = copyOffer(connection);
   const on = machineName(connection);
   const busy = phase.at === "making";
+  // The copy would ask before changes as this one does, where its agent can't yet.
+  const notYet = useClawtrateSelector(({ accounts }) => {
+    const found = bots.find((each) => each.id === bot.id);
+    const agent = accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+    return found ? cantGoHere(accounts, found, agent) : null;
+  });
 
   const halfWay = (source: BotCopySource, press: Press, why: HalfWayAt) => {
     if (live.current) setPhase({ at: "half-way", source, press, why });
@@ -253,6 +260,7 @@ export function DuplicateBot({
       !making &&
       !nameRefused &&
       offer === "ready" &&
+      notYet === null &&
       named !== null &&
       sameStamp(gatewayStamp(connection), source.stamp) &&
       connection.connectedAt === source.stamp.connectedAt;
@@ -299,6 +307,11 @@ export function DuplicateBot({
             <p>
               Not connected to {on}. Duplicating {source.name} needs the connection.
             </p>
+          </Note>
+        )}
+        {!making && notYet !== null && (
+          <Note tone="warn" testId="copy-not-yet">
+            <p>{notYet}</p>
           </Note>
         )}
         {/* What kept the copy from being made, above the press that asked. */}

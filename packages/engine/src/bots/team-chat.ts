@@ -7,9 +7,10 @@ import {
   lineIn,
   nextOrdinal,
   setAside,
-  stopTurn,
+  stopRun,
   targetEnded,
 } from "../turns/commands.ts";
+import { cameBack } from "../turns/recovery.ts";
 import { cancelled } from "../turns/retry.ts";
 import { allowedNow, speakerFrom, stoppedBy, type Speaker } from "../turns/speaker.ts";
 import { isChatNote, latestAttempt, toTurn, TURNS } from "../turns/state.ts";
@@ -402,7 +403,7 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
    * what they started by themselves in a helper's task, with all it led to (`ownWork`). With a team
    * of people, the chat gets one line that says who stopped it, as after `turn.stop`.
    */
-  "botTeam.stop"(state, { payload, from: sender }, newId) {
+  "botTeam.stop"(state, { payload, from: sender, at }, newId) {
     const chatId = typeof payload.taskId === "string" ? payload.taskId : "";
     const chat = state.botTeamChat(chatId);
     if (chat?.taskId !== chatId) return { refused: BOT_TEAM_CHAT_GONE };
@@ -418,8 +419,12 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         inChat ? event : { ...event, payload: { ...event.payload, stoppedFrom: chatId } };
       events.push(...retries.map((retry) => from(cancelled(retry, "stop"))));
       for (const { turn, kept } of runs) {
-        const queued = turn.status === "queued";
-        const stopped = kept ? { events: [setAside(turn)], effects: [] } : stopTurn(turn);
+        // Begun once and waiting again: it ends as a run at work does.
+        const back = !kept && cameBack(state, turn);
+        const queued = turn.status === "queued" && !back;
+        const stopped = kept
+          ? { events: [setAside(turn)], effects: [] }
+          : stopRun(state, turn, at, newId);
         if (!queued && stopped.events.length > 0) under ??= turn;
         events.push(...stopped.events.map(from));
         effects.push(...stopped.effects);
@@ -431,7 +436,7 @@ export const BOT_TEAM_CHAT_DECIDERS: Record<string, Decider> = {
         // What it did is told where the run was asked for.
         if (stopped.events.length === 0 || handoff?.turnId !== turn.id) continue;
         if (handoff.tool === "message_bot" && handoff.stop === null) {
-          events.push(handoffStop(handoff, queued ? "cancelled" : "pending"));
+          events.push(handoffStop(handoff, queued ? "cancelled" : back ? "stopped" : "pending"));
         } else if (handoff.tool === "person" && queued) {
           events.push(...targetEnded(state, handoff, "stopped"));
         }

@@ -867,6 +867,34 @@ test.describe("question cards", () => {
     });
   });
 
+  for (const size of [WIDE, PHONE])
+    test.describe(`the count at ${size.name}`, () => {
+      test.use(contextFor(size, "light"));
+
+      test("#1903: how many are chosen stands above Send answer, at its left edge, and the button stays in place as it changes", async ({
+        page,
+      }) => {
+        await openFixture(page, "commands=show&scene=question-multi", "light");
+        const card = questionCard(page);
+        const send = card.getByRole("button", { name: "Send answer" });
+        const before = (await send.boundingBox())!;
+        for (const [option, words] of [
+          [null, "Nothing chosen yet"],
+          [/media-box/, "1 chosen"],
+          [/attic-nas/, "2 chosen"],
+        ] as const) {
+          if (option) await card.getByRole("checkbox", { name: option }).click();
+          const count = card.getByText(words, { exact: true });
+          await expect(count).toHaveCSS("text-align", "start");
+          const [at, button] = [(await count.boundingBox())!, (await send.boundingBox())!];
+          expect(at.y + at.height).toBeLessThanOrEqual(button.y);
+          expect(at.x).toBeCloseTo(button.x, 0);
+          expect(button.x).toBeCloseTo(before.x, 0);
+          expect(button.width).toBeCloseTo(before.width, 0);
+        }
+      });
+    });
+
   test("F-303: a typed answer is sent as typed and shown answered; typing clears chosen options and choosing clears the text", async ({
     page,
   }) => {

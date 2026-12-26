@@ -351,7 +351,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
    * Removes the bot the make `makeId` made, as `bot.remove` does, after stopping its turns; only
    * while no person has used it. Its line is marked undone when the removal is done.
    */
-  "bot.make.undo"(state, command) {
+  "bot.make.undo"(state, command, newId) {
     const { makeId } = command.payload;
     const make = typeof makeId === "string" ? state.botMake(makeId) : undefined;
     const row = make === undefined ? undefined : state.bot(make.botId);
@@ -364,7 +364,7 @@ export const MAKE_DECIDERS: Record<string, Decider> = {
     if (row.pending > 0 || state.botWorkWaiting(row.id)) return { refused: BUSY };
     // A turn another bot's message or its own check-in started is stopped.
     const by = deletedBy(state, command);
-    return stoppingRemoval(state, row, command.at, { makeId: make.id, ...by });
+    return stoppingRemoval(state, row, command.at, newId, { makeId: make.id, ...by });
   },
 
   /**

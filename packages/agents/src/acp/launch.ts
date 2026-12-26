@@ -98,6 +98,8 @@ export interface AcpAgent {
    * say, and a session given a mode is refused.
    */
   readonly permissionModes?: readonly PermissionMode[];
+  /** The systems where it offers no `ask` yet: there the mode is left out, and refused. */
+  readonly asksNotOn?: readonly NodeJS.Platform[];
   /**
    * For a program that runs each conversation as one of several agents, offered as its session's
    * mode: for a permission mode, the one every prompt goes out in, set and confirmed before it, in

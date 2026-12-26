@@ -29,12 +29,13 @@ export async function say(who: Peer, key: string, text: string) {
  * The same engine with a team: the owner's app, and Sam's, in the role given, whose own chat is
  * `own`. With `asks` false the bot's program can't be held to ask first, so no Member can use it.
  * `before`: a message in the owner's chat from a device nobody marked, sent before the team, or what
- * changes the record while no engine has it open.
+ * changes the record while no engine has it open. `people`: the owner may change what each may do.
  */
 export async function team(
   asks = true,
   role: "member" | "manager" | "owner" = "member",
   before?: string | ((db: DatabaseSync, botId: string, home: string) => void),
+  people = false,
 ) {
   const { e, me, botId, key } = await alone();
   me.client.stop();
@@ -61,7 +62,7 @@ export async function team(
   db.close();
   record.close();
   const agent = { clock: { sleep }, capabilities: { asksEveryTime: asks } };
-  const shared = await engine([WAITS, WAITS], { home: e.home, agent });
+  const shared = await engine([WAITS, WAITS], { home: e.home, agent, people });
   const [owner, sam] = [await peer(shared.address), await peer(shared.address, { credential })];
   await connected(owner.client);
   await connected(sam.client);

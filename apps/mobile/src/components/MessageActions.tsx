@@ -1388,14 +1388,17 @@ export function ReplyBar({
 /** Your words as they read: lines that start with ">" as block quotes, the rest as written. */
 export function SentText({
   text,
+  plain = false,
   color,
   selectable = false,
 }: {
   text: string;
+  /** All of it as it is: a line that begins with ">" is no quote. */
+  plain?: boolean | undefined;
   color: ColorToken;
   selectable?: boolean;
 }) {
-  const parts = quoteParts(text);
+  const parts = plain ? [{ quote: false, text }] : quoteParts(text);
   if (parts.length === 1 && !parts[0]!.quote)
     return <SentTextBody text={text} color={color} selectable={selectable} />;
   return (

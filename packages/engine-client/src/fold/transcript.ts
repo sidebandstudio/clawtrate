@@ -54,6 +54,7 @@ import { RESTARTED_LINE, ROUTINE_SCHEDULE_KINDS } from "@clawtrate/engine/wire";
 import {
   answeredByStanding,
   answerWords,
+  type AnswerWords,
   approvalCard,
   cardId,
   drawnAs,
@@ -292,11 +293,15 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     }
     case "bot-moved": {
       const { kind, botId, from, permissions, decides, rules, routines } = line;
+      const { notYet, limited, others } = line;
       return {
         ...{ kind, botId, permissions, routines },
         ...(from !== undefined && { from }),
         ...(decides !== undefined && { decides }),
         ...(rules && { rules }),
+        ...(notYet !== undefined && { notYet }),
+        ...(limited && { limited }),
+        ...(others && { others }),
       };
     }
     case "run-setting-changed": {
@@ -514,12 +519,12 @@ function followsOf(
 function answerOf(
   requestByKey: ReadonlyMap<string, AgentRequest>,
   message: Message,
-): { answers: AnsweredQuestion; words: string } | null {
+): { answers: AnsweredQuestion; words: AnswerWords } | null {
   const answers = message.answers;
   if (message.role !== "person" || answers === undefined) return null;
   const request = requestByKey.get(requestKey(answers.turnId, answers.requestId));
   if (request === undefined) return null;
-  const words = answerWords(request) ?? message.text;
+  const words = answerWords(request) ?? { text: message.text };
   return { answers: { id: cardId(request), question: request.prompt }, words };
 }
 
@@ -730,7 +735,7 @@ function itemOf(
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? toldWords(message) },
+        : { kind: "text", ...(answer?.words ?? { text: toldWords(message) }) },
     ],
     model: null,
     messageId: message.id,
@@ -799,7 +804,7 @@ function unkeptAnswers(record: TaskRecord): TranscriptItem[] {
         id: `answer:${id}`,
         role: "user",
         timestamp: request.answeredAt ?? request.createdAt,
-        blocks: [{ kind: "text", text: words }],
+        blocks: [{ kind: "text", ...words }],
         model: null,
         answers: { id, question: request.prompt },
       } satisfies TranscriptItem,
@@ -1055,7 +1060,7 @@ function outgoing(
 ): OutgoingMessage {
   return {
     id: message.id,
-    text: answer?.words ?? wordsOf(message),
+    ...(answer?.words ?? { text: wordsOf(message) }),
     mode: "queue",
     status: "queued",
     runId: turn.id,

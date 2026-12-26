@@ -10,7 +10,7 @@ import { ACCOUNT_CARD, ALLOW_REQUEST, ANSWER_FIRST } from "../src/chat/work.ts";
 import { ACCOUNT_TOOLS, accountAsked } from "../src/devices/accounts.ts";
 import { createToolEndpoint, ENGINE_PROTOCOL } from "../src/index.ts";
 import { createFileStore } from "../src/tools/files.ts";
-import { type From, wordsMayUse } from "../src/turns/speaker.ts";
+import { chatMayUseProfile, type From, wordsMayUse } from "../src/turns/speaker.ts";
 import { googleTools } from "../src/tools/google.ts";
 import type { GoogleUse } from "../src/connections/accounts.ts";
 import type { Scope } from "../src/wire/frames.ts";
@@ -941,6 +941,31 @@ it("#3617: a chat is judged by the message its first run began with, once a queu
   expect(begun()).toBe(false);
   takesBack(second);
   expect(begun()).toBe(true);
+});
+
+it("#6256: choosing several options leaves the owner's chat open, as choosing one does, and typed words close it", async () => {
+  const s = await setup();
+  const options = ["North", "South", "East"].map((label, at) => ({ id: `${at + 1}`, label }));
+  const sam: From = { allowed: "operate", owner: false, person: "sam", device: "sam" };
+  /** Whether the owner's next run, and the chat, are still theirs alone after `answer`. */
+  const openAfter = (from: From, answer: Frame) => {
+    const { taskId, turnId } = chatBy(s, ["me"]);
+    const card = { turnId, requestId: "beds", kind: "question", status: "open" };
+    s.ok("turn.request", { ...card, prompt: "Which beds?", options, several: true });
+    s.ok("request.answer", { turnId, requestId: "beds", answer }, from);
+    s.ok("turn.end", { turnId, status: "finished" });
+    s.ok("message.send", { taskId, text: "And now?" }, FROM.me);
+    const next = s.record.snapshot(taskId).turns.at(-1)!.id;
+    return s.record.view((state) => [
+      wordsMayUse(state, next, state.ownerPerson()!),
+      chatMayUseProfile(state, taskId),
+    ]);
+  };
+  for (const from of [FROM.kit, sam]) {
+    expect(openAfter(from, { optionId: "1" })).toEqual([true, true]);
+    expect(openAfter(from, { optionIds: ["1", "3"] })).toEqual([true, true]);
+    expect(openAfter(from, { text: "North, East" })).toEqual([false, false]);
+  }
 });
 
 it.each([

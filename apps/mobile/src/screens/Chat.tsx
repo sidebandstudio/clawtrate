@@ -673,6 +673,7 @@ function RowView({
             {/* Held, Select Text selects it; with no id to hold it by, the system does. */}
             <SentText
               text={row.text}
+              plain={row.plain}
               color="bubble-user-text"
               selectable={row.messageId === undefined}
             />

@@ -543,6 +543,7 @@ function PendingQuestion({
       )}
       {!instant && !readOnly && (
         <div className="request-actions">
+          <span className="request-foot question-count">{progressWords(items, drafts)}</span>
           <button
             type="button"
             className="button"
@@ -553,7 +554,6 @@ function PendingQuestion({
           >
             {sendWords(busy, several)}
           </button>
-          <span className="request-foot question-count">{progressWords(items, drafts)}</span>
         </div>
       )}
       <CardFoot disclosure={raw} raw={questionRaw(card, engineMachine(env.connection))} />

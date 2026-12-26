@@ -1557,8 +1557,9 @@
   opacity: 1;
 }
 
+/* On a line of its own, so the button under it stays where it is as the words change. */
 .card .question-count {
-  margin: 0 0 0 4px;
+  width: 100%;
 }
 
 /* Settled: the titles stay, the options shrink to what was answered. */
@@ -1717,11 +1718,6 @@
 [data-input="touch"] .card .request-actions .button {
   height: 48px;
   font-size: var(--text-base);
-}
-
-[data-input="touch"] .card .request-actions .question-count {
-  margin: 0;
-  text-align: center;
 }
 
 [data-input="touch"] .card .copy {

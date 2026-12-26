@@ -1628,8 +1628,10 @@ button.status-line[data-tool]:hover > .status-meter {
   color: var(--text-faint);
 }
 
-/* A quote whose first line the gateway's shortened copy ends inside: its text as it came. */
-.cut-quote {
+/* A quote whose first line the gateway's shortened copy ends inside, and the options a person chose:
+   the text as it came. */
+.cut-quote,
+.plain-words {
   margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;

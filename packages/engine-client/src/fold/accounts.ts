@@ -149,6 +149,7 @@ function accountOf(
       ? { freeModels: "offered" as const }
       : {}),
     ...(needs === undefined ? {} : { programNeeds: needs }),
+    ...(found?.asksNotYet === true && { asksNotYet: true as const }),
     ...(untried === undefined ? {} : { programUntried: untried }),
     ...(subscription.out
       ? {

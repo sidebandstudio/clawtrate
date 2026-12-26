@@ -87,6 +87,19 @@ describe("a question card's answer", () => {
     ).toEqual({ route: ["Coast weekend"], packing: [{ option: 0 }, { option: 7 }] });
   });
 
+  it("leaves out a kept choice that its card no longer offers", () => {
+    const packing = item("packing", true);
+    const kept = { packing: { picked: [0, 2, 3], own: "" } };
+    expect(answersOf([packing], kept)).toEqual({ packing: [{ option: 0 }, { option: 2 }] });
+    expect(progressWords([packing], kept)).toBe("2 chosen");
+    const gone = { packing: { picked: [3], own: "" } };
+    expect(answersOf([packing], gone)).toEqual({ packing: [] });
+    expect([readyToSend([packing], gone), progressWords([packing], gone)]).toEqual([
+      false,
+      "Nothing chosen yet",
+    ]);
+  });
+
   it("answers at once only for one question that takes one answer", () => {
     expect(answersAtOnce([item("route")])).toBe(true);
     expect(answersAtOnce([item("route", true)])).toBe(false);

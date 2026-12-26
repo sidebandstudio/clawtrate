@@ -836,6 +836,34 @@ describe("New bot on iPhone", () => {
     expect(gateway.text()).not.toContain("Ask me first");
   });
 
+  it("where the agent's bots can't ask before changes yet, New bot keeps the choice in sight and off, says why, and chooses nothing", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [{ ...account, id: "opencode:work", provider: "opencode", asksNotYet: true }],
+      models: agentModels("opencode", { sequence: 0, bots: [], tasks: [], subscriptions: [] }),
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    const ask = ui.radio("Ask me first").props;
+    expect(ask.disabled).toBe(true);
+    expect(ask.accessibilityState.checked).toBe(false);
+    const free = ui.radio("Let it work without asking");
+    expect(free.props.accessibilityState.checked).toBe(false);
+    const inkOf = (choice: typeof free) =>
+      (choice.find((node) => String(node.type) === "Text").props.style as { color?: string }[])[0];
+    expect(inkOf(ui.radio("Ask me first"))?.color).not.toBe(inkOf(free)?.color);
+    expect(ui.text()).toContain(
+      "Asking before changes doesn't work with OpenCode on Windows yet. Choose another agent, or give",
+    );
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    await ui.press("new-bot-ask-first-full");
+    expect(ui.text()).not.toContain("Choose another agent");
+    await ui.press("new-bot-create");
+    expect(ui.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "createBot", permissions: "full" }),
+    );
+  });
+
   it("#5616: on an agent that decides by itself when it asks, New bot says so in the place of Ask before changes", async () => {
     const ui = await sheet(null, true, {
       engine: true,

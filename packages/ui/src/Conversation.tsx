@@ -420,7 +420,7 @@ const Turn = memo(function Turn({
                   return (
                     <Fragment key={i}>
                       {/* Passages quoted with "Ask about this" above the words, drawn in part or whole. */}
-                      <MessageWords text={block.text} person bubble={inBubble}>
+                      <MessageWords text={block.text} person plain={block.plain} bubble={inBubble}>
                         <PersonText text={block.text} cut={cut} bubble={inBubble} />
                       </MessageWords>
                       <CutNotice text={block.text} cut={cut} />
@@ -3689,7 +3689,7 @@ export function Conversation({
         (operates || saved || reconnecting !== null || awayFromOwn) &&
         // Where both hold, only why the bot can't be used: a new chat with it couldn't be either.
         (closed ? (
-          <ClosedChat key={task.key} {...inPlace} />
+          <ClosedChat key={task.key} why={bot.cantChatWhy} {...inPlace} />
         ) : (
           <OthersChat
             key={task.key}

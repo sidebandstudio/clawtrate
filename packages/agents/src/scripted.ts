@@ -83,6 +83,7 @@ export type ScriptStep =
       readonly ownerOnly?: true;
       readonly ruleAsked?: true;
       readonly secret?: true;
+      readonly several?: true;
     }
   /** Waits on the injected clock. */
   | { readonly type: "pause"; readonly ms: number }
@@ -381,7 +382,7 @@ class ScriptedSession implements AgentSession {
         this.#emitFor(turn, shown);
       } else if (step.type === "ask") {
         const { id, kind, prompt, options = [], action, itemId, text, textCut } = step;
-        const { ownerOnly, ruleAsked, secret, within } = step;
+        const { ownerOnly, ruleAsked, secret, several, within } = step;
         turn.asking = {
           type: "request",
           turnId: turn.id,
@@ -398,6 +399,7 @@ class ScriptedSession implements AgentSession {
           ...(ownerOnly === undefined ? {} : { ownerOnly }),
           ...(ruleAsked === undefined ? {} : { ruleAsked }),
           ...(secret === undefined ? {} : { secret }),
+          ...(several === undefined ? {} : { several }),
         };
         // The resume handle is set first: a listener may answer while the request is emitted.
         const answered = new Promise<RequestAnswer | undefined>((resolve) => (turn.wake = resolve));

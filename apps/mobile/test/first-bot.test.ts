@@ -295,6 +295,27 @@ it("F-005: two ready agents need a choice and a fold keeps the picture, name, ch
   );
 });
 
+it("where the agent's bots can't ask before changes yet, the first bot waits for the person's choice and is made with it", async () => {
+  const p = await phone(["opencode"]);
+  const { accounts } = p.read();
+  const cant = accounts.accounts.map((each) => ({ ...each, asksNotYet: true as const }));
+  await p.revise({ accounts: { ...accounts, accounts: cant } });
+  const fact = "Asking before changes doesn't work with OpenCode on Windows yet.";
+  const line = `${fact} Choose another agent, or give Juniper full access.`;
+  expect(p.flow.first?.disabled).toBe(line);
+  expect(p.host("first-bot-asks-not-yet").props.children).toBe(line);
+  await p.submit();
+  expect(p.send.mock.calls.some(([cmd]) => cmd.type === "createBot")).toBe(false);
+  await p.press("first-bot-full");
+  expect(p.host("first-bot-asks-not-yet").props.children).toBe(fact);
+  await p.submit();
+  expect(p.send).toHaveBeenCalledWith(
+    expect.objectContaining({ type: "createBot", name: "Juniper", permissions: "full" }),
+  );
+  // Starter bots would ask, so none is offered.
+  expect(p.flow.starters).toBeNull();
+});
+
 it("F-005: with nothing ready, Read again keeps the text until a subscription can answer", async () => {
   const p = await phone();
   const { accounts } = p.read();

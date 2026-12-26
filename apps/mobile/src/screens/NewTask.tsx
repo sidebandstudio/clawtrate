@@ -278,7 +278,7 @@ export function NewTask({
             }}
           >
             <Txt size={S["text-sm"]} color="text-muted">
-              {COMPOSER_WORDS.cantChat}
+              {bot.cantChatWhy ? redact(bot.cantChatWhy) : COMPOSER_WORDS.cantChat}
             </Txt>
           </View>
         ) : writes ? (

@@ -37,10 +37,10 @@ export type InPlace = {
 
 /**
  * What stands in the composer's place with a bot that takes none of this person's messages
- * (`Bot.cantChat`): why, what still waits there, and Stop while something runs. A draft stays kept
+ * (`Bot.cantChat`): why (`Bot.cantChatWhy`), what still waits there, and Stop while something runs. A draft stays kept
  * for when the composer is back, and so does a message taken back.
  */
-export function ClosedChat({ onAnnounce, ...rest }: InPlace) {
+export function ClosedChat({ onAnnounce, why, ...rest }: InPlace & { why?: string | undefined }) {
   return (
     <ChatBar
       {...rest}
@@ -48,7 +48,7 @@ export function ClosedChat({ onAnnounce, ...rest }: InPlace) {
       onAnnounce={onAnnounce}
       label="Who can use this bot"
       testId="closed-chat"
-      words={CANT_ASK_WORDS}
+      words={why ?? CANT_ASK_WORDS}
     />
   );
 }

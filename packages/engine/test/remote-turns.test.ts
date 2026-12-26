@@ -90,6 +90,7 @@ import {
   SESSION_CLOSED,
   SHOWN_A_TURN,
 } from "../src/remote.ts";
+import { asksNotYetLine, fullNotAllowedLine } from "../src/bots/ask-words.ts";
 import { ACCESS_TOOLS } from "../src/tools/access-settings.ts";
 import { SETTING_CHANGE_TOOLS } from "../src/tools/change-setting.ts";
 import { DEVICE_TOOLS } from "../src/tools/devices.ts";
@@ -2259,6 +2260,44 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     expect((await snapshot(at.me, at.taskId)).messages.at(-1)).toMatchObject({ text: "Ran them." });
   });
 
+  it("#6256: a question that takes several answers says so here, and the program there is told each one chosen", async () => {
+    const told: unknown[] = [];
+    const agent = scripted([
+      {
+        type: "ask",
+        id: "q1",
+        kind: "question",
+        prompt: "Which beds?",
+        options: [
+          { id: "1", label: "North" },
+          { id: "2", label: "South" },
+          { id: "3", label: "East" },
+          { id: "decline", label: "Decline" },
+        ],
+        several: true,
+        reply: (answer) => {
+          told.push(answer);
+          return "Planted.";
+        },
+      },
+    ]);
+    const at = await machineAndHome(agent);
+    await at.send("Plan the beds.");
+    await settle(async () =>
+      expect((await snapshot(at.me, at.taskId)).requests).toMatchObject([
+        { id: "q1", status: "open", several: true },
+      ]),
+    );
+    const [turn] = await at.turns();
+    const answered = await command(at.me, "request.answer", {
+      turnId: turn!.id,
+      requestId: "q1",
+      answer: { optionIds: ["1", "3"] },
+    });
+    expect(answered).toMatchObject({ ok: true });
+    await settle(async () => expect(told).toEqual([{ text: "North, East" }]));
+  });
+
   it("#2531: the bot's tools reach the home through the machine's loopback proxy", async () => {
     const agent = scripted([
       { type: "tool", id: "t1", tool: "rename_bot", input: { name: "Pip the Second" } },
@@ -3037,6 +3076,177 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
       expect(JSON.stringify(await at.turns())).toMatch(words);
     },
   );
+
+  it.each([
+    ["full", "ask"],
+    ["full", "auto-edit"],
+    ["ask", "ask"],
+    ["ask", "auto-edit"],
+  ] as const)(
+    "a bot set to %s isn't started on another computer that lets a bot do no more than %s where its agent can't ask yet, and is told to choose another agent",
+    async (permissions, limit) => {
+      const agent = new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: ["full-access"] },
+      });
+      const at = await machineAndHome(agent, `permissions = '${permissions}'`);
+      setWork(at.work, { limit });
+      await at.send("Plan the launch.");
+      await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+      expect(await at.turns()).toMatchObject([
+        {
+          failureMessage:
+            "Asking before changes doesn't work with Codex on Windows yet. This computer doesn't allow full access, so choose another agent for Pip.",
+        },
+      ]);
+      expect(agent.opened).toEqual([]);
+    },
+  );
+
+  it("a bot that asks before changes isn't started on another computer where its agent can't yet, and says so by its name", async () => {
+    // As OpenCode offers them on Windows.
+    const agent = Object.assign(
+      new ScriptedAgent({
+        turns: [[{ type: "say", pieces: ["Planned."] }]],
+        capabilities: { permissionModes: ["full-access"] },
+      }),
+      { look: async () => ({ found: true, signedIn: true }) as const },
+    );
+    const at = await machineAndHome(agent, "permissions = 'ask'");
+    await at.send("Plan the launch.");
+    await settle(async () => expect(await at.turns()).toMatchObject([{ status: "failed" }]));
+    expect(await at.turns()).toMatchObject([
+      {
+        failureMessage: asksNotYetLine("Codex", "Pip"),
+      },
+    ]);
+    expect(agent.opened).toEqual([]);
+    // The screens say it beforehand, and nothing brings the bot back to it.
+    at.me.send({ t: "follow", stream: "shell" });
+    const { machines } = await until(
+      at.me,
+      (frame) => frame.t === "shell" && (frame.machines as Frame[])[0]?.agents !== undefined,
+    );
+    expect((machines as Frame[])[0]!.asksNotYet).toEqual({ agents: ["codex"] });
+    const set = (permissions: string) =>
+      command(at.me, "bot.update", { botId: at.botId, permissions });
+    expect(await set("full")).toMatchObject({ ok: true });
+    expect(await set("ask")).toMatchObject({ ok: false, reason: asksNotYetLine("Codex", "Pip") });
+    await at.send("Plan the launch.");
+    await settle(async () => expect(agent.opened).toHaveLength(1));
+    expect(agent.opened[0]!.permissionMode).toBe("full-access");
+  });
+
+  /** What the shell says of the one computer bots work on. */
+  const machineShown = async (me: Peer) => {
+    me.send({ t: "follow", stream: "shell" });
+    const { machines } = await until(me, (frame) => frame.t === "shell");
+    me.send({ t: "unfollow", stream: "shell" });
+    return (machines as Frame[])[0]!;
+  };
+  /** An agent there as OpenCode is on Windows, or on a Mac or Linux. */
+  const agentThere = (asks: boolean) =>
+    Object.assign(
+      new ScriptedAgent({
+        turns: [],
+        capabilities: { permissionModes: asks ? ["ask", "full-access"] : ["full-access"] },
+      }),
+      { look: async () => ({ found: true, signedIn: true }) as const },
+    );
+  const restarted = async (at: Awaited<ReturnType<typeof machineAndHome>>) => {
+    await at.running.close();
+    const again = await startEngine({
+      home: at.engineHome,
+      remoteTurns: true,
+      ownerSecret: SECRET,
+      agents: new Map([["codex", homeAgent([], { text: "At home" })]]),
+      env: {},
+      clock: at.clock,
+    });
+    onTestFinished(() => again.close());
+    return owner(again.port);
+  };
+
+  it("a computer that is away is still known for an agent that can't ask before changes there, also after a restart here", async () => {
+    const at = await machineAndHome(agentThere(false), "permissions = 'full'");
+    const cant = { ok: false, reason: asksNotYetLine("Codex", "Pip") };
+    const setToAsk = (me: Peer) =>
+      command(me, "bot.update", { botId: at.botId, permissions: "ask" });
+    expect(await setToAsk(at.me)).toMatchObject(cant);
+    await at.drop();
+    expect(await setToAsk(at.me)).toMatchObject(cant);
+    const away = { connected: false, asksNotYet: { agents: ["codex"] } };
+    expect(await machineShown(at.me)).toMatchObject(away);
+    const me = await restarted(at);
+    expect(await setToAsk(me)).toMatchObject(cant);
+    expect(await machineShown(me)).toMatchObject(away);
+    // Another setting of the bot is changed as ever.
+    expect(await command(me, "bot.update", { botId: at.botId, label: "Plans" })).toMatchObject({
+      ok: true,
+    });
+  });
+
+  it("a computer that is away whose agents can ask before changes takes the setting as before", async () => {
+    const at = await machineAndHome(agentThere(true), "permissions = 'full'");
+    await at.drop();
+    expect((await machineShown(at.me)).asksNotYet).toBeUndefined();
+    const ask = { botId: at.botId, permissions: "ask" };
+    expect(await command(at.me, "bot.update", ask)).toMatchObject({ ok: true });
+  });
+
+  it("what a computer says when it connects again replaces what was kept of it, and its removal ends that", async () => {
+    let asks = false;
+    const [can, cannot] = [agentThere(true), agentThere(false)];
+    const agent = {
+      kind: "scripted",
+      capabilities: () => (asks ? can : cannot).capabilities(),
+      openSession: (input: OpenSessionInput) => can.openSession(input),
+      look: cannot.look,
+    } as AgentAdapter;
+    const at = await machineAndHome(agent, "permissions = 'full'");
+    const kept = async () => (await machineShown(at.me)).asksNotYet;
+    const setToAsk = () => command(at.me, "bot.update", { botId: at.botId, permissions: "ask" });
+    expect(await kept()).toEqual({ agents: ["codex"] });
+    await at.drop();
+    asks = true;
+    await at.back();
+    await settle(async () => expect(await setToAsk()).toMatchObject({ ok: true }));
+    expect(await kept()).toBeUndefined();
+    await command(at.me, "bot.update", { botId: at.botId, permissions: "full" });
+    await at.drop();
+    asks = false;
+    await at.back();
+    await settle(async () => expect(await kept()).toEqual({ agents: ["codex"] }));
+    expect(await setToAsk()).toMatchObject({ ok: false });
+    const { machineId } = at;
+    expect(await ask(at.me, "call", "machine.remove", { machineId })).toEqual({ value: null });
+    // The record is read once the home has let it go.
+    await at.running.close();
+    const db = new DatabaseSync(join(at.engineHome, "record.sqlite"), { readOnly: true });
+    onTestFinished(() => db.close());
+    const left = db.prepare("SELECT key FROM meta WHERE key LIKE '%' || ?").all(machineId);
+    expect(left).toEqual([]);
+  });
+
+  it("a computer that doesn't allow full access says so beforehand, also while it is away", async () => {
+    const at = await machineAndHome(agentThere(false), "permissions = 'full'");
+    const ask = () => command(at.me, "bot.update", { botId: at.botId, permissions: "ask" });
+    await at.drop();
+    setWork(at.work, { limit: "auto-edit" });
+    await at.back();
+    const limited = { asksNotYet: { agents: ["codex"], limited: true } };
+    await settle(async () => expect(await machineShown(at.me)).toMatchObject(limited));
+    const refused = { ok: false, reason: fullNotAllowedLine("Codex", "Pip") };
+    expect(await ask()).toMatchObject(refused);
+    await at.drop();
+    expect(await ask()).toMatchObject(refused);
+    expect(await machineShown(at.me)).toMatchObject(limited);
+    setWork(at.work, { limit: null });
+    await at.back();
+    await settle(async () =>
+      expect(await ask()).toMatchObject({ ok: false, reason: asksNotYetLine("Codex", "Pip") }),
+    );
+  });
 
   it("#2531: the home holds the bot's rules on its own tools, whatever the program there does with them", async () => {
     const program = scripted([

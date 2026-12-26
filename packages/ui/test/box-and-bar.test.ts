@@ -2,6 +2,7 @@
 // stops taking this person's messages (#3617): nothing they were writing is lost, and ⌘. and Escape
 // stop the run there as in the box. The real composer on a real engine.
 import type { BridgeCommand, BridgeResultFor, ClawtrateBridge } from "@clawtrate/core";
+import { renderToStaticMarkup } from "react-dom/server";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { bot, engine, peer, until } from "../../engine-client/test/engine.ts";
@@ -256,4 +257,26 @@ it("#3617: ⌘. and Escape stop the run from the bar, and nothing while none run
   expect(await press(".", elsewhere, command)).toBe(0);
   await act(() => tree.unmount());
   expect(pressed.size).toBe(0);
+});
+
+it("with a bot that runs for nobody yet, the bar says why and whom to ask in place of who can use it", () => {
+  const bridge = { getState: () => ({}), subscribe: () => () => {} } as unknown as ClawtrateBridge;
+  const drawn = (why?: string) =>
+    renderToStaticMarkup(
+      createElement(BridgeProvider, {
+        bridge,
+        children: createElement(ClosedChat, {
+          ...{ bot: "Ada", stop: null, why, onAnnounce: () => {} },
+          waiting: {
+            ...{ messages: [], scope: null, offline: false, takesBack: true },
+            place: { gatewayId: null, taskKey: "task-1", sessionId: undefined },
+          },
+        }),
+      }),
+    );
+  const others = "only Managers and the owner can use it.";
+  expect(drawn()).toContain(others);
+  const why = "Ask a Manager or the owner to choose another agent for Ada.";
+  expect(drawn(why)).toContain(why);
+  expect(drawn(why)).not.toContain(others);
 });

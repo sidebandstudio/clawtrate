@@ -827,6 +827,47 @@ describe("#3617: what each role may ask for", () => {
     expect(await sent(change("Two"))).toEqual(all.filter((who) => who !== "manager"));
   });
 
+  it("#6218: a Member may stop a run that began and waits again, and its message stays", async () => {
+    const e = engine();
+    const { sam } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const messageId = e.commit("message.send", { taskId, text: "Print this" }, OWNERS).receipt
+      .made[0]!;
+    const { id: turnId } = e.record.view((state) => state.turnOfMessage(messageId))!;
+    e.commit("turn.begin", { turnId, subscriptionId: "codex", canSteer: false });
+    e.commit("turn.requeue", { turnId });
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject({ ok: true });
+    const { turns, messages } = await snapshotOf(sam, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "stopped" }]);
+    expect(messages).toMatchObject([
+      { id: messageId, text: "Print this" },
+      { line: { kind: "run-stopped", you: true } },
+    ]);
+  });
+
+  it("#6218: after a restart a Member still can't stop another's message whose run never began", async () => {
+    const e = engine();
+    const { sam } = await apps(e);
+    const taskId = e.chat(e.ada, OWNERS);
+    const messageId = e.commit("message.send", { taskId, text: "Print this" }, OWNERS).receipt
+      .made[0]!;
+    const { id: turnId } = e.record.view((state) => state.turnOfMessage(messageId))!;
+    // The engine had taken its start, and ended before the run began.
+    e.db
+      .prepare(
+        "UPDATE effects SET status = 'running' WHERE kind = 'turn.start' AND status = 'pending'",
+      )
+      .run();
+    e.commit("turns.recover", {});
+    expect(e.record.view((state) => state.attempt(turnId))).toMatchObject({ phase: "queued" });
+    expect(await request(sam, "command", "turn.stop", { turnId })).toMatchObject(
+      only("change this message"),
+    );
+    const { turns, messages } = await snapshotOf(sam, taskId);
+    expect(turns).toMatchObject([{ id: turnId, status: "queued" }]);
+    expect(messages).toMatchObject([{ id: messageId, text: "Print this" }]);
+  });
+
   it("#3617: a Member changes only their own message, in any chat, and each other is marked for them", async () => {
     const e = engine();
     const { sam, kit } = await apps(e);
@@ -1085,8 +1126,11 @@ describe("#3617: what each role may ask for", () => {
   it("#3617: a Member takes off only a retry of their own message while it waits, and anyone stops one that runs", async () => {
     const e = engine();
     const { sam, kit } = await apps(e);
-    /** A run of `from`'s words that stopped on a limit, its retry set, and queued once `due`. */
-    const retrying = (from: From, due: boolean) => {
+    /**
+     * A run of `from`'s words that stopped on a limit, its retry set, and queued once `due`;
+     * `back`: that began, and waits again.
+     */
+    const retrying = (from: From, due: boolean, back = false) => {
       const { turnId } = e.working(e.ada, from);
       const limit = { failureKind: "usage-limit", failureMessage: "Limit.", resetsAt: 9e12 };
       e.commit("turn.end", { turnId, status: "failed", ...limit });
@@ -1094,6 +1138,12 @@ describe("#3617: what each role may ask for", () => {
       if (due) e.commit("turn.retry", { turnId });
       const retryTurnId = e.record.view((state) => state.retryOf(turnId))!.retryTurnId;
       expect(retryTurnId !== null).toBe(due);
+      if (back) {
+        e.commit("turn.begin", { turnId: retryTurnId, subscriptionId: "codex", canSteer: false });
+        e.commit("turn.requeue", { turnId: retryTurnId });
+        expect(e.record.view((state) => state.turn(retryTurnId!)?.status)).toBe("queued");
+        expect(e.record.view((state) => state.everBegan(retryTurnId!))).toBe(true);
+      }
       return { turnId, ...(retryTurnId !== null && { retryTurnId }) };
     };
     const waits = (turnId: string) =>
@@ -1108,9 +1158,13 @@ describe("#3617: what each role may ask for", () => {
       ["turn.stop", { turnId }],
       ...(retryTurnId ? [["turn.stop", { turnId: retryTurnId }] as Asked] : []),
     ];
-    for (const due of [false, true])
+    for (const [due, back] of [
+      [false, false],
+      [true, false],
+      [true, true],
+    ] as const)
       for (const way of due ? [0, 1, 2] : [0, 1]) {
-        const theirs = retrying(OWNERS, due);
+        const theirs = retrying(OWNERS, due, back);
         const [kind, payload] = ways(theirs)[way]!;
         expect(await request(sam, "command", kind, payload)).toMatchObject(
           only("change this message"),
@@ -1118,7 +1172,7 @@ describe("#3617: what each role may ask for", () => {
         expect(waits(theirs.turnId)).toBe(true);
         expect(await request(kit, "command", kind, payload)).toMatchObject({ ok: true });
         expect(waits(theirs.turnId)).toBe(false);
-        const own = retrying(MEMBERS, due);
+        const own = retrying(MEMBERS, due, back);
         const [, mine] = ways(own)[way]!;
         expect(await request(sam, "command", kind, mine)).toMatchObject({ ok: true });
         expect(waits(own.turnId)).toBe(false);
@@ -1515,24 +1569,34 @@ describe("#3617: what each role may ask for", () => {
       "Everyone at work in this chat was stopped.",
     ]);
 
-    const limited = (from: From) => {
+    /** A chat whose run stopped on a limit, its retry set; `back`: that began, and waits again. */
+    const limited = (from: From, back: boolean) => {
       const { taskId, turnId } = opens(from);
       const limit = { failureKind: "usage-limit", failureMessage: "Limit.", resetsAt: 9e12 };
       e.commit("turn.end", { turnId, status: "failed", ...limit });
       e.commit("turn.retry.schedule", { turnId });
+      if (back) {
+        e.commit("turn.retry", { turnId });
+        const { retryTurnId } = e.record.view((state) => state.retryOf(turnId))!;
+        e.commit("turn.begin", { turnId: retryTurnId, subscriptionId: "codex", canSteer: false });
+        e.commit("turn.requeue", { turnId: retryTurnId });
+        expect(e.record.view((state) => state.turn(retryTurnId!)?.status)).toBe("queued");
+      }
       return taskId;
     };
     const waits = (taskId: string) => e.record.view((state) => state.pendingRetries({ taskId }));
-    const owners = limited(OWNERS);
-    expect(await stop(sam, owners)).toMatchObject(only("change this message"));
-    expect(waits(owners)).toHaveLength(1);
-    expect(await stop(kit, owners)).toMatchObject({ ok: true });
-    const own = limited(MEMBERS);
-    expect(await stop(sam, own)).toMatchObject({ ok: true });
-    for (const taskId of [owners, own]) {
-      expect(waits(taskId)).toEqual([]);
-      // Nothing ran, so nothing was stopped.
-      expect(await lines(taskId)).toEqual([]);
+    for (const back of [false, true]) {
+      const owners = limited(OWNERS, back);
+      expect(await stop(sam, owners)).toMatchObject(only("change this message"));
+      expect(waits(owners)).toHaveLength(1);
+      expect(await stop(kit, owners)).toMatchObject({ ok: true });
+      const own = limited(MEMBERS, back);
+      expect(await stop(sam, own)).toMatchObject({ ok: true });
+      for (const taskId of [owners, own]) {
+        expect(waits(taskId)).toEqual([]);
+        // Nothing ran, so nothing was stopped.
+        expect(await lines(taskId)).toEqual([]);
+      }
     }
   });
 

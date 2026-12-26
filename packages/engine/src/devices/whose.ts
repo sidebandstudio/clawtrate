@@ -3,11 +3,12 @@
 // (`writes.ts`). A Member also changes only their own chats and their own messages, removes only
 // their own files from what is still to be sent, and may stop any run. The engine refuses the rest,
 // and marks a chat and a message, so an app hides it without knowing a role.
-import { ANOTHER_COMPUTER } from "../bots/ask-words.ts";
+import { ANOTHER_COMPUTER, forOthers } from "../bots/ask-words.ts";
 import { takenBack } from "../bots/team-stop.ts";
 import { waitsFor } from "../tools/put.ts";
 import type { StateView, StoredEvent } from "../types.ts";
 import { routineMark, type ShownCheckIn } from "../checkins/state.ts";
+import { cameBack } from "../turns/recovery.ts";
 import { wordsPutBack } from "../checkins/bot-changes.ts";
 import type { UnreadRoutine } from "../checkins/unread.ts";
 import { reworded } from "../checkins/words.ts";
@@ -156,7 +157,7 @@ const isOwn = (state: StateView, messageId: string, person: string | null): bool
   person !== null && state.writersOf([messageId]).get(messageId)?.person === person;
 
 /**
- * The message a request would change: a Stop of a turn that waits takes its message back, and a
+ * The message a request would change: a Stop of a turn that never began takes its message back, and a
  * retry that waits is of its message too.
  */
 function messageOf(state: StateView, kind: string, payload: Payload): string | undefined {
@@ -166,7 +167,8 @@ function messageOf(state: StateView, kind: string, payload: Payload): string | u
   const turn = state.turn(String(payload.turnId));
   if (turn === undefined) return undefined;
   if (kind === "message.at-reset") return turn.messageId;
-  if (kind === "turn.stop" && turn.status === "queued") return turn.messageId;
+  if (kind === "turn.stop" && turn.status === "queued" && !cameBack(state, turn))
+    return turn.messageId;
   // Or of a failed turn whose retry waits, for its time or its turn to begin.
   const waits = state.pendingRetries({ messageId: turn.messageId });
   return waits.some((retry) => retry.turnId === turn.id) ? turn.messageId : undefined;
@@ -337,11 +339,31 @@ export function lineFor(
 /** Whether a message's line names a computer, which goes by who it is sent to (`movedLineFor`). */
 export const namesComputer = (line: unknown): boolean => isLine(line, "bot-moved");
 
-/** A message as told where a moved bot's line names its computer only if they see the computers. */
+/**
+ * A message as told where a moved bot's line names its computer only if they see the computers. To
+ * anyone else it says whom to ask, where the bot's runs don't start yet: they can't change the bot.
+ */
 export const movedLineFor = <T extends { line?: unknown }>(said: T, seesComputers: boolean): T =>
-  !seesComputers && isLine(said.line, "bot-moved") && said.line.from !== undefined
-    ? { ...said, line: { ...said.line, from: ANOTHER_COMPUTER } }
+  !seesComputers &&
+  isLine(said.line, "bot-moved") &&
+  (said.line.from !== undefined || said.line.notYet !== undefined)
+    ? {
+        ...said,
+        line: {
+          ...said.line,
+          ...(said.line.from !== undefined && { from: ANOTHER_COMPUTER }),
+          ...(said.line.notYet !== undefined && { others: true }),
+        },
+      }
     : said;
+
+/** A turn, or the event of its end, with why it failed as they read it (`forOthers`). */
+export function failureFor<T extends object>(turn: T, seesComputers: boolean): T {
+  if (seesComputers || !("failureMessage" in turn) || typeof turn.failureMessage !== "string")
+    return turn;
+  const failureMessage = forOthers(turn.failureMessage);
+  return failureMessage === turn.failureMessage ? turn : { ...turn, failureMessage };
+}
 
 /** A Member, or a device that is nobody's, changes no chat but their own. */
 const changesNot = (viewer: Viewer, person: string | null): boolean =>

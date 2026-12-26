@@ -926,6 +926,8 @@ export type OutgoingMessage = {
    */
   notSentReason?: "another-gateway" | "files-unavailable" | "stopped-before-it-ran";
   text: string;
+  /** Its text is the options the person chose, one per line, and no Markdown. */
+  plain?: true;
   /**
    * How it was delivered: a new run, a steer into the active run, or queued
    * after it. A queued message keeps `queue` once it starts and through every

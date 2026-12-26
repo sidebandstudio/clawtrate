@@ -84,6 +84,7 @@ describe("help.check", () => {
         status: "failed",
         failureKind: "not-signed-in",
         resetsAt: null,
+        handed: false,
         elsewhere: false,
       },
     });

@@ -2,12 +2,13 @@
 // draws it whole, a failed read says why and keeps the notice, and Copy and the thread take the
 // whole text, read first, or say why not and copy nothing.
 
-import type { ClawtrateBridge, TranscriptItem } from "@clawtrate/core";
+import type { ClawtrateBridge, Transcript, TranscriptItem } from "@clawtrate/core";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { messageOf, repliesTo, userCut } from "../src/Messages.tsx";
+import { MessageWords } from "../src/MessageBoundary.tsx";
+import { copiedForm, messageOf, repliesTo, userCut } from "../src/Messages.tsx";
 import {
   CUT_WORDS,
   CutMarkdown,
@@ -400,6 +401,27 @@ describe("a person's quoted passages, drawn in part or whole (#1513)", () => {
       }),
       reads(state).value,
     );
+
+  it("#6256: answers chosen together are drawn and copied as they are named, each on a line of its own", () => {
+    const text = "1. North\n3. South\n---\n# 5 beds\n> <b>East</b>";
+    const chosen = { kind: "text", text, plain: true } as const;
+    const mine = { ...item("user", text, false), blocks: [chosen] };
+    const ref = messageOf({ items: [mine], runs: [] } as unknown as Transcript, "row-user")!;
+    expect(ref).toMatchObject({ text, plain: true });
+    const html = render(
+      createElement(MessageWords, {
+        ...{ text, person: true, plain: ref.plain },
+        bubble: (words: ReactNode) => createElement("div", { className: "bubble" }, words),
+        children: createElement(PersonText, { text, bubble: (words: ReactNode) => words }),
+      }),
+      reads(undefined).value,
+    );
+    const shown = "1. North\n3. South\n---\n# 5 beds\n&gt; &lt;b&gt;East&lt;/b&gt;";
+    expect(html).toBe(`<div class="bubble"><p class="plain-words">${shown}</p></div>`);
+    expect(copiedForm(ref, text)).toBe(`<p>${shown.replaceAll("\n", "<br>")}</p>`);
+    // Words the person typed keep their Markdown.
+    expect(copiedForm({}, "1. North")).toContain("<ol>");
+  });
 
   it("draws its quote as text, never a link, before Show all and after it", () => {
     for (const html of [

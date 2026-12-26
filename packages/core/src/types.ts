@@ -604,6 +604,8 @@ export type Bot = {
   arriving?: true;
   /** On the engine, with a team, to a Member: it takes no message of theirs. */
   cantChat?: true;
+  /** Beside it, where the bot runs for nobody yet: why, and whom to ask, in the engine's words. */
+  cantChatWhy?: string;
   /** On the engine, with a team, to a Member: they can't start a new main chat with it. */
   cantStartMain?: true;
   /** Paths of fields cut to their bound (an avatar too large to keep is dropped). */
@@ -970,6 +972,8 @@ export type TranscriptBlock =
        * only then; a row cut only in its thinking or a tool's text leaves it off.
        */
       clipped?: true;
+      /** The options a person chose, one per line: drawn and copied as text, never as Markdown. */
+      plain?: true;
     }
   | { kind: "reasoning"; text: string }
   | {
@@ -1490,6 +1494,8 @@ export type EngineAgent = {
    * Absent from an engine from before it.
    */
   canAskFirst?: boolean;
+  /** Its bots can't ask before changes on this computer yet: one that is to doesn't run. */
+  asksNotYet?: true;
   canInstall: boolean;
   canSignIn: boolean;
   /**
@@ -2119,6 +2125,12 @@ export type EngineLine =
       decides?: string;
       rules?: true;
       routines: number;
+      /** Its agent, where its runs don't start yet: it can't ask before changes there. */
+      notYet?: string;
+      /** Beside it: that computer doesn't allow full access either. */
+      limited?: true;
+      /** Beside it: whoever reads this can't change the bot. */
+      others?: true;
     }
   /**
    * `run-setting-changed`: the task's bot changed how hard it thinks (`effort`), from the level
@@ -2350,6 +2362,11 @@ export type WorkMachine = {
      */
     tooOldToAsk?: string[];
   }[];
+  /**
+   * The agents whose bots can't ask before changes there yet (`EngineAgent.asksNotYet`), as it last
+   * said, also while it is away. `limited`: it doesn't let a bot have full access either.
+   */
+  asksNotYet?: { agents: string[]; limited?: true };
   /** It brings its own engine's bots to this one now; an older engine never says so. */
   bringing?: true;
   /**

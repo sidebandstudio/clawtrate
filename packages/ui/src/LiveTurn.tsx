@@ -232,7 +232,7 @@ export function OutgoingBubble({
       )}
       <SentFiles taskKey={taskKey} messageKey={message.id} files={message.attachments}>
         {hasText && (
-          <MessageWords text={message.text} person bubble={inBubble}>
+          <MessageWords text={message.text} person plain={message.plain} bubble={inBubble}>
             <PersonText text={message.text} bubble={inBubble} />
           </MessageWords>
         )}

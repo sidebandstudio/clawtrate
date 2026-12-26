@@ -1150,6 +1150,11 @@ describe("a new task on the engine (F-282)", () => {
     // The bot as a Member's app lists it (`Bot.cantChat`, engine-team-may.test.ts).
     const drawn = await drawOn(chat, { newTask: true, bot: { ...chat.bot(), cantChat: true } });
     expect(texts(drawn, "cant-chat")).toEqual([CANT_ASK_REFUSED]);
+    // Where the bot runs for nobody yet, the engine says why and whom to ask.
+    const cantChatWhy = "Ask a Manager or the owner to choose another agent for Otto.";
+    const nobody = { ...chat.bot(), cantChat: true as const, cantChatWhy };
+    const other = await drawOn(chat, { newTask: true, bot: nobody });
+    expect(texts(other, "cant-chat")).toEqual([cantChatWhy]);
     expect(all(drawn, "new-task-hint")).toEqual([]);
     expect(all(drawn, "new-task-name")).not.toEqual([]);
     expect(all(drawn, "composer-field")).toEqual([]);

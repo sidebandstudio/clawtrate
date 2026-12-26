@@ -19,7 +19,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { ScriptedAgent, type AgentAdapter, type OpenSessionInput } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type OpenSessionInput,
+  type PermissionMode,
+} from "@clawtrate/agents";
 import { MAX_MOVE_REASON_CHARS } from "@clawtrate/core";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocketServer } from "ws";
@@ -224,11 +229,15 @@ const archivedOf = async (peer: Peer, botId: string) =>
   ).tasks;
 
 /** An agent whose every session answers `text` once; each session's input is kept. */
-function answering(text: string, opened: OpenSessionInput[] = []): AgentAdapter {
+function answering(
+  text: string,
+  opened: OpenSessionInput[] = [],
+  permissionModes: readonly PermissionMode[] = ["read-only", "ask", "auto-edit", "full-access"],
+): AgentAdapter {
   const program = () =>
     new ScriptedAgent({
       turns: [[{ type: "say", pieces: [text] }]],
-      capabilities: { permissionModes: ["read-only", "ask", "auto-edit", "full-access"] },
+      capabilities: { permissionModes },
     });
   return {
     kind: "scripted",
@@ -329,11 +338,11 @@ async function thisComputerAndHome(options: { joined: boolean }) {
     machineId = readWork(work).home!.id;
   }
   const atWork: OpenSessionInput[] = [];
-  const startLink = (own: OwnBots = current.mac.running.own!) => {
+  const startLink = (own: OwnBots = current.mac.running.own!, modes?: PermissionMode[]) => {
     const stop = new AbortController();
     const running = startWork({
       home: work,
-      agents: new Map([["codex", answering("On this Mac.", atWork)]]),
+      agents: new Map([["codex", answering("On this Mac.", atWork, modes)]]),
       env: { PATH: "/usr/bin", HOME: "/machine/own" },
       signal: stop.signal,
       own,
@@ -1521,6 +1530,18 @@ describe("moving this computer's bots to the engine it joined", () => {
     const [landing] = await wrenAtHome(at);
     return { id: landing!.id, folder };
   }
+
+  it("a bot that asks, moved from a computer whose agent can't do that yet, keeps asking and its main chat says so and why", async () => {
+    const at = await thisComputerAndHome({ joined: true });
+    const link = at.startLink(undefined, ["read-only", "full-access"]);
+    await at.allowed();
+    const [moved] = await link.running.move([at.wren]);
+    expect(await wrenAtHome(at)).toMatchObject([{ permissions: "ask" }]);
+    const said = await messagesOf(at.home.me, (await mainOf(at, moved!.botId)).id);
+    const now =
+      "Wren's runs don't start yet, because asking before changes doesn't work with Codex on Windows.";
+    expect(said.at(-1)).toEqual({ ...MOVED, text: `${MOVED.text} ${now}` });
+  });
 
   it.each(["removed", "deleted"])(
     "#2531: a move that stopped starts again from the bot's own folder and brings all of it, also with what came first %s at home",

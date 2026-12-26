@@ -16,6 +16,7 @@ import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon, CloseIcon } from "../icons.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { useNow } from "../usage/parts.tsx";
+import { cantGoHere } from "./asks-not-yet.ts";
 import { needsYes } from "./decides-itself.ts";
 import { DecidesItselfConfirm } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
@@ -141,11 +142,17 @@ export function RunsOnSheet({
     bot && connection.askFirst && !(chosen && agent === binding.provider)
       ? moveLine(bot, agent, connection.askFirst.on, botName)
       : null;
-  // Why the bot can't have the subscription: only bots on some models can use a Google account.
-  const held = (account: GatewayAccount, of = bot) =>
-    account.noGoogle && !(chosen && account.id === binding.account)
+  // Why the bot can't have the subscription: only bots on some models can use a Google account, and
+  // on some agents a bot can't ask before changes here yet.
+  const held = (account: GatewayAccount, of = bot) => {
+    if (chosen && account.id === binding.account) return undefined;
+    const google = account.noGoogle
       ? (of?.google?.agents?.[account.provider] ?? of?.google?.choice)
       : undefined;
+    if (google !== undefined || of === undefined || account.provider === binding.provider)
+      return google;
+    return cantGoHere(accounts, { ...of, name: botName }, account.provider) ?? undefined;
+  };
   const [moving, setMoving] = useState<string | null>(null);
   // The subscription pressed that needs a yes first (`DecidesItselfConfirm`).
   const [asking, setAsking] = useState<GatewayAccount | null>(null);

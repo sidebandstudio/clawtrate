@@ -335,6 +335,28 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     expect(all(renderer, "duplicate")).toHaveLength(0);
   });
 
+  it("on iPhone, Duplicate of a bot that asks, where its agent can't yet, says why and makes nothing", async () => {
+    const chat = await engineChat([]);
+    const drawn = (permissions: "ask" | "full") =>
+      drawOver(chat, (state) => {
+        const cant = state.accounts.accounts.map((each) => ({
+          ...each,
+          asksNotYet: true as const,
+        }));
+        return createElement(DuplicateSheet, {
+          state: { ...state, accounts: { ...state.accounts, accounts: cant } },
+          bot: { ...chat.bot(), permissions },
+          onClose: () => {},
+        });
+      });
+    const asks = await drawn("ask");
+    expect(textOf(one(asks, "duplicate-error"))).toContain(
+      "on Windows yet. Choose another agent, or give Otto full access.",
+    );
+    expect(one(asks, "duplicate-send").props.accessibilityState).toMatchObject({ disabled: true });
+    expect(all(await drawn("full"), "duplicate-error")).toHaveLength(0);
+  });
+
   it("F-049: on iPhone, Share… hands Otto's Clawtrate file, without its instruction files, to the share sheet", async () => {
     const shared: Array<{ name: string; bytes: Uint8Array }> = [];
     const shareFile = vi.fn<ShareFile>(async (name, bytes) => {
@@ -656,5 +678,45 @@ describe("a Clawtrate bot file added on iPhone", () => {
     expect(textOf(one(renderer, "import-line"))).toBe(
       "Label: Gardener · wren.clawtrate-bot.json. The file says it was written by Clawtrate 1.0.0.",
     );
+  });
+
+  it("on iPhone, a bot file whose agent can't ask before changes yet says so, and Add Bot waits until the person gives it full access", async () => {
+    const chat = await engineChat([]);
+    const bytes = writeBotFile(WREN);
+    const pickers = {
+      read: async () => Buffer.from(bytes).toString("base64"),
+      remove: () => {},
+    } as unknown as Pickers;
+    const opened = {
+      ...{ uri: "file:///app/Documents/Inbox/wren.json", name: "wren.json" },
+      ...{ mimeType: "application/json", bytes: bytes.length },
+    };
+    const closed: Array<string | null> = [];
+    const renderer = await drawOver(
+      chat,
+      (state) => {
+        const cant = state.accounts.accounts.map((each) => ({
+          ...each,
+          asksNotYet: true as const,
+        }));
+        return createElement(ImportSheet, {
+          state: { ...state, accounts: { ...state.accounts, accounts: cant } },
+          opened,
+          onClose: (open) => void closed.push(open),
+        });
+      },
+      { runtime: chat.runtime({ pickers } as never) },
+    );
+    await settle(() => all(renderer, "import-asks-not-yet").length > 0);
+    const says = () => textOf(one(renderer, "import-asks-not-yet"));
+    expect(says()).toContain("on Windows yet. To add Wren here, give it full access.");
+    const off = { accessibilityState: { disabled: true } };
+    expect(one(renderer, "import-send").props).toMatchObject(off);
+    expect(one(renderer, "import-ask-first-ask").props).toMatchObject(off);
+    await press(one(renderer, "import-ask-first-full"));
+    expect(says()).not.toContain("To add Wren here");
+    await press(one(renderer, "import-send"));
+    await settle(() => closed.length > 0);
+    expect(named(chat, "Wren")).toMatchObject({ id: closed[0], permissions: "full" });
   });
 });

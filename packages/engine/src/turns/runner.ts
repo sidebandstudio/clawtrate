@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
-import { mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater } from "./recovery.ts";
+import { mayGoAgain, PROGRAM_ENDED_WAIT_MS, startsLater, waitedToStart } from "./recovery.ts";
 import { isAbsolute, join, sep } from "node:path";
 import {
   asksHeld,
@@ -20,12 +20,14 @@ import {
   RulesNotHeldError,
   RulesNotTakenError,
   CantAnswerOnlyError,
+  AsksNotYetError,
   CantAskEveryTimeError,
   folderChangedLine,
   FolderSettingsError,
   settingsRefusalText,
   serverForm,
   SignInNeededError,
+  asksNotYet,
   TOOL_SERVER_NAME,
   unenforced,
   untriedLine,
@@ -129,6 +131,7 @@ import type { LimitReads } from "../subscriptions/limit-reads.ts";
 import { signInNeededLine, signInWithoutPluginsLine } from "../agents/installers.ts";
 import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
+import { notYetLine, notYetThere } from "../bots/ask-words.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { personCanSendAgain, stoppedUnsaidLine, whyNotRunnable } from "./commands.ts";
 import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
@@ -488,6 +491,7 @@ export interface TurnRunnerOptions {
   machines?: Pick<
     MachineHub,
     | "adapter"
+    | "asksNotYet"
     | "linked"
     | "dropped"
     | "cut"
@@ -2926,6 +2930,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ...(event.ownerOnly === true ? { ownerOnly: true } : {}),
           ...(event.ruleAsked === true ? { ruleAsked: true } : {}),
           ...(event.secret === true ? { secret: true } : {}),
+          ...(event.several === true ? { several: true } : {}),
           ...(event.unanswered === true ? { unanswered: true } : {}),
         });
         return;
@@ -3340,6 +3345,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
               ? CANT_ASK_REFUSED
               : updateToAskLine(AGENT_NAMES[bot.agent as BotAgent], computerOf(machine)),
         );
+      if (error instanceof AsksNotYetError) {
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        const cant = error.fullNotAllowed ? "limited" : true;
+        throw new LineError(notYetLine(cant, program, botName(task.botId)));
+      }
       if (error instanceof FolderSettingsError) {
         const { name = "this bot" } = record.view((state) => state.bot(task.botId)) ?? {};
         throw new LineError(settingsRefusalText(name, error.refusal));
@@ -3544,7 +3554,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           ? canAskEveryTime(agents, bot.agent)
           : canAskFirst(agents, bot.agent) && adapter.capabilities().asksEveryTime === true;
       if (!can) {
-        return finish(turn, "failed", { kind: "other" }, CANT_ASK_REFUSED);
+        const cant =
+          machine === undefined
+            ? asksNotYet(adapter.capabilities())
+            : notYetThere(machines?.asksNotYet(machine), bot.agent);
+        // It runs for nobody there yet, so nobody else is said to use it.
+        const nobody = cant === "limited" || (cant && bot.permissions === "ask");
+        const program = AGENT_NAMES[bot.agent as BotAgent] ?? bot.agent;
+        const why = nobody ? notYetLine(cant, program, botName(task.botId)) : CANT_ASK_REFUSED;
+        return finish(turn, "failed", { kind: "other" }, why);
       }
       bot = { ...bot, permissions: "ask", forWords: true };
     }
@@ -3956,6 +3974,10 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         endsLater !== undefined || record.view((state) => startsLater(state, turn, now));
       if (!cut && notStarted && waits)
         return waitsAgain(turn, failureText(failure.message) ?? "", now + PROGRAM_ENDED_WAIT_MS);
+      // A refusal with a mark of its own says more than that no program started.
+      const isPlain = Object.keys(failure).every((key) => key === "kind" || key === "message");
+      if (!cut && notStarted && isPlain && record.view((state) => waitedToStart(state, turn)))
+        return finish(turn, "failed", { ...failure, kind: "process_ended" });
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).

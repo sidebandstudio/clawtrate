@@ -153,6 +153,41 @@ describe("a file sent with a message", () => {
   });
 });
 
+describe("#6256: a question that takes several answers", () => {
+  const QUESTIONS = ["Which beds?", "Which tool?"].map((question, at) => ({
+    ...{ question, header: "Garden", multiSelect: at === 0 },
+    options: [{ label: "North" }, { label: "South" }, { label: "East" }],
+  }));
+
+  it("#6256: says so, one question at a time, and gives Claude Code the answers as one text", async () => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const input = { questions: QUESTIONS };
+    const result = asks.decide("turn-1", "AskUserQuestion", input, options(1));
+    const raised = events.filter((event): event is RequestEvent => event.type === "request");
+    expect(raised.map(({ prompt, several }) => [prompt, several])).toEqual([
+      ["Which beds?", true],
+      ["Which tool?", undefined],
+    ]);
+    asks.answer(raised[0]!.id, { text: "North, East" });
+    asks.answer(raised[1]!.id, { optionId: "2" });
+    const answers = { "Which beds?": "North, East", "Which tool?": "South" };
+    expect(await result).toMatchObject({
+      behavior: "allow",
+      updatedInput: { questions: QUESTIONS, answers },
+    });
+  });
+
+  it("#6256: one option alone answers it, as an older app does", async () => {
+    const events: AgentEvent[] = [];
+    const asks = new Asks((event) => events.push(event), true);
+    const input = { questions: QUESTIONS.slice(0, 1) };
+    const result = asks.decide("turn-1", "AskUserQuestion", input, options(1));
+    asks.answer("tool-1", { optionId: "3" });
+    expect(await result).toMatchObject({ updatedInput: { answers: { "Which beds?": "East" } } });
+  });
+});
+
 describe("an approval of a file", () => {
   const asking = () => {
     const events: AgentEvent[] = [];

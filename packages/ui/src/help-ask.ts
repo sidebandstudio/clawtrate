@@ -14,6 +14,7 @@ import {
   type ClawtrateState,
   type HelpCheck,
 } from "@clawtrate/core";
+import { cantGoHere } from "./bots/asks-not-yet.ts";
 import { canStartOn, providerName, untilWords } from "./bots/runs-on-words.ts";
 
 /** A bot's name in the person's own words: on one line, in quotes it can't end itself. */
@@ -95,6 +96,8 @@ export function helpAsk(
     if (on === undefined || account === undefined) return false;
     if ((missing && on.provider === its?.provider) || (down && on.account === its?.account))
       return false;
+    // One that is to ask before changes doesn't run where its program can't do that yet.
+    if (cantGoHere(accounts, bot, on.provider) !== null) return false;
     if (on.model === "default" && !PICKS_ITS_MODEL.has(on.provider)) return false;
     return account.status !== "not-found" && canStartOn(account, help.checkedAt ?? 0);
   };

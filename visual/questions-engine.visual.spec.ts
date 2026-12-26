@@ -30,6 +30,8 @@ const LONG =
   "Should I move backups_2025_nightly_artifacts_linux_x86_64_release_candidates_from_the_old_build_server.tar.gz first?";
 const SECRET = "What is the key to the archive disk?";
 const STEERS = { logs: "Leave this week's logs.", backups: "Also look at the backups folder." };
+const SEVERAL = ["1. Backups", "2. Old logs", "3. Images > 1 GB", "---"];
+const SEVERAL_OPTIONS = SEVERAL.map((label, at) => ({ id: `${at + 1}`, label }));
 const ANSWERS = { first: "Build cache", second: "Move them to the archive disk" };
 
 const task: Task = {
@@ -82,7 +84,7 @@ const asked = (
   requestId: string,
   prompt: string,
   options: { id: string; label: string }[],
-  secret = false,
+  more: { secret?: true; several?: true } = {},
 ) =>
   event("request.changed", {
     turnId: "u1",
@@ -91,7 +93,7 @@ const asked = (
     prompt,
     options,
     status: "open",
-    ...(secret && { secret }),
+    ...more,
   });
 /** The person's answer as the engine keeps it while the turn runs: answered, and their message. */
 const answered = (requestId: string, answer: object, messageId: string, words: string) => [
@@ -107,6 +109,7 @@ type Scene =
   | "asking"
   | "answered"
   | "path"
+  | "several"
   | "messaged"
   | "queued"
   | "stopped"
@@ -162,8 +165,10 @@ function folded(scene: Scene): Transcript {
     ...(scene === "working"
       ? []
       : scene.startsWith("secret")
-        ? [asked("q2", SECRET, [], true)]
-        : [asked("q2", scene === "path" ? LONG : SECOND, [])]),
+        ? [asked("q2", SECRET, [], { secret: true })]
+        : scene === "several"
+          ? [asked("q2", SECOND, SEVERAL_OPTIONS, { several: true })]
+          : [asked("q2", scene === "path" ? LONG : SECOND, [])]),
   ];
   if (scene === "answered" || scene === "path") {
     events.push(
@@ -171,6 +176,10 @@ function folded(scene: Scene): Transcript {
       said("b4", SAID.moved),
       event("turn.ended", { turnId: "u1", status: "finished" }),
     );
+  } else if (scene === "several") {
+    // Its text has commas between them, as the engine keeps it for the bot.
+    const text = [SEVERAL[0], SEVERAL[2], SEVERAL[3]].join(", ");
+    events.push(...answered("q2", { text, optionIds: ["1", "3", "4"] }, "a2", text));
   } else if (scene === "secret-closed") {
     // Answered on another device, while the turn goes on.
     events.push(...answered("q2", { text: "made-up-key-1" }, "a2", "made-up-key-1"));
@@ -390,6 +399,20 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await quote.click();
       await expect(quote).toHaveAttribute("aria-expanded", "false");
       expect(await height()).toBe(one);
+    });
+
+    test("#6256: answers chosen together stand each on a line of its own as they are named, and copy so", async ({
+      page,
+    }) => {
+      await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+      await onScene(page, "several", "dark");
+      const chosen = [SEVERAL[0], SEVERAL[2], SEVERAL[3]].join("\n");
+      const mine = transcript(page).locator(".bubble").filter({ hasText: SEVERAL[0]! });
+      await expect.poll(() => mine.innerText()).toBe(chosen);
+      await shoot(page, `engine-questions-several-dark-${size.name}.png`);
+      await mine.locator("p").evaluate((node) => getSelection()!.selectAllChildren(node));
+      await page.keyboard.press("ControlOrMeta+C");
+      expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(chosen);
     });
 
     test("F-119: while the turn works, a Messaged card stays where its call was made, above the answer given after it", async ({

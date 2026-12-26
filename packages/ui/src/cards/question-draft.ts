@@ -23,6 +23,12 @@ export function draftOf(drafts: Drafts, id: string): Draft {
   return (Object.hasOwn(drafts, id) ? drafts[id] : undefined) ?? { picked: [], own: "" };
 }
 
+/** A question's draft without the choices its card no longer offers. */
+function offeredDraft(drafts: Drafts, { id, options }: QuestionItem): Draft {
+  const { picked, own } = draftOf(drafts, id);
+  return { picked: picked.filter((index) => options[index] !== undefined), own };
+}
+
 /** One question that takes one answer: choosing an option, or sending a typed answer, answers the card. */
 export function answersAtOnce(items: readonly QuestionItem[]): boolean {
   return items.length === 1 && items[0] !== undefined && !items[0].multiSelect;
@@ -50,7 +56,7 @@ export function hasAnswer(draft: Draft): boolean {
 
 /** How many of the card's questions have an answer. */
 export function answeredCount(items: readonly QuestionItem[], drafts: Drafts): number {
-  return items.filter((item) => hasAnswer(draftOf(drafts, item.id))).length;
+  return items.filter((item) => hasAnswer(offeredDraft(drafts, item))).length;
 }
 
 /** Every question has an answer: the card can be sent. */
@@ -65,7 +71,7 @@ export function answersOf(
 ): Record<string, QuestionAnswer[]> {
   return Object.fromEntries(
     items.map((item) => {
-      const draft = draftOf(drafts, item.id);
+      const draft = offeredDraft(drafts, item);
       const typed = draft.own.trim();
       return [
         item.id,
@@ -140,10 +146,10 @@ export function sendWords(busy: boolean, several: boolean): string {
   return busy ? "Sending…" : several ? "Send answers" : "Send answer";
 }
 
-/** Beside the send button: how far the answers are. */
+/** Above the send button: how far the answers are. */
 export function progressWords(items: readonly QuestionItem[], drafts: Drafts): string {
   if (items.length > 1) return `${answeredCount(items, drafts)} of ${items.length} answered`;
-  const draft = draftOf(drafts, items[0]!.id);
+  const draft = offeredDraft(drafts, items[0]!);
   return draft.picked.length > 0
     ? `${draft.picked.length} chosen`
     : draft.own.trim() !== ""

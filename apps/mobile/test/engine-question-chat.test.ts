@@ -777,6 +777,28 @@ describe("a bot's question card in a chat on the engine", () => {
       expect([bot.props.style].flat(3).some((style) => style?.backgroundColor)).toBe(false);
   });
 
+  it("#6256: answers chosen together show in your message as they are named, each on a line of its own", async () => {
+    const labels = ["1. North", "2. South", "3. East, by the wall", "> 5 beds", "---"];
+    const options = labels.map((label, at) => ({ id: `${at}`, label }));
+    const steps = [{ ...ASKING[0]!, options, several: true }] as ScriptStep[];
+    const { renderer, transcript, chat } = await asked(steps);
+    const [card] = transcript().questions;
+    const given = [0, 2, 3, 4].map((option) => ({ option }));
+    await act(async () => {
+      await chat.session.apply({
+        type: "answerQuestion",
+        key: chat.key,
+        questionId: card!.id,
+        answers: { [card!.questions[0]!.id]: given },
+      });
+    });
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => all(renderer, "question-quote").length === 1);
+    const mine = all(renderer, "turn-user").at(-1)!;
+    expect(textOf(mine)).toBe("1. North\n3. East, by the wall\n> 5 beds\n---");
+    expect(all(renderer, "sent-quote")).toHaveLength(0);
+  });
+
   it("F-113: opening the question above an answer holds the reader's place: the end is no longer followed", async () => {
     const { renderer } = await asked();
     await press(one(renderer, "question-option-B"));

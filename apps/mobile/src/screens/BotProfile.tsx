@@ -60,6 +60,7 @@ import {
   EFFORT_LABEL,
   levelWord,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { botNotYet } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import {
   DECIDES_WORDS,
   decidesItself,
@@ -250,6 +251,7 @@ function BotSwitch({
   label,
   line,
   on,
+  off = false,
   shown,
   save,
 }: {
@@ -257,6 +259,8 @@ function BotSwitch({
   label: string;
   line: string;
   on: boolean;
+  /** It can't be turned on: `line` says why. */
+  off?: boolean;
   shown: ShownStamp | null;
   save: (on: boolean, stamp: GatewayStamp) => Promise<unknown>;
 }) {
@@ -283,7 +287,7 @@ function BotSwitch({
       label={label}
       line={failure ?? line}
       on={pending ?? on}
-      held={!shown || pending !== null}
+      held={!shown || pending !== null || off}
       onSwitch={change}
     />
   );
@@ -706,6 +710,7 @@ export function BotProfile({
   // On an agent that decides by itself when it asks, a row says so in the switch's place.
   const decides =
     agent !== null && decidesItself(state.engineAgents, agent) ? agentWord(agent) : null;
+  const notYet = bot ? botNotYet(state, { ...bot, name }) : null;
   const identityStamp =
     visible && detail === null && scope !== null && connection.canManage ? roster : null;
   const configuredModel =
@@ -1115,7 +1120,8 @@ export function BotProfile({
                         key={bot.id}
                         id="bot-ask-first"
                         label={ASK_FIRST_LABEL}
-                        line={askFirstLine(name)}
+                        line={notYet === null ? askFirstLine(name) : notYet}
+                        off={notYet !== null && bot.permissions !== "ask"}
                         on={bot.permissions === "ask"}
                         shown={identityStamp}
                         save={(on, stamp) =>

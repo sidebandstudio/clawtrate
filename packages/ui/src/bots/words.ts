@@ -1,6 +1,7 @@
 // The words the account screens use (docs/design/bots.md, sections 4 to 11),
 // from the engine's state. Pure functions; nothing here reads the gateway.
 
+import { asksNotYetLine } from "@clawtrate/engine/ask-words";
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
@@ -235,13 +236,20 @@ export function engineCreateLine(
 }
 
 /**
- * On the engine, why a bot on `account` can't ask before changes: its agent's program on
- * `computer` is too old for that. Null for one it can, and on an account it can't run on at all.
+ * On the engine, why the bot `name` can't ask before changes on `account`: its agent doesn't do that
+ * there yet, or its program on `computer` is too old for it. Null for one it can, and on an account
+ * it can't run on at all.
  */
-export const cantAskLine = (account: GatewayAccount | null, computer: string): string | null =>
-  account?.programNeeds === "asks"
-    ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
-    : null;
+export const cantAskLine = (
+  account: GatewayAccount | null,
+  computer: string,
+  name?: string,
+): string | null =>
+  account?.asksNotYet
+    ? asksNotYetLine(ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider), name)
+    : account?.programNeeds === "asks"
+      ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+      : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */
 export type EvidenceAge = { now: number; connected: boolean; connectedAt: number | null };

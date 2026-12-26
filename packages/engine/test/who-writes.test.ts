@@ -15,6 +15,7 @@ import { readMaterial, type BriefMaterial } from "../src/briefs/state.ts";
 import { SOMEONE_ELSES } from "../src/checkins/bot-changes.ts";
 import { STARTS, WRITES } from "../src/devices/whose.ts";
 import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { NOT_AN_ANSWER } from "../src/turns/commands.ts";
 import { asksForWords, READ_MEMBERS, READ_OTHERS, type From } from "../src/turns/speaker.ts";
 import type { Scope } from "../src/wire/frames.ts";
 import { CALL_SCOPES, COMMAND_SCOPES } from "../src/wire/scopes.ts";
@@ -1019,20 +1020,20 @@ describe("#3617: a card in someone else's chat", () => {
     const requestId = e.ask(turnId, "approval");
     const answers = (peer: Peer, answer: Frame) =>
       request(peer, "request.answer", { turnId, requestId, answer });
-    for (const optionId of ["allow_all", "", 1, null])
+    // One form at a time: a choice brings no words along, whatever it is called.
+    for (const optionId of ["allow_once", "allow_all", "", 1, null])
       expect(
         await answers(e.peers.kit, { optionId, text: "Do it later" }),
         String(optionId),
-      ).toMatchObject(chatOf("the owner"));
+      ).toMatchObject({ ok: false, reason: NOT_AN_ANSWER });
+    expect(await answers(e.peers.kit, { text: "Do it later" })).toMatchObject(chatOf("the owner"));
     expect(e.record.view((state) => state.request(turnId, requestId))?.status).toBe("open");
-    // A choice the card offers is only that choice.
-    const chosen = { optionId: "allow_once", text: "Do it later" };
-    expect(await answers(e.peers.kit, chosen)).toMatchObject({ ok: true });
+    expect(await answers(e.peers.kit, { optionId: "allow_once" })).toMatchObject({ ok: true });
     expect(e.record.view((state) => state.request(turnId, requestId))?.answer).toEqual({
       optionId: "allow_once",
     });
     const next = e.ask(turnId, "approval");
-    const typed = { turnId, requestId: next, answer: { optionId: "allow_all", text: "Later" } };
+    const typed = { turnId, requestId: next, answer: { text: "Later" } };
     expect(await request(e.peers.me, "request.answer", typed)).toMatchObject({ ok: true });
   });
 
@@ -1436,4 +1437,100 @@ it("#3617: on an engine with one person nothing of whose a chat is shows and not
     expect(JSON.stringify([tasks, routines])).not.toMatch(/"(cantWrite|cantReword|whose)"/);
     e.end(turnId);
   }
+});
+
+describe("#6218: a run that began and waits again, when its person is removed or made a Member", () => {
+  it("#6218: removing a person ends their run that began and waits again as stopped, and keeps its message and one that never began", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.sam), FROM.sam, false);
+    const notes = { name: "notes.txt", type: "text/plain", size: 3, hash: "a".repeat(64) };
+    const put = e.done("file.put", { taskId, ...notes }, FROM.sam).events[0]!;
+    const { id: file } = put.payload.file as { id: string };
+    e.done("message.send", { taskId, text: "And then?", files: [file] }, FROM.sam);
+    e.done("turn.requeue", { turnId });
+    e.done("person.remove", { personId: "sam" }, FROM.me);
+    const { turns, messages } = e.record.snapshot(taskId);
+    expect(turns).toMatchObject([
+      { id: turnId, status: "stopped", handed: false },
+      { status: "stopped", startedAt: null, handed: false },
+    ]);
+    // Only the run that began says who stopped it.
+    expect(messages).toMatchObject([
+      { role: "person", text: "Hello" },
+      { role: "person", text: "And then?", files: [{ id: file }] },
+      { line: { kind: "run-stopped", turnId, owner: true } },
+    ]);
+    // It never begins again.
+    for (const { id } of turns)
+      expect(e.commit("turn.begin", { turnId: id, subscriptionId: "codex" }).events).toEqual([]);
+  });
+
+  it("#6218: what such a run was asked by a bot, or handed from a chat, is told once that it stopped", async () => {
+    const e = await engine();
+    e.team();
+    const asker = e.running(e.chat(FROM.sam), FROM.sam);
+    const asked = e.starts(asker, "bo");
+    const from = e.chat(FROM.sam);
+    const { events } = e.done("task.handTo", { taskId: from, botId: "bo", text: "Help" }, FROM.sam);
+    const handed = String(events.find(({ kind }) => kind === "task.created")!.taskId);
+    const { id } = e.record.snapshot(handed).turns[0]!;
+    e.done("turn.begin", { turnId: id, subscriptionId: "codex" });
+    for (const turnId of [asked.turnId, id]) e.done("turn.requeue", { turnId });
+    const removed = e.done("person.remove", { personId: "sam" }, FROM.me).events;
+    const told = removed
+      .filter(({ kind }) => kind.startsWith("handoff."))
+      .map(({ kind, taskId, payload }) => [kind, taskId, payload.targetEnd ?? payload.stop]);
+    expect(told).toHaveLength(3);
+    expect(told).toEqual(
+      expect.arrayContaining([
+        ["handoff.target", asker.taskId, "stopped"],
+        ["handoff.stop", asker.taskId, "stopped"],
+        ["handoff.target", from, "stopped"],
+      ]),
+    );
+  });
+
+  it("#6218: a run its person had stopped isn't said to be stopped once more as they are removed", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.kit), FROM.kit);
+    e.done("turn.stop", { turnId }, FROM.kit);
+    e.done("person.remove", { personId: "kit" }, FROM.me);
+    const { messages } = e.record.snapshot(taskId);
+    expect(messages.filter(({ line }) => line?.kind === "run-stopped")).toHaveLength(1);
+  });
+
+  it.each([
+    ["with the person removed is kept as stopped", "person.remove", { personId: "kit" }, "stopped"],
+    [
+      "with its Manager made a Member goes in a run of its own, by their role then",
+      "person.role.set",
+      { personId: "kit", role: "member" },
+      "queued",
+    ],
+  ])("#6218: a message that comes back %s", async (_, kind, payload, status) => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.kit), FROM.kit);
+    const [sent] = e.done("message.send", { taskId, text: "And then?" }, FROM.kit).events;
+    const { messageId } = sent!.payload;
+    e.done(kind, payload, FROM.me);
+    expect(e.record.snapshot(taskId).turns).toMatchObject([{ id: turnId, stopRequested: true }]);
+    e.done("turn.end", { turnId, status: "stopped" });
+    e.done("message.requeue", { messageId, refused: true });
+    expect(e.record.snapshot(taskId).turns).toMatchObject([
+      { id: turnId, status: "stopped" },
+      { messageId, status },
+    ]);
+  });
+
+  it("#6218: a Manager made a Member keeps a run that waits again, which goes by their role then", async () => {
+    const e = await engine();
+    e.team();
+    const { taskId, turnId } = e.running(e.chat(FROM.kit), FROM.kit, false);
+    e.done("turn.requeue", { turnId });
+    e.done("person.role.set", { personId: "kit", role: "member" }, FROM.me);
+    expect(e.record.snapshot(taskId).turns).toMatchObject([{ id: turnId, status: "queued" }]);
+  });
 });

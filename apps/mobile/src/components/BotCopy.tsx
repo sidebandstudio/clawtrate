@@ -38,6 +38,12 @@ import {
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Image, Modal, Pressable, ScrollView, TextInput, View } from "react-native";
 import {
+  addNotYetLine,
+  asksNotYetFact,
+  cantGoHere,
+  notYetOn,
+} from "../../../../packages/ui/src/bots/asks-not-yet.ts";
+import {
   copyOffer,
   defaultCopyName,
   NAME_LABEL,
@@ -71,6 +77,7 @@ import { refusalWords } from "../presentation/composer.ts";
 import { modelName } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { AskFirstChoice } from "./AskFirstChoice.tsx";
 import { BotJobInput } from "./BotJobInput.tsx";
 import { Words } from "./FormWords.tsx";
 import { ChevronIcon } from "./icons.tsx";
@@ -429,7 +436,7 @@ export function DuplicateSheet({
   onClose,
 }: {
   state: ClawtrateState;
-  bot: Pick<Bot, "id" | "name">;
+  bot: Pick<Bot, "id" | "name" | "permissions">;
   /** `open`: the copy, once it is made. */
   onClose: (open: string | null) => void;
 }) {
@@ -452,6 +459,9 @@ export function DuplicateSheet({
     close.current = onClose;
   });
   const named = copyName(name);
+  // The copy would ask before changes as this one does, where its agent can't yet.
+  const agent = state.accounts.bindings.find((each) => each.botId === bot.id)?.provider;
+  const notYet = cantGoHere(state.accounts, bot, agent);
   const ended = (outcome: BotCopyOutcome) => {
     if (!live.current) return;
     if (outcome.kind === "made") return close.current(outcome.plan.botId);
@@ -471,7 +481,7 @@ export function DuplicateSheet({
   };
   const refusedName = error?.name === true;
   const duplicate = () => {
-    if (named === null || phase !== "form" || refusedName) return;
+    if (named === null || phase !== "form" || refusedName || notYet !== null) return;
     setPhase("making");
     send({ type: "duplicateBot", botId: bot.id, stamp, name: named, copy: [], job: "" }).then(
       ended,
@@ -487,7 +497,7 @@ export function DuplicateSheet({
       done={phase === "unconfirmed"}
       action={{
         label: phase === "making" ? "Duplicating…" : "Duplicate",
-        disabled: phase !== "form" || named === null || refusedName,
+        disabled: phase !== "form" || named === null || refusedName || notYet !== null,
         onPress: duplicate,
       }}
       onCancel={() => onClose(null)}
@@ -496,7 +506,7 @@ export function DuplicateSheet({
         id="duplicate"
         label={NAME_LABEL}
         value={name}
-        error={error && redact(error.text)}
+        error={error ? redact(error.text) : notYet && redact(notYet)}
         editable={phase === "form"}
         onChange={(text) => {
           setName(text);
@@ -513,7 +523,7 @@ type Chosen = { fileName: string; content: string; size: number; file: BotFile }
 type ImportPhase =
   | { at: "choose"; refused: string | null; reading?: true }
   | { at: "review"; chosen: Chosen; check: ImportModelCheck | null; note: string | null }
-  | { at: "adding"; chosen: Chosen }
+  | { at: "adding"; chosen: Chosen; check: ImportModelCheck | null }
   | { at: "unconfirmed"; chosen: Chosen; line: string };
 
 /** On the engine a bot's job is its `SOUL.md`: the file's, when it has one, becomes it. */
@@ -576,6 +586,8 @@ export function ImportSheet({
   const [phase, setPhase] = useState<ImportPhase>({ at: "choose", refused: null });
   const [name, setName] = useState("");
   const [job, setJob] = useState("");
+  // Full access, chosen by the person where the file's agent can't ask before changes yet.
+  const [free, setFree] = useState(false);
   const live = useRef(true);
   useEffect(
     () => () => {
@@ -615,6 +627,7 @@ export function ImportSheet({
     const chosen = { fileName: first.name, content, size: bytes.length, file: read.file };
     setName(read.file.name);
     setJob(read.file.job ?? "");
+    setFree(false);
     setPhase({ at: "review", chosen, check: null, note: null });
     const settled = (check: ImportModelCheck) =>
       live.current &&
@@ -647,11 +660,11 @@ export function ImportSheet({
   };
 
   // Add Bot: the file handed to core's store, which the engine's command reads again; sent once.
-  const add = (chosen: Chosen, check: ImportModelCheck | null) => {
+  const add = (chosen: Chosen, check: ImportModelCheck | null, permissions?: "full") => {
     const named = copyName(name);
     const soul = soulOf(chosen.file);
     if (named === null || (soul === null && !jobGiven(job))) return;
-    setPhase({ at: "adding", chosen });
+    setPhase({ at: "adding", chosen, check });
     const lost = () =>
       ended(chosen, check, { kind: "unconfirmed", name: named, listed: null, botId: null });
     let id: string;
@@ -670,6 +683,9 @@ export function ImportSheet({
       stamp,
       name: named,
       job: soul === null ? cleanJob(job) : "",
+      ...(permissions !== undefined && { permissions }),
+      // As the review showed it: the choice of full access is for that agent.
+      ...(permissions !== undefined && check?.runsOn && { runsOn: check.runsOn }),
     }).then((outcome) => ended(chosen, check, outcome), lost);
   };
 
@@ -711,10 +727,12 @@ export function ImportSheet({
     const { chosen } = phase;
     const { file } = chosen;
     const adding = phase.at === "adding";
-    const check = phase.at === "review" ? phase.check : null;
+    const { check } = phase;
     const soul = soulOf(file);
     const settings = settingsRow(file, check, true);
     const unavailable = importUnavailable(offer, state.connection);
+    // The agent it would run on, where its bots can't ask before changes yet: the person chooses.
+    const notYet = notYetOn(state, check?.runsOn?.agent, null);
     title = reviewTitle(file.name);
     action = {
       label: adding ? "Adding…" : "Add Bot",
@@ -723,8 +741,9 @@ export function ImportSheet({
         offer !== "ready" ||
         check === null ||
         copyName(name) === null ||
-        (soul === null && !jobGiven(job)),
-      onPress: () => add(chosen, check),
+        (soul === null && !jobGiven(job)) ||
+        (notYet !== null && !free),
+      onPress: () => add(chosen, check, notYet === null ? undefined : "full"),
     };
     body = (
       <>
@@ -760,6 +779,19 @@ export function ImportSheet({
             <Txt testID="import-job">{soul}</Txt>
           )}
         </View>
+        {notYet !== null && (
+          <AskFirstChoice
+            id="import"
+            value={free ? "full" : "ask"}
+            why={
+              free
+                ? asksNotYetFact(notYet)
+                : addNotYetLine(notYet, redact(name.trim()) || undefined)
+            }
+            disabled={adding}
+            onChoose={(value) => setFree(value === "full")}
+          />
+        )}
         {phase.at === "review" && phase.note !== null && (
           <Txt testID="import-note" color="danger" accessibilityRole="alert">
             {redact(phase.note)}

@@ -53,7 +53,12 @@ export function Outgoing<C extends string>({
         paddingHorizontal: 14,
       }}
     >
-      <SentText text={row.text} color={row.accepted ? "bubble-user-text" : "text"} selectable />
+      <SentText
+        text={row.text}
+        plain={row.plain}
+        color={row.accepted ? "bubble-user-text" : "text"}
+        selectable
+      />
     </View>
   ) : null;
   return (

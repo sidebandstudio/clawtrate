@@ -10,8 +10,9 @@ export function Segments<T extends string>({
   disabled,
 }: {
   label: string;
-  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode }>;
-  value: T;
+  choices: ReadonlyArray<{ id: T; name: string; mark?: ReactNode; off?: boolean }>;
+  /** Null while none is chosen. A choice that is `off` is shown, and can't be. */
+  value: T | null;
   onChoose: (id: T) => void;
   className?: string;
   /** Shown as chosen, and not to be changed. */
@@ -21,7 +22,7 @@ export function Segments<T extends string>({
   // With no choice yet, Tab enters on the first button and the arrows start there too.
   const at = Math.max(
     0,
-    choices.findIndex((choice) => choice.id === value),
+    choices.findIndex((choice) => (value === null ? !choice.off : choice.id === value)),
   );
   const onKey = (event: KeyboardEvent) => {
     const last = choices.length - 1;
@@ -35,6 +36,7 @@ export function Segments<T extends string>({
     }[event.key];
     if (to === undefined) return;
     event.preventDefault();
+    if (choices[to]!.off) return;
     onChoose(choices[to]!.id);
     ref.current?.querySelectorAll<HTMLElement>('[role="radio"]')[to]?.focus();
   };
@@ -54,7 +56,8 @@ export function Segments<T extends string>({
           aria-checked={choice.id === value}
           aria-label={choice.name}
           tabIndex={index === at ? 0 : -1}
-          disabled={disabled}
+          disabled={disabled || choice.off}
+          data-off={choice.off || undefined}
           onClick={() => onChoose(choice.id)}
         >
           {choice.mark}

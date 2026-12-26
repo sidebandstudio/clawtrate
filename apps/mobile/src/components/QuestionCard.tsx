@@ -820,6 +820,11 @@ function Pending({
       )}
       {!instant && !readOnly && (
         <View style={{ gap: S["space-2"] }}>
+          {!late && (
+            <Txt testID="question-progress" size={S["text-sm"]} color="text-muted">
+              {progressWords(items, drafts)}
+            </Txt>
+          )}
           <Button
             label={late && !busy ? "Send" : sendWords(busy, several)}
             variant="primary"
@@ -829,16 +834,6 @@ function Pending({
             onPress={answer}
             testID="question-send"
           />
-          {!late && (
-            <Txt
-              testID="question-progress"
-              size={S["text-sm"]}
-              color="text-muted"
-              style={{ textAlign: "center" }}
-            >
-              {progressWords(items, drafts)}
-            </Txt>
-          )}
         </View>
       )}
     </RequestFrame>

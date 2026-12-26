@@ -282,6 +282,13 @@ export interface StateView
   unknownFrom(taskId: string): (string | null)[];
   /** The device a chat's `accounts-ended` line names, by its id; undefined with none. */
   endedByDevice(taskId: string): string | undefined;
+  /**
+   * What a chat says in other words to someone who can't change its bot, by the ids of its messages
+   * and turns: where a bot moved here from and what it needs, and why a run didn't start.
+   */
+  saidByRole(taskId: string): string[];
+  /** Whether the person was given another role after the event `sequence`. */
+  roleChangedSince(person: string, sequence: number): boolean;
   /** The name of a paired device; undefined for one that isn't paired now. */
   deviceName(id: string): string | undefined;
   /** The name the original owner gave themselves; undefined until they do. */
@@ -570,6 +577,8 @@ export interface StateView
     messageId?: string;
     requestId?: string;
   }[];
+  /** Whether the turn ever began, one that was put back to wait since included. */
+  everBegan(turnId: string): boolean;
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**
@@ -597,6 +606,14 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /**
+   * The task's messages from a person or a routine whose own run ended stopped before any program was
+   * given them: they stay in the chat, and go into no bot's context. Not one handed to another bot,
+   * which has no run here, nor a bot's answer.
+   */
+  stoppedUngiven(taskId: string): Set<string>;
+  /** Whether the turn was stopped with all that was said into it (`stopKeeping`). */
+  keepsSaid(turnId: string): boolean;
   /**
    * The turns waiting in the task of `message`, for the computer its run was on, in the order they
    * go, but for one being started already. `later`: that turn's message was accepted after `message`. `now`: it came back from a run

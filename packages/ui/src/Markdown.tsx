@@ -306,10 +306,10 @@ function copyClean(event: ClipboardEvent) {
 /**
  * A message's own words in a transcript, drawn whole or in part, the passages a sent message
  * quoted (`QuotedText`), which sit beside its bubble, and the start of a passage a message drawn in
- * part was cut inside, drawn as text (`PersonText`).
+ * part was cut inside, drawn as text (`PersonText`), and the options a person chose.
  */
 const MESSAGE_WORDS =
-  ".bubble > [data-markdown], .bubble > .cut-text > [data-markdown], .sent-quote-text, .bubble > .cut-text > .cut-quote";
+  ".bubble > [data-markdown], .bubble > .cut-text > [data-markdown], .sent-quote-text, .bubble > .cut-text > .cut-quote, .bubble > .plain-words";
 
 /**
  * What a selection across a transcript gives from each message's words it reaches: each part's
@@ -346,7 +346,7 @@ function acrossMessages(selection: Selection, range: Range, transcript: Element)
           ? null
           : md.matches(".sent-quote-text")
             ? htmlQuote(plain)
-            : md.matches(".cut-quote")
+            : md.matches(".cut-quote, .plain-words")
               ? htmlParagraph(plain)
               : formOfSelection(part, plain, md);
       html = form === null ? null : html + form;

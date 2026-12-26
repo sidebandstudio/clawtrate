@@ -399,6 +399,24 @@ describe("Get help on the engine", () => {
     }
   });
 
+  it("#6218: a run whose program ended says whether the message had reached it", () => {
+    const line = (handed?: boolean) => {
+      const failure = { failureKind: "process-ended", resetsAt: null } as const;
+      const turn = { id: "run-1", status: "failed", ...failure } as const;
+      return engineHelpChecks(
+        {
+          agents: [{ agent: "codex", state: "ready", signInCommand: null }],
+          turn: { ...turn, ...(handed === undefined ? {} : { handed }) },
+        },
+        OWNER,
+      ).at(-1)!.line;
+    };
+    expect(line(false)).toBe("Codex ended before the message reached it.");
+    expect(line(true)).toBe("Codex ended in the middle of this run.");
+    // An engine from before it told.
+    expect(line()).toBe("Codex ended in the middle of this run.");
+  });
+
   it("#5230: a refused model is said to be the chat's when the chat has one of its own, else the bot's", async () => {
     const refused = [
       { type: "end", outcome: "failed", failure: { kind: "model_refused" } },

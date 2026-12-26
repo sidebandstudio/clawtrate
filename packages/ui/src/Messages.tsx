@@ -46,7 +46,7 @@ import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
 import { copyText } from "./clipboard.ts";
 import { wordsShown } from "./cards/question-draft.ts";
-import { htmlOfMarkdown } from "./rich-copy.ts";
+import { htmlOfMarkdown, htmlParagraph } from "./rich-copy.ts";
 import { arrivesWhole } from "./whole-reply.ts";
 import { messageOfWords, namedAfter, quotedAs, type Sent } from "./whose.ts";
 import { ArrowUpIcon, CloseIcon, MoreIcon, ReplyIcon, SmileIcon } from "./icons.tsx";
@@ -97,6 +97,10 @@ import {
 
 // The words and the message a Copy takes live in `message-words.ts`, which the phone reads too.
 export { itemText, messageOf, REACTIONS, userCut, type MessageRef };
+
+/** The clean form of a message's `text` that its Copy gives beside it. */
+export const copiedForm = ({ plain }: Pick<MessageRef, "plain">, text: string): string | null =>
+  plain ? htmlParagraph(text) : htmlOfMarkdown(text);
 
 /** How long a touch on a message is held before its actions show. */
 const LONG_PRESS_MS = 500;
@@ -963,7 +967,7 @@ export function MessageActions({
   // A message drawn in part is read whole first; one that can't be is said, and nothing is copied.
   const copyWhole = (of: MessageRef) =>
     wholeMessageText(of, reads).then(
-      (text) => copy(text, "text", htmlOfMarkdown(text)),
+      (text) => copy(text, "text", copiedForm(of, text)),
       (error: unknown) =>
         env.announce(`${CUT_WORDS.copyFailed} ${error instanceof Error ? error.message : error}`),
     );
@@ -1568,6 +1572,7 @@ export function ThreadView({
       text: string;
       author?: string;
       cut?: CutRef | undefined;
+      plain?: true | undefined;
     } & Sent,
     key: string,
   ) => {
@@ -1585,7 +1590,12 @@ export function ThreadView({
         <p className="thread-author">
           {item.author ?? (role === "user" ? quotedAs(item) : env.botName)}
         </p>
-        <MessageWords text={item.text} person={role === "user"} bubble={inBubble}>
+        <MessageWords
+          text={item.text}
+          person={role === "user"}
+          plain={item.plain}
+          bubble={inBubble}
+        >
           {role === "user" ? (
             <PersonText text={item.text} cut={item.cut} bubble={inBubble} />
           ) : (

@@ -88,6 +88,12 @@ const ENDED: Readonly<Record<FailureKind, (program: string) => string>> = {
   other: (program) => `${program} didn't say why`,
 };
 
+/** The same of `turn`, whose program may have ended before it was given anything. */
+const endOf = ({ failureKind, handed }: Turn, program: string): string =>
+  failureKind === "process-ended" && !handed
+    ? `${program} ended before the message reached it`
+    : ENDED[failureKind ?? "other"](program);
+
 /**
  * Why the bot can't start a run at all, as the engine says it before one (`whyNotRunnable`), each
  * reason in a sentence of its own: no run that failed shows it, as none begins.
@@ -339,7 +345,7 @@ export const checkBot = defineTool({
       ...(turn
         ? [
             `Its newest run that failed, ${at(turn.endedAt ?? turn.createdAt)}: ` +
-              `${ENDED[turn.failureKind ?? "other"](AGENT_NAMES[row.agent])}.` +
+              `${endOf(turn, AGENT_NAMES[row.agent])}.` +
               (failed.since ? " A later run of it finished." : ""),
           ]
         : []),

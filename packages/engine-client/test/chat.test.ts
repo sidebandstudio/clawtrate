@@ -1,5 +1,5 @@
 // Bots, tasks and chat through the session, against a real engine in this process.
-import type { ClawtrateState, Transcript } from "@clawtrate/core";
+import type { ClawtrateState, QuestionAnswer, Transcript } from "@clawtrate/core";
 import { describe, expect, it, vi } from "vitest";
 import { endingOf } from "../../ui/src/live.ts";
 import { ONE_ANSWER, TASK_COMMANDS } from "../src/commands/tasks.ts";
@@ -105,6 +105,48 @@ describe("chat on the engine", () => {
       state.tasksByBot[botId]?.find((task) => task.status === "done"),
     );
     expect([listed.key, listed.title]).toEqual([key, "Garden"]);
+  });
+
+  it("#6256: a question that takes several answers is sent each one chosen, and its card shows them", async () => {
+    const options = [
+      { id: "1", label: "North" },
+      { id: "2", label: "South" },
+      { id: "3", label: "East, by the wall" },
+      { id: "decline", label: "Decline" },
+    ];
+    const { address } = await engine([
+      [
+        {
+          ...{ type: "ask", id: "q", kind: "question", prompt: "Which beds?", options },
+          several: true,
+          reply: (answer) => `Told: ${JSON.stringify(answer)}`,
+        },
+      ],
+    ]);
+    const me = await peer(address);
+    const botId = await bot(me);
+    const { key } = await me.apply({ type: "createTask", botId, text: "Water", label: null });
+    const card = await until(me.client, (state) => state.transcripts[key]?.questions[0]);
+    const item = card.questions[0]!;
+    expect(item.multiSelect).toBe(true);
+    expect(item.options.map(({ label }) => label)).toEqual(["North", "South", "East, by the wall"]);
+    const answer = (given: QuestionAnswer[]) =>
+      me.apply({ type: "answerQuestion", key, questionId: card.id, answers: { answer: given } });
+    for (const wrong of [[], [{ option: 0 }, "South"]])
+      await expect(answer(wrong)).rejects.toThrow(ONE_ANSWER);
+    await answer([{ option: 0 }, { option: 2 }]);
+    const done = await until(me.client, (state) => {
+      const transcript = state.transcripts[key];
+      return transcript?.runs[0]?.state === "completed" && transcript;
+    });
+    expect(done.questions[0]).toMatchObject({
+      status: "answered",
+      answers: { answer: ["North", "East, by the wall"] },
+    });
+    expect(reply(done, 'Told: {"text":"North, East, by the wall"}')).toHaveLength(1);
+    // In the chat each on a line of its own, as text.
+    const [mine] = done.items.filter((each) => each.answers !== undefined);
+    expect(mine!.blocks).toEqual([{ kind: "text", text: "North\nEast, by the wall", plain: true }]);
   });
 
   it("answers a question and an approval from their cards, and a stopped turn shows stopped", async () => {

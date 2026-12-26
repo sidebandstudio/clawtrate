@@ -8,6 +8,16 @@ import type { OwnSettings } from "./settings-files.ts";
 /** A permission mode the agent enforces itself. An adapter never fakes one by answering for the person. */
 export type PermissionMode = "read-only" | "ask" | "auto-edit" | "full-access";
 
+/**
+ * Whether the agent these are of offers no `ask` where it runs, though it takes permission modes
+ * (`AsksNotYetError`). One that asks as its own settings say takes none, and isn't meant.
+ */
+export const asksNotYet = (capabilities: AgentCapabilities | undefined): boolean =>
+  capabilities !== undefined &&
+  capabilities.ownPermissions !== true &&
+  capabilities.permissionModes.length > 0 &&
+  !capabilities.permissionModes.includes("ask");
+
 export interface AgentCapabilities {
   /** Text can be added to a turn while it runs. */
   readonly canSteer: boolean;
@@ -734,6 +744,8 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** A question that takes several of its options. Its answer is one text, as the program reads it. */
+  readonly several?: true;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

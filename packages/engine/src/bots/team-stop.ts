@@ -1,6 +1,7 @@
 // What the one Stop of a bot team's chat (`botTeam.stop`) ends and takes back, as that Stop does it
 // and as whose messages it may take back goes by. It loads no commands and no state of the record.
 import { ownWritten } from "../tools/written.ts";
+import { cameBack } from "../turns/recovery.ts";
 import type { Retry } from "../turns/retry.ts";
 import type { StateView } from "../types.ts";
 import type { Turn } from "../wire/frames.ts";
@@ -40,7 +41,7 @@ function ownWork(
 
 /**
  * The runs at work in `taskId`, the chat or a task under it, that a Stop of the chat ends: not a
- * message the person has waiting there, nor work that is a helper's own (`ownWork`). A retry's run
+ * message the person has waiting there and that never began, nor work that is a helper's own (`ownWork`). A retry's run
  * that waits is cancelled as that retry.
  */
 export const endedIn = (state: StateView, chatId: string, taskId: string): Turn[] =>
@@ -48,7 +49,7 @@ export const endedIn = (state: StateView, chatId: string, taskId: string): Turn[
     const queued = turn.status === "queued";
     if (queued && turn.retryOf !== undefined) return false;
     return taskId === chatId
-      ? !queued || !ownMessage(state, turn.messageId)
+      ? !queued || cameBack(state, turn) || !ownMessage(state, turn.messageId)
       : !ownWork(state, chatId, turn);
   });
 
@@ -87,6 +88,6 @@ export const takenBack = (state: StateView, chatId: string): string[] =>
   stoppedIn(state, chatId).flatMap(({ retries, runs }) => [
     ...retries.map(({ messageId }) => messageId),
     ...runs.flatMap(({ turn, kept }) =>
-      turn.status === "queued" && !kept ? [turn.messageId] : [],
+      turn.status === "queued" && !kept && !cameBack(state, turn) ? [turn.messageId] : [],
     ),
   ]);

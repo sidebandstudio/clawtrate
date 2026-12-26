@@ -31,7 +31,7 @@ import { forgetCommandsOf } from "./agent-commands.ts";
 import { deletedBy, forgetDeleted } from "./deleted.ts";
 import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
-import { tooOldToAskLine } from "./ask-words.ts";
+import { asksNotYetLine, type CantAskYet, notYetLine, tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
 import { withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
@@ -121,7 +121,7 @@ import {
   goneHandoffs,
   needsSubscription,
   STILL_ARRIVING,
-  stopTurn,
+  stopKeeping,
 } from "../turns/commands.ts";
 import { cancelRetriesForMove } from "../turns/retry.ts";
 import { isRunsADay } from "../turns/run-limit.ts";
@@ -733,14 +733,15 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
 }
 
 /**
- * `removal`, with the bot's own queued and running turns stopped first, each as `stopTurn` stops
- * one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
+ * `removal`, with the bot's own queued and running turns stopped first, each as `stopKeeping`
+ * stops one: never a run its `message_bot` calls started, which is another bot's. Their sessions close
  * before the folder moves, as for any removal.
  */
 export function stoppingRemoval(
   state: StateView,
   row: BotRow | undefined,
   at: number,
+  newId: () => string,
   extra: Payload = {},
 ): Decision {
   const removed = removal(row, at, extra);
@@ -750,7 +751,7 @@ export function stoppingRemoval(
   for (const turnId of state.botActiveTurns(row!.id)) {
     const turn = state.turn(turnId);
     if (turn === undefined) continue;
-    const stopped = stopTurn(turn);
+    const stopped = stopKeeping(state, turn, at, newId);
     events.push(...stopped.events);
     effects.push(...stopped.effects);
   }
@@ -1435,6 +1436,55 @@ export const heldToAsking =
       : { refused: asksNow(row.name, agent) };
   };
 
+/** The commands that can leave a bot asking before changes where it didn't before. */
+export const CAN_COME_TO_ASK = [
+  "bot.create",
+  "bot.update",
+  "bot.make",
+  "bot.copy",
+  "bot.duplicate",
+  "bot.relocate",
+  "bot.runs-on.undo",
+  "bot.setting.change",
+] as const;
+
+/**
+ * One of those commands (`CAN_COME_TO_ASK`), held to where an agent can ask before
+ * changes (`asksNotYet`, with the machine the bot works on, null for this engine's computer): no bot
+ * comes to ask first where its agent can't. Nor does one with full access come to where that isn't
+ * allowed either ("limited"), as it wouldn't run there. Nothing turns the setting off instead: that
+ * is the person's to choose. A bot that is there already keeps its settings, and any other change of
+ * it goes through.
+ */
+export const heldWhereItAsks =
+  (cantAsk: CantAskYet) =>
+  (decider: Decider): Decider =>
+  (state, command, newId) => {
+    const decided = decider(state, command, newId);
+    if ("refused" in decided) return decided;
+    const of = (kind: string) => decided.events.find((event) => event.kind === kind)?.payload;
+    const made = of("bot.reserved")?.bot as Bot | undefined;
+    if (made !== undefined)
+      return made.permissions === "ask" && cantAsk(made.agent, null)
+        ? { refused: asksNotYetLine(AGENT_NAMES[made.agent], nameInLine(made.name)) }
+        : decided;
+    const [written, moved] = [of("bot.set"), of("bot.relocated")];
+    const row = state.bot(String((written ?? moved)?.botId));
+    if (row === undefined) return decided;
+    const set = (written?.set ?? {}) as Payload;
+    const agent = (set.agent ?? row.agent) as BotAgent;
+    const worksOn = moved === undefined ? row.worksOn : (moved.worksOn as string | null);
+    const asks = (set.permissions ?? row.permissions) === "ask";
+    const there = cantAsk(agent, worksOn);
+    const cant = there === "limited" || asks ? there : false;
+    if (cant === false) return decided;
+    const comesToAsk = asks && row.permissions !== "ask";
+    const stays = !comesToAsk && agent === row.agent && worksOn === row.worksOn;
+    return stays
+      ? decided
+      : { refused: notYetLine(cant, AGENT_NAMES[agent], nameInLine(row.name)) };
+  };
+
 /**
  * What `bot.duplicate` does. `ownTurn`: the run a bot makes the copy in. When it copies itself, its
  * agent waits on the call there, so that run alone keeps no copy from being made.
@@ -1891,11 +1941,12 @@ export const BOT_DECIDERS: Record<string, Decider> = {
    * A bot at work is refused, as Import Undo counts on, unless `stopWork` asks for its own turns
    * to be stopped first. An engine before `stopWork` ignores it and refuses.
    */
-  "bot.remove": (state, command) =>
+  "bot.remove": (state, command, newId) =>
     decide(() => {
       const botId = botIdOf(command);
       if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
+        const by = deletedBy(state, command);
+        return stoppingRemoval(state, state.bot(botId), command.at, newId, by);
       }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return removal(state.bot(botId), command.at, deletedBy(state, command));
@@ -2527,6 +2578,8 @@ export const BOT_PROJECTORS: Record<string, Projector> = {
     for (const task of db.prepare("SELECT id FROM tasks WHERE bot_id = ?").all(id)) {
       forgetGoogleReadIn(db, String(task.id));
     }
+    // With every word said in them, as a deleted task's (`task.deleted`).
+    db.prepare(`DELETE FROM events WHERE task_id IN (${TASKS})`).run(id);
     db.prepare("DELETE FROM tasks WHERE bot_id = ?").run(id);
     db.prepare("DELETE FROM deleted_runs WHERE bot_id = ?").run(id);
     // What its runs used stays, with nothing left of it.

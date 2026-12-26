@@ -209,6 +209,13 @@ describe("F-676: starter bots at first setup", () => {
     ]);
   });
 
+  it("a starter is made to work without asking only where the person chose that for all of them", async () => {
+    const { bridge, sent } = bridgeFor();
+    const scout = STARTER_BOTS.find((starter) => starter.id === "scout")!;
+    await makeStarter(bridge, scout, { ...use, permissions: "full" }, "data:image/png;base64,AA==");
+    expect(sent[0]).toMatchObject({ type: "createBot", name: "Scout", permissions: "full" });
+  });
+
   it("F-676: an unfinished starter keeps its creation, and no other is tried until it is finished", async () => {
     const { bridge, sent } = bridgeFor([], ["Sol"]);
     const rows: Partial<Record<StarterBotId, StarterRow>> = {};

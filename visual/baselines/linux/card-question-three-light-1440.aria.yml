@@ -32,6 +32,6 @@
       - radio "Monday morning"
   - textbox "Type your own answer to question 3":
     - /placeholder: Type your own answer
-  - button "Send answers" [disabled]
   - text: 0 of 3 answered
+  - button "Send answers" [disabled]
   - button "Raw"

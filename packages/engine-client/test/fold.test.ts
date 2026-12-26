@@ -39,7 +39,7 @@ import { describe, expect, it } from "vitest";
 import { TurnUpdates } from "../../agents/src/acp/updates.ts";
 import { Translator } from "../../agents/src/claude/events.ts";
 import { Secrets } from "../../agents/src/codex/scrub.ts";
-import { approvalCard, drawnAs, optionFor } from "../src/fold/cards.ts";
+import { answerWords, approvalCard, drawnAs, optionFor, questionCard } from "../src/fold/cards.ts";
 import { refusal, welcomed } from "../src/fold/connection.ts";
 import {
   applyEvents,
@@ -993,6 +993,8 @@ it("#2531: the line of a bot that moved here is drawn from its fields, with no c
   const from = { from: "MacBook", rules: true };
   expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
   expect(said({ decides: "Kiro" })).toEqual([[[], { ...line, decides: "Kiro" }]]);
+  const waits = { notYet: "OpenCode", limited: true, others: true };
+  expect(said(waits)).toEqual([[[], { ...line, ...waits }]]);
   expect(said({})).toEqual([[[], line]]);
 });
 
@@ -3646,4 +3648,26 @@ describe("a bot's questions and the person's answers", () => {
       expect(item).not.toHaveProperty("brief");
     }
   });
+});
+
+it("#6256: one answer is one choice, also where a question has two options by its name", () => {
+  const options = ["Skip", "East", "Skip", "North"].map((label) => ({ id: label, label }));
+  options.push({ id: "decline", label: "Skip" });
+  const request = { turnId: "t", id: "q", kind: "question", prompt: "Which?", options };
+  const given = (answer: unknown) => {
+    const answered = { ...request, status: "answered", createdAt: 1, answer };
+    const one = answered as unknown as AgentRequest;
+    return [questionCard(one).answers, answerWords(one)];
+  };
+  expect(given({ optionId: "Skip" })).toEqual([
+    { answer: ["Skip"] },
+    { text: "Skip", plain: true },
+  ]);
+  expect(given({ text: "North, East", optionIds: ["East", "North"] })).toEqual([
+    { answer: ["East", "North"] },
+    { text: "East\nNorth", plain: true },
+  ]);
+  // Words typed stay as they were written.
+  expect(given({ text: "1. North" })).toEqual([{ answer: ["1. North"] }, { text: "1. North" }]);
+  expect(given(null)).toEqual([null, null]);
 });

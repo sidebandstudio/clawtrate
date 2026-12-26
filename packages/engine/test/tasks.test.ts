@@ -305,7 +305,7 @@ describe("archiving and deleting", () => {
     expect(listed(record, running)).toBeUndefined();
   });
 
-  it("stops as a stop does: a queued turn goes with its message", () => {
+  it("#6218: ends a queued turn as stopped, and keeps the message a person sent", () => {
     const record = testRecord();
     const taskId = newTask(record);
     const running = String(say(record, taskId, "Hi").events[0]?.payload.startsTurn);
@@ -314,18 +314,22 @@ describe("archiving and deleting", () => {
     const archived = run(record, "task.archive", { taskId, stop: true });
     expect(archived.events.map((event) => event.kind)).toEqual([
       "turn.stopping",
-      "turn.cancelled",
+      "turn.stopping",
+      "turn.ended",
       "task.archived",
     ]);
     const shown = record.snapshot(taskId);
-    expect(shown.messages.map((message) => message.text)).toEqual(["Hi"]);
-    expect(shown.turns.map((turn) => turn.status)).toEqual(["running"]);
+    expect(shown.messages.map((message) => message.text)).toEqual(["Hi", "Waiting"]);
+    expect(shown.turns.map((turn) => turn.status)).toEqual(["running", "stopped"]);
 
-    // A task with only a queued turn is left as it was before the message, not stopped.
+    // A task with only a queued turn keeps its message as well, and waits for nothing.
     const queued = newTask(record);
     say(record, queued, "Never seen");
     run(record, "task.archive", { taskId: queued, stop: true });
-    expect(record.snapshot(queued)).toMatchObject({ task: { status: "idle" }, messages: [] });
+    expect(record.snapshot(queued)).toMatchObject({
+      messages: [{ text: "Never seen" }],
+      turns: [{ status: "stopped", startedAt: null, handed: false }],
+    });
   });
 
   it("takes no message or answer once archived, and is never marked unread", async () => {

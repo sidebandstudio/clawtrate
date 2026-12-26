@@ -12,6 +12,7 @@ import { spawn as nodeSpawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import {
+  asksNotYet,
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
   CLAUDE_SIGN_IN_AWAY,
@@ -1215,6 +1216,7 @@ export function createAgentWork(options: AgentWorkOptions): AgentWork {
         ...storedModels(agent, agent),
         lookedAt: seen?.lookedAt ?? null,
         canAskFirst: canAskFirst(agents, agent),
+        ...(asksNotYet(adapter?.capabilities?.()) && { asksNotYet: true }),
         canInstall: canInstallHere && known && INSTALLERS[agent] !== undefined,
         canSignIn:
           everyApp &&

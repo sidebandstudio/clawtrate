@@ -10,6 +10,6 @@
     - listitem:
       - checkbox "attic-nas"
   - textbox "Type your own answer"
-  - button "Send answer" [disabled]
   - text: Nothing chosen yet
+  - button "Send answer" [disabled]
   - button "Raw"

@@ -180,6 +180,26 @@ describe("where a bot works", () => {
     expect(told()).toEqual([[agent], undefined]);
   });
 
+  it("that an agent's bots can't ask before changes on a computer yet reaches the state", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    for (const limited of [{}, { limited: true as const }]) {
+      const asksNotYet = { agents: ["opencode" as const], ...limited };
+      // Also of one that is away, whose agents aren't told.
+      const away = { ...machine, connected: false, asksNotYet };
+      const state = foldShell(initialState, shell({ machines: [away] }), read);
+      expect(state.workMachines?.[0]).toMatchObject({ connected: false, asksNotYet });
+      expect(state.workMachines?.[0]?.agents).toBeUndefined();
+    }
+  });
+
+  it("why a bot runs for nobody yet, and whom to ask, reaches the state in the engine's words", () => {
+    const cantChatWhy = "Ask a Manager or the owner to choose another agent for Ada.";
+    const now = shell();
+    now.bots = now.bots.map((bot) => ({ ...bot, cantChat: true as const, cantChatWhy }));
+    const [bot] = foldShell(initialState, now, read).bots;
+    expect(bot).toMatchObject({ cantChat: true, cantChatWhy });
+  });
+
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
     const machine = {
       id: MACHINE,

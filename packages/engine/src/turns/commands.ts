@@ -107,6 +107,7 @@ import {
   restartSummary,
   showsRestart,
   whyNotResumed,
+  cameBack,
   waitsUntil,
 } from "./recovery.ts";
 import type {
@@ -283,7 +284,8 @@ const fileUnsaidText = (bot: string, agent: string): string =>
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
 
-type Answer = { optionId: string } | { text: string };
+/** With `optionIds`, the text is the labels of those options, as the agent's program reads them. */
+type Answer = { optionId: string } | { text: string; optionIds?: string[] };
 type Decided = { events: NewEvent[]; effects: NewEffect[] };
 
 const NOTHING: Decided = { events: [], effects: [] };
@@ -597,10 +599,34 @@ const keepsItsOwn = (request: AgentRequest, optionId: unknown): boolean =>
   request.action?.computer === undefined &&
   ALLOW_LASTING.has(optionId as string);
 
-function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
+/** Several of a question's options, chosen together: in the question's order, whatever theirs was. */
+function chosenOf(request: AgentRequest, ids: unknown): Answer | undefined {
+  if (request.several !== true || !Array.isArray(ids)) return undefined;
+  const chosen = request.options.filter(({ id }) => id !== DECLINE && ids.includes(id));
+  if (chosen.length === 0 || chosen.length !== ids.length) return undefined;
+  if (chosen.length === 1) return { optionId: chosen[0]!.id };
+  // Claude Code reads the answers to one question as one text, with commas between them.
+  const text = chosen.map(({ label }) => label).join(", ");
+  return { text, optionIds: chosen.map(({ id }) => id) };
+}
+
+export const NOT_AN_ANSWER = "That is not an answer to the question.";
+/** Whether an answer has just one of its forms: an option, several of them, or words. */
+export function isOneForm(given: unknown): given is Record<string, unknown> {
+  if (typeof given !== "object" || given === null) return false;
+  const { optionId, optionIds, text: said } = given as Record<string, unknown>;
+  return [optionId, optionIds, said].filter((form) => form !== undefined).length === 1;
+}
+
+/**
+ * An answer as it is recorded, or undefined for none to the request. Who may give it is decided by
+ * this reading too (`request.answer` in `server.ts`), so the two never differ.
+ */
+export function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   const given = payload.answer;
-  if (typeof given !== "object" || given === null) return undefined;
-  const { optionId, text: said } = given as Record<string, unknown>;
+  if (!isOneForm(given)) return undefined;
+  const { optionId, optionIds, text: said } = given;
+  if (optionIds !== undefined) return chosenOf(request, optionIds);
   // An email goes only as approved: Send names the exact email by its digest. Never in words.
   const mail = request.action?.mail;
   if (mail !== undefined) {
@@ -631,11 +657,19 @@ function answerOf(payload: Payload, request: AgentRequest): Answer | undefined {
   return typeof said === "string" && said.trim() !== "" ? { text: said } : undefined;
 }
 
-/** Whether an answer to the request would be kept as words, not as one of its options. */
-export function answersInWords(payload: Payload, request: AgentRequest): boolean {
-  const answer = answerOf(payload, request);
-  return answer !== undefined && "text" in answer;
+/**
+ * Whether an answer is a no. A question's is its own Decline alone: a bot can give an option any
+ * name, and one it named so too is an answer to it.
+ */
+export function isNo(answer: Answer, { kind, options }: AgentRequest): boolean {
+  if (!("optionId" in answer)) return false;
+  if (kind === "approval") return DECLINES.has(answer.optionId);
+  return answer.optionId === DECLINE && options.filter(({ id }) => id === DECLINE).length === 1;
 }
+
+/** Whether an answer is kept as words, not as what the request offers. */
+export const isInWords = (answer: Answer): boolean =>
+  "text" in answer && answer.optionIds === undefined;
 
 // The effects below have no task, so they never wait behind the running turn, and do not die with
 // the agent: run after a restart, they find no turn and fall back (a message gets its own turn, an
@@ -651,7 +685,10 @@ const respond = (
   answer: Answer,
 ): NewEffect => ({
   kind: "request.respond",
-  payload: { taskId: request.taskId, turnId: request.turnId, requestId: request.id, answer },
+  payload: {
+    ...{ taskId: request.taskId, turnId: request.turnId, requestId: request.id },
+    answer: "text" in answer ? { text: answer.text } : answer,
+  },
   ...diesOnMachine(state, request.turnId),
 });
 
@@ -888,6 +925,145 @@ export function stopTurn(turn: Turn, reason?: StopReason): Decided {
     effects: [{ kind: "turn.interrupt", payload: { taskId, turnId } }],
   };
 }
+
+/** Ends a turn at `at` as `status` and `payload` say, with all that its end tells. */
+function endTurn(
+  state: StateView,
+  turn: Turn,
+  status: "finished" | "stopped" | "failed",
+  payload: Command["payload"],
+  at: number,
+  newId: () => string,
+): Decided {
+  const { failureKind, failureMessage, failureDetail, failureChoice, resetsAt } = payload;
+  const { usage, ranModel } = payload;
+  if (payload.delegated && status === "finished") {
+    // Its program was ended as the task it started took over, so its last call may be cut.
+    const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
+    if (events) return { events, effects: [] };
+  }
+  const detail =
+    (failureKind === "model-refused" ||
+      failureKind === "busy" ||
+      failureKind === "process-ended" ||
+      failureKind === "other") &&
+    typeof failureDetail === "string"
+      ? { failureDetail }
+      : {};
+  // The choice an authentication was asked for, or the model refused, on those failures alone;
+  // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
+  // their own limit.
+  const choice =
+    ((failureKind === "auth-required" || failureKind === "model-refused") &&
+      typeof failureChoice === "string" &&
+      failureChoice !== "") ||
+    (failureKind === "other" && failureChoice === RULES_CHOICE) ||
+    (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
+      ? { failureChoice }
+      : {};
+  const failure =
+    status === "failed" ? { failureKind, failureMessage, ...detail, ...choice, resetsAt } : {};
+  // A stop the engine asked for says why on the turn's end.
+  const why =
+    status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
+  const { answerIds } = payload;
+  const back = repliedBack(state, turn, status, newId, answerIds, failureKind);
+  // A handed message's run that failed on a plan's limit whose retry can still come: told as
+  // ended once none can, at the latest when that limit resets (`handedRetryOver`).
+  const ended: Turn = {
+    ...turn,
+    status: "failed",
+    failureKind: failureKind as Turn["failureKind"],
+    resetsAt: typeof resetsAt === "number" ? resetsAt : null,
+  };
+  const retryable =
+    status === "failed" &&
+    handedAttempt(state, turn) !== undefined &&
+    retryMayCome(state, ended, at);
+  const over: NewEffect[] = retryable
+    ? [{ kind: "turn.retry.over", payload: { turnId: turn.id }, availableAt: ended.resetsAt! }]
+    : [];
+  return {
+    events: [
+      ...(status === "failed" ? cutOffRequests(state, turn) : []),
+      ...t3LeftCalls(state, turn),
+      ...leftUnanswered(state, turn),
+      {
+        kind: "turn.ended",
+        taskId: turn.taskId,
+        payload: {
+          turnId: turn.id,
+          status,
+          ...failure,
+          ...why,
+          ...ranOn(turn),
+          handed: turn.handed,
+          ...runUsed(state, turn, usage, status === "finished", ranModel),
+        },
+      },
+      ...(status === "finished" ? [] : waitsLeft(state, turn)),
+      ...settledHandoff(state, turn, status),
+      ...endedTarget(state, turn, status, retryable),
+      ...back.events,
+    ],
+    effects: [...back.effects, ...over],
+  };
+}
+
+/**
+ * A person's Stop of a turn, at `at`. One that had begun and waits again (`cameBack`) ends stopped, as
+ * it would have while it ran: its message stays in the chat, and is never given.
+ */
+export function stopRun(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
+  return cameBack(state, turn) ? endWaiting(state, turn, at, newId) : stopTurn(turn);
+}
+
+/** Ends a turn that waits as stopped, at `at`: its message stays in the chat, and is never given. */
+function endWaiting(state: StateView, turn: Turn, at: number, newId: () => string): Decided {
+  const payload = { turnId: turn.id, handed: turn.handed };
+  const stopping: NewEvent = { kind: "turn.stopping", taskId: turn.taskId, payload };
+  const asked: Turn = { ...turn, stopRequested: true };
+  const ended = endTurn(state, asked, "stopped", {}, at, newId);
+  return { ...ended, events: [stopping, ...ended.events] };
+}
+
+/**
+ * Stops a turn, at `at`, as its chat is archived, its bot deleted or whoever sent its message removed:
+ * as `stopRun`, but a person's message stays in the chat also when its turn never began, as nobody
+ * took it back. An answer is set aside instead, its question kept answered (`setAside`). `keepsSaid`
+ * on its `turn.stopping`: what was said into it and comes back is kept so too (`requeued`).
+ */
+export function stopKeeping(
+  state: StateView,
+  turn: Turn,
+  at: number,
+  newId: () => string,
+): Decided {
+  if (turn.status === "running") {
+    const { id: turnId, taskId, handed } = turn;
+    const stopped = stopTurn(turn);
+    // Asked to stop already, it is only marked.
+    const again: NewEvent = { kind: "turn.stopping", taskId, payload: { turnId, handed } };
+    return keepingSaid(stopped.events.length > 0 ? stopped : { events: [again], effects: [] });
+  }
+  if (turn.status !== "queued" || turn.retryOf !== undefined) return stopTurn(turn);
+  if (state.message(turn.messageId)?.answers !== undefined)
+    return { events: [setAside(turn)], effects: [] };
+  return keepingSaid(
+    state.personWrote(turn.messageId)
+      ? endWaiting(state, turn, at, newId)
+      : stopRun(state, turn, at, newId),
+  );
+}
+
+const keepingSaid = ({ events, effects }: Decided): Decided => ({
+  events: events.map((event) =>
+    event.kind === "turn.stopping"
+      ? { ...event, payload: { ...event.payload, keepsSaid: true } }
+      : event,
+  ),
+  effects,
+});
 
 /**
  * What a person's Stop of a running turn does to the runs its `message_bot` calls started: each
@@ -1580,7 +1756,7 @@ const PERSON: Record<string, Decider> = {
   "turn.stop"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     if (turn === undefined) return { refused: "That turn does not exist." };
-    const stopped = stopTurn(turn);
+    const stopped = stopRun(state, turn, command.at, newId);
     // A Stop of a failed turn whose retry has not run: that retry is not run.
     const retry = state.retryOf(turn.id);
     if (
@@ -1597,7 +1773,9 @@ const PERSON: Record<string, Decider> = {
         effects: [],
       };
     }
-    if (turn.status !== "running" || stopped.events.length === 0) return stopped;
+    // A retry's run that waits is only taken off: nothing of it ran for anyone to stop.
+    const atWork = turn.status === "running" || cameBack(state, turn);
+    if (!atWork || stopped.events.length === 0) return stopped;
     // Only a person's Stop of a turn nothing was stopping yet reaches what it started.
     const reached = turn.stopRequested ? NOTHING : stopHandoffs(state, turn);
     const by = stoppedBy(state, turn.id, command.from);
@@ -1818,8 +1996,7 @@ const PERSON: Record<string, Decider> = {
     if (refused !== undefined) return { refused };
     if (request.stopAsking !== undefined) {
       const given = answerOf(command.payload, request);
-      if (given === undefined || !("optionId" in given))
-        return { refused: "That is not an answer to the question." };
+      if (given === undefined || !("optionId" in given)) return { refused: NOT_AN_ANSWER };
       if ((command.payload.answer as { always?: unknown }).always !== undefined)
         return { refused: NOT_FOR_GOOD };
       return answeredStopAsking(state, command, request, given, newId);
@@ -1830,7 +2007,7 @@ const PERSON: Record<string, Decider> = {
       if (sends && command.payload.digest !== mail.digest) return { refused: MAIL_CHANGED };
     }
     const answer = answerOf(command.payload, request);
-    if (answer === undefined) return { refused: "That is not an answer to the question." };
+    if (answer === undefined) return { refused: NOT_AN_ANSWER };
     const given = command.payload.answer as { optionId?: unknown; always?: unknown };
     // With a Member's words in the turn, or in real work, never one its program would go on using.
     if (
@@ -2132,83 +2309,11 @@ const RUNNER: Record<string, Decider> = {
     if (turn === undefined || (turn.status !== "queued" && turn.status !== "running")) {
       return NOTHING;
     }
-    const { status, failureKind, failureMessage, failureDetail, failureChoice, resetsAt } =
-      command.payload;
+    const { status } = command.payload;
     if (status !== "finished" && status !== "stopped" && status !== "failed") {
       return { refused: "A turn ends finished, stopped or failed." };
     }
-    const { usage, ranModel } = command.payload;
-    if (command.payload.delegated && status === "finished") {
-      // Its program was ended as the task it started took over, so its last call may be cut.
-      const events = finishedDelegation(state, turn, runUsed(state, turn, usage, false, ranModel));
-      if (events) return { events, effects: [] };
-    }
-    const detail =
-      (failureKind === "model-refused" ||
-        failureKind === "busy" ||
-        failureKind === "process-ended" ||
-        failureKind === "other") &&
-      typeof failureDetail === "string"
-        ? { failureDetail }
-        : {};
-    // The choice an authentication was asked for, or the model refused, on those failures alone;
-    // the bot's rules, on a failure their agent couldn't be held to; the agent's free models, on
-    // their own limit.
-    const choice =
-      ((failureKind === "auth-required" || failureKind === "model-refused") &&
-        typeof failureChoice === "string" &&
-        failureChoice !== "") ||
-      (failureKind === "other" && failureChoice === RULES_CHOICE) ||
-      (failureKind === "usage-limit" && failureChoice === FREE_MODELS_CHOICE)
-        ? { failureChoice }
-        : {};
-    const failure =
-      status === "failed" ? { failureKind, failureMessage, ...detail, ...choice, resetsAt } : {};
-    // A stop the engine asked for says why on the turn's end.
-    const why =
-      status === "stopped" && turn.stopReason !== null ? { stopReason: turn.stopReason } : {};
-    const { answerIds } = command.payload;
-    const back = repliedBack(state, turn, status, newId, answerIds, failureKind);
-    // A handed message's run that failed on a plan's limit whose retry can still come: told as
-    // ended once none can, at the latest when that limit resets (`handedRetryOver`).
-    const ended: Turn = {
-      ...turn,
-      status: "failed",
-      failureKind: failureKind as Turn["failureKind"],
-      resetsAt: typeof resetsAt === "number" ? resetsAt : null,
-    };
-    const retryable =
-      status === "failed" &&
-      handedAttempt(state, turn) !== undefined &&
-      retryMayCome(state, ended, command.at);
-    const over: NewEffect[] = retryable
-      ? [{ kind: "turn.retry.over", payload: { turnId: turn.id }, availableAt: ended.resetsAt! }]
-      : [];
-    return {
-      events: [
-        ...(status === "failed" ? cutOffRequests(state, turn) : []),
-        ...t3LeftCalls(state, turn),
-        ...leftUnanswered(state, turn),
-        {
-          kind: "turn.ended",
-          taskId: turn.taskId,
-          payload: {
-            turnId: turn.id,
-            status,
-            ...failure,
-            ...why,
-            ...ranOn(turn),
-            handed: turn.handed,
-            ...runUsed(state, turn, usage, status === "finished", ranModel),
-          },
-        },
-        ...(status === "finished" ? [] : waitsLeft(state, turn)),
-        ...settledHandoff(state, turn, status),
-        ...endedTarget(state, turn, status, retryable),
-        ...back.events,
-      ],
-      effects: [...back.effects, ...over],
-    };
+    return endTurn(state, turn, status, command.payload, command.at, newId);
   },
 
   "turn.message"(state, command) {
@@ -2439,6 +2544,7 @@ const RUNNER: Record<string, Decider> = {
       ...(ownerOnly === true && typeof address === "string" && { address }),
       ...(command.payload.ruleAsked === true && { ruleAsked: true }),
       ...(kind === "question" && command.payload.secret === true && { secret: true }),
+      ...(kind === "question" && command.payload.several === true && { several: true }),
       ...(status === "dismissed" && command.payload.unanswered === true && { unanswered: true }),
       ...(byOwner === true && { byOwner }),
       ...(byOwner === true && (t3Code === "send" || t3Code === "start") && { t3Code }),
@@ -2960,6 +3066,8 @@ function inPlace(state: StateView, message: Message, own: Decided, now: boolean)
 /**
  * A steered message's turn of its own: written ended, with why, for one that has `failed` already or
  * a bot that can't run now. After an agent program that ended by itself it waits as the others do.
+ * One said into a run that ended with its archive, or as its bot was deleted, is kept as stopped, also
+ * once that is undone (`stopKeeping`).
  */
 function requeued(
   state: StateView,
@@ -2975,15 +3083,21 @@ function requeued(
     (leftItsMachine(state, message.turnId) ? LEFT_ITS_MACHINE : undefined);
   const given = state.given(message.id) || givenBefore;
   const queued = queueTurn(state, message.taskId, message.id, newId, given);
-  if (unrunnable === undefined && failed === undefined) {
+  const kept = failed === undefined && message.turnId !== null && state.keepsSaid(message.turnId);
+  if (unrunnable === undefined && failed === undefined && !kept) {
     const availableAt = waitsUntil(state.turn(message.turnId ?? ""));
     if (availableAt === undefined) return queued;
     return { ...queued, effects: queued.effects.map((effect) => ({ ...effect, availableAt })) };
   }
   const turnId = queued.events[0]?.payload.turnId;
+  const { taskId } = message;
+  if (kept) {
+    const payload = { turnId, status: "stopped", handed: given };
+    return { events: [...queued.events, { kind: "turn.ended", taskId, payload }], effects: [] };
+  }
   const ended = {
     kind: "turn.ended",
-    taskId: message.taskId,
+    taskId,
     payload: {
       turnId,
       status: "failed",

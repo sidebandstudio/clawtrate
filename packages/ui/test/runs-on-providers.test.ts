@@ -414,6 +414,29 @@ describe("the sheet a bot moves from", () => {
     expect(html).not.toContain("Add a subscription");
   });
 
+  it("the sheet keeps an agent whose bots can't ask here yet in sight, off and with the reason, for a bot that asks", () => {
+    const state = folded();
+    const on = (permissions: "ask" | "full") =>
+      sheet({
+        ...state,
+        bots: state.bots.map((bot) => (bot.id === "otto" ? { ...bot, permissions } : bot)),
+        accounts: {
+          ...state.accounts,
+          accounts: state.accounts.accounts.map((each) =>
+            each.provider === "codex" ? { ...each, asksNotYet: true as const } : each,
+          ),
+        },
+      });
+    const line =
+      "Asking before changes doesn't work with Codex on Windows yet. Choose another agent, or give Otto full access.";
+    const side = (html: string) =>
+      [...html.matchAll(/<button[^>]*role="radio"[\s\S]*?<\/button>/g)].at(-1)![0];
+    expect(side(on("ask"))).toContain(line);
+    expect(side(on("ask"))).toContain("disabled");
+    expect(on("full")).not.toContain(line);
+    expect(side(on("full"))).not.toContain("disabled");
+  });
+
   it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
     const state = folded();
     const bots = state.bots.map((bot) =>

@@ -113,6 +113,8 @@ export type ChatRow =
       replyTo?: ReplyReference;
       /** On the engine, the bot's question this message answers (`TranscriptItem.answers`). */
       question?: string;
+      /** The options the person chose, one per line (`TranscriptBlock.plain`): all of it as text. */
+      plain?: true;
       /** The passages of the bot's replies it quotes, as the engine recorded them. */
       quotes?: ReplyQuote[];
       /** With a team, who sent it (`TranscriptItem.from`). */
@@ -654,6 +656,9 @@ function rowsOf(
         ...(item.messageId ? { messageId: item.messageId } : {}),
         ...(item.replyTo ? { replyTo: item.replyTo } : {}),
         ...(item.answers ? { question: item.answers.question } : {}),
+        ...(item.blocks.some((block) => block.kind === "text" && block.plain)
+          ? { plain: true as const }
+          : {}),
         ...(item.quotes?.length ? { quotes: item.quotes } : {}),
         ...(item.from ? { from: item.from } : {}),
         ...(item.via ? { via: item.via } : {}),

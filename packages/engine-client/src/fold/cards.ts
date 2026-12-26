@@ -41,16 +41,37 @@ const QUESTION_STATUS: Record<string, QuestionStatus> = {
   skipped: "dismissed",
 };
 
-/** The option chosen, or the text typed, as the engine stored it. */
-export function answerWords(request: AgentRequest): string | null {
-  const answer = request.answer as { optionId?: unknown; text?: unknown } | null;
-  if (typeof answer?.text === "string") return answer.text;
-  const chosen = request.options.find((option) => option.id === answer?.optionId);
-  return chosen?.label ?? null;
+/** The options chosen, in the question's order, as the engine stored them; null for none. */
+function chosenOf(request: AgentRequest): string[] | null {
+  const { optionId, optionIds } = (request.answer ?? {}) as Record<string, unknown>;
+  // One alone is the first with its id, however many the bot gave that id.
+  const chosen = Array.isArray(optionIds)
+    ? request.options.filter(({ id }) => optionIds.includes(id))
+    : request.options.filter(({ id }) => id === optionId).slice(0, 1);
+  return chosen.length === 0 ? null : chosen.map(({ label }) => label);
+}
+
+/** The words typed as an answer; null for none. Several options have theirs beside them. */
+function typedOf({ answer }: AgentRequest): string | null {
+  const { text, optionIds } = (answer ?? {}) as Record<string, unknown>;
+  return typeof text === "string" && !Array.isArray(optionIds) ? text : null;
+}
+
+/** An answer's words in the chat: `plain` for options chosen, each on a line of its own. */
+export type AnswerWords = { text: string; plain?: true };
+
+export function answerWords(request: AgentRequest): AnswerWords | null {
+  const typed = typedOf(request);
+  if (typed !== null) return { text: typed };
+  const chosen = chosenOf(request);
+  return chosen && { text: chosen.join("\n"), plain: true };
 }
 
 export function questionCard(request: AgentRequest): QuestionCard {
-  const words = request.status === "answered" ? answerWords(request) : null;
+  const typed = typedOf(request);
+  const given = typed === null ? chosenOf(request) : [typed];
+  const answers = request.status === "answered" ? given : null;
+  const several = request.several === true;
   return {
     id: cardId(request),
     runId: request.turnId,
@@ -60,14 +81,14 @@ export function questionCard(request: AgentRequest): QuestionCard {
         id: ANSWER,
         header: "",
         question: request.prompt,
-        options: request.options.map((option, index) => ({
-          index,
-          label: option.label,
-          description: null,
-          value: option.id,
-        })),
+        options: request.options.flatMap((option, index) =>
+          // Declining goes with none of the others: the card's own Dismiss does it.
+          several && option.id === "decline"
+            ? []
+            : [{ index, label: option.label, description: null, value: option.id }],
+        ),
         optionsOmitted: 0,
-        multiSelect: false,
+        multiSelect: several,
         // An approval drawn as a question is answered by its options alone.
         allowsOther: request.kind === "question",
         ...(request.secret === true && { secret: true }),
@@ -75,7 +96,7 @@ export function questionCard(request: AgentRequest): QuestionCard {
     ],
     createdAt: request.createdAt,
     expiresAt: null,
-    answers: words === null ? null : { [ANSWER]: [words] },
+    answers: answers === null ? null : { [ANSWER]: answers },
     submitting: false,
     error: null,
     raw: request,

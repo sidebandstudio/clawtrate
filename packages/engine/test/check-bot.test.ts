@@ -132,6 +132,17 @@ it("#1649: a run that failed last week is told by its date and time, and not as 
   expect(said).not.toMatch(/today|the time is/iu);
 });
 
+it("#6218: a run whose program ended says whether the message had reached it", async () => {
+  const e = bench();
+  e.fails(e.runs("kit"), { failureKind: "process-ended" });
+  expect(await e.look(e.runs("ada"))).toContain(": Codex ended before the message reached it.");
+  e.clock.at += 1000;
+  const given = e.runs("kit");
+  e.commit("turn.hand", { turnId: given, told: [] });
+  e.fails(given, { failureKind: "process-ended" });
+  expect(await e.look(e.runs("ada"))).toContain(": Codex ended in the middle of it.");
+});
+
 it("#1649: a bot that can't start a run at all is told as wrong, by its reason, with no run that failed", async () => {
   const told = async (bots: string) => {
     const e = bench({ bots: `UPDATE bots SET ${bots} WHERE id = 'kit';` });

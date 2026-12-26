@@ -79,6 +79,8 @@ import {
   sizeWords,
 } from "./file-words.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { AskFirstChoice } from "./AskFirstChoice.tsx";
+import { addNotYetLine, asksNotYetFact, notYetOn } from "./asks-not-yet.ts";
 import { JobField, Note, Wait } from "./parts.tsx";
 import { JOB_PROMPT, jobGiven } from "./setup-ask.ts";
 import { engineMachine } from "../format.ts";
@@ -86,7 +88,12 @@ import { engineMachine } from "../format.ts";
 /** `file`, and `bytes` as the host reads it, with its picture drawn again; `lost`: without it, and why. */
 type Chosen = { fileName: string; bytes: Uint8Array; file: BotFile; lost: PictureLost | null };
 /** One press of Add Bot: what it sends, as the review showed it, the same for every try. */
-type Added = Press & { chosen: Chosen; job: string; runsOn: ImportModelCheck["runsOn"] };
+type Added = Press & {
+  chosen: Chosen;
+  job: string;
+  runsOn: ImportModelCheck["runsOn"];
+  permissions?: "full";
+};
 type Phase =
   | { at: "choose"; refused: string | null }
   | { at: "reading"; fileName: string }
@@ -147,6 +154,8 @@ export function ImportBot({
   const [name, setName] = useState("");
   // What the new bot is for: the file's, or empty for a file without one; the person can change it.
   const [job, setJob] = useState("");
+  // Full access, chosen by the person where the file's agent can't ask before changes yet.
+  const [free, setFree] = useState(false);
   const [said, setSaid] = useState("");
   const [over, setOver] = useState(false);
   // The instruction texts the person opened with Show.
@@ -221,6 +230,7 @@ export function ImportBot({
     const chosen = { fileName: picked.name, bytes, file, lost };
     setName(file.name);
     setJob(file.job ?? "");
+    setFree(false);
     setShown(new Set());
     setSaid("Showing what the file would create");
     checked.current = null;
@@ -321,6 +331,7 @@ export function ImportBot({
         ...(added.earlier === undefined ? {} : { again: true }),
         ...(added.runsOn === undefined ? {} : { runsOn: added.runsOn }),
         job: added.job,
+        ...(added.permissions === undefined ? {} : { permissions: added.permissions }),
         // The review lists them.
         ...(chosen.file.references === undefined ? {} : { references: true }),
       });
@@ -332,7 +343,7 @@ export function ImportBot({
   };
 
   // Add Bot: a press of its own, with what the review shows.
-  const add = (chosen: Chosen, check: ImportModelCheck) => {
+  const add = (chosen: Chosen, check: ImportModelCheck, permissions?: "full") => {
     const named = copyName(name);
     const soul = engine ? soulOf(chosen.file) : null;
     if (named === null || (soul === null && !jobGiven(job))) return;
@@ -344,6 +355,7 @@ export function ImportBot({
       chosen,
       job: soul === null ? cleanJob(job) : "",
       runsOn: check.runsOn,
+      ...(permissions !== undefined && { permissions }),
     });
   };
 
@@ -533,8 +545,11 @@ export function ImportBot({
     const bot = shownBot(named ?? file.name);
     // What the new bot will show: its picture, or the creature the picture is of.
     const avatar = file.picture === null ? null : avatarFor({ id: "", avatarUrl: file.picture });
+    // The agent it would run on, where its bots can't ask before changes yet: the person chooses.
+    const notYet = engine ? notYetOn({ accounts: { accounts } }, check?.runsOn?.agent, null) : null;
     const canAdd =
       !adding &&
+      (notYet === null || free) &&
       offer === "ready" &&
       named !== null &&
       (soul !== null || jobGiven(job)) &&
@@ -569,6 +584,15 @@ export function ImportBot({
             <span>{JOB_PROMPT}</span>
             <FileText text={soul} bot={bot} />
           </div>
+        )}
+        {notYet !== null && (
+          <AskFirstChoice
+            value={free ? "full" : undefined}
+            notYet
+            why={free ? asksNotYetFact(notYet) : addNotYetLine(notYet, named ?? undefined)}
+            disabled={adding}
+            onChoose={(value) => setFree(value === "full")}
+          />
         )}
         {phase.at === "review" && phase.note && (
           <Note tone="danger" testId="import-note">
@@ -690,7 +714,7 @@ export function ImportBot({
             className="button"
             data-variant="primary"
             disabled={!canAdd}
-            onClick={() => check && add(chosen, check)}
+            onClick={() => check && add(chosen, check, notYet === null ? undefined : "full")}
             data-testid="import-add"
           >
             {adding ? "Adding…" : "Add Bot"}

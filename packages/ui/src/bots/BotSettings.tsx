@@ -25,6 +25,7 @@ import { settleBotSettingsRequest, settlement, useBotSettingsRequest } from "./s
 import { ModelAllowedLine } from "./ModelAllowedLine.tsx";
 import { BotFastMode, FastSwitch } from "./FastModeSwitch.tsx";
 import { BotAskFirst } from "./AskFirstSwitch.tsx";
+import { botNotYet } from "./asks-not-yet.ts";
 import { BotMessagesRow } from "./BotMessages.tsx";
 import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
@@ -242,6 +243,7 @@ export function BotSettings({
   const word = binding ? accountWord(binding) : null;
   // On an agent that decides by itself when it asks, a row says so in the setting's place.
   const asksFirst = !decidesItself(engineAgents, binding?.provider);
+  const notYet = botNotYet({ accounts, workMachines, connection }, bot);
   const computerSwitch = bot.canUseMac === undefined ? undefined : availableMac(connection);
   const name = bot.name;
   const unsavedHow = useHasUnsaved(connection.gatewayId, bot.id, "AGENTS.md");
@@ -872,6 +874,7 @@ export function BotSettings({
               admin={admin}
               // What is known of its program is of the one on this computer.
               cant={bot.worksOn == null ? cantAskLine(account, computer) : null}
+              notYet={notYet}
               without={bot.asksWithout ?? null}
               changed={changes.by("asking")}
               save={async (permissions) => {
@@ -887,9 +890,12 @@ export function BotSettings({
               }}
             />
           )}
-          {asksFirst && bot.worksOn == null && cantAskLine(account, computer) !== null && (
-            <AgentUpdate agent={provider} className="fr-under-card" />
-          )}
+          {asksFirst &&
+            bot.worksOn == null &&
+            notYet === null &&
+            cantAskLine(account, computer) !== null && (
+              <AgentUpdate agent={provider} className="fr-under-card" />
+            )}
           {bot.canUseMac !== undefined && computerSwitch && (
             <ComputerSwitch
               name={computerSwitch}

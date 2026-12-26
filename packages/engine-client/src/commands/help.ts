@@ -321,7 +321,10 @@ function attemptCheck(
     ...check(
       "attempt",
       "problem",
-      failed(turn.failureKind ?? "other", name, computer, chats),
+      // One from an engine before it says no `handed`.
+      turn.failureKind === "process-ended" && turn.handed === false
+        ? `${name} ended before the message reached it.`
+        : failed(turn.failureKind ?? "other", name, computer, chats),
       "The engine recorded this when the run ended.",
       RUN_SOURCE,
     ),

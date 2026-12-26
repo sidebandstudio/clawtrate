@@ -67,6 +67,8 @@ export type OutgoingRow<C extends string = MessageCommand> = {
   kind: "outgoing";
   id: string;
   text: string;
+  /** The options the person chose, one per line: all of it as text. */
+  plain?: true;
   /** The gateway accepted it: it takes your colour. */
   accepted: boolean;
   /** Its state in words, as VoiceOver says it: "Sending", "Sent" and the like. */
@@ -186,6 +188,7 @@ function drawnRow(
     tone: null,
     actions: [],
     files: message.attachments,
+    ...(message.plain ? { plain: true } : {}),
     ...(message.from ? { from: message.from } : {}),
     ...(message.via ? { via: message.via } : {}),
   };

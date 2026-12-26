@@ -20,6 +20,7 @@ import {
   FIRST_BOT_NAME,
   uncheckedAgent,
 } from "../../../../packages/ui/src/bots/words.ts";
+import { asksNotYetLine, notYetOn } from "../../../../packages/ui/src/bots/asks-not-yet.ts";
 import { botListStamp, editStamp } from "../../../../packages/ui/src/stamp.ts";
 import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { READS_STORE } from "../reads-store.ts";
@@ -44,6 +45,8 @@ const initial = (picture: AvatarChoice) => ({
   name: FIRST_BOT_NAME,
   picture,
   account: null as string | null,
+  /** The person's yes to a bot that works without asking, where its agent can't ask yet. */
+  full: false,
 });
 type Offer = { botId: string; agent: string; use: StarterUse };
 type Attempt = {
@@ -118,7 +121,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     if (drafts.get(field) === text) drafts.set(field, "");
     setDraft(initial(firstLook(simulator)));
     setProblem(null);
-    if (READS_STORE.get(key) !== "dismissed") {
+    // Starter bots ask before changes, so none is offered where they can't yet.
+    if (READS_STORE.get(key) !== "dismissed" && notYetOn(state, use.provider, null) === null) {
       setTicked([]);
       setProgress({});
       setOffer({ botId, agent, use });
@@ -280,6 +284,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
     choices.length === 1 ? choices[0] : choices.find((each) => each.id === draft.account);
   const plan = choice ? accountPlan(accounts, choice.id) : null;
   const name = draft.name.trim();
+  const notYet = notYetOn(state, choice?.provider, null);
   const foot = newBotFoot(accounts.creation, working, problem, !!plan && !!name, on);
   const machine = on!;
   // With nothing else to run on, the way on is to choose an agent's free models: never by itself.
@@ -292,6 +297,8 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
   else if (!choices.length) disabled = noAccountsOn(machine, accounts);
   else if (!choice) disabled = engineCreateLine(null, true, machine);
   else if (!plan) disabled = "Loading accounts…";
+  // Nothing is chosen for them: the screen has the choice.
+  else if (notYet !== null && !draft.full) disabled = asksNotYetLine(notYet, name);
   const submit = async (text: string, capture: () => Promise<string>) => {
     if (pending.current || foot.disabled || !plan || !choice || !text.trim()) return;
     pending.current = true;
@@ -312,7 +319,10 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       const use = { ...plan, account: choice.id, stamp };
       attempt = { name, text, agent: uncheckedAgent(choice), use };
       const asks = now.engineAgents?.find((each) => each.agent === plan.provider)?.canAskFirst;
-      const permissions = asks === false ? "full" : "ask";
+      const permissions =
+        asks === false || (draft.full && notYetOn(now, plan.provider, null) !== null)
+          ? "full"
+          : "ask";
       const made = engineCreate(
         tried.current,
         { ...plan, account: choice.id, name, avatar, permissions },
@@ -348,6 +358,7 @@ export function useFirstBot(state: ClawtrateState, created: (id: string, ask: Ph
       ...draft,
       account: choice?.id ?? null,
       choices,
+      notYet,
       free,
       on: machine,
       ready,

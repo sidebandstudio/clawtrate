@@ -24,6 +24,8 @@ export type StarterUse = {
   provider: string;
   model: string;
   effort: string | null;
+  /** `full` where the person chose that for all of them; else they ask first where they can. */
+  permissions?: "full";
   stamp: GatewayStamp;
 };
 

@@ -3,6 +3,8 @@
 // can't go to a computer whose Clawtrate can't ask yet, and what its chat says once it has moved
 // here from one. It imports nothing, so an app reads it without Node.
 
+import type { BotAgent } from "../wire/frames.ts";
+
 export interface OwnTool {
   readonly tools: readonly string[];
   readonly title: string;
@@ -140,13 +142,61 @@ export function tooOldToAskLine(
   return `Clawtrate on ${computer} is too old to ask first about ${what}. Update it there, then choose it.`;
 }
 
+/** That `program` can't hold a bot to asking first where it runs yet: so far one, on Windows alone. */
+export const asksNotYetFact = (program: string): string =>
+  `Asking before changes doesn't work with ${program} on Windows yet.`;
+
+/** Why the bot `name`, which asks before changes, doesn't run on `program` there, and the ways on. */
+export const asksNotYetLine = (program: string, name = "this bot"): string =>
+  `${asksNotYetFact(program)} Choose another agent, or give ${name} full access.`;
+
+/** The same where the computer it works on doesn't let a bot have full access: one way on is left. */
+export const fullNotAllowedLine = (program: string, name = "this bot"): string =>
+  `${asksNotYetFact(program)} This computer doesn't allow full access, so choose another agent for ${name}.`;
+
+/**
+ * Whether a bot on `agent` can't ask before changes where it works yet: on the computer `worksOn`, as
+ * that last said, or on this engine's (null). "limited": that one doesn't allow full access either.
+ */
+export type CantAskYet = (agent: BotAgent, worksOn: string | null) => boolean | "limited";
+
+/** What `CantAskYet` says of `agent` on a machine, by what is kept of that one. */
+export const notYetThere = (
+  said: { readonly agents: readonly string[]; readonly limited?: true } | undefined,
+  agent: string,
+): boolean | "limited" =>
+  said?.agents.includes(agent) === true && (said.limited ? "limited" : true);
+
+/** Either line, by what `CantAskYet` says. */
+export const notYetLine = (cant: true | "limited", program: string, name?: string): string =>
+  (cant === "limited" ? fullNotAllowedLine : asksNotYetLine)(program, name);
+
+/** Whom someone asks who can't change the bot `name` themselves, and for what. */
+const othersChoose = (name: string, limited: boolean): string =>
+  `Ask a Manager or the owner to choose another agent for ${name}${limited ? "" : `, or to give ${name} full access`}.`;
+
+/** Either line, whole, with the bot's name in it. */
+const NOT_YET =
+  /^(Asking before changes doesn't work with .+? on Windows yet\.) (?:Choose another agent, or give (.+) full access|This computer doesn't allow full access, so choose another agent for (.+))\.$/s;
+
+/** Why a run didn't start, as someone reads it who can't change the bot: any other line unchanged. */
+export function forOthers(line: string): string {
+  const [, fact, free, limited] = NOT_YET.exec(line) ?? [];
+  return fact === undefined
+    ? line
+    : `${fact} ${othersChoose((free ?? limited)!, free === undefined)}`;
+}
+
 /** A computer, to whoever isn't told its name. */
 export const ANOTHER_COMPUTER = "another computer";
 
 /**
  * What the main chat of the bot `name` says once it has moved here from the computer `from`, where
  * that has a name: whether it asks before changes, or that its program (`decides`) decides that;
- * whether it has rules, and how many of its routines are on.
+ * whether it has rules, and how many of its routines are on. `notYet`: its agent, where the bot's
+ * runs don't start yet, with what to do; `limited`: that computer doesn't allow full access.
+ * `others`: it is read by someone who can't change the bot. `everybody`: by any of them, so it says
+ * no way on, as that differs.
  */
 export function botMovedLine(
   name: string,
@@ -156,12 +206,20 @@ export function botMovedLine(
     decides,
     rules,
     routines,
+    notYet,
+    limited,
+    others,
+    everybody,
   }: {
     from?: string;
     permissions: "full" | "ask";
     decides?: string;
     rules?: true;
     routines: number;
+    notYet?: string;
+    limited?: true;
+    others?: true;
+    everybody?: true;
   },
 ): string {
   const moved = from === undefined ? "." : ` from ${from}, and keeps working there.`;
@@ -181,7 +239,14 @@ export function botMovedLine(
   const asks = permissions === "ask" ? "It asks before changes" : "It works without asking";
   const rest =
     on === null ? (has === null ? "" : ` and ${has}`) : `, ${has ? `${has}, ` : ""}and ${on}`;
-  return `${name} moved here${moved} ${asks}${rest}.`;
+  const ways = others
+    ? othersChoose(name, limited === true)
+    : `Choose another agent for ${name}${limited ? "" : `, or give ${name} full access`}.`;
+  const waits =
+    notYet === undefined
+      ? ""
+      : ` ${name}'s runs don't start yet, because asking before changes doesn't work with ${notYet} on Windows.${everybody ? "" : ` ${ways}`}`;
+  return `${name} moved here${moved} ${asks}${rest}.${waits}`;
 }
 
 /** Claude Code's tools that write a file: denying all of them holds the bot's writes too. */

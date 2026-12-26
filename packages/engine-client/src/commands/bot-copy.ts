@@ -562,6 +562,7 @@ export const BOT_COPY_COMMANDS = {
         ...(instructions === undefined ? {} : { instructions }),
         // Cut as the engine would cut it, so what the review says is what is made.
         label: engineLabel(file.label),
+        ...(command.permissions === undefined ? {} : { permissions: command.permissions }),
         model,
         effort,
         picture,
