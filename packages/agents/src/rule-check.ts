@@ -2,8 +2,8 @@
 // input: the check Claude Code's hook answers with, and the scripted agent plays.
 
 import { lstatSync } from "node:fs";
-import { isAbsolute, join, normalize, relative } from "node:path";
-import { systemPath } from "./paths.ts";
+import { isAbsolute, join, relative } from "node:path";
+import { pathReadings, systemPath, windowsReadings } from "./paths.ts";
 import {
   type Blocked,
   type BotRules,
@@ -12,7 +12,6 @@ import {
   refusedWords,
   resourceRule,
 } from "./rules.ts";
-import { fromFolder } from "./settings-files.ts";
 
 /**
  * Claude Code's tools that write a file, by the input that names it: `Write`, `Edit` and
@@ -54,7 +53,7 @@ export function ruleRefusal(
   const rule = writeOnlyRule(rules.writeOnly);
   const path = input[key];
   if (typeof path !== "string" || path === "") return { what: "changing files", rule };
-  const place = writePlace(folder, rules.writeOnly, fromFolder(cwd, path));
+  const place = writePlace(folder, rules.writeOnly, path, cwd);
   if (place.allowed) return undefined;
   const what =
     place.inFolder === undefined
@@ -64,25 +63,27 @@ export function ruleRefusal(
 }
 
 /**
- * Whether a write at the absolute `path` stays within `writeOnly`, read from `folder`: every
- * spelling of it (as written, and with its `.` and `..` taken from the text) leads, links followed,
- * to a listed path or below one, a listed path itself leading to a place in the folder; and it is
- * no second name of a file elsewhere. `inFolder`, its path in the folder when it is in it.
+ * Whether a write at `path`, read from `cwd`, stays within `writeOnly`, read from `folder`: every
+ * place it can mean (`pathReadings`) leads, links followed, to a listed path or below one, a listed
+ * path itself leading to a place in the folder; and it is no second name of a file elsewhere.
+ * `inFolder`, its path in the folder when it is in it.
  */
 function writePlace(
   folder: string,
   writeOnly: readonly string[],
   path: string,
+  cwd: string,
 ): { allowed: boolean; inFolder?: string } {
   const home = systemPath(folder);
   const places = writeOnly
     .map((entry) => systemPath(join(folder, entry)))
     .filter((place) => within(home, place));
-  const ats = [...new Set([path, normalize(path)])].map((spelling) => systemPath(spelling));
+  const ats = pathReadings(path, cwd).map((reading) => systemPath(reading));
   const first = ats[0] as string;
   const inFolder = within(home, first) ? relative(home, first) : undefined;
+  const files = [first, ...windowsReadings(path, cwd).map((reading) => systemPath(reading))];
   const allowed =
-    ats.every((at) => places.some((place) => within(place, at))) && !hardLinked(first);
+    ats.every((at) => places.some((place) => within(place, at))) && !files.some(hardLinked);
   return { allowed, ...(inFolder === undefined || inFolder === "" ? {} : { inFolder }) };
 }
 
