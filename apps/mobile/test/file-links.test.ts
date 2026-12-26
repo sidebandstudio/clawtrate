@@ -6,6 +6,7 @@ import { act, create, type ReactTestInstance, type ReactTestRenderer } from "rea
 import { afterEach, expect, it, vi } from "vitest";
 import { BotFiles } from "../src/components/BotFiles.tsx";
 import { Markdown } from "../src/components/Markdown.tsx";
+import { SelectableTextHost } from "../src/components/SelectableText.tsx";
 import { createFileLinks, FileLinksContext } from "../src/file-links.ts";
 import { parseMarkdown } from "../src/markdown.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
@@ -60,7 +61,10 @@ afterEach(async () => {
 });
 
 /** A reply and, unless `card` is false, the card of the file it handed, as the chat draws them. */
-async function chat(text: string, { card = true, onOpen = undefined as undefined | (() => void) }) {
+async function chat(
+  text: string,
+  { card = true, onOpen = undefined as undefined | (() => void), selectable = false },
+) {
   const send = vi.fn(async (_: BridgeCommand) => ({
     status: "failed",
     message: "Gone.",
@@ -82,7 +86,7 @@ async function chat(text: string, { card = true, onOpen = undefined as undefined
     return createElement(
       FileLinksContext.Provider,
       { value: links },
-      createElement(Markdown, { text }),
+      createElement(Markdown, { text, selectable }),
       shown &&
         createElement(BotFiles, {
           taskKey: TASK,
@@ -94,11 +98,16 @@ async function chat(text: string, { card = true, onOpen = undefined as undefined
         }),
     );
   }
+  // A selectable reply is the system's text view, which takes its links as runs.
   const wrap = (el: ReactElement) =>
     createElement(
-      RuntimeContext.Provider,
-      { value: runtime },
-      createElement(ThemeContext.Provider, { value: themeFor("dark") }, el),
+      SelectableTextHost.Provider,
+      { value: selectable ? { SelectableText: "NativeSelectable" as never } : null },
+      createElement(
+        RuntimeContext.Provider,
+        { value: runtime },
+        createElement(ThemeContext.Provider, { value: themeFor("dark") }, el),
+      ),
     );
   await act(async () => {
     tree = create(wrap(createElement(Fragment, null, createElement(Chat))));
@@ -164,6 +173,21 @@ it("F-115: a link written before its file's card arrives opens once the card is 
   await app.showCard();
   await press(links()[0]!);
   expect(app.send).toHaveBeenCalledOnce();
+});
+
+it("#5922: in a reply that can be selected, a link written before its file's card arrives becomes a link once the card is there", async () => {
+  const app = await chat(link("the report", `${ENGINE}/${TASK}/file-1`), {
+    card: false,
+    selectable: true,
+  });
+  const linked = () =>
+    tree!.root
+      .findByType("NativeSelectable" as never)
+      .props.runs.filter((run: { linkIndex: number }) => run.linkIndex >= 0)
+      .map((run: { text: string }) => run.text);
+  expect(linked()).toEqual([]);
+  await app.showCard();
+  expect(linked()).toEqual(["the report"]);
 });
 
 it.each([
