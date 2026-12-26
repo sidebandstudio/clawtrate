@@ -1381,7 +1381,8 @@ describe("a message waiting for the connection on the engine (#5864)", () => {
     await press(one(drawn, "outgoing-cancelQueued"));
     await settle(() => outboxOf(chat).length === 0);
     expect(field(drawn).props.value).toBe("Check the disk");
-    expect(notice(drawn)).toEqual(["Message taken back.", BACK.taken]);
+    // Without a connection nobody can say whether it arrived.
+    expect(notice(drawn)).toEqual(["Couldn't confirm this message.", BACK.unsure]);
     await act(() => chat.held.release());
     await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
     await settle(() => chat.me.client.state.connection.status === "connected");
@@ -1415,16 +1416,22 @@ describe("a message waiting for the connection on the engine (#5864)", () => {
   it("#5864: Message taken back is a plain note with no error buzz, as the person chose it", async () => {
     const chat = await engineChat([[{ type: "say", pieces: ["Checked."] }]]);
     const drawn = await drawOn(chat);
-    const dead = goDead(chat);
+    // Only the message gets lost: the engine is there, and says that it hasn't got it.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const write = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (frame.kind === "message.send") sent.push(frame);
+      else write(data);
+    }) as typeof socket.send;
     await sendText(drawn, "Check the disk");
     await settle(() => outboxOf(chat).length === 1);
-    chat.held.drop();
-    dead.terminate();
-    await settle(() => outboxOf(chat)[0]?.carried === "waiting");
     vi.mocked(notificationAsync).mockClear();
-    await press(one(drawn, "outgoing-cancelQueued"));
+    // Its row offers Take back only while it waits: this is a press as the connection comes back.
+    const messageId = outboxOf(chat)[0]!.id;
+    await act(() => chat.session.apply({ type: "cancelQueued", key: chat.key, messageId }));
     await settle(() => all(drawn, "composer-notice").length === 1);
-    expect(notice(drawn)).toEqual(["Message taken back.", BACK.taken]);
+    expect(notice(drawn)).toEqual(["Message taken back."]);
     expect(one(drawn, "composer-notice").props.style.backgroundColor).toBe(LIGHT["bg-inset"]);
     expect(all(drawn, "notice-dismiss")).toHaveLength(1);
     expect(notificationAsync).not.toHaveBeenCalled();

@@ -7,6 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { ShelfRow } from "../src/Composer.tsx";
+import { OutgoingBubble } from "../src/LiveTurn.tsx";
 
 const held = (extra: Partial<OutgoingMessage>): OutgoingMessage => ({
   id: "m-1",
@@ -62,5 +63,33 @@ describe("a held message on the engine", () => {
     const html = row(held({ status: "queued" }));
     expect(html).toContain("Sends when it&#x27;s done");
     expect(buttons(html)).toEqual(["Edit", "Cancel"]);
+  });
+});
+
+/** The same message as a bubble in the chat. */
+const bubble = (message: OutgoingMessage) =>
+  renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: {} as ClawtrateBridge,
+      children: createElement(OutgoingBubble, { message, taskKey: "t1", connected: true }),
+    }),
+  );
+
+describe("a message on its way that the person takes back", () => {
+  it("#5864: its row says Taking it back, with nothing to press, until the engine has said", () => {
+    const going = held({ id: "sending:1", onItsWay: true, carried: "waiting" });
+    const both = (more: Partial<OutgoingMessage>) => [
+      row({ ...going, ...more }),
+      bubble({ ...going, mode: "new", status: "sending", ...more }),
+    ];
+    for (const html of both({})) {
+      expect(html).not.toContain("Taking it back…");
+      expect(buttons(html)).toEqual(["Take back"]);
+    }
+    for (const html of both({ takingBack: true })) {
+      expect(html).toContain("Taking it back…");
+      expect(html).not.toContain("Sends when reconnected");
+      expect(buttons(html)).toEqual([]);
+    }
   });
 });
