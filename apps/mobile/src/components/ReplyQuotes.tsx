@@ -4,13 +4,14 @@
 
 import { MAX_QUOTE_CHARS, QUOTE_CUT_WORDS, type ReplyQuote } from "@clawtrate/core";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
-import { Pressable, TextInput, View } from "react-native";
+import { Pressable, TextInput, useWindowDimensions, View } from "react-native";
 import type { HeldQuote } from "../../../../packages/ui/src/quotes.ts";
 import { QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
 import { useRuntime } from "../runtime.ts";
-import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
+import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
 import { CloseIcon } from "./icons.tsx";
 import { Button, lineHeight, Txt } from "./ui.tsx";
+import { VerticalBarHost } from "./VerticalBar.tsx";
 
 /** The chat's jump to a sent quote's passage, and what it says under the quote it couldn't open. */
 export const QuoteJumpContext = createContext<{
@@ -238,6 +239,12 @@ export function InlineQuoteBar({
   onCancel: () => void;
 }) {
   const { c } = useTheme();
+  const shape = useContext(VerticalBarHost)?.shape;
+  const { fontScale } = useWindowDimensions();
+  // At the largest text sizes on the folded Duo, with the keyboard up, the passage and three stacked
+  // pills pushed the comment field up under the header. There the passage, still marked in the chat
+  // and read out with the field, gives way, and smaller pills put Send beside Cancel.
+  const tight = !!shape?.hasHinge && shape.sizeClass === "compact" && stacked(fontScale);
   const [comment, setComment] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -249,6 +256,26 @@ export function InlineQuoteBar({
     };
   }, []);
 
+  const send = sends && (
+    <Button
+      testID="quote-send"
+      label={QUOTE_WORDS.send}
+      disabled={sending}
+      small={tight}
+      style={{ minHeight: TOUCH.taskRow }}
+      onPress={() => {
+        if (canUse?.() === false) return;
+        setSending(true);
+        setNote(null);
+        void onSend(comment, () => mounted.current).then((refused) => {
+          if (!mounted.current) return;
+          setSending(false);
+          if (refused === null) onCancel();
+          else setNote(refused);
+        });
+      }}
+    />
+  );
   return (
     <View style={{ paddingHorizontal: S["space-3"], paddingBottom: S["space-2"] }}>
       <View
@@ -262,19 +289,21 @@ export function InlineQuoteBar({
           gap: S["space-2"],
         }}
       >
-        <View
-          testID="quote-excerpt"
-          accessible
-          accessibilityLabel={`${bot}: ${passage.text}`}
-          style={passageFill(c)}
-        >
-          <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
-            {bot}
-          </Txt>
-          <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
-            {passage.text}
-          </Txt>
-        </View>
+        {!tight && (
+          <View
+            testID="quote-excerpt"
+            accessible
+            accessibilityLabel={`${bot}: ${passage.text}`}
+            style={passageFill(c)}
+          >
+            <Txt size={S["text-sm"]} weight="medium" color="text-muted" numberOfLines={1}>
+              {bot}
+            </Txt>
+            <Txt size={S["text-sm"]} color="text-muted" numberOfLines={2}>
+              {passage.text}
+            </Txt>
+          </View>
+        )}
         {note && (
           <Txt testID="quote-note" size={S["text-sm"]} color="text-muted">
             {note}
@@ -291,6 +320,7 @@ export function InlineQuoteBar({
           placeholder={QUOTE_WORDS.comment}
           placeholderTextColor={c["text-faint"]}
           accessibilityLabel="Comment"
+          {...(tight && { accessibilityHint: `${bot}: ${passage.text}` })}
           onChangeText={setComment}
           style={{
             maxHeight: 84,
@@ -319,14 +349,17 @@ export function InlineQuoteBar({
             label="Cancel"
             variant="quiet"
             disabled={sending}
+            small={tight}
             style={{ minHeight: TOUCH.taskRow }}
             onPress={onCancel}
           />
+          {tight && send}
           <Button
             testID="quote-add"
             label={QUOTE_WORDS.add}
             variant="primary"
             disabled={sending}
+            small={tight}
             style={{ minHeight: TOUCH.taskRow }}
             onPress={() => {
               if (canUse?.() === false) return;
@@ -334,25 +367,7 @@ export function InlineQuoteBar({
               else setNote(QUOTE_WORDS.full);
             }}
           />
-          {sends && (
-            <Button
-              testID="quote-send"
-              label={QUOTE_WORDS.send}
-              disabled={sending}
-              style={{ minHeight: TOUCH.taskRow }}
-              onPress={() => {
-                if (canUse?.() === false) return;
-                setSending(true);
-                setNote(null);
-                void onSend(comment, () => mounted.current).then((refused) => {
-                  if (!mounted.current) return;
-                  setSending(false);
-                  if (refused === null) onCancel();
-                  else setNote(refused);
-                });
-              }}
-            />
-          )}
+          {!tight && send}
         </View>
       </View>
     </View>

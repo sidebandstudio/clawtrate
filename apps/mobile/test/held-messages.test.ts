@@ -28,6 +28,7 @@ import { createDrafts, type Drafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext } from "../src/runtime.ts";
 import { ReplyBar } from "../src/components/MessageActions.tsx";
+import { InlineQuoteBar } from "../src/components/ReplyQuotes.tsx";
 import { replyWords } from "../src/reply-quotes.ts";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -54,6 +55,8 @@ const native = vi.hoisted(() => ({
   dismissed: 0,
   /** A file being sent is read once this settles, when a test holds it. */
   reading: null as Promise<void> | null,
+  /** The person's text size, 1 for the default. */
+  fontScale: 1,
 }));
 
 vi.mock("react-native", async () => {
@@ -75,7 +78,7 @@ vi.mock("react-native", async () => {
       metrics: () => undefined,
     },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: native.fontScale, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -150,6 +153,7 @@ beforeEach(() => {
   native.appState = "active";
   native.dismissed = 0;
   native.reading = null;
+  native.fontScale = 1;
   stubAnimationFrames();
 });
 
@@ -1405,27 +1409,26 @@ describe("words in the quote bar (#5921)", () => {
 });
 
 describe("the answer bar above the composer (#3824)", () => {
+  const shape = {
+    width: 459,
+    height: 667,
+    hasHinge: true,
+    sizeClass: "compact" as const,
+    verticalBarEdge: "right" as const,
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+    regions: [],
+  };
+  const onFoldedDuo = (child: ReactElement) =>
+    createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, child);
+
   it("#3824: on the folded Duo the answer bar's title keeps to one line, so the chat keeps a strip above the keyboard at the largest text size", async () => {
-    const shape = {
-      width: 459,
-      height: 667,
-      hasHinge: true,
-      sizeClass: "compact" as const,
-      verticalBarEdge: "right" as const,
-      nativeBar: true,
-      safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
-      regions: [],
-    };
     const title = async (folded: boolean) => {
       const bar = createElement(ReplyBar, {
         answer: { title: "Answering Wren" },
         onClear: () => {},
       });
-      const renderer = await mount(
-        folded
-          ? createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, bar)
-          : bar,
-      );
+      const renderer = await mount(folded ? onFoldedDuo(bar) : bar);
       const words = renderer.root.find(
         (node) => typeof node.type === "string" && node.children.includes("Answering Wren"),
       );
@@ -1433,5 +1436,57 @@ describe("the answer bar above the composer (#3824)", () => {
     };
     expect(await title(true)).toBe(1);
     expect(await title(false)).toBeUndefined();
+  });
+
+  it("on the folded Duo a reply's bar keeps its title and the message to one line each, so its fill isn't cut under the header", async () => {
+    const lines = async (folded: boolean) => {
+      const bar = createElement(ReplyBar, {
+        target: { messageId: "m-1", sender: "Wren", text: "The disk is nearly full." },
+        onClear: () => {},
+      });
+      const renderer = await mount(folded ? onFoldedDuo(bar) : bar);
+      return renderer.root
+        .findAll((node) => node.type === ("Text" as never))
+        .map((node) => node.props.numberOfLines as number | undefined);
+    };
+    expect(await lines(true)).toEqual([1, 1]);
+    expect(await lines(false)).toEqual([undefined, 2]);
+  });
+
+  it("at the largest text size on the folded Duo, the quote bar gives the passage's room to its comment field, which reads the passage out, and puts Send beside Cancel", async () => {
+    const draw = async () => {
+      const renderer = await mount(
+        onFoldedDuo(
+          createElement(InlineQuoteBar, {
+            bot: "Wren",
+            passage: { at: 0, text: "check the cache", cut: false },
+            sends: true,
+            onAdd: () => true,
+            onSend: async () => null,
+            onCancel: () => {},
+          }),
+        ),
+      );
+      const ids = (...wanted: string[]) =>
+        renderer.root
+          .findAll((node) => typeof node.type === "string" && wanted.includes(node.props.testID))
+          .map((node) => node.props);
+      return {
+        excerpt: ids("quote-excerpt").length,
+        hint: ids("quote-comment")[0]!.accessibilityHint,
+        pills: ids("quote-cancel", "quote-send", "quote-add").map((props) => props.testID),
+      };
+    };
+    expect(await draw()).toEqual({
+      excerpt: 1,
+      hint: undefined,
+      pills: ["quote-cancel", "quote-add", "quote-send"],
+    });
+    native.fontScale = 3.1;
+    expect(await draw()).toEqual({
+      excerpt: 0,
+      hint: "Wren: check the cache",
+      pills: ["quote-cancel", "quote-send", "quote-add"],
+    });
   });
 });

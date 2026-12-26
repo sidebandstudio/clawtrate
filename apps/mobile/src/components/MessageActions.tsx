@@ -1307,8 +1307,9 @@ export function ReplyBar({
           weight="medium"
           color={answer ? "text" : "text-muted"}
           // At the largest text size on the folded Duo, a second line took the last of the chat
-          // above the keyboard, and with it the way to drag to the question's choices (#3824).
-          numberOfLines={answer && folded ? 1 : undefined}
+          // above the keyboard, and with it the way to drag to the question's choices (#3824). A
+          // reply's bar is as tall there, and its fill would be cut under the header.
+          numberOfLines={folded ? 1 : undefined}
         >
           {title}
         </Txt>
@@ -1317,7 +1318,7 @@ export function ReplyBar({
             testID="reply-bar-text"
             size={S["text-sm"]}
             color={answer ? "text-muted" : "text-faint"}
-            numberOfLines={answer && folded ? 1 : 2}
+            numberOfLines={folded ? 1 : 2}
           >
             {text}
           </Txt>
