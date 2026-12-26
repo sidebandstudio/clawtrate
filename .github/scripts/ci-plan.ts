@@ -259,6 +259,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/tailscale-windows.ts",
   "packages/engine-client/test/engine.ts",
   "test/says-where.ts",
+  "packages/engine/test/changed-bots.ts",
   "packages/engine/test/files.test.ts",
   "packages/engine/test/held-start.test.ts",
   "packages/engine/test/held-start-kill.ts",

@@ -420,7 +420,7 @@ describe("bot folders", () => {
     mkdirSync(join(root, ".creating-old"));
     writeFileSync(join(root, ".creating-old", "bot.json"), "{}");
     mkdirSync(join(root, ".creating-new"));
-    symlinkSync(outside, join(root, ".creating-link"));
+    symlinkSync(outside, join(root, ".creating-link"), "junction");
     const twoHoursAgo = (Date.now() - 2 * 3600_000) / 1000;
     utimesSync(join(root, ".creating-old"), twoHoursAgo, twoHoursAgo);
     utimesSync(outside, twoHoursAgo, twoHoursAgo);

@@ -16,6 +16,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -145,7 +146,7 @@ async function engine({
   given?: Record<string, string>;
   permissions?: "ask" | "full";
 } = {}) {
-  const home = join(tempDir("engine-bot-files-"), "home");
+  const home = join(realpathSync.native(tempDir("engine-bot-files-")), "home");
   const nova = agent(1);
   const fern = agent();
   const start = async (ferns = fern) => {
@@ -511,7 +512,7 @@ describe("#4325: when one file can't go, neither do the others nor the message",
 
   it("#4325: files don't go to a bot whose folder has something else named received", async () => {
     const e = await engine({ files: { "good.txt": "fine" } });
-    symlinkSync(e.home, join(e.ferns, "received"));
+    symlinkSync(e.home, join(e.ferns, "received"), "junction");
     expect(await e.send(["good.txt"])).toEqual({
       error: true,
       text: "Files can't be put in Fern's folder. Nothing was sent.",
