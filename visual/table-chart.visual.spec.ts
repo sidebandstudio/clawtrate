@@ -121,6 +121,30 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`chart-line-dark-${size.name}.png`);
     });
 
+    test("#1584: a line with more rows than fit explains which end of the axis it draws", async ({
+      page,
+    }) => {
+      const text = [
+        "north,day,south,east,west",
+        ...Array.from({ length: 252 }, (_, row) => `1,${252 - row},2,3,4`),
+      ].join("\n");
+      await chartOf(page, "artifact-table", "trail-log.csv", "table", "dark", text);
+      await chart(page).getByRole("radio", { name: "Line" }).click();
+      await expect(column(page)).toHaveAccessibleName("Along the horizontal axis: day");
+      for (const name of ["south", "east", "west"])
+        await chart(page)
+          .getByRole("button", { name: `${name} values`, exact: true })
+          .click();
+      const days = chart(page).locator("tbody th");
+      await expect(days).toHaveCount(250);
+      await expect(days.first()).toHaveText("1");
+      await expect(days.last()).toHaveText("250");
+      await settle(page);
+      await expect(chart(page).locator(".reader-why")).toHaveScreenshot(
+        `chart-cut-dark-${size.name}.png`,
+      );
+    });
+
     test("#1584: more bars than fit stay apart and scroll sideways, the scale and the value shown in view", async ({
       page,
     }) => {
