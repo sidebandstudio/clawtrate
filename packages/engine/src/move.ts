@@ -31,7 +31,10 @@ import {
   readBotPicture,
   writeBotFile,
   type DiskNames,
+  keyOn,
 } from "./bots/index.ts";
+import { beginNotes } from "./bots/note-rows.ts";
+import { movedWithNotes } from "./bots/notes.ts";
 import { line, MACHINE_SOURCE, WORKING, type BotRow } from "./bots/record.ts";
 import { RECEIVED_FOLDER } from "./bots/received.ts";
 import {
@@ -592,17 +595,6 @@ const isHeld = (name: string, { takesNames }: DiskNames): boolean =>
         (takesNames || PLAIN_NAME.test(part)) &&
         Buffer.byteLength(part) <= NAME_BYTES_MAX,
     );
-
-/** What a path is found by on the home's disk: two with one key are one there. */
-function keyOn({ tellsCaseApart, tellsAccentsApart }: DiskNames, path: string): string {
-  const spelled = (text: string) => (tellsAccentsApart ? text : text.normalize("NFD"));
-  if (tellsCaseApart) return spelled(path);
-  // As a disk folds letters: a sharp s is ss there, and an i without its dot stays apart from i.
-  const folded = spelled(path)
-    .split("\u0131")
-    .map((part) => part.toLowerCase().toUpperCase());
-  return spelled(folded.join("\u0131"));
-}
 
 /** Those of `names` the home's disk takes as another of them, or as a folder of one, side by side. */
 export function namedAlike(names: readonly string[], home: DiskNames): string[] {
@@ -1432,6 +1424,7 @@ export function moveLander(options: {
         // moved on here by its owner since: nothing changes.
         if (back(row) || (body.dropped === true && row.arrived)) return said;
         taken("move.arrived", { botId: landing(row), machineId });
+        movedWithNotes(record, botsRoot, row.id, now());
         // No more of its chats comes, nor of one deleted before its bot arrived.
         record.view((state) => {
           for (const taskId of carries.keys()) {
@@ -1606,6 +1599,7 @@ export const MOVE_PROJECTORS: Record<string, Projector> = {
   // A sign-in chosen on the machine is never chosen here, as with `bot.relocated`: once that
   // machine goes, the bot needs one chosen here.
   "bot.arrived"(db, event) {
+    beginNotes(db, String(event.payload.botId), event.occurredAt);
     db.prepare(
       `UPDATE bots SET works_on = ?, subscription = agent, subscription_chosen = 0, arrived = 1
        WHERE id = ?`,

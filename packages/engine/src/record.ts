@@ -28,6 +28,7 @@ import * as access from "./connections/log.ts";
 import { bindConnectionSubject, connectionHash, shellConnections } from "./connections/record.ts";
 import type { ConnectionCapability } from "./wire/frames.ts";
 import { deviceRows, type DeviceRows } from "./devices/rows.ts";
+import { noteRows, type NoteRows } from "./bots/note-rows.ts";
 import { memoryRows, type MemoryRows } from "./memory/rows.ts";
 import { libraryRows, type LibraryRows } from "./library/rows.ts";
 import { accountsClosedOn, cardsOverAccounts } from "./chat/work.ts";
@@ -484,6 +485,11 @@ export class EngineRecord {
   /** Who saved each memory item and when, which no command or event touches either. */
   memoryRows(): MemoryRows {
     return memoryRows(this.#db);
+  }
+
+  /** The notes last taken of each bot that works on another computer (`bots/notes.ts`). */
+  noteRows(): NoteRows {
+    return noteRows(this.#db);
   }
 
   /** The shared skills' record (`library/rows.ts`). */
