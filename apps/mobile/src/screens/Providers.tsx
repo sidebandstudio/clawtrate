@@ -342,7 +342,7 @@ function RenameSheet({
   onRename: (rename: Rename | null) => void;
 }) {
   const { send, redact, client } = useRuntime();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { draft, was } = rename;
   const close = () => onRename(null);
@@ -431,7 +431,6 @@ function RenameSheet({
             returnKeyType="done"
             submitBehavior="blurAndSubmit"
             onSubmitEditing={() => void save()}
-            keyboardAppearance={scheme}
             style={{
               minHeight: TOUCH.large,
               paddingHorizontal: S["space-3"],

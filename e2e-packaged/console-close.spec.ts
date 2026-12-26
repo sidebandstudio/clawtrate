@@ -22,6 +22,7 @@ import { findCodex } from "../packages/agents/src/codex/launch.ts";
 import { withInstallerFolders } from "../packages/engine/src/agents/installers.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/ports.ts";
+import { ownWindow } from "./desktop-driver.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
 import { codexStandIn, standInEnvironment } from "./stand-in-codex.ts";
 import {
@@ -354,10 +355,8 @@ async function finish(launch: Started): Promise<string[]> {
 /** The app's page over its debugging port, once it shows its bots. */
 async function appPage(launch: Launch): Promise<{ browser: Browser; page: Page }> {
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${launch.port}`);
-  await expect
-    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  const page = browser.contexts().flatMap((context) => context.pages())[0]!;
+  // Its helper started it, so no exit of it is reported here.
+  const page = await ownWindow(browser, () => "not reported");
   await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 45_000 });
   return { browser, page };
 }

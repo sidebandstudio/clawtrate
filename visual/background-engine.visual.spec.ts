@@ -814,6 +814,42 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(phone.locator(".command")).toHaveCount(1);
       });
 
+    test("#5752: a key that can't be read has Try again as the main button on this Mac's page, and the next try makes the code", async ({
+      page,
+    }) => {
+      const settings = await notYet(page, "Computers", "dark", true);
+      await drop(page, OPEN, { ...NOT_YET, tunnel: { on: true, available: true } });
+      await page.evaluate(() => {
+        type Host = { invoke(command: { type: string }): Promise<unknown> };
+        const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+        const invoke = fixture.invoke.bind(fixture);
+        let asks = 0;
+        fixture.invoke = async (command) => {
+          if (command.type !== "otherComputerPhoneCode") return invoke(command);
+          if (++asks <= 2) return { kind: "no-key", why: "unreadable" };
+          return {
+            kind: "made",
+            link: "clawtrate://pair?host=homelab.example.com&code=PICTURESONLYABCDEFGH",
+            expiresAtMs: Date.now() + 5 * 60_000,
+          };
+        };
+      });
+      await page.evaluate(() => (window as unknown as { listed: () => void }).listed());
+      await settings.getByTestId("settings-your-phone").click();
+      // Your iPhone asks for a code itself, which the key stops.
+      const phone = settings.getByTestId("other-phone");
+      await expect(phone.getByRole("button")).toHaveText(["Try again", "Make a new key"]);
+      await expect(phone.getByRole("alert")).toHaveText(/^Clawtrate can't read the key/);
+      await picture(page, `background-key-unreadable-dark-${size.name}.png`);
+      const again = phone.getByRole("button", { name: "Try again" });
+      await again.click();
+      await expect(phone.getByRole("alert")).toHaveText(/^Tried again, with the same result\./);
+      await expect(again).toBeFocused();
+      await again.click();
+      await expect(phone.getByRole("button", { name: "Copy code" })).toBeVisible();
+      expect(await presses(page)).toEqual([]);
+    });
+
     for (const theme of ["dark", "light"] as const)
       test(`#5146: this Mac's page names the port another program is using, and Try again makes the code once it is free, ${theme}`, async ({
         page,
@@ -1048,6 +1084,11 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         "wifi-key-gone",
         "key-gone",
         "This Mac lost the key your devices check. To let devices in, make a new key.",
+      ],
+      [
+        "wifi-key-unreadable",
+        "key-unreadable",
+        "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
       ],
     ] as const)
       test(`#4124: on the Wi-Fi, the page says why phones weren't let in and what to do next, until it is opened again (${name})`, async ({

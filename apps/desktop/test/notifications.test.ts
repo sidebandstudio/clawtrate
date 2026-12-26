@@ -736,6 +736,26 @@ describe("the desktop host's notifications", () => {
     expect((await run.notifications.get()).system).toBe("on");
   });
 
+  it("#5949: a failed Windows notification leaves choices alone and the next success clears the failure", async () => {
+    const { notifications, shown, written } = await host({
+      platform: "win32",
+      file: JSON.stringify({ off: ["pip"] }),
+    });
+    const before = await notifications.get();
+    notifications.update(state([task("agent:marlow:a")]), true);
+    notifications.update(state([asking("agent:marlow:a")]), true);
+    shown[0]!.events.failed();
+    expect(await notifications.get()).toEqual({ ...before, system: "failed" });
+
+    notifications.showOwn("Ready", () => {});
+    shown[1]!.events.shown();
+    expect(await notifications.get()).toEqual({ ...before, system: "on" });
+    notifications.showOwn("Again", () => {});
+    shown[2]!.events.failed();
+    expect(await notifications.get()).toEqual({ ...before, system: "failed" });
+    expect(written).toEqual([]);
+  });
+
   it("F-207 choosing a notification brings the window, which takes its task once", async () => {
     const run = await host();
     expect(run.notifications.take()).toBeNull();
