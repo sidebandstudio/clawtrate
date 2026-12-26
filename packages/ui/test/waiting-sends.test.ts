@@ -272,6 +272,19 @@ it("#5864: Delete ends one that waits, and lets go of its files", async () => {
   await at.close();
 });
 
+it("#6052: a file this device has isn't said to be lost there, and goes with Delete", async () => {
+  const engine = engineId();
+  const { info: held, ...plan } = file("a1", "plan.pdf");
+  waits(engine, { files: [{ ...plan, info: null, held }] });
+  const at = await rows(engine);
+  expect(at.has("plan.pdf")).toBe(true);
+  expect(at.has("Wasn't kept. Add it again.")).toBe(false);
+  expect(at.sent).toEqual([]);
+  await at.press("Delete");
+  expect(at.sent).toEqual([{ type: "releaseAttachments", attachmentIds: ["a1"] }]);
+  await at.close();
+});
+
 it("#5864: in a chat with no box, one on its way as the app ended stands there with Copy and Delete", async () => {
   const engine = engineId();
   waits(engine, { said: undefined as never });

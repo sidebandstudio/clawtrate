@@ -734,13 +734,23 @@ describe("parseBridgeCommand for the live conversation", () => {
       }),
     ).toThrow("invalid attachments");
     // All the files a host holds at once can be named, and no more.
-    for (const type of ["keepAttachments", "releaseAttachments"] as const) {
+    for (const type of ["keepAttachments", "releaseAttachments", "storeAttachments"] as const) {
       const attachmentIds = Array.from({ length: 64 }, (_, i) => `a-${i}`);
       expect(parseBridgeCommand({ type, attachmentIds })).toEqual({ type, attachmentIds });
       expect(() => parseBridgeCommand({ type, attachmentIds: [...attachmentIds, "a-64"] })).toThrow(
         "invalid attachments",
       );
     }
+    // As a page starts, it names those of all its drafts, and it may have none.
+    for (const count of [0, 1_024]) {
+      const attachmentIds = Array.from({ length: count }, (_, i) => `a-${i}`);
+      const command = { type: "sweepAttachments", attachmentIds };
+      expect(parseBridgeCommand(command)).toEqual(command);
+    }
+    const many = Array.from({ length: 1_025 }, (_, i) => `a-${i}`);
+    expect(() => parseBridgeCommand({ type: "sweepAttachments", attachmentIds: many })).toThrow(
+      "invalid attachments",
+    );
     expect(() =>
       parseBridgeCommand({ type: "resolveApproval", key, approvalId: "ap-1", decision: "allow" }),
     ).toThrow("invalid decision");
