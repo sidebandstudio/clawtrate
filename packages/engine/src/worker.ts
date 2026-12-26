@@ -97,7 +97,14 @@ export const MAX_LANES = 8;
  */
 export const MAX_TASKLESS_LANES = 8;
 
-const reason = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+/** The text of what was thrown, whatever that is: this never throws. */
+const reason = (error: unknown): string => {
+  try {
+    return String(error instanceof Error ? error.message : error);
+  } catch {
+    return "What was thrown has no text.";
+  }
+};
 
 export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const { db } = host;
@@ -108,8 +115,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   let lastError: unknown;
   /** Resolves with the database error that ended the round, if one did. */
   let pump: Promise<unknown> = Promise.resolve(undefined);
-  /** How effects whose work is done must end, kept until the database takes it. */
-  const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
+  /**
+   * What came of an effect's attempt, to write, kept until the database takes it. One does nothing
+   * but write: what else throws in it would throw in each round, and no effect would run.
+   */
+  const marks = new Map<string, () => void>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
   const pools = options.pools ?? {};
@@ -150,8 +160,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   };
 
   const writeMarks = (): void => {
-    for (const [effectId, { status, error }] of marks) {
-      transaction(db, () => settle(db, effectId, status, now(), error));
+    for (const [effectId, write] of marks) {
+      transaction(db, write);
       marks.delete(effectId);
     }
   };
@@ -168,10 +178,12 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     try {
       report = await handler(effect, rest);
     } catch (error) {
-      if (error instanceof EngineClosingError) {
-        transaction(db, () => putBack(db, effect.effectId, now()));
-      } else transaction(db, () => retryOrFail(db, effect, now(), reason(error)));
-      return;
+      const isClosing = error instanceof EngineClosingError;
+      const why = reason(error);
+      marks.set(effect.effectId, () =>
+        isClosing ? putBack(db, effect.effectId, now()) : retryOrFail(db, effect, now(), why),
+      );
+      return writeMarks();
     }
     // The work is done: from here a failure marks the effect failed and never runs it again.
     try {
@@ -190,11 +202,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
       }
     } catch (error) {
       // Kept until written, so the handler's finished work is never run again in this process.
-      marks.set(
-        effect.effectId,
+      const why = `The report failed: ${reason(error)}`;
+      marks.set(effect.effectId, () =>
         report === undefined
-          ? { status: "succeeded", error: null }
-          : { status: "failed", error: `The report failed: ${reason(error)}` },
+          ? settle(db, effect.effectId, "succeeded", now())
+          : settle(db, effect.effectId, "failed", now(), why),
       );
       writeMarks();
     }

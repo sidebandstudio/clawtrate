@@ -8,8 +8,8 @@ import { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentEvent, LateAnswer } from "@clawtrate/agents";
 import { ScriptedAgent, UnansweredError } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { RETRY_BASE_MS } from "../src/effects.ts";
-import { createTurnRunner, Live } from "../src/index.ts";
+import { MAX_ATTEMPTS, RETRY_BASE_MS, RETRY_MAX_MS } from "../src/effects.ts";
+import { createTurnRunner, ERROR_RETRY_MS, Live } from "../src/index.ts";
 import { stoppedUnsaidLine, unsaidLine } from "../src/turns/commands.ts";
 import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
@@ -164,13 +164,19 @@ async function onItsWay(waiting: readonly string[] = WAITING) {
   return {
     ...{ bot, clock, taskId, now, sql },
     fates: () => fates(now, taskId),
-    /** The engine starts again on what it left; `killed`: as it stands now, with no close. */
-    async startsAgain(killed: boolean) {
+    /**
+     * The engine starts again on what it left; `killed`: as it stands now, with no close, after
+     * `sql` on the copy.
+     */
+    async startsAgain(killed: boolean, sql?: string) {
       let from = path;
       if (killed) {
         from = recordPath();
         for (const end of ["", "-wal"])
           if (existsSync(path + end)) copyFileSync(path + end, from + end);
+        const copy = new DatabaseSync(from);
+        if (sql !== undefined) copy.exec(sql);
+        copy.close();
       } else await now.close();
       const next = agent("works");
       const again = engine(from, clock, next);
@@ -488,5 +494,82 @@ describe("#6093: a message on its way to the bot's program", () => {
       text: "Extra",
       files: [{ name: "seeds.txt", size: 4 }],
     });
+  });
+});
+
+describe("#6125: a message whose last try to reach the program was cut short", () => {
+  const LAST_TRY = `UPDATE effects SET attempt_count = ${MAX_ATTEMPTS} WHERE kind = 'turn.steer'`;
+  const NOT_GIVEN = "UPDATE messages SET handed_at = NULL WHERE text = 'Extra'";
+
+  it("#6125: goes once in a run of its own when the engine was killed before it was given", async () => {
+    const e = await onItsWay();
+    const again = await e.startsAgain(true, `${LAST_TRY}; ${NOT_GIVEN};`);
+    await vi.waitFor(() => expect(again.fates().slice(1)).toEqual([...WENT, "Extra: finished"]));
+    expect(again.at.given).toEqual([...WAITING, "Extra"]);
+    expect(again.at.steered).toEqual([]);
+  });
+
+  it("#6125: isn't given again, and says so, when the engine was killed after it was given", async () => {
+    const e = await onItsWay();
+    const again = await e.startsAgain(true, `${LAST_TRY};`);
+    await vi.waitFor(() => expect(again.fates().slice(1)).toEqual([...WENT, "Extra: other"]));
+    expect(again.at.given).toEqual(WAITING);
+    const { turns, messages } = again.record.snapshot(e.taskId);
+    const own = turns.find((turn) => turn.messageId === messages.at(-1)!.id);
+    expect(own?.failureDetail).toContain("before it could tell whether Ada got this");
+  });
+
+  it("#6125: doesn't stay shown as in the run when what came of it can't be written for long", async () => {
+    const e = await onItsWay([]);
+    const { record } = e.now;
+    const commit = record.commit.bind(record);
+    let tries = 0;
+    const full = vi.spyOn(record, "commit").mockImplementation((command) => {
+      if (command.kind === "message.requeue" && (tries += 1) <= 3 * MAX_ATTEMPTS)
+        throw new Error("disk full");
+      return commit(command);
+    });
+    onTestFinished(() => full.mockRestore());
+    e.bot.at.fails(new Error("no active turn to steer"));
+    for (let i = 0; i < 3 * MAX_ATTEMPTS; i += 1) {
+      await settled();
+      expect(e.fates()).toEqual(["First: running", "Extra"]);
+      e.clock.advance(RETRY_MAX_MS);
+    }
+    await vi.waitFor(() => expect(e.fates()).toEqual(["First: running", "Extra: queued"]));
+    e.bot.at.program = "works";
+    e.bot.at.finishes();
+    await vi.waitFor(() => expect(e.fates()).toEqual(["First: finished", "Extra: finished"]));
+    expect(e.bot.at.steered).toEqual(["Extra"]);
+  });
+
+  it("#6125: goes in a run of its own once there is room again on a disk that took no write at all", async () => {
+    const e = await onItsWay([]);
+    const exec = DatabaseSync.prototype.exec;
+    let writes = false;
+    const full = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+      this: DatabaseSync,
+      sql,
+    ) {
+      if (sql.startsWith("BEGIN")) writes = sql === "BEGIN IMMEDIATE";
+      if (sql === "COMMIT" && writes) throw new Error("database or disk is full");
+      return exec.call(this, sql);
+    });
+    onTestFinished(() => full.mockRestore());
+    e.bot.at.fails(new Error("no active turn to steer"));
+    await settled();
+    e.clock.advance(ERROR_RETRY_MS);
+    await settled();
+    expect(e.fates()).toEqual(["First: running", "Extra"]);
+    full.mockRestore();
+    for (const wait of [ERROR_RETRY_MS, RETRY_BASE_MS]) {
+      e.clock.advance(wait);
+      await settled();
+    }
+    expect(e.fates()).toEqual(["First: running", "Extra: queued"]);
+    e.bot.at.program = "works";
+    e.bot.at.finishes();
+    await vi.waitFor(() => expect(e.fates()).toEqual(["First: finished", "Extra: finished"]));
+    expect(e.bot.at.steered).toEqual(["Extra"]);
   });
 });
