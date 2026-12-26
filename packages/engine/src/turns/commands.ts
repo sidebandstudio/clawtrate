@@ -78,6 +78,7 @@ import {
   LINK_TOO_MANY,
   LINK_TWICE,
   LINK_UNLINKED,
+  MAX_FILE_NAME_BYTES,
   MAX_MESSAGE_LINKS,
   MAX_MESSAGE_REACTIONS,
   type ChatService,
@@ -279,6 +280,16 @@ export function asksWithoutText(bot: string, agent: string, parts: string): stri
 /** What a chat says of a file that wasn't read because `agent` didn't say which it is. */
 const fileUnsaidText = (bot: string, agent: string): string =>
   `${agent} didn't say which file ${bot} wanted to read, so it wasn't read. If ${bot} needs it, name the file or attach it.`;
+
+/** What a chat says below a reply of the linked files `names` there was no room to copy. */
+const noRoomText = (names: readonly string[]): string => {
+  const one = names.length === 1;
+  const what = one ? names[0]! : `${names.length} files`;
+  return (
+    `${what} couldn't be saved, because there isn't enough space. ` +
+    `Free up some space, then ask for ${one ? "it" : "them"} again.`
+  );
+};
 
 /** The option id the agents take as declining a request. */
 export const DECLINE = "decline";
@@ -2193,7 +2204,7 @@ const RUNNER: Record<string, Decider> = {
     };
   },
 
-  "turn.message"(state, command) {
+  "turn.message"(state, command, newId) {
     const turn = state.turn(text(command, "turnId") ?? "");
     const messageId = text(command, "messageId");
     if (turn?.status !== "running" || messageId === undefined) return NOTHING;
@@ -2222,11 +2233,24 @@ const RUNNER: Record<string, Decider> = {
       call !== undefined && payload.status === "whole"
         ? finishedCut(state, messageId, call, payload.text)
         : [];
+    // In the reply's own commit, so it is kept as the reply is. One of words, so an app of any
+    // version shows it.
+    const { noRoom } = command.payload;
+    const names = (Array.isArray(noRoom) ? noRoom : [])
+      .map((name) => cleanText(String(name), MAX_FILE_NAME_BYTES))
+      .filter((name) => name !== "");
+    const missed: NewEvent[] = [];
+    if (names.length > 0) {
+      const ordinal = Math.max(nextOrdinal(state, turn.taskId), payload.ordinal + 1);
+      const line = { messageId: newId(), role: "system", text: noRoomText(names), status: "whole" };
+      missed.push({ kind: "message.sent", taskId: turn.taskId, payload: { ...line, ordinal } });
+    }
     return {
       events: [
         ...resumedBy(state, turn, command.at),
         { kind: "bot.message", taskId: turn.taskId, payload },
         ...cut,
+        ...missed,
       ],
       effects: [],
     };

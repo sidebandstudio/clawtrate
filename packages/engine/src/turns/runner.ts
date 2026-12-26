@@ -2347,9 +2347,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (record.view((state) => state.message(messageId)) !== undefined) return;
         beforeIt("turn.message", { messageId, text: event.text, whole: false });
       };
-      const text = replyFiles!.hand(turn.taskId, event.text, beforeIt, before, sent);
+      const noRoom: string[] = [];
+      const missed = (name: string) => void noRoom.push(name);
+      const text = replyFiles!.hand(turn.taskId, event.text, beforeIt, before, sent, missed);
       const id = `${REPORT_ID_PREFIX}${idOf("words")}`;
-      return { ...command, id, payload: { ...command.payload, text } };
+      const payload = { ...command.payload, text, ...(noRoom.length > 0 && { noRoom }) };
+      return { ...command, id, payload };
     };
     dropUnwritten(turn, messageId);
     turn.written.set(messageId, clock.now());

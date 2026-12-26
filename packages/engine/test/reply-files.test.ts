@@ -180,19 +180,75 @@ describe("files a bot's reply links in its own folder", () => {
     },
   );
 
-  it("#5906: a file whose copy can't be written leaves the reply's words, its link as written", async () => {
+  const NO_ROOM = () => Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+
+  it.each([
+    {
+      how: "one",
+      said: "[The essay](drafts/essay.pdf) is ready, [again](drafts/essay.pdf).",
+      line: "essay.pdf couldn't be saved, because there isn't enough space. Free up some space, then ask for it again.",
+    },
+    {
+      how: "several",
+      said: "[The essay](drafts/essay.pdf), and [in Word](drafts/essay.docx).",
+      line: "2 files couldn't be saved, because there isn't enough space. Free up some space, then ask for them again.",
+    },
+  ])(
+    "#5906: linked files there is no room to copy ($how) are named below the reply, which stays as written",
+    async ({ said, line }) => {
+      const e = await engine(() => said);
+      e.files.hold = () => {
+        throw NO_ROOM();
+      };
+      const task = await e.run();
+      expect(shown(task)).toEqual([
+        ["bot", said],
+        ["system", line],
+      ]);
+      expect(task.turns).toMatchObject([{ status: "finished", failureMessage: null }]);
+    },
+  );
+
+  it("#5906: a file that can't be copied for another reason leaves its link as written, with no line", async () => {
     const said = "[The essay](drafts/essay.pdf) is ready.";
     const e = await engine(() => said);
     e.files.hold = () => {
-      throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+      throw Object.assign(new Error("permission denied"), { code: "EACCES" });
     };
-    const { messages, turns } = await e.run();
-    expect(messages.map(({ text, file }) => [text, file])).toEqual([
-      ["Show me the before and after", null],
-      [said, null],
-    ]);
-    expect(turns).toMatchObject([{ status: "finished", failureMessage: null }]);
+    const task = await e.run();
+    expect(shown(task)).toEqual([["bot", said]]);
+    expect(task.turns).toMatchObject([{ status: "finished", failureMessage: null }]);
   });
+
+  it.each([true, false])(
+    "#5906: on a disk too full for the reply as well, what is said of its file is what is so once it is written (room then: %s)",
+    async (room) => {
+      const said = "[The essay](drafts/essay.pdf) is ready.";
+      const e = await engine(() => said);
+      const hold = e.files.hold.bind(e.files);
+      let copies = false;
+      e.files.hold = (bytes) => {
+        if (!copies) throw NO_ROOM();
+        return hold(bytes);
+      };
+      const disk = fullDisk(e, ({ payload }) => payload.whole === true);
+      const done = e.run();
+      await disk.refusedOnce();
+      const waiting = e.record.snapshot(e.taskId).messages;
+      expect(waiting.map(({ role }) => role)).not.toContain("system");
+      copies = room;
+      disk.makeRoom();
+      const task = await done;
+      const line =
+        "essay.pdf couldn't be saved, because there isn't enough space. " +
+        "Free up some space, then ask for it again.";
+      const [reply, ...below] = shown(task);
+      expect(below).toEqual([room ? ["bot", "essay.pdf"] : ["system", line]]);
+      if (room) expect(reply![1]).toContain("](clawtrate://file/");
+      else expect(reply![1]).toBe(said);
+      expect(task.turns).toHaveLength(1);
+    },
+  );
 
   it("hands each once and points the link at it; one already handed is that one, with no second card", async () => {
     const outside = join(tempDir("outside-"), "notes.txt");
