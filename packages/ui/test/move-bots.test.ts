@@ -203,14 +203,14 @@ describe("Move bots on this computer", () => {
     expect(went).toContain("This Mac has no bots to move.");
   });
 
-  it("#5966: Move bots says before it starts that skills stay on this computer, and at most a skill's instructions go", () => {
+  it("#5966: Move bots says before it starts that skills stay on this computer, and only a skill's instructions can go", () => {
     const choose = (at: string, work: EngineWork) =>
       drawn(createElement(MoveSheet, { here: at, onClose() {} }), work);
     expect(choose(here, joined)).toContain(
-      "Bots go to office, with their chats and memory. Their skills stay on this Mac, and at most a skill's instructions go along.</p>",
+      "Bots go to office, with their chats and memory. Their skills stay on this Mac; only a skill's instructions can go along.</p>",
     );
     expect(choose("studio", { joined: true })).toContain(
-      "Bots go to the computer studio joined, with their chats and memory. Their skills stay on studio, and at most a skill's instructions go along.</p>",
+      "Bots go to the computer studio joined, with their chats and memory. Their skills stay on studio; only a skill's instructions can go along.</p>",
     );
   });
 
