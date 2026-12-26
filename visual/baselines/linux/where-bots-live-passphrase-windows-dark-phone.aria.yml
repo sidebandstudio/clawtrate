@@ -1,0 +1,26 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this PC to work with them.
+  - button "Connect"
+  - status
+- dialog "Your SSH key for homelab needs its passphrase. About Your SSH key for homelab needs its passphrase.":
+  - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
+  - heading "Where your bots live" [level=3]
+  - list:
+    - listitem:
+      - heading "Your SSH key for homelab needs its passphrase. About Your SSH key for homelab needs its passphrase." [level=2]:
+        - text: Your SSH key for homelab needs its passphrase.
+        - button "About Your SSH key for homelab needs its passphrase."
+      - paragraph:
+        - text: Run the command below in PowerShell as an administrator. Then run
+        - code: ssh-add
+        - text: in a normal PowerShell window, type the passphrase and press Try again.
+      - code: Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent
+      - button "Copy"
+      - button "Try again"
+- status
