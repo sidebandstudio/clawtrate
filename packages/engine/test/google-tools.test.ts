@@ -2227,6 +2227,7 @@ it("#5935: a list too long for one answer stays whole JSON, and says how many ev
       location: long,
     }));
     const { text } = await read();
+    expect(text.length).toBeLessThanOrEqual(MAX_TOOL_RESULT_CHARS);
     const said = JSON.parse(text) as {
       events: unknown[];
       left_out: number;
@@ -2238,7 +2239,7 @@ it("#5935: a list too long for one answer stays whole JSON, and says how many ev
   }
 });
 
-it("#5935: one event says how many of its guests it doesn't name", async () => {
+it("#5935: one event says how many guest entries it leaves out", async () => {
   const { s, read } = await calendars();
   const guest = (at: number) => ({ email: `guest${at}@example.com` });
   const guests = (count: number) => Array.from({ length: count }, (_, at) => guest(at));
@@ -2253,14 +2254,28 @@ it("#5935: one event says how many of its guests it doesn't name", async () => {
     const { text } = await read({ event_id: "ev1" });
     const { event } = JSON.parse(text) as { event: { attendees: string[] } };
     expect(event).toMatchObject({ attendees_left_out: leftOut });
-    expect(event.attendees).toHaveLength(named);
+    expect(event.attendees).toEqual(guests(named).map(({ email }) => email));
     expect(event).not.toHaveProperty("attendees_hidden");
     expect(text).not.toContain("No address");
-    expect((await read()).text).not.toContain("attendees");
+    const list = await read();
+    expect(list).toMatchObject({ refused: false });
+    expect(list.text).toContain("Harbour lunch");
+    expect(list.text).not.toContain("attendees");
   }
 });
 
-it("#5935: one event says when only its organizer sees who else is invited", async () => {
+it("#5935: a bot is told what an answer that isn't whole can't settle", async () => {
+  const { s } = await calendars();
+  const { description } = googleTools(s.accounts.use).find(({ name }) => name === "read_calendar")!;
+  for (const words of [
+    "If that is true or some are left out, someone missing from attendees may still be invited.",
+    "If left_out is over 0 or more_possible is true, try a shorter range",
+    "If that list isn't whole either, say that you can't confirm that the time is free.",
+  ])
+    expect(description).toContain(words);
+});
+
+it("#5935: one event says when its account may not see the other guests", async () => {
   const { s, read } = await calendars();
   for (const [organizer, guestsCanSeeGuests, hidden] of [
     [{ email: "ferry@example.com" }, false, true],
@@ -2560,6 +2575,8 @@ it("#5935: only a calendar read is told that Google is limiting requests", async
   s.fake.apiStatus = 429;
   expect(await s.call("bot-1", "read_gmail", { account: DESK })).toEqual(NOT_REACHED);
   expect(await s.call("bot-1", "read_calendar", { account: DESK })).toEqual(LIMITED);
+  const one = { account: DESK, event_id: "ev1" };
+  expect(await s.call("bot-1", "read_calendar", one)).toEqual(LIMITED);
 });
 
 it("#5392: a calendar read that never went to Google counts for nothing", async () => {

@@ -504,9 +504,9 @@ export interface CalendarEvent {
   location: string;
   description?: string;
   attendees?: string[];
-  /** The guests `attendees` doesn't name: past the most it holds, or without an address. */
+  /** The guest entries Google gave that `attendees` leaves out: past its most, or no address. */
   attendees_left_out?: number;
-  /** Only the organizer sees the guests, so Google may have given this account none but itself. */
+  /** This account may not see the other guests, so Google may have given it none but itself. */
   attendees_hidden?: true;
 }
 

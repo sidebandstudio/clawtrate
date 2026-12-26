@@ -536,16 +536,17 @@ const readCalendar = (use: GoogleUse) =>
     description:
       "Reads the primary calendar of a connected Google account, if the owner allowed you to read " +
       "Calendar on it. With event_id, returns that event as JSON: id, title, start, end, " +
-      "location, description, attendees, attendees_left_out, how many guests aren't named, and " +
-      "attendees_hidden, true when only the organizer sees who else is invited. " +
-      "Without it, lists events between from and to " +
+      "location, description, attendees, attendees_left_out, how many of the guest entries found " +
+      "aren't in attendees, and attendees_hidden, true when this account may not see the other " +
+      "guests. If that is true or some are left out, someone missing from attendees may still be " +
+      "invited. Without event_id, lists events between from and to " +
       "(ISO 8601 times with Z or an offset from UTC, so give a day as its midnight and the next " +
       "one in the person's time zone, each with its own offset; by default the next 7 days), at " +
       `most ${MAX_EVENTS}, as JSON: id, title, ` +
       "start, end and location for each, with left_out, how many of the events found aren't " +
-      "listed, and more_possible, true when there may be others. With either, ask for fewer days " +
-      "or say that the list may not be whole, before you say that a time is free. Long text is " +
-      "cut. " +
+      "listed, and more_possible, true when there may be others. If left_out is over 0 or " +
+      "more_possible is true, try a shorter range around the time in question. If that list isn't " +
+      "whole either, say that you can't confirm that the time is free. Long text is cut. " +
       UNTRUSTED,
     input: {
       account,
