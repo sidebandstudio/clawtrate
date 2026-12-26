@@ -267,6 +267,7 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
+  "packages/engine/test/import-skill-names.ts",
   "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   // The older records' check reads it by path.
