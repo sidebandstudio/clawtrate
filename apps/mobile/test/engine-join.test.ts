@@ -57,6 +57,7 @@ import {
   type WebSocketConstructor,
 } from "../src/host/socket.ts";
 import type { IosHost } from "../src/host/index.ts";
+import type { Pickers } from "../src/host/pickers.ts";
 import { codeProblemWords, SETUP_CODE_WORDS } from "../src/presentation/connect-words.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { keepMachine, keptMachine } from "../src/kept-machine.ts";
@@ -92,6 +93,8 @@ vi.mock("react-native", () => ({
 }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
+    // A joined session's drafts keep their files' copies in a folder: none here.
+    pickers: { kept: () => [] } as Partial<Pickers> as Pickers,
     createWebSocket: (url) => {
       host.opened.push(url);
       return new WebSocket(url) as unknown as WebSocketLike;

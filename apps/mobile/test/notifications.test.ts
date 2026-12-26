@@ -16,6 +16,7 @@ import { pairLink } from "../../../packages/engine/src/serve.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import type { EngineSession } from "../src/host/engine-session.ts";
 import type { IosHost } from "../src/host/index.ts";
+import type { Pickers } from "../src/host/pickers.ts";
 import {
   apnsEnvironment,
   pushSender,
@@ -74,6 +75,8 @@ vi.mock("expo-secure-store", () => ({
 vi.mock("react-native", () => ({ Settings: { get: () => undefined, set: () => {} } }));
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
+    // A joined session's drafts keep their files' copies in a folder: none here.
+    pickers: { kept: () => [] } as Partial<Pickers> as Pickers,
     createWebSocket: (url) => {
       host.opened.push(url);
       // Nothing listens on port 9 (discard).
