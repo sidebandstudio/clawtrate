@@ -1,5 +1,7 @@
-// What a window says of the files it added, with the computer they were added on in use or another.
-import { expect, it } from "vitest";
+// What the app holds for its window at most, and what a window says of the files it added, with the
+// computer they were added on in use or another.
+import { TOO_MUCH_WAITING } from "@clawtrate/engine/wire";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { answerWaitingFiles, windowFiles } from "../src/host/waiting-files.ts";
 
 it("#6052: a window's files are kept and let go whichever computer is in use, and nothing else is answered so", () => {
@@ -17,4 +19,18 @@ it("#6052: a window's files are kept and let go whichever computer is in use, an
   expect(answerWaitingFiles(release, files, elsewhere)).toEqual({ answer: undefined });
   expect(files.missing([id])).toEqual([id]);
   expect(answerWaitingFiles({ type: "retry" }, files, elsewhere)).toBeUndefined();
+});
+
+it("#6052: 128 MB wait in all, however long they do, and one let go frees its room", () => {
+  const files = windowFiles();
+  const meta = { fileName: "part.zip", mimeType: "application/zip" };
+  const add = () => files.add(meta, 32 * 1024 * 1024, () => "AAAA", "this-mac", 1).id;
+  const [first] = [add(), add(), add(), add()];
+  const now = Date.now();
+  vi.spyOn(Date, "now").mockReturnValue(now + 26 * 60 * 60_000);
+  onTestFinished(() => void vi.restoreAllMocks());
+  expect(add).toThrow(TOO_MUCH_WAITING);
+  files.release([first!]);
+  expect(add()).toEqual(expect.any(String));
+  expect(add).toThrow(TOO_MUCH_WAITING);
 });
