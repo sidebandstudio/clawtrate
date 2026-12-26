@@ -56,6 +56,27 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       test.use({ ...contextFor(size, theme), reducedMotion: "reduce" });
       const name = (state: string) => `connections-by-bot-${state}-${theme}-${size.name}.png`;
 
+      test("#5506: By bot shows that access is loading until the engine reports it", async ({
+        page,
+      }) => {
+        await byBot(page, "mixed", theme, "&google=mail,calendar");
+        await page.evaluate(() => {
+          const host = window as unknown as Host;
+          host.clawtrateFixture.setState(({ connections, ...rest }) => {
+            host.was = connections;
+            return rest;
+          });
+        });
+        await expect(row(page, "Pip")).toHaveAccessibleDescription("Loading access…");
+        await expect(row(page, "Quartermaster")).toHaveAccessibleDescription("Loading access…");
+        await page.evaluate(() => {
+          const { clawtrateFixture, was } = window as unknown as Host;
+          clawtrateFixture.setState((state) => ({ ...state, connections: was! }));
+        });
+        await expect(row(page, "Pip")).toContainText("Gmail and Calendar");
+        await expect(row(page, "Quartermaster")).toContainText("No access");
+      });
+
       test("#4249: each bot's row says what it can use, and opens a card for each account", async ({
         page,
       }) => {

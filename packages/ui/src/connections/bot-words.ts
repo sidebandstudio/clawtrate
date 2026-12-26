@@ -9,6 +9,7 @@ export const BY_WORDS = {
   byApp: "By app",
   byBot: "By bot",
   bots: "Bots",
+  loading: "Loading access…",
   turnedOff: "Turned off when its setup changed",
   noAccounts: "No Google account is connected.",
   /** Only what is on the Google accounts goes: said where the bot answers in Slack or Discord too. */

@@ -4,6 +4,7 @@
 // Disconnect with what became of it. Wide and at phone width, dark and light.
 
 import { test, type Page } from "@playwright/test";
+import type { ClawtrateState } from "../packages/core/src/index.ts";
 import {
   contextFor,
   expect,
@@ -65,6 +66,46 @@ async function disconnect(page: Page) {
   await expect(ask).toBeVisible();
   return ask;
 }
+
+test.describe("Google on a phone in landscape", () => {
+  test.use(contextFor({ name: "landscape", width: 844, height: 390, phone: true }));
+
+  test("#5506: scrolling Connect Google reaches the Calendar choice", async ({ page }) => {
+    await connections(page, "on");
+    await connect(page);
+    const choices = card(page).getByRole("group", { name: "What to connect" });
+    await choices.evaluate((group) => group.scrollIntoView({ block: "center" }));
+    await expect(choices.locator("label").last()).toBeInViewport({ ratio: 1 });
+    await choices.getByRole("checkbox", { name: "Calendar" }).check();
+  });
+
+  test("#5506: scrolling Manage Google reaches the last account choice and the last access action", async ({
+    page,
+  }) => {
+    await connections(page, "granted");
+    await page.evaluate(() => {
+      type Fixture = { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => {
+        const connections = state.connections!;
+        const third = { ...connections.accounts[0]!, id: "third", address: "third@example.com" };
+        return {
+          ...state,
+          connections: { ...connections, accounts: [...connections.accounts, third] },
+        };
+      });
+    });
+    await account(page);
+    await page.getByRole("button", { name: "Manage Google" }).click();
+    const more = page.getByTestId("connections-more");
+    for (const name of ["Add another account", /^Disconnect Google/]) {
+      const last = more.getByRole("button", { name });
+      // Scroll the dialog, without letting a click scroll a clipped list for us.
+      await last.evaluate((button) => button.parentElement!.scrollIntoView({ block: "center" }));
+      await expect(last).toBeInViewport({ ratio: 1 });
+    }
+  });
+});
 
 for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
   for (const theme of ["dark", "light"] as const) {

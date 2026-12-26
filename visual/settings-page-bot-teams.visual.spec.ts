@@ -154,6 +154,10 @@ for (const [size, theme] of [
       await expect(settings.getByTestId("rail-notice")).toContainText("Created Release check");
       await expect(settings.getByText("2 bots · Otto leads")).toBeVisible();
       await expect(settings.getByText("Example task")).toHaveCount(0);
+      await expect(settings.getByTestId("team-roles").locator(".sp-line")).toHaveText([
+        "Decide, and say why.",
+        "editing",
+      ]);
       await shot(page, "created");
     });
 

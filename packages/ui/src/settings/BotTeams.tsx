@@ -537,11 +537,13 @@ function TeamBot({ row, lead }: { row: BotTeamRow; lead: BotTeamRow | null }) {
         </>
       }
       line={
-        (row.role || why) && (
+        row.role || why ? (
           <>
             {row.role}
             {why && <span className="sp-team-why">{why}</span>}
           </>
+        ) : (
+          row.bot.theme
         )
       }
     />

@@ -67,7 +67,11 @@ export function ByBot({
                         {bot.name}
                       </span>
                     }
-                    line={uses(botLine(accounts, bot.id, offer, services), services)}
+                    line={
+                      accounts === undefined
+                        ? BY_WORDS.loading
+                        : uses(botLine(accounts, bot.id, offer, services), services)
+                    }
                     page={botPage(bot.id)}
                     onOpen={() => onOpen(bot.id)}
                   />

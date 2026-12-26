@@ -190,13 +190,13 @@
 }
 
 .cx-choices {
-  max-height: min(420px, 45dvh);
   border-radius: 12px;
   background: var(--bg-inset);
 }
 
 /* The bot list scrolls by itself, so the card's buttons stay in reach. */
 .cx-link-card .cx-choices {
+  max-height: min(420px, 45dvh);
   overflow-y: auto;
 }
 
