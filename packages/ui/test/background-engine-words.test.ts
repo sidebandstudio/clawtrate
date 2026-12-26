@@ -25,8 +25,10 @@ import {
   unfinishedWords,
   updateFailedWords,
 } from "../src/background-engine.ts";
+import { connectionDot } from "../src/connection-dot.ts";
+import { hereWords } from "../src/Settings.tsx";
 import { letInFailedWords, letInHelp } from "../src/setup/LetPhonesIn.tsx";
-import { stripFor } from "../src/StatusStrip.tsx";
+import { engineRestart, stripFor } from "../src/StatusStrip.tsx";
 import { initialState } from "@clawtrate/core";
 
 const APP = "1.5.0";
@@ -567,6 +569,22 @@ describe("what the foot says of this Mac's background engine", () => {
     expect(backgroundUpdating(connection(back))).toBe("Going back…");
   });
 
+  it("#6007: this Mac's row in Computers says what the foot says while its bots stop, update, restart or go back", () => {
+    const row = (engine: BackgroundEngine, change?: Partial<ConnectionState>) => {
+      const now = connection(engine, { engine: true, retryAt: null, ...change });
+      return hereWords(now, connectionDot(now, "unreached"));
+    };
+    const stopped = { state: "stopped", launcher: true, app: "on" } as const;
+    expect(row(stopped)).toBe("Not running");
+    const update = { state: "running" } as const;
+    expect(row({ ...stopped, update })).toBe("Updating…");
+    expect(row({ ...stopped, update: { ...update, restarting: true } })).toBe("Restarting…");
+    expect(row({ ...stopped, update: { ...update, back: true } })).toBe("Going back…");
+    // Looked for with nothing known of an update, and there again.
+    expect(row({ state: "no-answer", app: "on" })).toBe("Connecting");
+    expect(row({ state: "open", app: "on" }, { status: "connected" })).toBe("Running");
+  });
+
   it("#4124: only a removal ends the connection, and another computer's end isn't this one's", () => {
     const ended = (engine: BackgroundEngine, change?: Partial<ConnectionState>) =>
       connectionEnded(connection(engine, change));
@@ -642,6 +660,12 @@ describe("the strip over a chat of this Mac's background bots", () => {
         action: "start",
       });
     }
+    // The line at the message box takes it for a restart just while the strip says one.
+    const restarts = { ...stopped, update: { state: "running", restarting: true } } as const;
+    expect(engineRestart(over(restarts), "unreached")).toEqual(said);
+    const left = { ...over(stopped), engineUpdate: { phase: "restarting" } } as ClawtrateState;
+    expect(engineRestart(left, "slow")).toBeNull();
+    expect(stripFor(left, "dropped", null, "slow")).toMatchObject({ action: "start" });
     // Begun in this window, before the app's look at this Mac finds that it goes on.
     const begun = { ...over({ state: "open", app: "on" }), engineUpdate: { phase: "restarting" } };
     expect(stripFor(begun as ClawtrateState, "dropped", null, "slow")).toEqual(said);
