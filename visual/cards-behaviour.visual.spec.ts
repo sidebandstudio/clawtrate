@@ -867,7 +867,7 @@ test.describe("question cards", () => {
     });
   });
 
-  test("F-303: a typed answer is sent as typed and shown answered; typing clears chosen options and choosing clears the text", async ({
+  test("F-303: typing clears chosen options and choosing keeps the typed alternative until sent", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=question-three", "light");
@@ -880,7 +880,7 @@ test.describe("question cards", () => {
       "false",
     );
     await first.getByRole("radio", { name: /A month/ }).click();
-    await expect(first.getByPlaceholder("Type your own answer")).toHaveValue("");
+    await expect(first.getByPlaceholder("Type your own answer")).toHaveValue("Two weeks");
 
     await openFixture(page, "commands=show&scene=question-single", "light");
     await recordCommands(page);
@@ -910,7 +910,7 @@ test.describe("question cards", () => {
     expect((await transcript(page)).runs[0]!.state).toBe("running");
   });
 
-  test("F-112 F-303: keyboard: one tab stop, arrows move, letters choose; Escape clears a draft, then dismisses; ⌘↵ sends from the typed field", async ({
+  test("F-112 F-303: keyboard: one tab stop, arrows move, letters choose, Escape dismisses an empty card and ⌘↵ sends", async ({
     page,
   }) => {
     await openFixture(page, "commands=show&scene=question-multi", "light");
@@ -928,9 +928,8 @@ test.describe("question cards", () => {
     await expect(card.getByPlaceholder("Type your own answer")).toBeFocused();
     await page.keyboard.type("All three");
     await page.keyboard.press("Escape");
-    await expect(card.getByPlaceholder("Type your own answer")).toHaveValue("");
+    await expect(card.getByPlaceholder("Type your own answer")).toHaveValue("All three");
     await expect(card).toHaveAttribute("data-state", "pending");
-    await page.keyboard.type("All three");
     await page.keyboard.press("ControlOrMeta+Enter");
     await expect(card.locator(".answer")).toHaveText(["All three"]);
 
@@ -939,6 +938,35 @@ test.describe("question cards", () => {
     await questionCard(page).getByRole("radio").first().focus();
     await page.keyboard.press("Escape");
     await expect(questionCard(page).locator(".answer")).toHaveText(["Dismissed"]);
+  });
+
+  test("#5912: Escape and repeat leave a typed answer open and a refused option keeps the paragraph", async ({
+    page,
+  }) => {
+    await openFixture(page, "commands=show&scene=question-single", "light");
+    const card = questionCard(page);
+    const field = card.getByPlaceholder("Type your own answer");
+    const paragraph = "Two weeks.\nThen ask me again.";
+    await field.fill(paragraph);
+    await page.keyboard.down("Escape");
+    await page.keyboard.down("Escape");
+    await page.keyboard.up("Escape");
+    await expect(card).toBeFocused();
+    await card.getByRole("radio").first().press("Escape");
+    await expect(field).toHaveValue(paragraph);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const { invoke } = clawtrateFixture;
+      clawtrateFixture.invoke = async (command) => {
+        if (command.type === "answerQuestion") throw new Error("Try again");
+        return invoke(command);
+      };
+    });
+    await card.getByRole("radio").first().click();
+    await expect(card.getByRole("alert")).toContainText("Try again");
+    await expect(field).toHaveValue(paragraph);
   });
 
   test("F-112 F-303 F-302: after a typed answer, its send button or Dismiss, focus is on the settled card", async ({

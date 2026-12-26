@@ -834,9 +834,10 @@ function PageSheet({
                             part.at ? [{ key: id, id: part.id, ...part.at }] : [],
                           )}
                         onClose={() => {
-                          // While marking, Escape closes the note first, as it does in its field.
+                          // An empty note closes first. With words, end marking and keep the note.
                           if (!marking) setExpanded(false);
-                          else if (note && version !== null) dropDraft(version);
+                          else if (note && version !== null && !note.text.trim())
+                            dropEmptyDraft(version);
                           else markOff();
                         }}
                         onHeight={setHeight}

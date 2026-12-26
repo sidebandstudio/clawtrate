@@ -58,7 +58,7 @@ export function readyToSend(items: readonly QuestionItem[], drafts: Drafts): boo
   return answeredCount(items, drafts) === items.length;
 }
 
-/** What `answerQuestion` sends: a typed answer as typed, else each chosen option by its place. */
+/** Send the chosen options alone, even when the field still holds the typed alternative. */
 export function answersOf(
   items: readonly QuestionItem[],
   drafts: Drafts,
@@ -69,7 +69,7 @@ export function answersOf(
       const typed = draft.own.trim();
       return [
         item.id,
-        typed !== ""
+        draft.picked.length === 0 && typed !== ""
           ? [typed]
           : draft.picked.map((index) => ({ option: item.options[index]!.index })),
       ];

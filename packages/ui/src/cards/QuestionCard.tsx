@@ -327,9 +327,11 @@ function PendingQuestion({
 
   const choose = (item: QuestionItem, index: number) => {
     if (busy || readOnly) return;
-    // Choosing an option clears the typed answer; several answers toggle.
-    const next = { ...drafts, [item.id]: chooseOption(item, draftFor(item.id), index) };
-    setDrafts(next);
+    const draft = draftFor(item.id);
+    const choice = chooseOption(item, draft, index);
+    const next = { ...drafts, [item.id]: { ...choice, own: draft.own } };
+    // An instant choice can be refused. Leave the field ready to send its own answer again.
+    if (!instant || draft.own === "") setDrafts(next);
     setFocusIndex((current) => ({ ...current, [item.id]: index }));
     if (instant) submit(next);
   };
@@ -366,9 +368,8 @@ function PendingQuestion({
   };
 
   // ⌘↵ anywhere in the card sends when the answers are complete, including from a typed field.
-  // Escape clears a typed draft first, and dismisses on the next press; answered only, it is left
-  // to what holds the card.
-  const onCardKey = (event: KeyboardEvent) => {
+  // Escape leaves a typed answer on the card, even on repeat or from another part of the card.
+  const onCardKey = (event: KeyboardEvent<HTMLElement>) => {
     // A key an input method takes (ending or cancelling a composition) is its own, not the card's
     // nor what holds it: a brief's answer would close on its Escape.
     if (event.nativeEvent.isComposing || event.keyCode === 229) {
@@ -387,15 +388,10 @@ function PendingQuestion({
       return;
     }
     if (event.key === "Escape" && !readOnly) {
-      const target = event.target as HTMLElement;
-      const field = target.closest<HTMLElement>("[data-question]");
-      const id = field?.dataset.question;
-      if (target instanceof HTMLTextAreaElement && id && draftFor(id).own !== "") {
+      if (items.some((item) => draftFor(item.id).own !== "")) {
+        event.preventDefault();
         event.stopPropagation();
-        type(
-          items.find((item) => item.id === id)!,
-          "",
-        );
+        event.currentTarget.focus({ preventScroll: true });
         return;
       }
       if (answerOnly) return;

@@ -81,10 +81,17 @@ describe("a question card's answer", () => {
     packing.options[1] = { ...packing.options[1]!, index: 7 };
     expect(
       answersOf([route, packing], {
-        route: { picked: [0], own: "  Coast weekend " },
+        route: typedDraft("  Coast weekend "),
         packing: { picked: [0, 1], own: "" },
       }),
     ).toEqual({ route: ["Coast weekend"], packing: [{ option: 0 }, { option: 7 }] });
+  });
+
+  it("#5912: choosing an option sends only the option while its typed alternative is kept", () => {
+    const route = item("route");
+    const draft = { picked: [1], own: "Coast weekend" };
+    expect(answersOf([route], { route: draft })).toEqual({ route: [{ option: 1 }] });
+    expect(draft.own).toBe("Coast weekend");
   });
 
   it("answers at once only for one question that takes one answer", () => {
