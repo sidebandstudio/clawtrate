@@ -7,7 +7,7 @@ import { MAX_SAVE_BYTES, NOT_OPEN_IN_VIEW } from "@clawtrate/core";
 import { fileTooLarge, NOT_CONNECTED } from "@clawtrate/engine-client";
 import { MAX_SENT_FILE_BYTES } from "@clawtrate/engine/wire";
 import { execFileSync } from "node:child_process";
-import { EventEmitter } from "node:events";
+import type { EventEmitter } from "node:events";
 import {
   existsSync,
   mkdtempSync,
@@ -18,10 +18,11 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import type * as Fs from "node:fs/promises";
 import { link, open, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   ALREADY_SAVING,
   downloadMark,
@@ -41,8 +42,8 @@ import type * as Save from "../src/main/save.ts";
 import type * as LowPower from "../src/main/low-power.ts";
 
 vi.mock("node:fs/promises", async (original) => {
-  const fs = await original<typeof import("node:fs/promises")>();
-  return { ...fs, rename: vi.fn(fs.rename) };
+  const fs = await original<typeof Fs>();
+  return { ...fs, rename: vi.fn(fs.rename), rm: vi.fn(fs.rm) };
 });
 
 /**
@@ -79,6 +80,9 @@ const electron = vi.hoisted(() => ({
   /** The folder pickers shown and not answered yet. */
   pickers: [] as Array<{ options: unknown; answer: (chosen: ChosenFolder) => void }>,
   appDir: "",
+  window: null as null | (EventEmitter & { webContents: EventEmitter; hide(): void }),
+  quit: vi.fn(),
+  stop: vi.fn(),
   /** The data folder a refused start under the test runner chose. */
   userData: [] as string[],
   /** The engine's answer for a handed file a page asks to save. */
@@ -90,6 +94,8 @@ vi.mock("../src/main/low-power.ts", async (importOriginal) => ({
   watchLowPower: () => () => {},
 }));
 
+const { EventEmitter: Emitter } = await vi.hoisted(() => import("node:events"));
+const appEvents = new Emitter();
 vi.mock("electron", () => {
   const app = {
     setName() {},
@@ -102,17 +108,28 @@ vi.mock("electron", () => {
     setPath: (_name: string, path: string) => electron.userData.push(path),
     whenReady: async () => {},
     isPackaged: true,
-    on() {},
-    quit() {},
+    on: appEvents.on.bind(appEvents),
+    quit: electron.quit,
     requestSingleInstanceLock: () => true,
     setBadgeCount() {},
   };
-  class BrowserWindow {
+  class BrowserWindow extends Emitter {
+    constructor() {
+      super();
+      electron.window = this;
+    }
     static getAllWindows = () => [];
     static fromWebContents = () => null;
-    webContents = { send() {}, on() {}, isDestroyed: () => false };
-    on() {}
-    once() {}
+    webContents = Object.assign(new Emitter(), {
+      id: -1,
+      send() {},
+      isCrashed: () => false,
+      isDestroyed: () => false,
+    });
+    hide = vi.fn();
+    isNormal = () => false;
+    isFullScreen = () => false;
+    isVisible = () => false;
     setMenuBarVisibility() {}
     loadFile() {}
     loadURL() {}
@@ -156,6 +173,7 @@ vi.mock("electron", () => {
     },
     session: {
       defaultSession: {
+        flushStorageData() {},
         setSpellCheckerLanguages() {},
         webRequest: { onBeforeRequest() {} },
         setPermissionRequestHandler() {},
@@ -209,7 +227,7 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
     ...(await importOriginal<object>()),
     startDesktopEngine: () => ({
       started: (startHostRuntime as unknown as () => Promise<unknown>)(),
-      stop: async () => {},
+      stop: electron.stop,
     }),
   };
 });
@@ -709,7 +727,7 @@ describe("saving a file into a folder", () => {
 describe("the main process's save handler", () => {
   let id = 0;
   /** A window's page, as the handler sees its sender. */
-  const page = () => Object.assign(new EventEmitter(), { id: (id += 1) });
+  const page = () => Object.assign(new Emitter(), { id: (id += 1) });
   const save = (sender: EventEmitter, name: string, data: unknown) =>
     Promise.resolve().then(
       () =>
@@ -855,8 +873,7 @@ describe("the main process's save handler", () => {
     const TASK = "task-1";
     const STAMP = { gatewayId: "engine-a", target: 1 };
     /** A page with the task open: its session is made by its first command. */
-    const opened = async () => {
-      const sender = page();
+    const opened = async (sender: EventEmitter = page()) => {
       const { origin } = (await electron.handlers.get("clawtrate:hello")!({ sender })) as {
         origin: string;
       };
@@ -1372,6 +1389,127 @@ describe("the main process's save handler", () => {
         expect(await closed).toEqual({ status: "cancelled" });
         expect(readdirSync(untouched)).toEqual([]);
       });
+    });
+
+    /** A fresh app so that each case can close its own window or finish its own quit. */
+    async function start(os: "darwin" | "win32") {
+      const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+      Object.defineProperty(process, "platform", { ...platform, value: os });
+      onTestFinished(() => {
+        Object.defineProperty(process, "platform", platform);
+      });
+      vi.resetModules();
+      appEvents.removeAllListeners();
+      electron.handlers.clear();
+      electron.quit.mockClear();
+      electron.stop.mockClear();
+      electron.appDir = folder();
+      process.env.CLAWTRATE_DATA_DIR = join(electron.appDir, "gateway");
+      await import("../src/main/index.ts");
+      await vi.waitFor(() => expect(electron.handlers.has("clawtrate:link:take")).toBe(true));
+      return electron.window!;
+    }
+
+    it("#6117: putting a Mac window away cancels export and handed file retries, minimizing it leaves them running", async () => {
+      const win = await start("darwin");
+      const sender = await opened(win.webContents);
+      for (const action of ["close", "minimize"] as const) {
+        for (const handed of [false, true]) {
+          const dir = folder();
+          const target = join(dir, "kept.bin");
+          writeFileSync(target, "earlier");
+          if (handed) serving(4, [piece(4, 1)]);
+          const pending = handed
+            ? saveHanded(sender, named())
+            : save(sender, "plan.clawtrate-bot.json", supplied().buffer);
+          await dialogOpened();
+          const preventDefault = vi.fn();
+          vi.mocked(rename).mockImplementationOnce(async () => {
+            win.emit(action, { preventDefault });
+            throw Object.assign(new Error("held"), { code: "EBUSY" });
+          });
+          answer({ canceled: false, filePath: target });
+          if (action === "close") {
+            expect(await pending).toEqual({ status: "cancelled" });
+            expect(preventDefault).toHaveBeenCalledOnce();
+            expect(win.hide).toHaveBeenCalled();
+            expect(readFileSync(target, "utf8")).toBe("earlier");
+            win.emit("show");
+          } else {
+            expect(await pending).toEqual({ status: "saved", name: "kept.bin" });
+            expect(preventDefault).not.toHaveBeenCalled();
+          }
+          expect(readdirSync(dir)).toEqual(["kept.bin"]);
+        }
+      }
+    });
+
+    it.each(["finished", "stuck"])(
+      "#6117: Windows quit gives a cancelled save time to clean up after the engine stops, with a deadline when cleanup is %s",
+      async (cleanup) => {
+        const win = await start("win32");
+        const dir = folder();
+        const target = join(dir, "kept.bin");
+        writeFileSync(target, "earlier");
+        const pending = save(win.webContents, "plan.clawtrate-bot.json", supplied().buffer);
+        await dialogOpened();
+        const held = Promise.withResolvers<void>();
+        const release = Promise.withResolvers<void>();
+        const removing = Promise.withResolvers<void>();
+        const remove = vi.mocked(rm).getMockImplementation()!;
+        vi.mocked(rm).mockImplementationOnce(async (...args) => {
+          removing.resolve();
+          await release.promise;
+          return remove(...args);
+        });
+        vi.mocked(rename).mockImplementationOnce(async () => {
+          held.resolve();
+          throw Object.assign(new Error("held"), { code: "EBUSY" });
+        });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          answer({ canceled: false, filePath: target });
+          await held.promise;
+          // Let the retry start waiting. A close must wake it without advancing the clock.
+          await new Promise((resolve) => setImmediate(resolve));
+          if (cleanup === "finished") win.webContents.emit("destroyed");
+          const preventDefault = vi.fn();
+          appEvents.emit("before-quit", { preventDefault });
+          await removing.promise;
+          await new Promise((resolve) => setImmediate(resolve));
+          expect(preventDefault).toHaveBeenCalledOnce();
+          expect(electron.stop).toHaveBeenCalledOnce();
+          expect(electron.quit).not.toHaveBeenCalled();
+          if (cleanup === "finished") {
+            release.resolve();
+            expect(await pending).toEqual({ status: "cancelled" });
+          } else {
+            await vi.advanceTimersByTimeAsync(500);
+          }
+          await new Promise((resolve) => setImmediate(resolve));
+          expect(electron.quit).toHaveBeenCalledOnce();
+        } finally {
+          vi.useRealTimers();
+          release.resolve();
+          await pending;
+        }
+        expect(readFileSync(target, "utf8")).toBe("earlier");
+        expect(readdirSync(dir)).toEqual(["kept.bin"]);
+      },
+    );
+
+    it("#6117: quit never waits for an open save dialog or writes its late answer", async () => {
+      const win = await start("win32");
+      const dir = folder();
+      const pending = save(win.webContents, "plan.clawtrate-bot.json", supplied().buffer);
+      await dialogOpened();
+      appEvents.emit("before-quit", { preventDefault: vi.fn() });
+      await vi.waitFor(() => expect(electron.stop).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(electron.quit).toHaveBeenCalledOnce();
+      answer({ canceled: false, filePath: join(dir, "late.json") });
+      expect(await pending).toEqual({ status: "cancelled" });
+      expect(readdirSync(dir)).toEqual([]);
     });
   });
 });

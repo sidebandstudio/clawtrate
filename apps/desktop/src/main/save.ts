@@ -11,6 +11,7 @@
 import { execFile } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { basename, dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
 import { numberedFileName, type SaveResult } from "@clawtrate/core";
 import { safeFileName } from "@clawtrate/engine/safe-file-name";
@@ -142,9 +143,11 @@ async function replace(
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES") throw error;
       if (retries === 5) {
-        throw new Error("Another program may have this file open. Close it there and try again.");
+        throw new Error("Another program may have this file open. Close it there and try again.", {
+          cause: error,
+        });
       }
-      await new Promise((resolve) => setTimeout(resolve, 100));
+      await delay(100, undefined, { signal });
     }
   }
 }
