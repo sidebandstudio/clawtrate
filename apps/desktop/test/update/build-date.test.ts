@@ -268,10 +268,10 @@ it("#4005: a packaged unsigned Windows x64 build installs, checking its feed wit
 
 it.each([
   ["all\r\n", "windows-all-users"],
-  ["", "no-installer-path"],
-  [null, "no-installer-path"],
+  ["", "windows-registration-failed"],
+  [null, "windows-registration-failed"],
 ] as const)(
-  "#5946: a Windows registration check returning %j blocks downloads with %s",
+  "#5946: the first update check reads the Windows registration and reports %j as %s",
   async (answer, reason) => {
     vi.stubGlobal("__CLAWTRATE_UPDATE_FEED__", "https://windows.invalid/feed.json");
     const shell = await import("../../src/main/private-update-directory.ts");
@@ -280,6 +280,12 @@ it.each([
     else probe.mockResolvedValue({ stdout: answer, stderr: "" });
     const { startDesktopUpdates, WINDOWS_INSTALL_KEY } =
       await import("../../src/main/update/build-info.ts");
+    const { UpdateEngine } = await import("../../src/main/update/engine.ts");
+    vi.spyOn(UpdateEngine.prototype, "check").mockResolvedValue({
+      kind: "failed",
+      stage: "check",
+      cause: "unreachable",
+    });
     const dir = tempDir();
     try {
       const service = await startDesktopUpdates({
@@ -291,12 +297,17 @@ it.each([
         store: { get: async () => null, set: async () => {} },
         changed() {},
       });
-      const [script, values] = probe.mock.calls[0]!;
+      expect(probe).not.toHaveBeenCalled();
+      await service.check("stable", service.get().revision);
+      const [script, values, timeout, signal] = probe.mock.calls[0]!;
+      expect(timeout).toBe(60_000);
+      expect(signal).toBeInstanceOf(AbortSignal);
       expect(script).toContain("OpenBaseKey('LocalMachine','Registry64')");
       expect(script).toContain("GetValue('InstallLocation'");
       expect(values.CLAWTRATE_UPDATE_KEY).toBe(WINDOWS_INSTALL_KEY);
       expect(service.get().install).toEqual({ kind: "unavailable-in-this-build", reason });
-      expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
+      if (reason === "windows-all-users")
+        expect((await service.setBackgroundDownload(true)).outcome).toBe("invalid");
       service.shutdown();
     } finally {
       dir.remove();

@@ -118,7 +118,7 @@ export function shownUpdateAction(
   pending: UpdateTrack | null,
 ): UpdateAction | null {
   if (!s) return null;
-  if (installedForEveryone(s)) return "Windows download page";
+  if (installedForEveryone(s) && s.state.kind !== "nothing-newer") return "Windows download page";
   const move = misplacedLines(s.install)?.button;
   if (move) return move;
   const { action } = updateRow(s, pending);
@@ -151,13 +151,19 @@ function updateRow(
   const { state } = s;
   const source = sourceFor(s);
   const unavailable = capabilityLine(s);
+  const retryRegistration =
+    s.install.kind === "unavailable-in-this-build" &&
+    s.install.reason === "windows-registration-failed";
   /** An offered build's version, on the track the check read (F-561). */
   const offered = (version: string) => versionLabel(version, s.selectedTrack);
   if (unavailable || !source) return { line: unavailable ?? capabilities["not-configured"] };
   if (pending) return { line: "Not checked yet." };
   switch (state.kind) {
     case "not-checked":
-      return { line: "Not checked yet.", action: "Check for updates" };
+      return {
+        line: "Not checked yet.",
+        action: retryRegistration ? "Try again" : "Check for updates",
+      };
     case "checking":
       return { line: `Checking ${source}…` };
     case "nothing-newer": {
@@ -175,13 +181,17 @@ function updateRow(
           s.selectedTrack !== s.runningTrack
             ? `No newer ${names[s.selectedTrack]} build was offered. Clawtrate ${versionLabel(s.runningVersion, s.runningTrack)} is still running.`
             : "Up to date." + (time ? ` Checked at ${time}.` : ""),
-        action: "Check for updates",
+        action: retryRegistration ? "Try again" : "Check for updates",
       };
     }
     case "offered":
       return {
         line: `Clawtrate ${offered(state.version)} is available.`,
-        action: downloadBlocked(s.install) ? "Check for updates" : "Download",
+        action: retryRegistration
+          ? "Try again"
+          : downloadBlocked(s.install)
+            ? "Check for updates"
+            : "Download",
       };
     case "downloading":
       if (state.received >= state.expected)
@@ -849,7 +859,10 @@ export function Updates({
               onClick={() => {
                 if (working) return;
                 if (capability) setConfirmId(capability.offerId);
-                else if (action === "Download" && state.kind === "offered")
+                else if (
+                  (action === "Download" || action === "Try again") &&
+                  state.kind === "offered"
+                )
                   void download(state.offerId);
                 else if (s.selectedTrack) void check(s.selectedTrack, s.revision);
               }}
@@ -866,7 +879,7 @@ export function Updates({
             </span>
             <a
               className="button"
-              data-variant="primary"
+              data-variant={state.kind === "nothing-newer" ? undefined : "primary"}
               href="https://clawtrate.dev/download/windows/"
               target="_blank"
               rel="noreferrer noopener"

@@ -137,6 +137,8 @@ export function fixtureUpdates(params: URLSearchParams): DesktopUpdates {
   // can move it to Applications; `place=arrived`: the person did, while it was open.
   const place = params.get("place");
   function installFor(state: DesktopUpdateState): DesktopUpdateSnapshot["install"] {
+    if (place === "all-users")
+      return { kind: "unavailable-in-this-build", reason: "windows-all-users" };
     if (place === "hidden" || place === "finder" || place === "arrived")
       return {
         kind: "unavailable-in-this-build",

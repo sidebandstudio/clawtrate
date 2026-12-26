@@ -3,7 +3,10 @@ import { DesktopUpdateService, type UpdateServiceOptions } from "./service.ts";
 
 import { UPDATE_KEYS } from "@clawtrate/engine/update-keys";
 import { macInstaller } from "../mac-install.ts";
-import { runUpdatePowerShell } from "../private-update-directory.ts";
+import {
+  PRIVATE_DIRECTORIES_TIMEOUT_MS,
+  runUpdatePowerShell,
+} from "../private-update-directory.ts";
 import { windowsInstaller } from "../windows-install.ts";
 import type { UpdateInstaller } from "./install.ts";
 import type { UpdateInstallRefusal } from "@clawtrate/core";
@@ -25,31 +28,30 @@ function Get-MachineRegistration($root, $name) {
 }
 `;
 
-async function machineRegistration() {
-  const script = `
+export const WINDOWS_REGISTRATION_SCRIPT = `
 $ErrorActionPreference='Stop'
 ${WINDOWS_REGISTRATION}
 $machine=[Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64')
 Get-MachineRegistration $machine $env:CLAWTRATE_UPDATE_KEY
 `;
-  try {
-    const { stdout } = await runUpdatePowerShell(
-      script,
-      { CLAWTRATE_UPDATE_KEY: WINDOWS_INSTALL_KEY },
-      10_000,
-    );
-    return stdout.trim();
-  } catch {
-    return null;
-  }
+
+async function machineRegistration(signal: AbortSignal): Promise<"all" | "absent" | null> {
+  const { stdout } = await runUpdatePowerShell(
+    WINDOWS_REGISTRATION_SCRIPT,
+    { CLAWTRATE_UPDATE_KEY: WINDOWS_INSTALL_KEY },
+    PRIVATE_DIRECTORIES_TIMEOUT_MS,
+    signal,
+  );
+  const answer = stdout.trim();
+  return answer === "all" || answer === "absent" ? answer : null;
 }
 
-async function buildInstaller(
+function buildInstaller(
   platform: string,
   arch: string,
   packaged: boolean,
   misplaced?: UpdateInstallRefusal,
-): Promise<UpdateInstaller> {
+): UpdateInstaller {
   let unavailable: UpdateInstallRefusal = "no-installer-path";
   if (misplaced) unavailable = misplaced;
   else if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
@@ -58,16 +60,10 @@ async function buildInstaller(
     unavailable = "build-not-signed";
   } else if (platform === "win32" && arch === "x64") {
     if (!packaged) unavailable = "build-not-signed";
-    else {
-      const registration =
-        BUILD_FEED_ADDRESS || BUILD_NIGHTLY_FEED_ADDRESS ? await machineRegistration() : "absent";
-      if (registration === "all") unavailable = "windows-all-users";
-      else if (typeof __CLAWTRATE_SIGNED_WINDOWS__ !== "undefined" && __CLAWTRATE_SIGNED_WINDOWS__)
-        unavailable = "windows-install-pending-trial";
-      // The unsigned beta installs only what a signed Windows feed names. An unreadable
-      // registration leaves installation unavailable without claiming this is a shared copy.
-      else if (registration === "absent") return windowsInstaller();
-    }
+    else if (typeof __CLAWTRATE_SIGNED_WINDOWS__ !== "undefined" && __CLAWTRATE_SIGNED_WINDOWS__)
+      unavailable = "windows-install-pending-trial";
+    // The unsigned beta: it installs only what a signed Windows feed names (startDesktopUpdates).
+    else return windowsInstaller();
   }
   return { unavailable, inspect: async () => unavailable, launch: async () => unavailable };
 }
@@ -93,10 +89,15 @@ export const BUILD_COMMIT: string | null =
   typeof __CLAWTRATE_COMMIT__ === "string" ? __CLAWTRATE_COMMIT__ : null;
 
 /** Only the packager can choose the sources and date used in the running app. */
-export async function startDesktopUpdates(
+export function startDesktopUpdates(
   options: Omit<
     UpdateServiceOptions,
-    "feeds" | "releaseDate" | "commit" | "loopbackHttpForTests" | "installer"
+    | "feeds"
+    | "releaseDate"
+    | "commit"
+    | "loopbackHttpForTests"
+    | "installer"
+    | "windowsRegistration"
   > & {
     /** Why nothing installs where this copy runs from, whatever the build. */
     misplaced?: UpdateInstallRefusal;
@@ -114,7 +115,13 @@ export async function startDesktopUpdates(
     changed,
     ...(quitAfterLaunch && { quitAfterLaunch }),
     ...(asksPassword && { asksPassword }),
-    installer: await buildInstaller(platform, arch, packaged, options.misplaced),
+    installer: buildInstaller(platform, arch, packaged, options.misplaced),
+    ...(platform === "win32" &&
+      arch === "x64" &&
+      packaged &&
+      (BUILD_FEED_ADDRESS || BUILD_NIGHTLY_FEED_ADDRESS) && {
+        windowsRegistration: machineRegistration,
+      }),
     // Every Windows build takes only a feed signed with the release keys (windows-feed.ts).
     ...(platform === "win32" && { signedFeedKeys: UPDATE_KEYS }),
     feeds: { stable: BUILD_FEED_ADDRESS, nightly: BUILD_NIGHTLY_FEED_ADDRESS },

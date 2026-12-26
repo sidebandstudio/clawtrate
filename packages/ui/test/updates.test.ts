@@ -344,9 +344,28 @@ it("#5946: an all-users Windows copy opens Updates with the installer page inste
   const shared = { ...snapshot, state: offered, install };
   expect(updateEntry(shared)?.press).toBe("updates");
   expect(filledUpdate(shownUpdateAction(shared, null))).toBe("app");
+  const current = render({ kind: "nothing-newer" }, { install });
+  expect(current.html).toContain("Windows download page");
+  expect(current.html).not.toContain('data-variant="primary"');
+  expect(current.actions).toEqual(["Check for updates"]);
   const personal = render(offered);
   expect(personal.actions).toEqual(["Download"]);
   expect(personal.html).not.toContain("Windows download page");
+});
+it("#5946: an unanswered Windows check offers a retry without calling this a shared install", () => {
+  const install = {
+    kind: "unavailable-in-this-build",
+    reason: "windows-registration-failed",
+  } as const;
+  const offer = render(
+    { kind: "offered", version: "1.1.0", offerId: "shown", releaseDate: "2026-11-01" },
+    { install },
+  );
+  expect(offer.actions).toEqual(["Try again"]);
+  expect(offer.html).toContain(
+    "Clawtrate couldn't check whether it's installed for everyone on this PC.",
+  );
+  expect(offer.html).not.toMatch(/Installed for everyone|Windows download page|Restart to Update/);
 });
 it("#309: a copy refused for a quote in its folder says to run the new installer by hand", () => {
   const steps =

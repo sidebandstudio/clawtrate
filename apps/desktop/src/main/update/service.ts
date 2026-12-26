@@ -44,6 +44,8 @@ export interface UpdateServiceOptions {
   };
   changed: (snapshot: DesktopUpdateSnapshot) => void;
   installer?: UpdateInstaller;
+  /** Only a packaged Windows build reads the installer's machine registration. */
+  windowsRegistration?: (signal: AbortSignal) => Promise<"all" | "absent" | null>;
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
@@ -98,6 +100,9 @@ export class DesktopUpdateService {
   private quietChecks: ReturnType<typeof setInterval> | null = null;
   /** The quiet check's feed read while it runs: one read at a time, whoever asked. */
   private quietRead: Promise<unknown> | null = null;
+  private windowsRegistration: UpdateServiceOptions["windowsRegistration"];
+  private windowsRead: Promise<void> | null = null;
+  private windowsPress = false;
   /**
    * Set while the quiet check's result shows and the older downloads still clear. `pressed`: the
    * person already pressed Download on the offer it shows.
@@ -115,6 +120,7 @@ export class DesktopUpdateService {
   private snapshot: DesktopUpdateSnapshot;
   private constructor(options: UpdateServiceOptions, snapshot: DesktopUpdateSnapshot) {
     this.options = options;
+    this.windowsRegistration = options.windowsRegistration;
     this.snapshot = snapshot;
   }
 
@@ -182,7 +188,8 @@ export class DesktopUpdateService {
       preferenceIssue = "preferences-not-read";
     }
     try {
-      await clearUpdateDirectory(options.downloadDir);
+      // Until the first check knows which copy this is, leave any earlier download alone.
+      if (!options.windowsRegistration) await clearUpdateDirectory(options.downloadDir);
     } catch {
       preferenceIssue ??= "update-folder-unavailable";
     }
@@ -488,7 +495,38 @@ export class DesktopUpdateService {
   }
 
   private clearDownloads() {
+    if (this.windowsRegistration) return;
     return clearUpdateDirectory(this.options.downloadDir);
+  }
+
+  /** A check and a press can share the same read. Only a definite answer lasts. */
+  private checkWindows(): Promise<void> {
+    if (this.windowsRead) return this.windowsRead;
+    const read = this.windowsRegistration;
+    const installer = this.options.installer;
+    if (!read || !installer || this.closed) return Promise.resolve();
+    this.windowsRead = (async () => {
+      const result = await read(this.shutdownSignal.signal).catch(() => null);
+      if (this.closed) return;
+      if (result === "all") {
+        installer.unavailable = "windows-all-users";
+        try {
+          await clearUpdateDirectory(this.options.downloadDir);
+        } catch {
+          this.snapshot = { ...this.snapshot, preferenceIssue: "update-folder-unavailable" };
+        }
+      } else if (
+        !installer.unavailable ||
+        installer.unavailable === "windows-registration-failed"
+      ) {
+        installer.unavailable = result === "absent" ? null : "windows-registration-failed";
+      }
+      if (result !== null) this.windowsRegistration = undefined;
+      if (!this.closed) this.publish(this.snapshot.state);
+    })().finally(() => {
+      this.windowsRead = null;
+    });
+    return this.windowsRead;
   }
 
   private runWork(
@@ -633,6 +671,18 @@ export class DesktopUpdateService {
     if (!changed || !result) {
       engine.cancel();
       if (checkedAt) this.republish();
+      if (this.windowsRegistration) {
+        await this.checkWindows();
+        if (
+          result?.kind === "available" &&
+          state.kind === "offered" &&
+          this.snapshot.backgroundDownload &&
+          this.installs &&
+          !this.windowsPress &&
+          this.engine === current
+        )
+          await this.download(state.offerId, true);
+      }
       return;
     }
     this.retireFile();
@@ -666,9 +716,11 @@ export class DesktopUpdateService {
       },
       next,
     );
+    if (this.windowsRegistration) await this.checkWindows();
     if (
       next.kind === "offered" &&
       !clear.pressed &&
+      !this.windowsPress &&
       this.snapshot.backgroundDownload &&
       this.installs &&
       this.engine === engine
@@ -678,13 +730,15 @@ export class DesktopUpdateService {
 
   /** Whether this build can install what it downloads: only then does it download unasked. */
   private get installs(): boolean {
-    return !!this.options.installer && !this.options.installer.unavailable;
+    return (
+      !this.windowsRegistration && !!this.options.installer && !this.options.installer.unavailable
+    );
   }
 
   /** Whether a newer build the app finds by itself downloads without a press. */
   async setBackgroundDownload(on: unknown): Promise<DesktopUpdateReply> {
     if (this.closed || typeof on !== "boolean") return this.reply("invalid");
-    if (on && !this.installs) return this.reply("invalid");
+    if (on && !this.installs && !this.windowsRegistration) return this.reply("invalid");
     try {
       await this.write("backgroundDownload", String(on));
     } catch {
@@ -696,7 +750,7 @@ export class DesktopUpdateService {
     this.snapshot = on ? { ...rest, backgroundDownload: true } : rest;
     this.republish();
     const { state } = this.snapshot;
-    if (on && state.kind === "offered") void this.download(state.offerId, true);
+    if (on && state.kind === "offered" && this.installs) void this.download(state.offerId, true);
     return this.reply("accepted");
   }
 
@@ -837,6 +891,7 @@ export class DesktopUpdateService {
       },
       failed("unreachable"),
     );
+    if (this.windowsRegistration) await this.checkWindows();
     if (this.engine !== engine) return this.reply("superseded");
     return this.reply("accepted");
   }
@@ -859,6 +914,18 @@ export class DesktopUpdateService {
     if (this.work) return this.reply("busy");
     if (typeof id !== "string" || !id) return this.reply("invalid");
     if (!engine || state.kind !== "offered" || state.offerId !== id) return this.reply("stale");
+    if (this.windowsRegistration) {
+      if (background || this.windowsPress) return this.reply("busy");
+      this.windowsPress = true;
+      try {
+        await this.checkWindows();
+      } finally {
+        this.windowsPress = false;
+      }
+      if (!this.installs) return this.reply("invalid");
+      // A track change, another check or a shutdown may have retired the offer meanwhile.
+      return this.download(id);
+    }
     const expected = engine.offeredBytes;
     if (expected === null) return this.reply("stale");
     const downloadFailure = (reason: DesktopUpdateFailure): DesktopUpdateState => ({
@@ -881,6 +948,9 @@ export class DesktopUpdateService {
       async () => {
         if (this.engine !== engine) return;
         try {
+          // The first check deferred cleanup. Replace the old file only for a new download.
+          if (this.options.windowsRegistration) await this.clearDownloads();
+          if (this.engine !== engine) return;
           await prepareUpdateDirectory(this.options.downloadDir, state.offerId);
         } catch {
           if (this.engine === engine)
