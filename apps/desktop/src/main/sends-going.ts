@@ -26,6 +26,8 @@ const KEPT: ReadonlySet<BridgeCommand["type"]> = new Set<BridgeCommand["type"]>(
 export function createSendsGoing(quits: () => boolean = () => false) {
   /** When each was pressed. */
   const going = new Set<{ at: number }>();
+  /** Holds each answer that never comes: Electron answers one that nothing holds with an error. */
+  const untold: ((never: never) => void)[] = [];
   return {
     any: () => [...going].some(({ at }) => Date.now() - at < SENDS_ITSELF_MS),
     /** Follows a window's command to its `answer`, and gives that back. */
@@ -38,7 +40,8 @@ export function createSendsGoing(quits: () => boolean = () => false) {
         .catch((error: unknown) => {
           // Cut off by the app's own end: the page isn't told, so it keeps the words, and the next
           // start asks the engine what became of them and says so.
-          if (quits() && KEPT.has(type)) return new Promise<never>(() => {});
+          if (quits() && KEPT.has(type))
+            return new Promise<never>((resolve) => void untold.push(resolve));
           throw error;
         });
     },

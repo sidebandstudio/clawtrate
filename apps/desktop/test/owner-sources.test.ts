@@ -147,6 +147,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/sends-going.ts:KEPT": "static, the sends whose words the page keeps",
   "apps/desktop/src/main/sends-going.ts:createSendsGoing>going":
     "one per send the windows wait on, gone with its answer",
+  "apps/desktop/src/main/sends-going.ts:createSendsGoing>untold":
+    "one per send cut off as the app quits, gone with the app",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":

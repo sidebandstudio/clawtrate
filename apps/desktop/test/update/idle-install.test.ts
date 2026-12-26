@@ -3,6 +3,8 @@
 import type { Task } from "@clawtrate/core";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { cameBackClosed, closedForUpdate, opensWindow } from "../../src/main/login-item.ts";
 import { asksForPassword } from "../../src/main/mac-install.ts";
@@ -184,6 +186,18 @@ describe("#4317: the decision", () => {
     await expect(sends.follow({ type: "answerQuestion" }, lost())).rejects.toThrow("Not connected");
     expect(await sends.follow({ type: "sendMessage" }, Promise.resolve("m1"))).toBe("m1");
     expect(told).not.toHaveBeenCalled();
+    expect(sends.any()).toBe(false);
+  });
+
+  it("#5864: the answer a page isn't given as the app ends is held until then", async () => {
+    setFlagsFromString("--expose-gc");
+    const collect = runInNewContext("gc") as () => void;
+    const sends = createSendsGoing(() => true);
+    const lost = () => Promise.reject(new Error("Not connected to the engine."));
+    const answer = new WeakRef(sends.follow({ type: "sendMessage" }, lost()).catch(() => {}));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    collect();
+    expect(answer.deref()).toBeDefined();
     expect(sends.any()).toBe(false);
   });
 
