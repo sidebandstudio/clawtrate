@@ -360,6 +360,13 @@ export interface EngineClient extends HostClient {
    */
   stopTurn(taskId: string, turnId: string): Promise<void>;
   /**
+   * The task's message `messageId` went again as `copy`: its run says so (`Run.sentAgain`), however
+   * often the record is read again, until that copy is taken back.
+   */
+  keepSentAgain(taskId: string, messageId: string, copy: string): void;
+  /** Whether the message went again from here, and its copy wasn't taken back since. */
+  wasSentAgain(messageId: string): boolean;
+  /**
    * Shows a person's message in its task's outbox at once, while `send` sends it with `command`.
    * The engine's own message replaces it; a send that is refused, or never went, takes it away. One
    * whose answer a lost connection cut off stays (`OutgoingMessage.carried`), and on the next
@@ -751,6 +758,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     string,
     { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
   >();
+  /** The messages sent again from here, by their ids; `seen` once the record held the copy. */
+  const sentAgain = new Map<string, { taskId: string; copy: string; seen: boolean }>();
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
     const were = [...sendings.values(), ...sendingsNew];
@@ -852,6 +861,23 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     }
     return told;
   };
+  /** The task's runs, those of a message sent again from here marked so (`keepSentAgain`). */
+  const withSentAgain = (taskId: string, { messages }: TaskRecord, runs: Run[]): Run[] => {
+    let told = runs;
+    for (const [messageId, again] of sentAgain) {
+      if (again.taskId !== taskId || !messages.some((each) => each.id === messageId)) continue;
+      if (messages.some((each) => each.id === again.copy)) again.seen = true;
+      // It was there and no longer is: taken back, so the message can go again.
+      else if (again.seen) {
+        sentAgain.delete(messageId);
+        continue;
+      }
+      told = told.map((run) =>
+        run.anchorItemId === messageId ? { ...run, sentAgain: true as const } : run,
+      );
+    }
+    return told;
+  };
   /**
    * The task's transcript from its record, with the messages on their way after its outbox; before
    * its record comes, a followed task's loading one with them.
@@ -876,7 +902,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       transcripts[taskId],
     );
     const outbox = [...transcript.outbox, ...going.map((each) => each.row)];
-    const runs = withStopErrors(taskId, transcript.runs);
+    const runs = withSentAgain(taskId, record, withStopErrors(taskId, transcript.runs));
     setTranscript(taskId, {
       ...transcript,
       runs,
@@ -1916,6 +1942,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         throw error;
       }
     },
+    keepSentAgain(taskId, messageId, copy) {
+      sentAgain.set(messageId, { taskId, copy, seen: false });
+      show(taskId);
+    },
+    wasSentAgain: (messageId) => sentAgain.has(messageId),
     // The recorded message that replaces the outgoing row keeps this id, for what follows the row.
     // One handed to another bot is another command, which can't be settled.
     sending(taskId, shown, send, id = shown.handTo ? randomId() : newSendId()) {

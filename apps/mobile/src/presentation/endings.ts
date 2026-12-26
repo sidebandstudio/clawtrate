@@ -264,7 +264,11 @@ export function turnErrorPlan(
   if (routineId !== null) return { ...said, resend: null, retry: null, routineId };
   const again = on !== undefined && anchor && isPersonsOwn(anchor, []) ? anchor.id : null;
   if (again === null) return { ...said, routineId };
-  const resend = isElses(transcript, again) ? null : ({ kind: "again", messageId: again } as const);
+  // Once its copy is in the chat, it isn't offered again (`Run.sentAgain`).
+  const resend =
+    isElses(transcript, again) || run.sentAgain
+      ? null
+      : ({ kind: "again", messageId: again } as const);
   return { ...said, resend, retry: null, routineId };
 }
 

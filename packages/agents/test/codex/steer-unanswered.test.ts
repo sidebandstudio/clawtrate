@@ -10,6 +10,7 @@ const RECORDED = loadRecording("message_steering/codex_transcript.ndjson");
 const STEER = RECORDED.entries.findIndex(
   (entry) => entry.type === "expect_outbound" && entry.label === "turn/steer",
 );
+const STEER_ID = (RECORDED.entries[STEER] as { frame: { id: number } }).frame.id;
 const EXIT: RecordingEntry = { type: "runtime_exit", status: "error", error: { code: 1 } };
 
 /** The recorded run with the steer sent, and `then` in place of all that followed it. */
@@ -19,8 +20,12 @@ const steered = (...then: RecordingEntry[]): Recording => ({
 });
 
 /** Its turn started, and `text` for the steer. */
-async function running(recording: Recording, clock = heldClock().clock) {
-  const play = playCodex(recording, {}, clock);
+async function running(
+  recording: Recording,
+  clock = heldClock().clock,
+  holdAt: readonly string[] = [],
+) {
+  const play = playCodex(recording, { holdAt }, clock);
   const session = await play.open();
   const text = recordedText(play.recording, "turn/start");
   await session.startTurn({ turnId: "turn-1", text, files: [] });
@@ -38,7 +43,7 @@ describe("#6093: a steer Codex never answered", () => {
     const { steer, sent } = await running(steered(EXIT));
     const error = await steer();
     expect(error).toBeInstanceOf(UnansweredError);
-    expect(error).toMatchObject({ goesOn: false });
+    expect(error).toMatchObject({ later: undefined });
     expect(sent()).toBe(1);
   });
 
@@ -49,29 +54,50 @@ describe("#6093: a steer Codex never answered", () => {
     await session.close();
     const error = await steering;
     expect(error).toBeInstanceOf(UnansweredError);
-    expect(error).toMatchObject({ goesOn: false });
+    expect(error).toMatchObject({ later: undefined });
   });
 
-  it("#6093: says it may have it, and that it goes on, when its time runs out", async () => {
+  /** The steer sent and its time over, with `then` held back until `answers`. */
+  async function silent(...then: RecordingEntry[]) {
     const { clock, pass } = heldClock();
-    const { session, steer, sent } = await running(steered(), clock);
-    const steering = steer();
-    await expect.poll(sent).toBe(1);
+    const e = await running(steered(...then), clock, then.length > 0 ? ["turn/steer"] : []);
+    const steering = e.steer();
+    await expect.poll(e.sent).toBe(1);
     pass(30_000);
-    const error = await steering;
+    const error = (await steering) as UnansweredError;
     expect(error).toBeInstanceOf(UnansweredError);
-    expect(error).toMatchObject({
-      goesOn: true,
-      message: "Codex did not answer turn/steer in time",
-    });
-    await session.close();
+    expect(error.message).toBe("Codex did not answer turn/steer in time");
+    expect(error.later).toBeInstanceOf(Promise);
+    return { ...e, later: error.later!, answers: () => e.play.player.release("turn/steer") };
+  }
+  const said = (more: object): RecordingEntry => ({
+    type: "emit_inbound",
+    label: "turn/steer",
+    frame: { id: STEER_ID, ...more },
+  });
+
+  it("#6093: says it may have it when its time runs out, and later that it took it", async () => {
+    const e = await silent(said({ result: { turnId: "any" } }));
+    e.answers();
+    expect(await e.later).toEqual({ took: true });
+    await e.session.close();
+  });
+
+  it("#6093: says it may have it when its time runs out, and later that it refused it", async () => {
+    const e = await silent(said({ error: { code: -32600, message: "no active turn to steer" } }));
+    e.answers();
+    expect(await e.later).toEqual({ took: false, why: "no active turn to steer" });
+    await e.session.close();
+  });
+
+  it("#6093: says nothing more of one whose time ran out once the session is closed", async () => {
+    const e = await silent();
+    await e.session.close();
+    expect(await e.later).toBeUndefined();
   });
 
   it("#6093: a refusal of Codex's own isn't one", async () => {
-    const { id } = RECORDED.entries
-      .slice(STEER, STEER + 1)
-      .map((entry) => (entry as { frame: { id: number } }).frame)[0]!;
-    const refusal = { id, error: { code: -32600, message: "no active turn to steer" } };
+    const refusal = { id: STEER_ID, error: { code: -32600, message: "no active turn to steer" } };
     const { session, steer } = await running(
       steered({ type: "emit_inbound", label: "turn/steer", frame: refusal }),
     );

@@ -5,12 +5,12 @@
 import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
-import type { AgentAdapter, AgentEvent } from "@clawtrate/agents";
+import type { AgentAdapter, AgentEvent, LateAnswer } from "@clawtrate/agents";
 import { ScriptedAgent, UnansweredError } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { RETRY_BASE_MS } from "../src/effects.ts";
 import { createTurnRunner, Live } from "../src/index.ts";
-import { stoppedUnsaidLine } from "../src/turns/commands.ts";
+import { stoppedUnsaidLine, unsaidLine } from "../src/turns/commands.ts";
 import { PROGRAM_ENDED_WAIT_MS, PROGRAM_STARTS_WITHIN_MS } from "../src/turns/recovery.ts";
 import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { manualClock } from "./socket.ts";
@@ -252,17 +252,141 @@ describe("#6093: a message on its way to the bot's program", () => {
     expect(e.bot.at.steered).toEqual(["Extra"]);
   });
 
-  it("#6093: isn't given again when a program that goes on never answered, which is said", async () => {
+  /** `onItsWay`, with the program's time to answer over; `answers` is what it says later. */
+  async function silent() {
     const e = await onItsWay();
-    e.bot.at.fails(new UnansweredError("It did not answer in time.", true));
-    await vi.waitFor(() => expect(e.fates()).toEqual(["First: running", ...WAIT, "Extra: other"]));
-    const { turns } = e.now.record.snapshot(e.taskId);
-    expect(turns.at(-1)?.failureMessage).toBe("No answer was returned.");
-    e.bot.at.program = "works";
-    e.bot.at.finishes();
-    await vi.waitFor(() => expect(e.fates()).toEqual(["First: finished", ...WENT, "Extra: other"]));
+    const later = Promise.withResolvers<LateAnswer | undefined>();
+    e.bot.at.fails(new UnansweredError("It did not answer in time.", later.promise));
+    const stands = ["First: running", ...WAIT, "Extra: other"];
+    await vi.waitFor(() => expect(e.fates()).toEqual(stands));
+    const last = () => e.now.record.snapshot(e.taskId).turns.at(-1)!;
+    const extra = () =>
+      e.now.record.snapshot(e.taskId).messages.find((message) => message.text === "Extra")!;
+    const answers = async (answer: LateAnswer | undefined) => {
+      later.resolve(answer);
+      await settled();
+    };
+    const line = unsaidLine("Codex", "Ada");
+    expect(line).toBe(
+      "Codex hasn't said whether Ada got this. Check what Ada does before you send it again.",
+    );
+    expect(last()).toMatchObject({ failureMessage: line, failureDetail: line, handed: true });
+    /** The run ends, and those behind it go. */
+    const goesOn = async () => {
+      e.bot.at.program = "works";
+      e.bot.at.finishes();
+      await vi.waitFor(() => expect(e.fates().slice(0, 4)).toEqual(["First: finished", ...WENT]));
+      await settled();
+    };
+    return { ...e, stands, line, last, extra, answers, goesOn };
+  }
+
+  it("#6093: isn't given again when a program that goes on never says whether it took it, which stays said", async () => {
+    const e = await silent();
+    await e.goesOn();
+    await e.answers(undefined);
+    expect(e.fates().at(-1)).toBe("Extra: other");
+    expect(e.last()).toMatchObject({ failureMessage: e.line, failureDetail: e.line });
+    expect(e.bot.at.given).toEqual(["First", ...WAITING]);
+    expect(e.bot.at.steered).toEqual(["Extra"]);
+    const again = await e.startsAgain(false);
+    await settled();
+    expect(again.fates().at(-1)).toBe("Extra: other");
+    expect(again.at.given).toEqual([]);
+  });
+
+  it("#6093: shows as taken when the program says so late, while the run goes on", async () => {
+    const e = await silent();
+    const run = e.now.record.snapshot(e.taskId).turns[0]!.id;
+    await e.answers({ took: true });
+    expect(e.fates()).toEqual(["First: running", ...WAIT, "Extra"]);
+    expect(e.extra()).toMatchObject({ status: "steered", turnId: run, handed: true });
+    await e.goesOn();
+    expect(e.fates().at(-1)).toBe("Extra");
+    expect(e.bot.at.given).toEqual(["First", ...WAITING]);
+    expect(e.bot.at.steered).toEqual(["Extra"]);
+  });
+
+  it("#6093: stays failed, with nothing to check first, when the program refuses it late", async () => {
+    const e = await silent();
+    const { record } = e.now;
+    const { sequence } = record.snapshot(e.taskId);
+    await e.answers({ took: false, why: "no active turn to steer" });
+    expect(e.fates()).toEqual(e.stands);
+    // The phone was told when it failed first.
+    const ended = record.eventsAfter(sequence).filter(({ kind }) => kind === "turn.ended");
+    expect(ended).toMatchObject([{ payload: { status: "failed", late: true } }]);
+    expect(e.last()).toMatchObject({ failureMessage: "no active turn to steer", handed: false });
+    expect(e.last()).not.toHaveProperty("failureDetail");
+    expect(e.extra()).toMatchObject({ files: [{ name: "seeds.txt" }] });
+    await e.goesOn();
+    expect(e.fates().at(-1)).toBe("Extra: other");
     expect(e.bot.at.given).toEqual(["First", ...WAITING]);
   });
+
+  it("#6093: what the person sent again meanwhile stays as it is when the program says late that it took the first", async () => {
+    const e = await silent();
+    const again = { taskId: e.taskId, text: "Extra again" };
+    e.now.send(again);
+    e.now.send({ ...again, queue: true });
+    await vi.waitFor(() => expect(e.bot.at.steered).toEqual(["Extra", "Extra again"]));
+    const stands = () => e.now.record.snapshot(e.taskId).messages.slice(-2);
+    const before = stands();
+    await e.answers({ took: true });
+    expect(e.fates().slice(4)).toEqual(["Extra", "Extra again", "Extra again: queued"]);
+    expect(stands()).toEqual(before);
+    e.bot.at.fails(new Error("no active turn to steer"));
+    await e.goesOn();
+    await vi.waitFor(() =>
+      expect(e.fates().slice(4)).toEqual([
+        "Extra",
+        "Extra again: finished",
+        "Extra again: finished",
+      ]),
+    );
+    expect(e.bot.at.given).toEqual(["First", ...WAITING, "Extra again", "Extra again"]);
+  });
+
+  for (const answer of [{ took: true }, { took: false, why: "no active turn" }] as const)
+    it(`#6093: a ${answer.took ? "yes" : "no"} that comes once the run is over changes nothing`, async () => {
+      const e = await silent();
+      await e.goesOn();
+      const before = e.now.record.snapshot(e.taskId);
+      await e.answers(answer);
+      expect(e.now.record.snapshot(e.taskId)).toEqual(before);
+      expect(e.last()).toMatchObject({ failureMessage: e.line, failureDetail: e.line });
+    });
+
+  for (const answer of [{ took: true }, { took: false, why: "no active turn" }] as const)
+    it.each([
+      ["unread", true, false],
+      ["read", false, false],
+      ["unread for each person of a team", true, true],
+    ])(
+      `#6093: a late ${answer.took ? "yes" : "no"} leaves a chat that is %s as it was`,
+      async (_, unread, team) => {
+        const e = await silent();
+        const { record } = e.now;
+        const mark = { taskId: e.taskId, unread: true };
+        e.now.send(mark, "task.mark");
+        if (!unread) e.now.send({ ...mark, unread }, "task.mark");
+        if (team)
+          e.sql(`INSERT INTO people (id, name, role, added_at) VALUES ('sam', 'Sam', 'member', 0);
+                 INSERT INTO unread_chats VALUES ('sam', '${e.taskId}', 7)`);
+        const marks = () => {
+          const { unread: now, markedUnreadAt } = record.snapshot(e.taskId).task!;
+          return { now, markedUnreadAt, theirs: record.view((state) => state.unreadOf("sam")) };
+        };
+        const before = marks();
+        expect(before).toMatchObject({ now: unread });
+        expect(before.theirs.size).toBe(team ? 1 : 0);
+        e.clock.advance(1);
+        const stood = record.snapshot(e.taskId).sequence;
+        await e.answers(answer);
+        expect(record.snapshot(e.taskId).sequence).toBeGreaterThan(stood);
+        expect(marks()).toEqual(before);
+      },
+    );
 
   it.each([
     [
@@ -273,8 +397,8 @@ describe("#6093: a message on its way to the bot's program", () => {
     ["ended", (e: OnItsWay) => e.bot.at.ends(true), stoppedUnsaidLine("Codex", "Ada")],
     [
       "never answered",
-      (e: OnItsWay) => e.bot.at.fails(new UnansweredError("It did not answer in time.", true)),
-      "No answer was returned.",
+      (e: OnItsWay) => e.bot.at.fails(new UnansweredError("late", Promise.resolve(undefined))),
+      unsaidLine("Codex", "Ada"),
     ],
   ])(
     "#6093: isn't sent into the run again when the program %s and that can't be written at first, and says so",

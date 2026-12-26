@@ -485,6 +485,19 @@ describe("pushKindOf", () => {
   });
 });
 
+it("#6093: a message that had failed already isn't told of again when its program refuses it late", () => {
+  const ended = (more: Record<string, unknown>) =>
+    pushKindOf(
+      {
+        kind: "turn.ended",
+        payload: { turnId: "turn", status: "failed", failureKind: "other", ...more },
+      } as unknown as StoredEvent,
+      {} as StateView,
+    );
+  expect(ended({})).toBe("failed");
+  expect(ended({ late: true })).toBeUndefined();
+});
+
 describe("sealBrief", () => {
   it("F-709: seals RFC 8291's example to the RFC's own bytes", () => {
     // RFC 8291, section 5: the example's keys, salt and words, published for this check.

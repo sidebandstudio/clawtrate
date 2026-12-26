@@ -419,7 +419,17 @@ export class CodexSession implements AgentSession {
     } catch (error) {
       // Sent, and not answered: Codex may have it. Its own refusal, or one never sent, is an error
       // like any other.
-      if (error instanceof NoAnswerError) throw new UnansweredError(error.message, true);
+      if (error instanceof NoAnswerError)
+        throw new UnansweredError(
+          error.message,
+          error.later.then(
+            () => ({ took: true }),
+            (late: unknown) =>
+              late instanceof RpcError
+                ? { took: false, why: this.#error(late).message }
+                : undefined,
+          ),
+        );
       const told = this.#error(error);
       throw error instanceof UnansweredError ? new UnansweredError(told.message) : told;
     }

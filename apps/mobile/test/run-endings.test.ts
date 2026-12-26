@@ -1181,9 +1181,9 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     error: { message: REASON, kind: "other" },
   });
   /** The failed run's card, its message the routine's or, `own`, the person's. */
-  const cardOf = (own = false) =>
+  const cardOf = (own = false, run: Run = failed) =>
     endingRows(
-      failed,
+      run,
       blank({
         items: [
           {
@@ -1192,7 +1192,7 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
             ...(!own && { sender: "check-in" as const, routineId: ROUTINE.id }),
           },
         ],
-        runs: [failed],
+        runs: [run],
       }),
       "Otto",
       true,
@@ -1330,6 +1330,10 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     expect(label(drawn)).toBe("Run now");
     await press(one(drawn, "turn-error-run-now"));
     expect(of(drawn, "runRoutineNow")).toHaveLength(1);
+  });
+
+  it("#6093: a message that went again no longer offers Try again", () => {
+    expect(cardOf(true, { ...failed, sentAgain: true })).toMatchObject({ tryAgain: null });
   });
 
   it("#5276: the person's own failed message keeps Try again, and offers no Run now", async () => {

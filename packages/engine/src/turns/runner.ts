@@ -3944,7 +3944,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * What came of each steer that isn't to be given again, by its effect, until that is written: a
    * write that fails runs the effect again, and the program may have the words.
    */
-  const steersOver = new Map<string, Payload>();
+  const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -3965,9 +3965,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
       // What the program said of words it was given, when it said anything (`message.requeue`).
-      let said = steersOver.get(effect.effectId);
+      let { said, later } = steersOver.get(effect.effectId) ?? { said: {}, later: undefined };
       const turn = runningFor(effect.payload);
-      if (turn !== undefined && said === undefined) {
+      if (turn !== undefined && !steersOver.has(effect.effectId)) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
@@ -4019,8 +4019,11 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           // was, still waiting if it did. One it may have taken gets one that has failed.
           turn.stirred = stirred;
           if (!(error instanceof UnansweredError)) said = { refused: true };
-          else said = error.goesOn ? { silent: true } : { stopped: !closing };
-          steersOver.set(effect.effectId, said);
+          else {
+            later = error.later;
+            said = later ? { silent: true } : { stopped: !closing };
+          }
+          steersOver.set(effect.effectId, { said, later });
         }
       }
       waitsStill(String(effect.payload.taskId));
@@ -4030,6 +4033,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         ...(givenBefore && { given: true }),
       });
       steersOver.delete(effect.effectId);
+      const { taskId, turnId } = effect.payload;
+      void later?.then((answer) => {
+        const payload = { messageId, turnId, ...answer };
+        if (answer)
+          commitAs(String(taskId), `${effect.effectId}:late`, "message.answered-late", payload);
+      });
       return undefined;
     },
 
