@@ -89,6 +89,10 @@ const recorded = vi.hoisted(() => ({
   ask: vi.fn<() => number>(),
   tasks: {} as Record<string, Task[]>,
   store: null as Store<ClawtrateState> | null,
+  /** Set by a test: the window's session with the engine. */
+  session: null as object | null,
+  /** What the app does when macOS posts each of its own notifications. */
+  posted: new Map<string, () => void>(),
 }));
 
 vi.mock("../src/setup/sandbox.ts", async (importOriginal) => {
@@ -313,14 +317,21 @@ vi.mock("electron", () => {
       getColor: (name: string) => (name === "window" ? "#000000ff" : "#FFFF00ff"),
       subscribeLocalNotification: () => 0,
       unsubscribeLocalNotification() {},
-      subscribeNotification: () => 0,
+      subscribeNotification: (name: string, heard: () => void) =>
+        recorded.posted.set(name, heard).size,
       unsubscribeNotification() {},
     },
     autoUpdater: app,
     ipcMain: {
       handle: (channel: string, handler: Listener) => recorded.handlers.set(channel, handler),
       on(channel: string, handler: Listener) {
-        if (["clawtrate:computer-keys", "clawtrate:storage-written"].includes(channel))
+        if (
+          [
+            "clawtrate:chat-on-screen",
+            "clawtrate:computer-keys",
+            "clawtrate:storage-written",
+          ].includes(channel)
+        )
           recorded.handlers.set(channel, handler);
       },
     },
@@ -433,6 +444,7 @@ vi.mock("../src/host/runtime.ts", async () => {
           }),
           info: {},
           policy: watched("policy", {}),
+          ...(recorded.session && { session: () => recorded.session }),
         }),
       );
     },
@@ -491,6 +503,8 @@ beforeEach(() => {
   recorded.ask.mockReset().mockReturnValue(0);
   recorded.tasks = {};
   recorded.store = null;
+  recorded.session = null;
+  recorded.posted.clear();
   dataDir = mkdtempSync(join(tmpdir(), "clawtrate-startup-"));
   vi.stubEnv("CLAWTRATE_DATA_DIR", dataDir);
   vi.stubEnv("CLAWTRATE_SCREENSHOT", "");
@@ -986,6 +1000,17 @@ it("#5865: the app page's word that it wrote something puts it on the disk soon,
   }
 });
 
+it("#5864: a message about to leave its box is put on the disk at once, by the app page's word alone", async () => {
+  const { webContents } = await startWith("darwin", []);
+  const wrote = recorded.handlers.get("clawtrate:storage-written")!;
+  const own = { sender: webContents, senderFrame: webContents.mainFrame };
+  recorded.flush.mockClear();
+  wrote({ ...own, senderFrame: { ...own.senderFrame } }, true);
+  expect(recorded.flush).not.toHaveBeenCalled();
+  wrote(own, true);
+  expect(recorded.flush).toHaveBeenCalledOnce();
+});
+
 it("#312: only the active app page can keep F10 for the controlled computer until reload", async () => {
   const win = await startWith("win32", []);
   const { webContents } = win;
@@ -1439,6 +1464,83 @@ describe("Clawtrate links at startup", () => {
     expect(fromPage(first), "the closed window").toBeNull();
     expect(fromPage(second)).toEqual(valid(2, "Later"));
   });
+});
+
+it.each(["darwin", "win32"] as const)(
+  "#6091: on %s the chat the page has on screen reaches the engine's session while somebody is at it",
+  async (system) => {
+    const { powerMonitor } = await import("electron");
+    Object.assign(powerMonitor, {
+      getSystemIdleTime: () => 0,
+      getSystemIdleState: () => "active",
+    });
+    onTestFinished(() => {
+      Reflect.deleteProperty(powerMonitor, "getSystemIdleTime");
+      Reflect.deleteProperty(powerMonitor, "getSystemIdleState");
+    });
+    const present = vi.fn<(chat: string | null) => void>();
+    recorded.session = { apply: async () => undefined, openTasks: () => new Set(), present };
+    const window = await startWith(system, []);
+    Object.assign(window, { focused: true, visible: true, minimized: false });
+    const page = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+    const { origin } = (await recorded.handlers.get("clawtrate:hello")!(page)) as {
+      origin: string;
+    };
+    await recorded.handlers.get("clawtrate:command")!(
+      page,
+      { type: "openSession", key: "plan" },
+      origin,
+    );
+    const onScreen = recorded.handlers.get("clawtrate:chat-on-screen")!;
+    const told = () => present.mock.calls.splice(0).map(([chat]) => chat);
+
+    onScreen({ ...page, senderFrame: { ...page.senderFrame } }, "plan");
+    expect(told()).toEqual([]);
+    onScreen(page, "plan");
+    expect(told()).toEqual(["plan"]);
+    if (system === "darwin") {
+      recorded.posted.get("com.apple.screensaver.didstart")!();
+      expect(told()).toEqual([null]);
+      recorded.posted.get("com.apple.screensaver.didstop")!();
+      expect(told()).toEqual(["plan"]);
+    }
+    onScreen(page, null);
+    expect(told()).toEqual([null]);
+  },
+);
+
+it("#6091: on Windows somebody is at a chat only in a window that can be seen, on a PC in use", async () => {
+  const atChat = await import("../src/main/at-chat.ts");
+  const look = vi.fn();
+  const follow = vi.spyOn(atChat, "followAtChat").mockReturnValue({ show: vi.fn(), look });
+  const { powerMonitor } = await import("electron");
+  const state = vi.fn(() => "active" as ReturnType<typeof powerMonitor.getSystemIdleState>);
+  powerMonitor.getSystemIdleState = state;
+  onTestFinished(() => {
+    follow.mockRestore();
+    Reflect.deleteProperty(powerMonitor, "getSystemIdleState");
+  });
+  await startUp("win32", true);
+  await vi.waitFor(() => expect(follow).toHaveBeenCalledOnce());
+  const { driven, inFront, inUse } = follow.mock.calls[0]![0];
+  const win = recorded.windows[0]!;
+  Object.assign(win, { focused: true, visible: true, minimized: false });
+  expect([inFront(), driven()]).toEqual([true, 0]);
+  // Windows still calls it focused, and its page is told nothing.
+  win.minimized = true;
+  win.listeners.get("minimize")!();
+  expect([inFront(), look.mock.calls.length]).toEqual([false, 1]);
+  Object.assign(win, { minimized: false, visible: false });
+  win.listeners.get("hide")!();
+  expect([inFront(), look.mock.calls.length]).toEqual([false, 2]);
+  Object.assign(win, { focused: false, visible: true });
+  expect(inFront()).toBe(false);
+  expect(inUse!()).toBe(true);
+  expect(state).toHaveBeenCalledWith(120);
+  for (const other of ["idle", "locked", "unknown"] as const) {
+    state.mockReturnValue(other);
+    expect(inUse!(), other).toBe(false);
+  }
 });
 
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */

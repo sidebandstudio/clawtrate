@@ -737,6 +737,29 @@ describe("a machine reached over SSH", () => {
     expect(done.map((row) => row?.unread)).toEqual([false, true]);
   });
 
+  it("#6091: the machine's engine hears which of its chats somebody is at, and when nobody is", async () => {
+    const said: unknown[] = [];
+    const { runtime } = await inUse({}, 20, undefined, (socketPath, url) => {
+      const socket = throughSocket(socketPath, url);
+      const send = socket.send.bind(socket);
+      socket.send = (data) => {
+        const frame = JSON.parse(String(data));
+        if (frame.kind === "task.present") said.push(frame.payload.taskId);
+        send(data);
+      };
+      return socket;
+    });
+    await until(runtime.client.store, (state) => botNames(state).join() === "Ada");
+    const window = runtime.session({});
+    onTestFinished(() => window.dispose());
+    const ada = runtime.client.state.bots[0]!.id;
+    const { key } = await window.apply({ type: "newTask", botId: ada, label: "Seed order" });
+    await window.apply({ type: "openSession", key });
+    window.present!(key);
+    window.present!(null);
+    expect(said).toEqual([key, null]);
+  });
+
   it("#4730: tells the machine's engine it reads the mark on a bot's notes, as it pairs and once it is kept", async () => {
     /** What each socket to the machine said, in the order dialled: how it was let in, and of the mark. */
     const said: { pairs?: boolean; progress?: unknown }[] = [];
