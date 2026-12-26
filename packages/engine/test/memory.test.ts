@@ -20,6 +20,7 @@ import {
   TURN_MEMORY_MAX_BYTES,
   TURN_PROFILE_MAX_BYTES,
 } from "../src/bots/index.ts";
+import { EVENT_RETENTION_MS } from "../src/log.ts";
 import {
   addItem,
   changeItem,
@@ -316,6 +317,83 @@ describe("memory edge cases", () => {
     expect(readFileSync(other, "utf8")).toBe("Leave this alone.");
   });
 
+  it("#6130: an older build's file records and another bot's deleted chat never authorize removal", () => {
+    const { place, record, botsRoot, id } = setUp();
+    const [other] = record.commit({
+      id: "other",
+      kind: "task.create",
+      payload: { botId: "bot-1" },
+      at: 2,
+    }).receipt.made;
+    expect(other).toBeDefined();
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: other }, at: 3 });
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    mkdirSync(tasks, { recursive: true });
+    const names = ["plans.md", "a4e3ab72-5acf-464c-9102-4cea9b35af88.md", `${other}.md`];
+    for (const name of names) {
+      writeFileSync(join(tasks, name), "Keep this.");
+      record.memoryRows().seen(`bot/${id}/memory/tasks/${name}`, "Keep this.", 1);
+    }
+    watchMemory(place, () => 4000)();
+    for (const name of names) expect(readFileSync(join(tasks, name), "utf8")).toBe("Keep this.");
+  });
+
+  it("#6130: with no deletion event or pending cleanup, the engine keeps a recorded file", () => {
+    const { place, record, botsRoot, id } = setUp();
+    addItem(place, id, "task", "Keep this.", TASK, 1000);
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    expect(record.prune(3000 + EVENT_RETENTION_MS)).toBeGreaterThan(0);
+    expect(record.eventsAfter(0, { taskId: TASK })).toEqual([]);
+    watchMemory(place, () => 4000)();
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    expect(readFileSync(notes, "utf8")).toBe("- Keep this.\n");
+  });
+
+  it("#6130: a personal file recorded by an older build after the chat was deleted stays", () => {
+    const { place, record, botsRoot, id } = setUp();
+    record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    const tasks = join(botsRoot, id, "memory", "tasks");
+    mkdirSync(tasks, { recursive: true });
+    const file = join(tasks, `${TASK}.md`);
+    writeFileSync(file, "New file.");
+    record.memoryRows().seen(`bot/${id}/memory/tasks/${TASK}.md`, "New file.", 3000);
+    watchMemory(place, () => 4000)();
+    expect(readFileSync(file, "utf8")).toBe("New file.");
+  });
+
+  it("#6130: writing a personal file asks for no chat permission and records no chat notes", () => {
+    const { place, record, id } = setUp();
+    const own = { ...place, cantNote: () => "Only the chat owner can write here." };
+    const path = "memory/tasks/plans.md";
+    expect(writtenByPerson(own, id, path, "Plans.", 1, () => "written")).toBe("written");
+    expect(record.memoryRows().files()).not.toContain(`bot/${id}/${path}`);
+    expect(() =>
+      writtenByPerson(own, id, `memory/tasks/${TASK}.md`, "Notes.", 2, () => "written"),
+    ).toThrow(/only the chat owner/);
+  });
+
+  it("#6130: a person can reuse the name of held notes after deleting the chat", () => {
+    const { place, record, botsRoot, id } = setUp();
+    const stop = watchMemory(place, () => 3000);
+    addItem(place, id, "task", "Old notes.", TASK, 1000);
+    const path = `memory/tasks/${TASK}.md`;
+    const notes = join(botsRoot, id, path);
+    held.path = notes;
+    try {
+      record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 2000 });
+    } finally {
+      held.path = undefined;
+      stop();
+    }
+    writtenByPerson(place, id, path, "New file.", 3000, () => writeFileSync(notes, "New file."));
+    watchMemory(place, () => 4000)();
+    expect(readFileSync(notes, "utf8")).toBe("New file.");
+    expect(record.memoryRows().files()).not.toContain(`bot/${id}/${path}`);
+    writtenByPerson(place, id, path, "Edited.", 5000, () => writeFileSync(notes, "Edited."));
+    watchMemory(place, () => 6000)();
+    expect(readFileSync(notes, "utf8")).toBe("Edited.");
+  });
+
   it("#3546: a save of formatted text already there is found as it would be saved, and written once", () => {
     const { place, botsRoot, id } = setUp();
     const save = () => remember(place, id, TASK, "bot", "**Likes tea.**", PLANNER, 1000);
@@ -484,6 +562,37 @@ describe("the archive of what a bot forgot", () => {
     const archive = readFileSync(join(botsRoot, id, "archive", "memory.md"), "utf8");
     expect(archive).not.toContain("cover letter");
     expect(archive).toContain("- Keeps a weekly plan.");
+  });
+
+  it("#6130: after the notes go, a locked archive retries alone even after the deletion event expires", () => {
+    const { place, record, botsRoot, id } = setUp();
+    const stop = watchMemory(place, () => 4000);
+    remember(place, id, TASK, "task", "Old notes.", READER, 1000);
+    remember(place, id, TASK, "bot", "Keep this.", READER, 1000);
+    forget(place, id, TASK, "task", "Old notes.", READER, 2000);
+    forget(place, id, TASK, "bot", "Keep this.", READER, 2000);
+    const archive = join(botsRoot, id, "archive", "memory.md");
+    const notes = join(botsRoot, id, "memory", "tasks", `${TASK}.md`);
+    const key = `bot/${id}/memory/tasks/${TASK}.md`;
+    writing.before = (name) => {
+      if (name === "archive/memory.md") throw Object.assign(new Error("Busy"), { code: "EBUSY" });
+    };
+    try {
+      record.commit({ id: "delete", kind: "task.delete", payload: { taskId: TASK }, at: 3000 });
+      stop();
+      expect(existsSync(notes)).toBe(false);
+      expect(readFileSync(archive, "utf8")).toContain("Old notes.");
+      expect(record.memoryRows().files()).toContain(key);
+    } finally {
+      writing.before = undefined;
+    }
+    expect(record.prune(4000 + EVENT_RETENTION_MS)).toBeGreaterThan(0);
+    writeFileSync(notes, "New file.");
+    watchMemory(place, () => 5000)();
+    expect(readFileSync(notes, "utf8")).toBe("New file.");
+    expect(readFileSync(archive, "utf8")).not.toContain("Old notes.");
+    expect(readFileSync(archive, "utf8")).toContain("Keep this.");
+    expect(record.memoryRows().files()).not.toContain(key);
   });
 
   it("#3563: a forget whose file changed meanwhile keeps the item, and the archive without it", () => {

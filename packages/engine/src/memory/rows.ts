@@ -3,13 +3,17 @@
 import type { DatabaseSync } from "node:sqlite";
 import { memoryItems } from "./items.ts";
 import { hashText } from "../bots/files.ts";
-import { transaction } from "../schema.ts";
+import { readMeta, transaction, writeMeta } from "../schema.ts";
 import type { MemorySource } from "../wire/frames.ts";
 
 export interface KeptItem {
   source: MemorySource;
   updatedAt: number;
 }
+
+/** What is left to remove after a confirmed task deletion. */
+export type NotesRemoval = "notes" | "archive";
+const removalKey = (file: string) => `remove-notes:${file}`;
 
 export interface MemoryRows {
   /**
@@ -29,10 +33,14 @@ export interface MemoryRows {
   kept(file: string): Map<string, KeptItem>;
   /** The key of every file looked at. */
   files(): string[];
-  /** Keeps a file key for the next start even if the engine never saw its contents. */
-  keepForRemoval(file: string): void;
-  /** Forgets every file whose key starts with `prefix`. */
-  forget(prefix: string): void;
+  /** A failed removal or the matching deletion event, never just a file with no task. */
+  removal(file: string, botId: string, taskId: string): NotesRemoval | undefined;
+  /** Keeps the remaining step even after the event expires. */
+  keepForRemoval(file: string, step: NotesRemoval): void;
+  /** A file written in place of deleted notes no longer belongs to the deleted chat. */
+  replacedNotes(file: string): void;
+  /** Forgets one file, or a whole bot's files for a key ending in a slash. */
+  forget(key: string): void;
 }
 
 const EARLIER: MemorySource = { by: "earlier" };
@@ -90,16 +98,43 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         .all()
         .map((row) => String(row.file));
     },
-    keepForRemoval(file) {
-      db.prepare("INSERT OR IGNORE INTO memory_files (file, hash) VALUES (?, ?)").run(
-        file,
-        hashText(""),
-      );
+    removal(file, botId, taskId) {
+      const step = readMeta(db, removalKey(file));
+      if (step === "notes" || step === "archive") return step;
+      // Older builds also recorded personal files. A stopped engine may have committed the
+      // deletion but never heard it, so check its event for both the chat and this bot.
+      const deleted = db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM memory_items
+                          WHERE file = ? AND updated_at >= events.occurred_at) AS newer
+           FROM events WHERE task_id = ? AND kind = 'task.deleted'
+           AND json_extract(payload_json, '$.botId') = ?
+           AND occurred_at >= (SELECT created_at FROM bots WHERE id = ?)`,
+        )
+        .get(file, taskId, botId, botId);
+      if (deleted === undefined) return undefined;
+      // A person may have saved a new file under the old name after deleting the chat.
+      return deleted.newer === 1 ? "archive" : "notes";
     },
-    forget(prefix) {
+    keepForRemoval(file, step) {
       transaction(db, () => {
+        db.prepare("INSERT OR IGNORE INTO memory_files (file, hash) VALUES (?, ?)").run(
+          file,
+          hashText(""),
+        );
+        writeMeta(db, removalKey(file), step);
+      });
+    },
+    replacedNotes(file) {
+      if (readMeta(db, removalKey(file)) === "notes") writeMeta(db, removalKey(file), "archive");
+    },
+    forget(key) {
+      transaction(db, () => {
+        const match = (column: string) =>
+          key.endsWith("/") ? `substr(${column}, 1, length(?1)) = ?1` : `${column} = ?1`;
+        db.prepare(`DELETE FROM meta WHERE ${match("key")}`).run(removalKey(key));
         for (const table of ["memory_items", "memory_files"]) {
-          db.prepare(`DELETE FROM ${table} WHERE substr(file, 1, length(?1)) = ?1`).run(prefix);
+          db.prepare(`DELETE FROM ${table} WHERE ${match("file")}`).run(key);
         }
       });
     },

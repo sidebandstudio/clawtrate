@@ -14,7 +14,7 @@ import {
   memoryItemSource,
   type MemoryItem,
 } from "./items.ts";
-import type { KeptItem } from "./rows.ts";
+import type { KeptItem, NotesRemoval } from "./rows.ts";
 import {
   MEMORY_ARCHIVE_FILE,
   PROFILE_FILE,
@@ -1555,17 +1555,24 @@ export function writtenByPerson<T>(
 ): T {
   const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
   if (file === undefined) return write();
-  heldNotes(place, file);
-  try {
-    look(place, botId, file);
-  } catch {
-    // The write says why, if it fails too.
+  const { taskId } = file;
+  const ownFile =
+    taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) !== botId;
+  if (!ownFile) {
+    heldNotes(place, file);
+    try {
+      look(place, botId, file);
+    } catch {
+      // The write says why, if it fails too.
+    }
   }
   const written = write();
   const folder = join(place.botsRoot, botId);
   if (path !== file.path && !isSameFile(join(folder, path), join(folder, file.path)))
     return written;
-  place.record.memoryRows().seen(keyOf(botId, file), text, at, { source: PERSON, at });
+  const key = keyOf(botId, file);
+  if (ownFile) place.record.memoryRows().replacedNotes(key);
+  else place.record.memoryRows().seen(key, text, at, { source: PERSON, at });
   return written;
 }
 
@@ -1576,17 +1583,12 @@ export function writtenByPerson<T>(
  */
 export function watchMemory(place: MemoryPlace, now: () => number): () => void {
   const { record } = place;
-  const dropNotes = (botId: string, taskId: string, notes: MemoryFile) => {
+  const rows = record.memoryRows();
+  const dropNotes = (botId: string, taskId: string, notes: MemoryFile, step: NotesRemoval) => {
     const key = keyOf(botId, notes);
     try {
-      removeTaskNotes(place.botsRoot, botId, taskId);
-    } catch {
-      // Another program may still have the file open. The next start tries again.
-      record.memoryRows().keepForRemoval(key);
-      return;
-    }
-    record.memoryRows().forget(key);
-    try {
+      if (step === "notes") removeTaskNotes(place.botsRoot, botId, taskId);
+      step = "archive";
       // What the bot forgot from them goes too: the person deleted the task with its notes.
       changeArchive(place, botId, BOT_ARCHIVE, (text) =>
         archived(text)
@@ -1594,26 +1596,31 @@ export function watchMemory(place: MemoryPlace, now: () => number): () => void {
           .reduce((rest, { line }) => withoutLine(rest, line), text),
       );
     } catch {
-      // The archive may be unavailable even after the notes are gone.
+      // Never remove a new file in place of notes when only the archive needs another try.
+      rows.keepForRemoval(key, step);
+      return;
     }
+    rows.forget(key);
   };
-  // Notes the engine recorded for a task deleted while it stopped before they went.
-  for (const key of record.memoryRows().files()) {
+  for (const key of rows.files()) {
     const [, botId, taskId = ""] = /^bot\/([^/]+)\/memory\/tasks\/(.+)\.md$/.exec(key) ?? [];
     const notes = notesOf(taskId);
-    const gone = record.view((state) => state.task(taskId)) === undefined;
-    if (botId !== undefined && notes !== undefined && gone) dropNotes(botId, taskId, notes);
+    if (botId === undefined || notes === undefined || record.view((state) => state.task(taskId)))
+      continue;
+    const step = rows.removal(key, botId, taskId);
+    if (step !== undefined) dropNotes(botId, taskId, notes, step);
   }
   return record.subscribe((event) => {
     if (event.kind === "bot.purged") {
-      record.memoryRows().forget(`bot/${String(event.payload.botId)}/`);
+      rows.forget(`bot/${String(event.payload.botId)}/`);
       return;
     }
     const taskId = event.taskId;
     if (event.kind === "task.deleted" && taskId != null) {
       const { botId } = event.payload;
       const notes = notesOf(taskId);
-      if (typeof botId === "string" && notes !== undefined) dropNotes(botId, taskId, notes);
+      if (typeof botId === "string" && notes !== undefined)
+        dropNotes(botId, taskId, notes, "notes");
       return;
     }
     if (event.kind !== "turn.ended" || taskId == null) return;
