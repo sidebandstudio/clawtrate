@@ -47,6 +47,7 @@ import {
   libraryOwnSkill,
   type SkillStanding,
 } from "../src/library/library.ts";
+import type * as SharedLink from "../src/library/shared-link.ts";
 import {
   LIBRARY_COPY_GONE,
   LIBRARY_KEEP_MS,
@@ -63,8 +64,13 @@ const disk = vi.hoisted(() => ({
   before: undefined as ((what: string, path: string, to?: string) => void) | undefined,
   /** Called once a rename is done, so before the record says so. */
   renamed: undefined as (() => void) | undefined,
-  /** Called before each look at what a path leads to. */
+  /** Called before each check of a link that stands where one of the bot's own did. */
   looking: undefined as ((path: string) => void) | undefined,
+  /** A link that can't be read, and an entry whose volume gives it these ids. */
+  unread: undefined as string | undefined,
+  ids: undefined as { path: string; dev?: bigint; ino?: bigint } | undefined,
+  /** The folder in which each call that goes through a link is kept, and those calls. */
+  through: undefined as { root: string; calls: string[] } | undefined,
 }));
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof fs>();
@@ -75,6 +81,18 @@ vi.mock("node:fs", async (original) => {
       if (what === "renameSync") disk.renamed?.();
       return done;
     }) as never;
+  /** Whether the path in `root`, or a folder on its way, is a link: these calls go through it. */
+  const isLinked = (root: string, path: string): boolean =>
+    path.startsWith(`${root}/`) &&
+    (real.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true ||
+      isLinked(root, join(path, "..")));
+  const following = (what: "statSync" | "existsSync" | "readdirSync") =>
+    ((...args: [string]) => {
+      const { through } = disk;
+      if (through && isLinked(through.root, String(args[0])))
+        through.calls.push(`${what} ${args[0]}`);
+      return (real[what] as (...args: unknown[]) => unknown)(...args);
+    }) as never;
   return {
     ...real,
     renameSync: watched("renameSync"),
@@ -82,11 +100,28 @@ vi.mock("node:fs", async (original) => {
     mkdirSync: watched("mkdirSync"),
     openSync: watched("openSync"),
     unlinkSync: watched("unlinkSync"),
-    statSync: ((...args: [string]) => {
-      disk.looking?.(String(args[0]));
-      return (real.statSync as (...args: unknown[]) => unknown)(...args);
+    statSync: following("statSync"),
+    existsSync: following("existsSync"),
+    readdirSync: following("readdirSync"),
+    readlinkSync: ((path: string) => {
+      if (path === disk.unread) throw new Error("Not now.");
+      return real.readlinkSync(path);
+    }) as never,
+    lstatSync: ((path: string, how?: { bigint?: boolean }) => {
+      const entry = real.lstatSync(path, how as never);
+      if (path === disk.ids?.path && how?.bigint) Object.assign(entry, disk.ids);
+      return entry;
     }) as never,
   };
+});
+
+vi.mock("../src/library/shared-link.ts", async (original) => {
+  const real = await original<typeof SharedLink>();
+  const linkTo: typeof real.linkTo = (path, to) => {
+    disk.looking?.(path);
+    return real.linkTo(path, to);
+  };
+  return { ...real, linkTo };
 });
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -1612,10 +1647,56 @@ describe("a bot's own skill of a shared one's name", () => {
     },
   );
 
+  it("#2112: Windows never looks through a link where the bot's own skill stood, only at the link", async () => {
+    onTestFinished(() => void (disk.through = disk.looking = undefined));
+    for (const action of ACTIONS) {
+      for (const what of ["the shared copy", "elsewhere", "elsewhere after the first check"]) {
+        const at = await aside(PLACES[0]!);
+        const path = at.paths[0]!;
+        const target = otherSkill();
+        if (what === "elsewhere") junction(target, path);
+        let looks = 0;
+        disk.looking = (looked) => {
+          if (looked !== path) return;
+          looks += 1;
+          if (looks === 2 && what === "elsewhere after the first check") junction(target, path);
+        };
+        disk.through = { root: at.folder(), calls: [] };
+        await at.next(action);
+        const { calls } = disk.through;
+        disk.through = disk.looking = undefined;
+        expect(calls, `${action}, ${what}`).toEqual([]);
+        // One that says it leads elsewhere is told by that alone.
+        expect(looks, `${action}, ${what}`).toBe(what === "elsewhere" ? 0 : 2);
+        expect(at.why(at.tide.id) === undefined, what).toBe(what === "the shared copy");
+      }
+    }
+  });
+
+  it("#2112: Windows leaves a junction when the volume keeps no id for it or for the shared copy", async () => {
+    onTestFinished(() => void (disk.ids = undefined));
+    for (const ids of [{ dev: 0n }, { ino: 0n }, { ino: 0xffff_ffff_ffff_ffffn }]) {
+      for (const which of ["the junction", "the shared copy"]) {
+        const at = await aside(PLACES[0]!);
+        const path = at.paths[0]!;
+        disk.ids = { path: which === "the junction" ? path : at.shared, ...ids };
+        const archived = at.archived();
+        await at.next("Undo");
+        disk.ids = undefined;
+        expect(at.why(at.tide.id), which).toBe(skillBackTaken("tide"));
+        expect(at.archived(), which).toEqual(archived);
+        expect(at.skills(), which).toEqual(copy("One."));
+        expect(readlinkSync(path), which).toBe(at.shared);
+        await at.next();
+        expect(at.own(PLACES[0]!), which).toEqual(OWN);
+      }
+    }
+  });
+
   it.each(["changed", "led to another folder", "unreadable", "held open"])(
     "#2112: Windows leaves a junction that is %s after the first check, and the bot's own skill in the archive",
     async (what) => {
-      onTestFinished(() => void (disk.before = disk.looking = undefined));
+      onTestFinished(() => void (disk.before = disk.looking = disk.unread = undefined));
       for (const action of ACTIONS) {
         const at = await aside(PLACES[0]!);
         const path = at.paths[0]!;
@@ -1631,14 +1712,14 @@ describe("a bot's own skill of a shared one's name", () => {
           } else if (what === "led to another folder") {
             renameSync(at.shared, moved);
             cpSync(moved, at.shared, { recursive: true });
-          } else if (what === "unreadable") throw new Error("Not now.");
+          } else if (what === "unreadable") disk.unread = path;
         };
         disk.before = (call, removed) => {
           if (what === "held open" && call === "unlinkSync" && removed === path)
             throw new Error("Held open.");
         };
         await at.next(action);
-        disk.before = disk.looking = undefined;
+        disk.before = disk.looking = disk.unread = undefined;
         expect(looks, action).toBe(2);
         expect(at.why(at.tide.id), action).toBe(skillBackTaken("tide"));
         expect(at.archived(), action).toEqual(archived);
