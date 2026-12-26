@@ -754,6 +754,7 @@ describe("a wait for a yes", () => {
     more: Partial<Parameters<typeof withOtherComputer>[0]> = {},
     leaving?: (tablet: Awaited<ReturnType<typeof answering>>) => Promise<void>,
     stuck = false,
+    slowRemoval = false,
   ) {
     const at = mac();
     const there = await background(join(at.run, "o"), {
@@ -766,9 +767,26 @@ describe("a wait for a yes", () => {
     const { told, open } = tellsOfWait(
       leaving ? closesAfter(dial, () => leaving(tablet), stuck) : dial,
     );
+    let first = true;
     const app = await withOwn(
       at,
-      { ...opened, open: (url) => open(url) },
+      {
+        ...opened,
+        open: (url) => {
+          if (slowRemoval && !first)
+            return {
+              readyState: 0,
+              onopen: null,
+              onmessage: null,
+              onclose: null,
+              onerror: null,
+              close() {},
+              send() {},
+            };
+          first = false;
+          return open(url);
+        },
+      },
       { joinWaitMs: 20_001, ...more },
     );
     const host = `127.0.0.1:${there.port}`;
@@ -776,7 +794,7 @@ describe("a wait for a yes", () => {
     const answer = app.runtime.connect(engineLink(host, code));
     await told;
     held.pass(20_001);
-    return { there, tablet, app, answer, held };
+    return { at, there, tablet, app, answer, held };
   }
 
   it("#4124: a setup code goes on past the join's own wait, and a yes there lists that computer without going to it", async () => {
@@ -908,6 +926,73 @@ describe("a wait for a yes", () => {
     await app.runtime.written();
     expect(crossed.mock.settledResults).toMatchObject([{ type: "fulfilled" }]);
     expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+  });
+
+  it("#6058: at the limit only the link with the matching key can free a place before using its code", async () => {
+    const at = mac();
+    const home = join(at.run, "o");
+    const there = await background(home);
+    const opened = await start(at, { store: sealedComputerStore(at.kept, null) });
+    const removals = opened.here.store.cancelled!;
+    const { code, key } = (await there.owner.call("device.code.create", { host: null })) as {
+      code: string;
+      key: string;
+    };
+    const reserve = () => {
+      const slot = removals.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      return slot;
+    };
+    reserve().remember({
+      engineId: there.owner.state.connection.gatewayId!,
+      key,
+      deviceId: "removed",
+      token: "no-longer-accepted",
+    });
+    for (let i = 1; i < 100; i++) reserve();
+    const open = vi.fn(dialSameComputer({ home }));
+    const { runtime } = await withOwn(at, opened, { open });
+    const host = `127.0.0.1:${there.port}`;
+    expect(await runtime.connect(engineLink(host, code, undefined, "A".repeat(43)))).toMatchObject({
+      kind: "failed",
+      reason: expect.stringContaining("Study"),
+    });
+    expect(open).not.toHaveBeenCalled();
+    expect(await runtime.connect(engineLink(host, code, undefined, key))).toEqual({
+      kind: "connected",
+    });
+    expect(removals.full).toBe(false);
+    expect(await there.devices()).toHaveLength(1);
+  });
+
+  it("#6058: a slow removal after Cancel leaves the setup code off the list and retries after restart", async () => {
+    const { at, there, app, answer } = await codeThatWaits(
+      { revokeWaitMs: 200 },
+      (tablet) => tablet.says(true),
+      false,
+      true,
+    );
+    app.runtime.setup.cancel();
+    expect(await answer).toEqual({ kind: "cancelled" });
+    await app.runtime.written();
+    expect(await keptAt(at)).toEqual([]);
+    const left = (await there.devices()).find(({ name }) => name === "Studio Mac")!;
+    expect(left).toBeDefined();
+    await app.quit();
+
+    const next = await withOwn(at, await start(at, { home: join(at.run, "none") }), {
+      open: dialSameComputer({ home: join(at.run, "o") }),
+    });
+    const { code } = (await there.owner.call("device.code.create", { host: null })) as {
+      code: string;
+    };
+    expect(await next.runtime.connect(engineLink(`127.0.0.1:${there.port}`, code))).toEqual({
+      kind: "connected",
+    });
+    await vi.waitFor(async () => {
+      expect((await there.devices()).map(({ id }) => id)).not.toContain(left.id);
+      expect(readdirSync(at.run).filter((name) => name.startsWith("kept.cancelled-"))).toEqual([]);
+    });
   });
 
   it("#4124: with nobody there to say yes, a setup code says so at once, and works once the account is an administrator's", async () => {
@@ -1812,6 +1897,34 @@ describe("what keeps the app from joining by itself again", () => {
     const next = await start(at);
     expect(next.here.status()).toMatchObject({ joined: true, offer: null });
     expect(await devices()).toHaveLength(1);
+  });
+
+  it("#6058: a lost connection while removing an unsaved background join is retried on the next start", async () => {
+    const at = mac();
+    const { devices } = await background(at.home);
+    const kept = sealedComputerStore(at.kept, fakeBox());
+    const first = await start(at, {
+      store: { ...kept, save: async () => false },
+      open: (url, host) => {
+        const socket = dial(url, host);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          if (JSON.parse(data).kind === "device.revoke") socket.close();
+          else send(data);
+        };
+        return socket;
+      },
+    });
+    expect(first.here.status()).toMatchObject({ joined: false, offer: "unfinished" });
+    await first.here.quit();
+    expect(await devices()).toHaveLength(1);
+    expect(await keptAt(at)).toEqual([]);
+    const next = await start(at);
+    expect(next.here.status()).toMatchObject({ joined: false, offer: "unfinished" });
+    await vi.waitFor(async () => {
+      expect(await devices()).toEqual([]);
+      expect(readdirSync(at.run).filter((name) => name.startsWith("kept.cancelled-"))).toEqual([]);
+    });
   });
 
   it("#4124: a session that couldn't be kept is let go of at the engine", async () => {

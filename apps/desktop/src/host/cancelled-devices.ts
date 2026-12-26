@@ -120,6 +120,11 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     get full() {
       return held.size >= MAX_PENDING;
     },
+    /** A setup link can show the key before the app has room to send its code and learn the id. */
+    heldFor(key: string) {
+      for (const { entry } of held.values()) if (entry?.key === key) return entry.engineId;
+      return null;
+    },
     reserve(computer: string): RemovalSlot | { waiting: string } {
       if (held.size >= MAX_PENDING) {
         return { waiting: held.values().next().value!.computer };
@@ -152,7 +157,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       await Promise.all(writes.values());
     },
 
-    async retry(engineId: string, dial: Dial, waitMs: number, signal: AbortSignal) {
+    async retry(engineId: string, dial: Dial, waitMs: number, signal: AbortSignal, key?: string) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
       if (box) {
@@ -185,6 +190,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
             )
               continue;
           }
+          if (key !== undefined && entry.key !== key) continue;
           if (await revokeCancelled(entry, dial, waitMs, signal, true)) {
             if (name === final) await forget(entry);
             else await rm(at(name), { force: true });

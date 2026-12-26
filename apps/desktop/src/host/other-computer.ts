@@ -9,6 +9,7 @@ import {
   initialState,
   type BotHome,
   QUIET_RETRY_MS,
+  removalLimitWords,
   type BackgroundEngine,
   type BridgePolicy,
   type BridgeSession,
@@ -57,6 +58,7 @@ import { isDeviceName, NO_PHONE_HOST } from "@clawtrate/engine/wire";
 import { createHash } from "node:crypto";
 import { readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { cancelledDevices, revokeCancelled } from "./cancelled-devices.ts";
 import { asksForLan } from "./held-back.ts";
 import { showsKey } from "./key-way.ts";
 import { lanSocket, waysIn, type LanWays, type Missed } from "./lan-way.ts";
@@ -130,6 +132,7 @@ export type Computers = KeptComputer & { others?: KeptComputer[] };
 
 /** Where the kept computer lives between starts. */
 export interface ComputerStore {
+  cancelled?: ReturnType<typeof cancelledDevices>;
   load(): Promise<Computers | null>;
   /**
    * Whether it is kept as this store keeps anything: false when a store that keeps a file couldn't
@@ -464,8 +467,8 @@ export function sealedListStore<T extends { current: boolean }>(
  * pairing, or by their engine at the same address: an engine id alone, or an address alone, doesn't
  * say so.
  */
-export const sealedComputerStore = (path: string, box: SecretBox | null): ComputerStore =>
-  sealedListStore<KeptComputer>(path, box, {
+export const sealedComputerStore = (path: string, box: SecretBox | null): ComputerStore => ({
+  ...sealedListStore<KeptComputer>(path, box, {
     usable: isKept,
     marks: (kept) => [
       `id ${idOf(kept)}`,
@@ -474,7 +477,9 @@ export const sealedComputerStore = (path: string, box: SecretBox | null): Comput
         ? []
         : [`engine ${JSON.stringify([kept.host, kept.engineId])}`]),
     ],
-  });
+  }),
+  cancelled: cancelledDevices(path, box),
+});
 
 /** The name this device gives the other engine: the computer's own, else the app's. */
 export function deviceNameOf(hostname: string): string {
@@ -791,7 +796,7 @@ export async function revokeDevice(
   client: EngineClient,
   deviceIds: readonly string[],
   waitMs: number,
-): Promise<void> {
+): Promise<boolean> {
   const { status } = client.state.connection;
   if (status !== "connected") client.retry();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -806,7 +811,7 @@ export async function revokeDevice(
     check();
     void gone.then(stop);
   });
-  await Promise.race([
+  const answers = await Promise.race([
     connected.then(() =>
       Promise.allSettled(deviceIds.map((deviceId) => client.call("device.revoke", { deviceId }))),
     ),
@@ -814,6 +819,7 @@ export async function revokeDevice(
   ]);
   clearTimeout(timer);
   client.stop();
+  return answers?.every((answer) => answer.status === "fulfilled") ?? false;
 }
 
 /**
@@ -828,7 +834,13 @@ export const pinOn = ({ loopback, pin }: EngineLink): string | undefined =>
 
 /** How a pairing by a code ends: the new session with the connection that made it, still open; or not. */
 type Paired =
-  | { device: PairedDevice; engineId: string; client: EngineClient }
+  | {
+      device: PairedDevice;
+      engineId: string;
+      client: EngineClient;
+      kept(): void;
+      discard(): Promise<void>;
+    }
   | {
       refused: Exclude<OtherComputerAnswer, { kind: "connected" }>;
       /** What the engine refused it with, when it did. */
@@ -877,12 +889,54 @@ export async function leaveWait(
   await revokeDevice(client, [made.id], waitMs);
 }
 
+/** Neither a slow opening nor a prompt for secure storage should hold up another join. */
+export async function withinRemovalWait(
+  waitMs: number,
+  work: (signal: AbortSignal) => Promise<void>,
+  quit?: AbortSignal,
+) {
+  if (quit?.aborted) return;
+  const limit = AbortSignal.timeout(waitMs);
+  const signal = quit ? AbortSignal.any([quit, limit]) : limit;
+  await Promise.race([
+    work(signal),
+    new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve(), { once: true }),
+    ),
+  ]);
+}
+
+/** Always require the saved key on the new connection, even on this computer. */
+export function retryCodeRemovals(
+  removals: ReturnType<typeof cancelledDevices>,
+  open: Dial,
+  { host, lan, key }: Pick<KeptComputer, "host" | "lan" | "key">,
+  engineId: string,
+  waitMs: number,
+  quit: AbortSignal,
+) {
+  return withinRemovalWait(
+    waitMs,
+    (signal) =>
+      removals.retry(
+        engineId,
+        (required) => open(engineUrl(host), { engineId, ...(lan && { lan }) }, required),
+        waitMs,
+        signal,
+        lan?.pin ?? key,
+      ),
+    quit,
+  );
+}
+
 /**
  * Pairs with a code on a connection of its own, which never dials twice. Once paired, that
  * connection stays open, as the new session there, for the caller to let go of. `expired`: whether
  * a code that wasn't taken was past its time.
  */
-export function pairByCode(options: {
+export async function pairByCode(options: {
+  removals: ReturnType<typeof cancelledDevices>;
+  key: string | undefined;
   open: Dial;
   deviceName: string;
   joinWaitMs: number;
@@ -898,11 +952,41 @@ export function pairByCode(options: {
   waits: Waits;
   /** How `url` reaches it (`JoinWait.way`). */
   way: JoinWait["way"];
-  /** Given what is still done there once a wait was left (`leaveWait`), for a quit to wait for. */
+  /** A quit waits for the immediate removal attempt. */
   leaves: (left: Promise<void>) => void;
   revokeWaitMs: number;
 }): Promise<Paired> {
   const { open, deviceName, joinWaitMs, url, code, name, expired, here, quit } = options;
+  const { removals, revokeWaitMs } = options;
+  if (removals.full) {
+    await withinRemovalWait(
+      revokeWaitMs,
+      async (signal) => {
+        const key = options.key;
+        const engineId = key && removals.heldFor(key);
+        if (engineId) {
+          await removals.retry(
+            engineId,
+            (required) => open(url, { engineId }, required),
+            revokeWaitMs,
+            signal,
+            key,
+          );
+        }
+        if (removals.full) await removals.flush();
+      },
+      quit,
+    );
+    if (quit.aborted) return { refused: { kind: "cancelled" }, error: null };
+  }
+  const slot = removals.reserve(name);
+  if ("waiting" in slot) {
+    const words = removalLimitWords({ state: "removals-full", ...slot })!;
+    return {
+      refused: { kind: "failed", name, reason: `${words.title} ${words.line}` },
+      error: null,
+    };
+  }
   return new Promise((resolve) => {
     let sent = false;
     /** The engine took the code, and said it waits for a yes. */
@@ -962,6 +1046,55 @@ export function pairByCode(options: {
       pair: { code, name: deviceName },
       onPaired: (device) => (paired = device),
     });
+    // Capture the welcome before a disconnect can clear the key during a list write.
+    const session = () => {
+      const engineId = client.state.connection.gatewayId;
+      const key = options.key ?? client.engineKey;
+      return paired && engineId && key
+        ? { engineId, key, deviceId: paired.id, token: paired.token }
+        : null;
+    };
+    const discard = async (entry: ReturnType<typeof session>, closing: boolean) => {
+      try {
+        if (!paired) return client.stop();
+        if (!entry) {
+          if (closing) client.pause();
+          await revokeDevice(client, [paired.id], revokeWaitMs);
+          return;
+        }
+        if (!closing) slot.remember(entry);
+        let removed: boolean;
+        if (!closing && client.state.connection.status === "connected") {
+          removed = await revokeDevice(client, [entry.deviceId], revokeWaitMs);
+        } else {
+          client.stop();
+          removed = await revokeCancelled(
+            entry,
+            (key) => open(url, { engineId: entry.engineId }, key),
+            revokeWaitMs,
+            AbortSignal.timeout(revokeWaitMs),
+          ).catch(() => false);
+        }
+        if (removed) await removals.forget(entry);
+      } finally {
+        slot.release();
+      }
+    };
+    const leave = async () => {
+      // Seal a late yes immediately, even if the socket never finishes closing.
+      let entry: ReturnType<typeof session> = null;
+      const stopSaving = client.store.subscribe(() => {
+        if (entry) return;
+        entry = session();
+        if (entry) slot.remember(entry);
+      });
+      try {
+        await closeWait(client, socket, revokeWaitMs);
+      } finally {
+        stopSaving();
+        await discard(entry, true);
+      }
+    };
     let done = false;
     const end = (outcome: Paired) => {
       if (done) return;
@@ -970,9 +1103,11 @@ export function pairByCode(options: {
       quit.removeEventListener("abort", quitting);
       stop();
       if (waited) options.waits(null);
-      if (waitsForYes(client))
-        options.leaves(leaveWait(client, socket, () => paired, options.revokeWaitMs));
-      else if (!("client" in outcome)) client.stop();
+      if (waitsForYes(client)) options.leaves(leave());
+      else if (!("client" in outcome)) {
+        slot.release();
+        client.stop();
+      }
       resolve(outcome);
     };
     const stop = client.store.subscribe(() => {
@@ -987,9 +1122,16 @@ export function pairByCode(options: {
           cancel: cancelled,
         });
       }
-      if (status === "connected" && paired && client.state.connection.gatewayId)
-        end({ device: paired, engineId: client.state.connection.gatewayId, client });
-      else if (status === "error")
+      if (status === "connected" && paired && client.state.connection.gatewayId) {
+        const entry = session();
+        end({
+          device: paired,
+          engineId: client.state.connection.gatewayId,
+          client,
+          kept: slot.release,
+          discard: () => discard(entry, false),
+        });
+      } else if (status === "error")
         end(
           error?.code === PAIR_CODE_REFUSED
             ? refusedOrDropped(error)
@@ -1012,6 +1154,7 @@ export async function withOtherComputer(
   options: OtherComputerOptions,
 ): Promise<OtherComputerRuntime> {
   const { local, store: kept$, open, deviceName, background } = options;
+  const removals = kept$.cancelled ?? cancelledDevices("", null);
   const runsHere = options.runsHere ?? (async () => undefined);
   const now = options.now ?? Date.now;
   const joinWaitMs = options.joinWaitMs ?? JOIN_WAIT_MS;
@@ -1077,7 +1220,7 @@ export async function withOtherComputer(
   let closed = false;
   /** Aborted as the app quits: a setup code's wait for a yes ends. */
   const quit = new AbortController();
-  /** Once every wait that was left is over there (`leaveWait`): only a quit waits for it. */
+  /** A reconnect waits for a late yes before retrying its removal. */
   let endings: Promise<unknown> = Promise.resolve();
   /**
    * The list as the store holds it, and its one write chain: each change is made to that list in
@@ -1484,6 +1627,7 @@ export async function withOtherComputer(
       },
     };
     remotes.set(id, remote);
+    let retried = 0;
     const unsubscribe = client.store.subscribe(({ connection }) => {
       const { gatewayName, gatewayId, status } = connection;
       if (status === "connected" && remote.kept.engineId && gatewayId !== remote.kept.engineId) {
@@ -1528,6 +1672,13 @@ export async function withOtherComputer(
         );
       }
       keepWays(remote);
+      if (status === "connected" && gatewayId && retried !== connection.hello) {
+        retried = connection.hello;
+        const here = remote.kept;
+        void endings.then(() =>
+          retryCodeRemovals(removals, open, here, gatewayId, revokeWaitMs, quit.signal),
+        );
+      }
       void endReplaced(remote);
       void learnKey(remote).catch(() => {});
       refresh();
@@ -1597,9 +1748,11 @@ export async function withOtherComputer(
     let found = null as Missed;
     const pin = pinOn(link);
     const paired = await pairByCode({
-      open: (address, kept) =>
+      removals,
+      key,
+      open: (address, kept, required = key) =>
         pin === undefined
-          ? open(address, kept, key, (what) => (found = what))
+          ? open(address, kept, required, (what) => (found = what))
           : lanSocket({
               hosts: [link.host],
               open: (host, what) =>
@@ -1711,9 +1864,9 @@ export async function withOtherComputer(
     });
     if ("refused" in outcome) return outcome.refused;
     seen.delete(link.code);
-    const { device, engineId, client: made } = outcome;
+    const { device, engineId } = outcome;
     if (engineId === listed) {
-      await revoke(made, device.id);
+      await outcome.discard();
       return { kind: "failed", name: computerOf(link.host) };
     }
     const kept: KeptComputer = {
@@ -1725,7 +1878,7 @@ export async function withOtherComputer(
       name: null,
       current: false,
     };
-    return place(kept, made, open, inUse, asked, homeId, first);
+    return place(kept, outcome, open, inUse, asked, homeId, first);
   };
   /**
    * The rest of an add, for the session `kept` there: `made` is the connection that made it just
@@ -1733,7 +1886,7 @@ export async function withOtherComputer(
    */
   const place = async (
     kept: KeptComputer,
-    made: EngineClient | null,
+    made: Extract<Paired, { client: EngineClient }> | null,
     open: (homeId: string) => boolean | Promise<boolean>,
     inUse: (homeId: string) => boolean,
     asked: Remote | null = null,
@@ -1795,11 +1948,16 @@ export async function withOtherComputer(
       });
     } catch {
       over?.(null);
-      if (made !== null) await revoke(made, device.id);
+      if (made && before?.kept.device.id !== device.id) await made.discard();
+      else {
+        made?.kept();
+        made?.client.stop();
+      }
       return { kind: "failed", name: computerOf(host) };
     }
     // Written: the new entry is kept here, on a connection of its own.
-    made?.stop();
+    made?.kept();
+    made?.client.stop();
     // Written while the app quits: kept for the next launch, and nothing more happens here or there.
     if (closed) {
       over?.(null);
@@ -2100,6 +2258,7 @@ export async function withOtherComputer(
     async written() {
       await written();
       await endings;
+      await withinRemovalWait(revokeWaitMs, () => removals.flush());
     },
     atLaunch,
     setup,

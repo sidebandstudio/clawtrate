@@ -58,6 +58,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import type { DesktopEngine } from "../engine/process.ts";
+import { cancelledDevices } from "./cancelled-devices.ts";
 import { windowSession } from "./engine-runtime.ts";
 import { engineProgram, type Said } from "./engine-program.ts";
 import {
@@ -65,8 +66,10 @@ import {
   idOf,
   listOf,
   pairByCode,
+  retryCodeRemovals,
   revokeDevice,
   REVOKE_WAIT_MS,
+  withinRemovalWait,
   type Computers,
   type ComputerStore,
   type Dial,
@@ -673,6 +676,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   const pairMs = options.pairMs ?? PAIR_MS;
   const retryFirstMs = options.retryFirstMs ?? RETRY_FIRST_MS;
   const notes = joinNotes(options.notes, options.now);
+  const removals = store.cancelled ?? cancelledDevices("", null);
   const status: HereStatus = { engine: { state: "no-answer" }, joined: false, offer: null };
   /** The engine this start is about, once known: another one in its place is never followed. */
   let engineId: string | null = null;
@@ -727,6 +731,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     closed = true;
     quit.abort();
     await endings;
+    await withinRemovalWait(REVOKE_WAIT_MS, () => removals.flush());
   };
   /** The app opens on it, with no engine of its own. */
   let on = false;
@@ -773,6 +778,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         );
   };
   const shared: ComputerStore = {
+    cancelled: removals,
     load: () =>
       inTurn(async () => {
         if (on || mark !== null) await searched.promise;
@@ -954,7 +960,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const giveBack = () => noteBack(id, was);
     const host = `127.0.0.1:${found.port}`;
     const outcome = await pairByCode({
-      open: (url) => open(url, { engineId: id }, given?.link.key),
+      removals,
+      key: given?.link.key,
+      open: (url, _, key = given?.link.key) => open(url, { engineId: id }, key),
       deviceName,
       joinWaitMs: pairMs,
       url: engineUrl(host),
@@ -987,7 +995,11 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return;
     }
     const { device, client } = outcome;
-    const letGo = () => revokeDevice(client, [device.id], REVOKE_WAIT_MS);
+    const letGo = async () => {
+      if (device.id !== before?.device.id) return outcome.discard();
+      outcome.kept();
+      client.stop();
+    };
     if (before !== null) {
       const devices = await client.read("devices.list", {}).catch(() => null);
       if (devices === null) {
@@ -1025,6 +1037,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       status.offer = "unfinished";
       return letGo();
     }
+    outcome.kept();
     notes.set(id, "joined", { device: device.id });
     status.joined = true;
     status.offer = null;
@@ -1110,6 +1123,17 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       return;
     }
     engineId = id;
+    if (found.state === "open") {
+      await retryCodeRemovals(
+        removals,
+        open,
+        { host: `127.0.0.1:${found.port}` },
+        id,
+        REVOKE_WAIT_MS,
+        quit.signal,
+      );
+      if (closed) return;
+    }
     /** This app's session there: the one this module holds, else the one the list has. */
     let session = held;
     if (session === null) {

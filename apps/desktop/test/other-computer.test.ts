@@ -16,7 +16,7 @@ import {
 import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
 import { startEngine } from "@clawtrate/engine";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -236,6 +236,73 @@ const connectedTo = (runtime: OtherComputerRuntime, name: string) =>
   );
 
 describe("bots on another computer", () => {
+  it("#6058: a full removal list leaves the setup code unused until a place opens", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), null);
+    const removals = store.cancelled!;
+    const slots = Array.from({ length: 100 }, () => {
+      const slot = removals.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      return slot;
+    });
+    const { runtime, dialled } = await app(local, store);
+    const link = await other.link();
+    expect(await runtime.connect(link)).toMatchObject({
+      kind: "failed",
+      reason: expect.stringContaining("Study"),
+    });
+    expect(dialled).toEqual([]);
+    slots[0]!.release();
+    expect(await runtime.connect(link)).toEqual({ kind: "connected" });
+    expect(removals.full).toBe(false);
+    expect(await other.devices()).toHaveLength(1);
+  });
+
+  it("#6058: a failed setup code write leaves the saved sign-in usable and removes only the new device after restart", async () => {
+    const local = await thisMac();
+    const other = await otherComputer();
+    const dir = tempDir("kept-");
+    const store = () => sealedComputerStore(join(dir, "other"), fakeBox());
+    const saved = store();
+    let fail = false;
+    const { runtime } = await app(
+      local,
+      {
+        ...saved,
+        save: async (list) => {
+          if (fail) throw new Error("No room");
+          return saved.save(list);
+        },
+      },
+      undefined,
+      (url) => {
+        const socket = new WebSocket(url);
+        const send = socket.send.bind(socket);
+        socket.send = (data) => {
+          if (fail && JSON.parse(String(data)).kind === "device.revoke") socket.close();
+          else send(data);
+        };
+        return socket as unknown as EngineSocket;
+      },
+    );
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await runtime.written();
+    const before = await store().load();
+    fail = true;
+    expect(await runtime.connect(await other.link())).toMatchObject({ kind: "failed" });
+    await runtime.written();
+    expect(await store().load()).toEqual(before);
+    expect(await other.devices()).toHaveLength(2);
+    runtime.client.stop();
+    const next = await app(local, store());
+    await connectedTo(next.runtime, "studio");
+    await vi.waitFor(async () => {
+      expect((await other.devices()).map(({ id }) => id)).toEqual([before!.device.id]);
+      expect(readdirSync(dir)).toEqual(["other"]);
+    });
+  });
+
   it("pairs once by the link, then lists only that engine's bots and tasks; this Mac's come back unchanged", async () => {
     const local = await thisMac();
     const other = await otherComputer();
