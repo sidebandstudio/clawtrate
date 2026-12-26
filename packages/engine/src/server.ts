@@ -827,18 +827,11 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           send(connection, { t: "device.marked", deviceId: id, name, app: marks.ownerApp() });
         }
       }
-      // Its open emails, and the cards for the owner alone, say anew whether it may allow them; with a
-      // team, every chat it has open says anew whose each message is, what it may do with it and which
-      // reactions are its person's.
-      const [every, open] = record.view((state) => [
-        state.team(),
-        [...state.unansweredMail().map(({ taskId }) => taskId), ...state.ownersCards()],
-      ]);
+      // A mark changes which instructions an open chat can offer, even without a team.
       for (const connection of connections) {
         if (connection.deviceId !== id || connection.refused) continue;
         for (const taskId of [...connection.tasks.keys()])
-          if (every || open.includes(taskId))
-            sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
+          sendSnapshot(connection, taskId, record.snapshot(taskId, FOLLOW_PAGE), true);
       }
       queueEnded();
       // One that joined once there was a team may do more or less now, which its welcome says.
@@ -1678,18 +1671,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ? all.messages
       : all.messages.filter(({ line }) => !isOwnersLine(line));
     const sees = seesMachines(to);
-    // With a team, each person's message says whose it is below.
-    const labels = sees
-      ? undefined
-      : record.view((state) => {
-          const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
-          return whoseMessages(state, said, viewer);
-        });
+    const said = lines.filter(({ role }) => role === "person").map(({ id }) => id);
+    const labels = record.view((state) => whoseMessages(state, said, viewer));
     const held = {
       ...all,
       messages: lines.map((message) => ({
         ...movedLineFor(message, sees),
-        ...labels?.get(message.id),
+        ...labels.get(message.id),
       })),
     };
     if (!record.view((state) => state.team())) {
@@ -1702,13 +1690,10 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       );
       return { ...held, requests };
     }
-    const said = held.messages.filter(({ role }) => role === "person").map(({ id }) => id);
-    const whose = record.view((state) => whoseMessages(state, said, viewer));
     const messages = record.view((state) => {
       const kept = state.reactionsOn(held.messages.map(({ id }) => id));
       return held.messages.map((message) => ({
         ...message,
-        ...whose.get(message.id),
         ...lineFor(state, message.id, message.line, viewer, devices),
         ...(kept.has(message.id) && reactionsFor(state, kept.get(message.id)!, viewer)),
       }));
@@ -1777,8 +1762,8 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   };
   /**
    * With a team, the viewer an event of a request, of a person's message, file or reaction, or of a
-   * line about the owner's accounts or what one person did is told apart for, and without one that
-   * of a card only some may allow, as it opens; undefined for any other.
+   * line about the owner's accounts or what one person did is told apart for. Even without a team,
+   * a client's message and a card only some may allow depend on the viewer.
    */
   const eventViewer = ({ kind, payload }: StoredEvent, to: Connection): Viewer | undefined =>
     (kind === "request.changed" ||
@@ -1786,7 +1771,9 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       kind === "file.put" ||
       kind === "message.reacted" ||
       (kind === "message.sent" && (payload.role === "person" || isToldApart(payload.line)))) &&
-    ((kind === "request.changed" && opensTheirs(payload)) || record.view((state) => state.team()))
+    ((kind === "message.sent" && payload.byClient === true) ||
+      (kind === "request.changed" && opensTheirs(payload)) ||
+      record.view((state) => state.team()))
       ? viewerOf(to)
       : undefined;
   /**
@@ -1805,6 +1792,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     to: Connection,
     viewer = eventViewer(given, to),
     closed = saysAccounts(given) && accountsClosed(to),
+    labels?: ReturnType<typeof whoseMessages>,
   ) => {
     // What a program says of a command is the engine's alone (`checkins/unread.ts`).
     const { onlyReads: _, ...payload } = given.payload;
@@ -1850,7 +1838,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
         );
         return { ...event, payload: { ...event.payload, ...line } };
       }
-      const whose = record.view((state) => whoseMessages(state, [id], viewer)).get(id);
+      const whose = (labels ?? record.view((state) => whoseMessages(state, [id], viewer))).get(id);
       return { ...event, payload: { ...event.payload, ...whose } };
     }
     const { turnId, requestId, status = "answered" } = event.payload;
@@ -2996,9 +2984,19 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     if (result.mode === "events") {
       const { events } = result;
       connection.tasks.set(taskId, events.at(-1)?.sequence ?? frame.after ?? 0);
-      const sent = events
-        .filter((event) => sentTo(event, connection) && isSent(event, connection))
-        .map((event) => eventFor(event, connection));
+      const visible = events.filter(
+        (event) => sentTo(event, connection) && isSent(event, connection),
+      );
+      const said = (event: StoredEvent) =>
+        event.kind === "message.sent" && event.payload.role === "person";
+      const ids = visible.filter(said).map((event) => String(event.payload.messageId));
+      const reader = viewerOf(connection);
+      const labels = record.view((state) => whoseMessages(state, ids, reader));
+      const sent = visible.map((event) =>
+        said(event)
+          ? eventFor(event, connection, reader, undefined, labels)
+          : eventFor(event, connection),
+      );
       send(connection, { t: "task.events", taskId, events: sent });
       // A device marked, or no longer, while it was away: no event says so, so its open email
       // or card for the owner alone does, with a team any about a connected account, and to anyone a

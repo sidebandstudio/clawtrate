@@ -437,7 +437,8 @@ export function movedFor(state: StateView, payload: Payload, viewer: Viewer): Pa
 
 /**
  * With a team, whose each of these messages of people is, by its id, and to a Member, or a device
- * that is nobody's, whether they can't change it. With none, only who wrote one of a moved chat.
+ * that is nobody's, whether they can't change it. With or without a team, the writer alone
+ * gets the mark on a direct instruction. A moved chat keeps its writer label.
  * That one's computer is named only to whoever may see the computers here, as in `movedLineFor`.
  */
 export function whoseMessages(
@@ -445,7 +446,8 @@ export function whoseMessages(
   messageIds: readonly string[],
   viewer: Viewer,
   label = labelShown,
-): ReadonlyMap<string, Pick<Message, "from" | "cantChange">> {
+): ReadonlyMap<string, Pick<Message, "from" | "cantChange" | "directInstruction">> {
+  if (messageIds.length === 0) return new Map();
   const writers = state.writersOf(messageIds);
   const team = state.team();
   const senders = new Set(team ? [...writers.values()].map(({ sender }) => sender) : []);
@@ -458,14 +460,22 @@ export function whoseMessages(
   const owner = viewer.owner || !team ? "Your" : `${state.ownerName() ?? "The owner"}'s`;
   return new Map(
     messageIds.map((id) => {
-      const { person = null, sender, moved } = writers.get(id) ?? {};
+      const { person = null, sender, moved, owners, directInstruction } = writers.get(id) ?? {};
       const name = moved && label(sees ? moved : withoutComputer(moved), owner);
       const from = name === undefined ? names.get(sender) : { name };
       const cant =
         team &&
         (isNobodys(viewer) ||
           (viewer.standing === "member" && (person === null || person !== viewer.person)));
-      return [id, { ...(from && { from }), ...(cant && { cantChange: true }) }];
+      const direct = directInstruction && (viewer.owner ? owners : person === viewer.person);
+      return [
+        id,
+        {
+          ...(from && { from }),
+          ...(cant && { cantChange: true }),
+          ...(direct && { directInstruction: true }),
+        },
+      ];
     }),
   );
 }

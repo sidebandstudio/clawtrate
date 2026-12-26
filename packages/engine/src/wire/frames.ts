@@ -290,6 +290,11 @@ export interface Message {
    * wrote by itself and one a bot's agent sent with `message_bot`.
    */
   commandId: string | null;
+  /**
+   * Only for the known writer, when an accepted `message.send` or `task.create` made this message.
+   * Includes steers and calls. An older engine or an incomplete record leaves it out.
+   */
+  directInstruction?: true;
   createdAt: number;
   ordinal: number;
   /**
