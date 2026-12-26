@@ -23,8 +23,9 @@
 // version and its installer's size and SHA-512. `build` checks the build run's result record and
 // prints what the trial takes from it. `record` writes the trial's result record from the run's
 // environment: each case's outcome from its newest attempt, with the job and artifact that gave
-// it, and a verdict that is `passed` only when all five passed. Nothing here signs, uploads or
-// publishes.
+// it, a verdict that is `passed` only when all five passed, and whether the trial proved the one
+// feed file the site serves. The site reads the record again before it serves that beta
+// (trial-record.ts). Nothing here signs, uploads or publishes.
 
 import { createPublicKey } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -32,6 +33,7 @@ import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { isNewer, parseVersion } from "../src/main/update/version.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
+import { TRIAL_RECORD_FORMAT, TRIAL_WORKFLOW } from "./trial-record.ts";
 import { checkWindowsFeed, makeWindowsFeed, WINDOWS_BETA_FEED_URL } from "./windows-feed.ts";
 import {
   OUTCOMES,
@@ -46,7 +48,6 @@ import {
   type ResultRecord,
 } from "./windows-beta.ts";
 
-export const TRIAL_WORKFLOW = ".github/workflows/windows-beta-trial.yml";
 /** The job that checks the trial's builds and feeds, and the name of each case's job. */
 export const INPUTS_JOB = "Check the trial's builds and feeds";
 export const caseJob = (name: Outcome) => `Run the ${name} case`;
@@ -216,12 +217,36 @@ export function candidateFrom(record: ResultRecord, run: number, attempt: number
   };
 }
 
+/**
+ * The cases whose server has the one file, `feed.signed`, as the site does. The first three show that
+ * the predecessor reads it, the last that the candidate does. `busy-upgrade` goes without it
+ * (e2e-packaged/windows-beta/staging.ts, `TWO_FILES_CASE`).
+ */
+export const ONE_FILE_CASES = [
+  "idle-upgrade",
+  "changed-installer-refused",
+  "bad-signature-refused",
+  "older-version-refused",
+] as const satisfies readonly Outcome[];
+
 /** One case's result as its job left it in its artifact. */
 export interface CaseResult {
   case: Outcome;
   outcome: OutcomeResult;
   job: JobRef | null;
   artifact: { name: string; id: number; digest: string } | null;
+  /** The version whose app read the feed, and whether it read the one file; null when it said neither. */
+  feedRead: { version: string | null; provesOneFile: boolean } | null;
+}
+
+/** What a case's file says its app read of the feed. A file from before `feedRead` says nothing. */
+function feedReadOf(said: unknown): CaseResult["feedRead"] {
+  if (typeof said !== "object" || said === null) return null;
+  const { version, provesOneFile } = said as { version?: unknown; provesOneFile?: unknown };
+  return {
+    version: typeof version === "string" ? version : null,
+    provesOneFile: provesOneFile === true,
+  };
 }
 
 /**
@@ -234,7 +259,7 @@ export function caseResults(
   rows: ReadonlyArray<{ id: number; name: string; digest: string | null; run: number }>,
   run: number,
   attempt: number,
-  read: (id: number) => { case?: unknown; outcome?: unknown },
+  read: (id: number) => { case?: unknown; outcome?: unknown; feedRead?: unknown },
 ): CaseResult[] {
   return OUTCOMES.map((name) => {
     for (let at = attempt; at >= 1; at -= 1) {
@@ -243,7 +268,7 @@ export function caseResults(
         // A rerun may fail before the upload. Only a case left untouched keeps its old result.
         if (!attempts[at]?.some((job) => job.name === caseJob(name))) continue;
         const job = producingJobs([caseJob(name)], attempts, { [caseJob(name)]: at })[0]!;
-        return { case: name, outcome: "not-run", job, artifact: null };
+        return { case: name, outcome: "not-run", job, artifact: null, feedRead: null };
       }
       const said = read(row.id);
       const outcome = said.outcome === "passed" ? "passed" : "failed";
@@ -258,14 +283,15 @@ export function caseResults(
         outcome,
         job,
         artifact: { name: row.name, id: row.id, digest: row.digest ?? "" },
+        feedRead: feedReadOf(said.feedRead),
       };
     }
-    return { case: name, outcome: "not-run", job: null, artifact: null };
+    return { case: name, outcome: "not-run", job: null, artifact: null, feedRead: null };
   });
 }
 
 export interface TrialRecord {
-  format: 1;
+  format: typeof TRIAL_RECORD_FORMAT;
   workflow: typeof TRIAL_WORKFLOW;
   repository: string;
   run: { id: number; attempt: number; url: string };
@@ -282,10 +308,18 @@ export interface TrialRecord {
   outcomes: Record<Outcome, OutcomeResult>;
   /** `passed` only when the builds and feeds checked out and all five cases passed. */
   verdict: "passed" | "failed";
+  /**
+   * Whether the trial proved the one feed file: each of `ONE_FILE_CASES` passed with an app that read
+   * it. The verdict doesn't ask: a trial from an older build can pass without.
+   */
+  oneFeedFile: {
+    proven: boolean;
+    cases: Record<(typeof ONE_FILE_CASES)[number], { version: string | null; proven: boolean }>;
+  };
 }
 
 export function trialRecord(
-  input: Omit<TrialRecord, "format" | "workflow" | "outcomes" | "verdict">,
+  input: Omit<TrialRecord, "format" | "workflow" | "outcomes" | "verdict" | "oneFeedFile">,
 ): TrialRecord {
   if (!isNewer(parseVersion(input.candidate.version)!, parseVersion(input.predecessor.version)!))
     throw new Error("The trial record's candidate is not newer than its predecessor.");
@@ -294,12 +328,26 @@ export function trialRecord(
   ) as Record<Outcome, OutcomeResult>;
   const passed =
     input.inputs.conclusion === "success" && OUTCOMES.every((name) => outcomes[name] === "passed");
+  const proofs = ONE_FILE_CASES.map((name) => {
+    const each = input.cases.find((result) => result.case === name);
+    return [
+      name,
+      {
+        version: each?.feedRead?.version ?? null,
+        proven: each?.outcome === "passed" && each.feedRead?.provesOneFile === true,
+      },
+    ] as const;
+  });
   return {
-    format: 1,
+    format: TRIAL_RECORD_FORMAT,
     workflow: TRIAL_WORKFLOW,
     ...input,
     outcomes,
     verdict: passed ? "passed" : "failed",
+    oneFeedFile: {
+      proven: proofs.every(([, proof]) => proof.proven),
+      cases: Object.fromEntries(proofs) as TrialRecord["oneFeedFile"]["cases"],
+    },
   };
 }
 
@@ -409,7 +457,10 @@ export function main(
     });
     writeFileSync(dir, JSON.stringify(record, null, 2) + "\n");
     print(
-      `The Windows upgrade trial of ${record.candidate.version} from ${record.predecessor.version} ${record.verdict}.\n`,
+      `The Windows upgrade trial of ${record.candidate.version} from ${record.predecessor.version} ${record.verdict}. ` +
+        (record.oneFeedFile.proven
+          ? "It proved the one feed file.\n"
+          : "It did not prove the one feed file, so the site would pass this beta over.\n"),
     );
     return record.verdict === "passed" ? 0 : 1;
   }

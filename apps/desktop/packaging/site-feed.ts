@@ -68,6 +68,13 @@ import {
 import { ENGINE_TARGETS } from "./engine-pins.ts";
 import { artifactName } from "./feed.ts";
 import {
+  checkTrialRecord,
+  NotReachable,
+  proveTrialRecord,
+  TRIAL_RECORD_NAME,
+  type Prove,
+} from "./trial-record.ts";
+import {
   checkWindowsFeed,
   WINDOWS_FEED_NAME,
   WINDOWS_FOLDER,
@@ -580,17 +587,45 @@ export interface WindowsBeta {
   url: string;
   size: number;
   sha256: string;
+  /** The trial run that let it out, and the commit of main that run was at. */
+  trial: { run: string; commit: string };
+}
+
+/** How long to wait before the second and the third try of what GitHub did not answer. */
+const TRY_AGAIN_AFTER = [10_000, 30_000];
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** `ask`'s answer, asked up to three times. Then it is `NotReachable`, which stops the deploy. */
+async function threeTries<T>(
+  what: string,
+  ask: () => Promise<T>,
+  wait: (ms: number) => Promise<void>,
+): Promise<T> {
+  for (let at = 0; ; at += 1) {
+    try {
+      return await ask();
+    } catch (error) {
+      if (at === TRY_AGAIN_AFTER.length)
+        throw new NotReachable(
+          `${what} could not be checked with GitHub in three tries, so nothing deploys and the site stays as it is. Run the Site workflow again. ${(error as Error).message}`,
+          { cause: error },
+        );
+      await wait(TRY_AGAIN_AFTER[at]!);
+    }
+  }
 }
 
 /**
  * Writes the Windows feed and its signature, byte for byte, to updates/channel/beta/windows/, and
  * both in one file, from the newest published beta whose Windows files all check out, and returns that beta's installer;
- * null, writing nothing, when no beta has them. A beta's Windows files are its feed, its signature
- * and the installer: GitHub's digest of each, the signature by one of `keys`, the feed as the app
- * takes it, for the release's version, naming the installer's release address and the size and
- * SHA-512 of the bytes it serves. A beta whose files fall short is passed over for the one before
- * it, so a missing or partial Windows upload never stops the site and never moves the Windows
- * feed. Only the Mac feeds and pages decide whether the site deploys.
+ * null, writing nothing, when no beta has them. A beta's Windows files are its feed, its signature,
+ * the installer and its trial's record: GitHub's digest of each, the signature by one of `keys`, the
+ * feed as the app takes it, for the release's version, naming the installer's release address and
+ * the size and SHA-512 of the bytes it serves, and the record of a passed trial of that installer
+ * (`checkTrialRecord`), which `prove` says the trial itself made. A beta whose files fall short is
+ * passed over for the one before it, so a missing or partial Windows upload never stops the site
+ * and never moves the Windows feed. One thing does stop it: a trial record GitHub gives no answer
+ * about, in three tries. Passing that beta over could take a good one off the site.
  */
 export async function writeWindowsFeed(
   site: string,
@@ -598,6 +633,8 @@ export async function writeWindowsFeed(
   rows: readonly ReleaseRow[],
   keys: readonly string[] = UPDATE_KEYS,
   warn: (line: string) => void = console.warn,
+  prove: Prove = proveTrialRecord,
+  wait: (ms: number) => Promise<void> = pause,
 ): Promise<WindowsBeta | null> {
   const betas = rows
     .map((row) => ({ row, version: publishedBeta(row) }))
@@ -612,20 +649,37 @@ export async function writeWindowsFeed(
     const feedAsset = asset(WINDOWS_FEED_NAME);
     const signatureAsset = asset(WINDOWS_SIGNATURE_NAME);
     const installer = asset(artifactName(version, "win-x64"));
-    if (!feedAsset && !signatureAsset && !installer) continue;
+    const recordAsset = asset(TRIAL_RECORD_NAME);
+    if (!feedAsset && !signatureAsset && !installer && !recordAsset) continue;
     try {
       if (!feedAsset || !signatureAsset || !installer)
-        throw new Error("does not carry all three Windows files");
+        throw new Error("it does not carry the installer, its feed and the feed's signature");
+      if (recordAsset?.state !== "uploaded" || !recordAsset.digest?.startsWith("sha256:"))
+        throw new Error(`it carries no trial record, ${TRIAL_RECORD_NAME}`);
       const url = windowsInstallerAddress(version);
       if (
         installer.state !== "uploaded" ||
         installer.browser_download_url !== url ||
         !installer.digest?.startsWith("sha256:")
       )
-        throw new Error(`does not hold ${installer.name} at ${url}`);
+        throw new Error(`it does not hold ${installer.name} at ${url}`);
       const feed = await releaseBytes(get, tag, feedAsset);
       const signature = await releaseBytes(get, tag, signatureAsset);
       const checked = checkWindowsFeed({ feed, signature, keys, version });
+      const record = await threeTries(
+        `The trial record of ${tag}`,
+        () => releaseBytes(get, tag, recordAsset),
+        wait,
+      );
+      checkTrialRecord(record, {
+        tag,
+        version,
+        installer: {
+          name: installer.name,
+          size: installer.size!,
+          sha256: installer.digest.slice("sha256:".length),
+        },
+      });
       const served = await streamedDigests(get, url);
       const named = checked.files["win-x64"];
       if (
@@ -634,7 +688,10 @@ export async function writeWindowsFeed(
         installer.size !== named.size ||
         installer.digest !== `sha256:${served.sha256}`
       )
-        throw new Error(`serves an installer other than the one its Windows feed names`);
+        throw new Error("it serves an installer other than the one its Windows feed names");
+      // Last, so that GitHub's silence stops the site only for a beta that would go out.
+      const proof = await threeTries(`The trial record of ${tag}`, () => prove(record), wait);
+      if (!proof.proven) throw new Error(proof.why);
       const folder = join(site, WINDOWS_FOLDER);
       mkdirSync(folder, { recursive: true });
       writeFileSync(join(folder, "feed.json"), feed);
@@ -643,8 +700,10 @@ export async function writeWindowsFeed(
       // What the betas add, as beside the Mac feed, for the app to read inside a check (F-554).
       const notes = join(site, BETA_FOLDER, WHATS_NEW_FILE);
       if (existsSync(notes)) cpSync(notes, join(folder, WHATS_NEW_FILE));
-      return { tag, url, size: named.size, sha256: served.sha256 };
+      const trial = { run: proof.run, commit: proof.commit };
+      return { tag, url, size: named.size, sha256: served.sha256, trial };
     } catch (error) {
+      if (error instanceof NotReachable) throw error;
       warn(`The Windows files of ${tag} are passed over: ${(error as Error).message}.`);
     }
   }
@@ -745,8 +804,9 @@ export function sitemapXml(dir: string, lastmod: string, origin = SITE_ORIGIN): 
  * download page from the same beta, and writes `sitemap.xml`. Refuses, so
  * nothing deploys, a missing source, a source with either feed folder, the
  * engine feed folder or a hand-written `sitemap.xml`, an output that is not
- * empty, no beta to fill the page from, a template token left anywhere, and an
- * install script whose pinned team is the placeholder or not the beta's.
+ * empty, no beta to fill the page from, a template token left anywhere, an
+ * install script whose pinned team is the placeholder or not the beta's, and a
+ * Windows beta whose trial record GitHub gives no answer about.
  */
 export async function assembleSite(
   source: string,
@@ -756,6 +816,8 @@ export async function assembleSite(
   pin: string | null = LEGACY_BETA_PIN,
   keys: readonly string[] = UPDATE_KEYS,
   now: Date = new Date(),
+  prove: Prove = proveTrialRecord,
+  wait: (ms: number) => Promise<void> = pause,
 ): Promise<{ tag: string; engine: string | null; windows: WindowsBeta | null }> {
   if (!existsSync(join(source, "index.html")))
     throw new Error(`${source}/index.html does not exist: there is no site to deploy.`);
@@ -782,7 +844,7 @@ export async function assembleSite(
     if (!tag)
       throw new Error("No published beta: the download page cannot be filled, so nothing deploys.");
     const engine = await writeEngineFeed(work, get, rows, keys);
-    const windows = await writeWindowsFeed(work, get, rows, keys);
+    const windows = await writeWindowsFeed(work, get, rows, keys, console.warn, prove, wait);
     const latest = JSON.parse(
       readFileSync(join(work, BETA_FOLDER, LATEST_MAC_NAME), "utf8"),
     ) as LatestMac;
@@ -867,7 +929,7 @@ export async function main(
   );
   console.log(
     windows
-      ? `The Windows feed is from ${windows.tag}.`
+      ? `The Windows feed is from ${windows.tag}. Its trial is ${windows.trial.run}, at commit ${windows.trial.commit}.`
       : "No beta carries checked Windows files: no Windows feed.",
   );
   return 0;

@@ -13,7 +13,9 @@ name: Site
 # page from the same beta and checks install.sh pins that beta's team. It
 # fails, so nothing deploys, without site/index.html, without a published beta,
 # while a template token is left or while install.sh pins another team or the
-# placeholder. docs/development/releases.md has the flow.
+# placeholder. It serves a Windows beta only with its passed trial's record,
+# which GitHub must say the trial workflow made. When GitHub gives no answer
+# about that, it fails too. docs/development/releases.md has the flow.
 on:
   push:
     branches: [main]
@@ -25,6 +27,7 @@ on:
       - "apps/desktop/packaging/computer-proof.ts"
       - "apps/desktop/packaging/engine-pins.ts"
       - "apps/desktop/packaging/feed.ts"
+      - "apps/desktop/packaging/trial-record.ts"
       - "apps/desktop/packaging/update-defines.ts"
       - "apps/desktop/packaging/windows-feed.ts"
       - "apps/desktop/packaging/signing.ts"
@@ -59,6 +62,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # It reads GitHub's proof of a Windows beta's trial record, and can make none.
+    permissions:
+      contents: read
+      attestations: read
     outputs:
       tag: ${{ steps.assemble.outputs.tag }}
       pinned: ${{ steps.assemble.outputs.pinned }}
@@ -72,7 +79,7 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 26
-      # Node alone: the assembler loads no package, so nothing is installed.
+      # Node and the runner's own gh: the assembler loads no package, so nothing is installed.
       - name: Copy the site, add the Beta feed and fill the download page
         id: assemble
         env:

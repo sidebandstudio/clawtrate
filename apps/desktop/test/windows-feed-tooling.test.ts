@@ -1,15 +1,26 @@
 // The Windows feed's tooling: writing a beta's feed for its installer, signing it, checking it as
-// the app does, and the site serving the newest beta whose Windows files all check out. Keys are
-// made here; GitHub's downloads are stand-ins.
+// the app does, and the site serving the newest beta whose Windows files all check out and whose
+// upgrade trial passed. Keys are made here; GitHub's downloads and its proofs are stand-ins.
 
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { MAX_DOWNLOAD_BYTES } from "../../../packages/engine/src/desktop-transfer.ts";
-import { releaseFolder } from "../packaging/beta-files.ts";
-import { writeWindowsFeed, type Get, type ReleaseRow } from "../packaging/site-feed.ts";
+import { makeLatestMac, releaseFolder } from "../packaging/beta-files.ts";
+import {
+  assembleSite,
+  writeWindowsFeed,
+  type Get,
+  type ReleaseRow,
+} from "../packaging/site-feed.ts";
+import {
+  NotReachable,
+  TRIAL_RECORD_NAME,
+  TRIAL_WORKFLOW,
+  type Prove,
+} from "../packaging/trial-record.ts";
 import {
   checkWindowsFeed,
   main,
@@ -217,6 +228,7 @@ describe("the site's Windows feed", () => {
       feed?: Buffer | undefined;
       signature?: Buffer | undefined;
       installer?: string | undefined;
+      record?: Buffer | undefined;
     },
     extra: Partial<ReleaseRow> = {},
   ): ReleaseRow {
@@ -238,15 +250,49 @@ describe("the site's Windows feed", () => {
         ...(files.installer !== undefined
           ? [asset(`Clawtrate-${version}-win-x64.exe`, files.installer)]
           : []),
+        ...(files.record ? [asset(TRIAL_RECORD_NAME, files.record)] : []),
       ],
       ...extra,
     };
   }
+  /** The record a passed trial of that beta leaves, or one with `change` in it. */
+  function trialOf(version: string, change: object = {}, candidate: object = {}) {
+    return Buffer.from(
+      JSON.stringify({
+        format: 1,
+        workflow: TRIAL_WORKFLOW,
+        repository: "sidebandstudio/clawtrate",
+        candidate: {
+          tag: `v${version}`,
+          version,
+          installer: {
+            name: `Clawtrate-${version}-win-x64.exe`,
+            size: INSTALLER.length,
+            sha256: SHA256,
+          },
+          ...candidate,
+        },
+        verdict: "passed",
+        oneFeedFile: { proven: true, cases: {} },
+        ...change,
+      }),
+    );
+  }
+  const TRIAL = {
+    run: "https://github.com/sidebandstudio/clawtrate/actions/runs/202/attempts/1",
+    commit: "c".repeat(40),
+  };
+  const proven: Prove = async () => ({ proven: true, ...TRIAL });
   function beta(version: string, key = release.privatePem) {
     const feed = Buffer.from(
       makeWindowsFeed({ installer: installer(version), version, releaseDate: RELEASE_DATE }),
     );
-    return { feed, signature: Buffer.from(signWindowsFeed(feed, key)), installer: INSTALLER };
+    return {
+      feed,
+      signature: Buffer.from(signWindowsFeed(feed, key)),
+      installer: INSTALLER,
+      record: trialOf(version),
+    };
   }
   /** GitHub serving each file at its release address. */
   function serving(rows: ReleaseRow[], bodies: Record<string, Buffer | string>): Get {
@@ -261,6 +307,7 @@ describe("the site's Windows feed", () => {
       [`${releaseFolder(tag)}${WINDOWS_FEED_NAME}`]: files.feed,
       [`${releaseFolder(tag)}${WINDOWS_SIGNATURE_NAME}`]: files.signature,
       [address(version)]: files.installer,
+      [`${releaseFolder(tag)}${TRIAL_RECORD_NAME}`]: files.record,
     };
   }
   let site: string;
@@ -280,14 +327,20 @@ describe("the site's Windows feed", () => {
     ];
     const get = serving(rows, { ...bodiesOf("0.2.9", older), ...bodiesOf(VERSION, newer) });
     const warnings: string[] = [];
-    const served = await writeWindowsFeed(site, get, rows, [release.publicPem], (line) =>
-      warnings.push(line),
+    const served = await writeWindowsFeed(
+      site,
+      get,
+      rows,
+      [release.publicPem],
+      (line) => warnings.push(line),
+      proven,
     );
     expect(served).toEqual({
       tag: `v${VERSION}`,
       url: address(VERSION),
       size: INSTALLER.length,
       sha256: SHA256,
+      trial: TRIAL,
     });
     const folder = join(site, "updates/channel/beta/windows");
     expect(readFileSync(join(folder, "feed.json")).equals(newer.feed)).toBe(true);
@@ -330,6 +383,7 @@ describe("the site's Windows feed", () => {
         rows,
         [release.publicPem],
         (line) => warnings.push(line),
+        proven,
       );
       expect(served?.tag).toBe("v0.2.9");
       expect(
@@ -386,5 +440,309 @@ describe("the site's Windows feed", () => {
     expect(warnings).toEqual([expect.stringContaining("not signed by a key the app takes")]);
     // The signature format is the engine feed's: one base64 Ed25519 signature and a newline.
     expect(files.signature.toString()).toMatch(/^[A-Za-z0-9+/]{86}==\n$/);
+  });
+
+  /** The site's answer with an older good beta and `newer`, and every wait it made. */
+  async function decide(
+    newer: Omit<Partial<ReturnType<typeof beta>>, "record"> & { record?: Buffer | undefined },
+    prove: Prove = proven,
+    change: (get: Get) => Get = (get) => get,
+    before = true,
+  ) {
+    const older = beta("0.2.9");
+    const files = { ...beta(VERSION), ...newer };
+    const rows = [...(before ? [windowsRow("0.2.9", older)] : []), windowsRow(VERSION, files)];
+    const bodies = { ...bodiesOf("0.2.9", older), ...bodiesOf(VERSION, files as never) };
+    const warnings: string[] = [];
+    const waits: number[] = [];
+    const served = writeWindowsFeed(
+      site,
+      change(serving(rows, bodies)),
+      rows,
+      [release.publicPem],
+      (line) => warnings.push(line),
+      prove,
+      async (ms) => void waits.push(ms),
+    );
+    return { served, warnings, waits, older };
+  }
+
+  const PASSED_OVER: Array<[string, { record?: Buffer | undefined }, Prove, string]> = [
+    ["has no trial record", { record: undefined }, proven, "it carries no trial record"],
+    [
+      "failed its trial",
+      { record: trialOf(VERSION, { verdict: "failed" }) },
+      proven,
+      "its upgrade trial did not pass",
+    ],
+    [
+      "has another version's trial",
+      { record: trialOf("0.2.9") },
+      proven,
+      "its trial record is of another version",
+    ],
+    [
+      "has the trial of an installer of another size",
+      {
+        record: trialOf(
+          VERSION,
+          {},
+          {
+            installer: {
+              name: `Clawtrate-${VERSION}-win-x64.exe`,
+              size: INSTALLER.length + 1,
+              sha256: SHA256,
+            },
+          },
+        ),
+      },
+      proven,
+      "its trial record is of another installer",
+    ],
+    [
+      "has the trial of an installer with other bytes",
+      {
+        record: trialOf(
+          VERSION,
+          {},
+          {
+            installer: {
+              name: `Clawtrate-${VERSION}-win-x64.exe`,
+              size: INSTALLER.length,
+              sha256: "0".repeat(64),
+            },
+          },
+        ),
+      },
+      proven,
+      "its trial record is of another installer",
+    ],
+    [
+      "has a trial that did not prove the one feed file",
+      { record: trialOf(VERSION, { oneFeedFile: { proven: false, cases: {} } }) },
+      proven,
+      "did not prove that the app reads the one feed file",
+    ],
+    [
+      "has a record from before the one feed file was asked about",
+      { record: trialOf(VERSION, { oneFeedFile: undefined }) },
+      proven,
+      "did not prove that the app reads the one feed file",
+    ],
+    [
+      "has a record GitHub's proof is not for",
+      {},
+      async (record) =>
+        record.includes(`"v${VERSION}"`)
+          ? { proven: false, why: "GitHub holds no proof that the trial made its record" }
+          : { proven: true, ...TRIAL },
+      "GitHub holds no proof that the trial made its record",
+    ],
+  ];
+
+  it.each(PASSED_OVER)(
+    "#5499: a beta that %s is passed over for the one before it, by name and reason",
+    async (_name, newer, prove, why) => {
+      const { served, warnings, waits, older } = await decide(newer, prove);
+      expect((await served)?.tag).toBe("v0.2.9");
+      expect(
+        readFileSync(join(site, "updates/channel/beta/windows/feed.json")).equals(older.feed),
+      ).toBe(true);
+      expect(warnings).toEqual([
+        expect.stringContaining(`The Windows files of v${VERSION} are passed over: `),
+      ]);
+      expect(warnings[0]).toContain(why);
+      // A certain no is not asked again.
+      expect(waits).toEqual([]);
+    },
+  );
+
+  it.each(PASSED_OVER)(
+    "#5499: with no beta before it, one that %s leaves no Windows feed",
+    async (_name, newer, prove, why) => {
+      const { served, warnings } = await decide(newer, prove, undefined, false);
+      expect(await served).toBeNull();
+      expect(warnings).toEqual([expect.stringContaining(why)]);
+      expect(existsSync(join(site, "updates"))).toBe(false);
+    },
+  );
+
+  it("#5499: when GitHub's check of a record gives no answer three times, nothing is served, not even the beta before it", async () => {
+    let asked = 0;
+    const { served, warnings, waits } = await decide({}, async () => {
+      asked += 1;
+      throw new NotReachable("GitHub's proofs could not be read: HTTP 503");
+    });
+    await expect(served).rejects.toThrow(NotReachable);
+    await expect(served).rejects.toThrow(
+      new RegExp(`trial record of v${VERSION} .*nothing deploys.*Run the Site workflow again.*503`),
+    );
+    expect(asked).toBe(3);
+    expect(waits).toHaveLength(2);
+    expect(warnings).toEqual([]);
+    expect(existsSync(join(site, "updates"))).toBe(false);
+  });
+
+  it("#5499: a check that answers on the third try serves the beta", async () => {
+    let asked = 0;
+    const { served, warnings } = await decide({}, async () => {
+      if ((asked += 1) < 3) throw new NotReachable("HTTP 503");
+      return { proven: true, ...TRIAL };
+    });
+    expect((await served)?.tag).toBe(`v${VERSION}`);
+    expect(warnings).toEqual([]);
+  });
+
+  it("#5499: a record that is listed and can't be downloaded stops the site as well", async () => {
+    const at = `${releaseFolder(`v${VERSION}`)}${TRIAL_RECORD_NAME}`;
+    const { served, waits } = await decide(
+      {},
+      proven,
+      (get) => async (url, headers) =>
+        url === at ? new Response("", { status: 503 }) : get(url, headers),
+    );
+    await expect(served).rejects.toThrow(/nothing deploys.*answered 503/);
+    expect(waits).toHaveLength(2);
+  });
+
+  describe("the whole site", () => {
+    const MAC = "0.3.1";
+    const ZIP = "zip bytes";
+    const digest = (body: string | Buffer, as: "sha256" | "sha512") =>
+      createHash(as)
+        .update(body)
+        .digest(as === "sha256" ? "hex" : "base64");
+    /** A Mac beta, newer than the Windows ones, that the site can be assembled from. */
+    function mac() {
+      const url = (key: string) => `${releaseFolder(`v${MAC}`)}Clawtrate-${MAC}-${key}.zip`;
+      const file = (key: string) => ({
+        url: url(key),
+        size: ZIP.length,
+        sha512: digest(ZIP, "sha512"),
+      });
+      const zip = (key: string) => ({ url: url(key), sha256: digest(ZIP, "sha256") });
+      const bodies: Record<string, string> = {
+        "feed.json": JSON.stringify({
+          format: 1,
+          track: "nightly",
+          version: MAC,
+          releaseDate: RELEASE_DATE,
+          files: { "mac-arm64": file("mac-arm64"), "mac-x64": file("mac-x64") },
+        }),
+        "latest-mac.json": JSON.stringify(
+          makeLatestMac(MAC, "TEAMID1234", {
+            "mac-arm64": zip("mac-arm64"),
+            "mac-x64": zip("mac-x64"),
+            "win-x64": undefined,
+          }),
+        ),
+        [`Clawtrate-${MAC}-mac-arm64.zip`]: ZIP,
+        [`Clawtrate-${MAC}-mac-x64.zip`]: ZIP,
+      };
+      const at = (name: string) => `${releaseFolder(`v${MAC}`)}${name}`;
+      const row: ReleaseRow = {
+        tag_name: `v${MAC}`,
+        draft: false,
+        prerelease: true,
+        assets: Object.entries(bodies).map(([name, body]) => ({
+          name,
+          size: body.length,
+          digest: `sha256:${digest(body, "sha256")}`,
+          state: "uploaded",
+          browser_download_url: at(name),
+        })),
+      };
+      return {
+        row,
+        bodies: Object.fromEntries(Object.entries(bodies).map(([name, body]) => [at(name), body])),
+      };
+    }
+    /** Assembles the site from GitHub's releases as they stand, and what it says of Windows. */
+    let deploys = 0;
+    async function deploy(rows: ReleaseRow[], bodies: Record<string, Buffer | string>, prove: Prove) {
+      const source = join(site, "source");
+      mkdirSync(join(source, "download/mac"), { recursive: true });
+      mkdirSync(join(source, "download/windows"), { recursive: true });
+      writeFileSync(join(source, "index.html"), "home");
+      writeFileSync(join(source, "download/mac/index.html"), "Mac __CLAWTRATE_BETA_VERSION__");
+      writeFileSync(
+        join(source, "download/windows/index.html"),
+        "<!-- windows-installer -->Beta __CLAWTRATE_WINDOWS_VERSION__<!-- /windows-installer -->" +
+          "<!-- windows-none -->None yet<!-- /windows-none -->",
+      );
+      writeFileSync(join(source, "install.sh"), 'CLAWTRATE_TEAM_ID="TEAMID1234"\n');
+      const beside = mac();
+      const all = [beside.row, ...rows];
+      const files = serving(all, { ...beside.bodies, ...bodies });
+      const output = join(site, `output-${(deploys += 1)}`);
+      const get: Get = async (url, headers) =>
+        url.startsWith("https://api.github.com/")
+          ? new Response(JSON.stringify(all))
+          : files(url, headers);
+      const done = assembleSite(
+        source,
+        output,
+        get,
+        undefined,
+        null,
+        [release.publicPem],
+        undefined,
+        prove,
+        async () => {},
+      );
+      const read = (path: string) =>
+        existsSync(join(output, path)) ? readFileSync(join(output, path), "utf8") : null;
+      return {
+        done,
+        output,
+        after: () => ({
+          mac: read("download/mac/index.html"),
+          page: read("download/windows/index.html"),
+          feed: (JSON.parse(read("updates/channel/beta/windows/feed.json") ?? "{}") as object & {
+            version?: string;
+          }).version,
+        }),
+      };
+    }
+
+    it("#5499: a withdrawn beta, or one whose record is taken away, leaves the feed and the download page together", async () => {
+      const older = beta("0.2.9");
+      const newer = beta(VERSION);
+      const bodies = { ...bodiesOf("0.2.9", older), ...bodiesOf(VERSION, newer) };
+      const good = windowsRow("0.2.9", older);
+      const look = async (rows: ReleaseRow[]) => {
+        const { done, after } = await deploy(rows, bodies, proven);
+        await done;
+        return after();
+      };
+      const before = `Mac ${MAC}`;
+      expect(await look([good, windowsRow(VERSION, newer)])).toEqual({
+        mac: before,
+        page: `Beta ${VERSION}`,
+        feed: VERSION,
+      });
+      const earlier = { mac: before, page: "Beta 0.2.9", feed: "0.2.9" };
+      expect(await look([good, windowsRow(VERSION, newer, { draft: true })])).toEqual(earlier);
+      expect(await look([good, windowsRow(VERSION, { ...newer, record: undefined })])).toEqual(
+        earlier,
+      );
+      // With nothing good left, there is no Windows feed at all and the page says so.
+      const none = { mac: before, page: "None yet", feed: undefined };
+      expect(await look([windowsRow(VERSION, newer, { draft: true })])).toEqual(none);
+      expect(await look([windowsRow(VERSION, { ...newer, record: undefined })])).toEqual(none);
+    });
+
+    it("#5499: when GitHub's check can't be reached the site assembles nothing, for the Mac or Windows", async () => {
+      const files = beta(VERSION);
+      const { done, output } = await deploy(
+        [windowsRow(VERSION, files)],
+        bodiesOf(VERSION, files),
+        async () => {
+          throw new NotReachable("HTTP 503");
+        },
+      );
+      await expect(done).rejects.toThrow("nothing deploys and the site stays as it is");
+      expect(existsSync(output)).toBe(false);
+    });
   });
 });

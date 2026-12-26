@@ -9,7 +9,9 @@ name: Windows beta trial
 # Windows Beta feed's host name leads to a local server through the hosts file, with a throwaway
 # root in the machine's trusted roots. It publishes nothing. Each attempt leaves its own result
 # record, the `windows-beta-trial-result-<attempt>` artifact (apps/desktop/packaging/windows-trial.ts),
-# whose verdict is `passed` only when all five cases passed.
+# whose verdict is `passed` only when all five cases passed. Only then does a job of its own, which
+# runs no code from the repository, record GitHub's provenance for that file. The site serves a
+# Windows beta only with that record on its release and that provenance (trial-record.ts beside it).
 #
 #   gh workflow run windows-beta-trial.yml -f build-run=<run> -f build-attempt=<attempt> \
 #     -f predecessor=v<version> [-f predecessor-run=<run> -f predecessor-attempt=<attempt>] \
@@ -238,6 +240,9 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      sha256: ${{ steps.record.outputs.sha256 }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -269,7 +274,9 @@ jobs:
               "$(jq -r --argjson id "$id" '.[] | select(.id == $id) | .digest' "$RUNNER_TEMP/artifacts.json")"
             unzip -p "$RUNNER_TEMP/cases/$id.zip" '*.json' > "$RUNNER_TEMP/cases/$id/result.json"
           done
-      - name: Write the record
+      # It fails for a trial that did not pass, and then nothing attests the record.
+      - id: record
+        name: Write the record
         env:
           CANDIDATE: ${{ needs.inputs.outputs.candidate }}
           PREDECESSOR: ${{ needs.inputs.outputs.predecessor }}
@@ -281,10 +288,40 @@ jobs:
           CASES_DIR="$RUNNER_TEMP/cases"
           export JOBS_BY_ATTEMPT ARTIFACT_ROWS CASES_DIR
           node apps/desktop/packaging/windows-trial.ts record windows-beta-trial-result.json
-      - if: always()
+          echo "sha256=$(sha256sum windows-beta-trial-result.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - id: upload
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: windows-beta-trial-result-${{ github.run_attempt }}
           path: windows-beta-trial-result.json
           if-no-files-found: error
           retention-days: 90
+
+  # Provenance for a passed trial's record, by a job that runs no code from the repository: it
+  # downloads the record by its artifact ID, checks its bytes against the ones written, and attests it.
+  attest:
+    name: Attest the result record
+    needs: record
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.record.outputs.artifact-id }}
+          path: ${{ runner.temp }}/record
+      - name: Check the record is the one the trial wrote
+        env:
+          SHA256: ${{ needs.record.outputs.sha256 }}
+        run: |
+          test "$(find "$RUNNER_TEMP/record" -type f | wc -l)" -eq 1
+          file=$(find "$RUNNER_TEMP/record" -type f -name windows-beta-trial-result.json)
+          test "$(sha256sum "$file" | cut -d' ' -f1)" = "$SHA256"
+          echo "SUBJECT=$file" >> "$GITHUB_ENV"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: ${{ env.SUBJECT }}

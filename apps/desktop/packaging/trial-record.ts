@@ -1,0 +1,186 @@
+// What the site needs of a Windows beta's trial record (site-feed.ts): its name on the release, the
+// few fields that decide whether that beta goes out, and GitHub's own proof that the trial workflow
+// made the file, on main. windows-trial.ts writes the record, and the workflow's last job attests it.
+// The Site workflow loads this file with nothing installed, so it loads no package.
+//
+// The proof is checked with `gh`, in three steps, so that "there is no proof" or "the proof fails" is
+// never mistaken for "GitHub did not answer". The first two fetch: GitHub's proofs of these exact
+// bytes, and the roots they are checked against. The third checks one against the other and needs no
+// network. Only an answer known to mean no counts as one. Anything else is `NotReachable`: the site
+// then deploys nothing and stays as it is.
+
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { REPOSITORY } from "./beta-files.ts";
+
+/** The workflow that tries a Windows beta. GitHub's proof of a record names this file. */
+export const TRIAL_WORKFLOW = ".github/workflows/windows-beta-trial.yml";
+/** The trial's record, as the workflow writes it and as the beta's release carries it. */
+export const TRIAL_RECORD_NAME = "windows-beta-trial-result.json";
+/** The record's format. The site keeps reading every format a beta it serves has. */
+export const TRIAL_RECORD_FORMAT = 1;
+
+/** The one ref whose copy of the workflow counts: a run from another branch proves nothing. */
+const TRIAL_REF = "refs/heads/main";
+
+/** A beta as its release holds it: what its trial record must name. */
+export interface TriedBeta {
+  tag: string;
+  version: string;
+  installer: { name: string; size: number; sha256: string };
+}
+
+const fields = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+
+/**
+ * Throws, saying why, unless `record` is a passed trial of exactly this beta and installer that also
+ * proved the one feed file the site serves. It takes the record's own verdict and proof and never
+ * works them out again from today's list of cases, so a later case doesn't fail an older record.
+ */
+export function checkTrialRecord(record: Buffer, beta: TriedBeta): void {
+  let read: Record<string, unknown>;
+  try {
+    read = fields(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(record)));
+  } catch {
+    throw new Error("its trial record is not JSON");
+  }
+  if (
+    read.format !== TRIAL_RECORD_FORMAT ||
+    read.workflow !== TRIAL_WORKFLOW ||
+    read.repository !== REPOSITORY
+  )
+    throw new Error("its trial record is not one the Windows upgrade trial writes");
+  if (read.verdict !== "passed") throw new Error("its upgrade trial did not pass");
+  const candidate = fields(read.candidate);
+  if (candidate.tag !== beta.tag || candidate.version !== beta.version)
+    throw new Error("its trial record is of another version");
+  const installer = fields(candidate.installer);
+  if (
+    installer.name !== beta.installer.name ||
+    installer.size !== beta.installer.size ||
+    installer.sha256 !== beta.installer.sha256
+  )
+    throw new Error("its trial record is of another installer");
+  if (fields(read.oneFeedFile).proven !== true)
+    throw new Error("its trial did not prove that the app reads the one feed file");
+}
+
+/** GitHub gave no answer that can be trusted to mean yes or no. */
+export class NotReachable extends Error {}
+
+/** The trial run GitHub's proof names, or why the proof does not hold. */
+export type Proof = { proven: true; run: string; commit: string } | { proven: false; why: string };
+/** Asks for the proof of a record's exact bytes. Throws when that can't be told. */
+export type Prove = (record: Buffer) => Promise<Proof>;
+
+/** One `gh` command, run in `cwd`. `status` is null when it did not start or did not end in time. */
+export type Gh = (
+  args: readonly string[],
+  cwd: string,
+) => { status: number | null; stdout: string; stderr: string };
+
+const gh: Gh = (args, cwd) => {
+  const ran = spawnSync("gh", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 30_000,
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  return {
+    status: ran.error ? null : ran.status,
+    stdout: ran.stdout ?? "",
+    stderr: ran.error ? String(ran.error.message) : (ran.stderr ?? ""),
+  };
+};
+
+/**
+ * How `gh attestation verify` says that it read the proofs and none holds: the signature, the file or
+ * the workflow is another, a fact in the certificate is another, or it is no build provenance.
+ */
+const REFUSED =
+  /^(?:Error: )?(verifying with issuer .+|expected \S+ to be .+, got .*|no attestations found with predicate type.*)$/m;
+
+/** GitHub's proof that the trial workflow on main, on GitHub's own runner, made these exact bytes. */
+export async function proveTrialRecord(record: Buffer, run: Gh = gh): Promise<Proof> {
+  const dir = mkdtempSync(join(tmpdir(), "clawtrate-trial-record-"));
+  const cannotTell = (step: string, said: { stdout: string; stderr: string }): never => {
+    const words = `${said.stderr}\n${said.stdout}`
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean);
+    throw new NotReachable(`${step}: ${words?.slice(0, 300) ?? "gh said nothing"}`);
+  };
+  try {
+    writeFileSync(join(dir, TRIAL_RECORD_NAME), record);
+    const fetched = run(
+      ["attestation", "download", TRIAL_RECORD_NAME, "--repo", REPOSITORY, "--limit", "100"],
+      dir,
+    );
+    if (fetched.status !== 0) cannotTell("GitHub's proofs could not be read", fetched);
+    // gh names the file after the digest, with "-" for ":" on Windows.
+    const digest = createHash("sha256").update(record).digest("hex");
+    const proofs = readdirSync(dir).find((name) => name.endsWith(`${digest}.jsonl`));
+    if (!proofs) {
+      if (/^No attestations found for /m.test(`${fetched.stdout}\n${fetched.stderr}`))
+        return { proven: false, why: "GitHub holds no proof that the trial made its record" };
+      return cannotTell("GitHub's proofs could not be read", fetched);
+    }
+    const roots = run(["attestation", "trusted-root"], dir);
+    if (roots.status !== 0 || !roots.stdout.trim())
+      cannotTell("The roots of GitHub's proofs could not be read", roots);
+    writeFileSync(join(dir, "trusted-root.jsonl"), roots.stdout);
+    const checked = run(
+      [
+        "attestation",
+        "verify",
+        TRIAL_RECORD_NAME,
+        "--repo",
+        REPOSITORY,
+        "--bundle",
+        proofs,
+        "--custom-trusted-root",
+        "trusted-root.jsonl",
+        "--cert-identity",
+        `https://github.com/${REPOSITORY}/${TRIAL_WORKFLOW}@${TRIAL_REF}`,
+        "--source-ref",
+        TRIAL_REF,
+        "--deny-self-hosted-runners",
+        "--format",
+        "json",
+      ],
+      dir,
+    );
+    if (checked.status === 1) {
+      const refused = REFUSED.exec(checked.stderr);
+      if (refused)
+        return {
+          proven: false,
+          why: `GitHub's proof of its trial record is not the trial's own on main (gh: ${refused[1]!.trim()})`,
+        };
+    }
+    if (checked.status !== 0) cannotTell("GitHub's proof could not be checked", checked);
+    try {
+      const [first] = JSON.parse(checked.stdout) as Array<{
+        verificationResult: {
+          signature: {
+            certificate: { runInvocationURI: string; sourceRepositoryDigest: string };
+          };
+        };
+      }>;
+      const { runInvocationURI, sourceRepositoryDigest } =
+        first!.verificationResult.signature.certificate;
+      return { proven: true, run: runInvocationURI, commit: sourceRepositoryDigest };
+    } catch {
+      return cannotTell("gh's answer about GitHub's proof could not be read", {
+        stdout: "",
+        stderr: checked.stderr,
+      });
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}

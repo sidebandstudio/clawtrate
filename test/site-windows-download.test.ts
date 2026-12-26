@@ -13,6 +13,10 @@ const BETA: WindowsBeta = {
   url: "https://github.com/sidebandstudio/clawtrate/releases/download/v0.3.0/Clawtrate-0.3.0-win-x64.exe",
   size: 113_258_536,
   sha256: "e".repeat(64),
+  trial: {
+    run: "https://github.com/sidebandstudio/clawtrate/actions/runs/202/attempts/1",
+    commit: "c".repeat(40),
+  },
 };
 /** The page's words, without its markup. */
 const words = (html: string) =>
