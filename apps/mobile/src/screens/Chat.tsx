@@ -3196,30 +3196,33 @@ export function Chat({
               focusAt={focusAt}
               outside={outside}
               replyPreview={
+                // Until the chat is read, as when it opens again, its question may still be open.
                 previewId && secret && !answering ? (
-                  <View
-                    testID="secret-closed"
-                    style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
-                  >
+                  ready && (
                     <View
-                      accessible
-                      accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
-                      style={{ flex: 1 }}
+                      testID="secret-closed"
+                      style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
                     >
-                      <Txt size={S["text-sm"]} weight="medium">
-                        {CLOSED_SECRET.title}
-                      </Txt>
-                      <Txt size={S["text-sm"]} color="text-muted">
-                        {CLOSED_SECRET.text}
-                      </Txt>
+                      <View
+                        accessible
+                        accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
+                        style={{ flex: 1 }}
+                      >
+                        <Txt size={S["text-sm"]} weight="medium">
+                          {CLOSED_SECRET.title}
+                        </Txt>
+                        <Txt size={S["text-sm"]} color="text-muted">
+                          {CLOSED_SECRET.text}
+                        </Txt>
+                      </View>
+                      <Button
+                        testID="secret-clear"
+                        small
+                        label="Clear"
+                        onPress={() => drafts.set(draftKey, "")}
+                      />
                     </View>
-                    <Button
-                      testID="secret-clear"
-                      small
-                      label="Clear"
-                      onPress={() => drafts.set(draftKey, "")}
-                    />
-                  </View>
+                  )
                 ) : previewId ? (
                   <ReplyBar
                     answer={

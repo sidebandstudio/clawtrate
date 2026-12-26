@@ -50,6 +50,7 @@ const native = vi.hoisted(() => ({
   window: { width: 390, height: 844, fontScale: 1, scale: 3 },
   announced: [] as string[],
   focused: [] as string[],
+  alert: vi.fn(),
   gatewayRead: vi.fn(),
   sheet: [] as Array<{ options: string[]; choose: (index: number) => void }>,
 }));
@@ -61,6 +62,7 @@ vi.mock("react-native", async () => ({
   ScrollView: "ScrollView",
   Pressable: "Pressable",
   TextInput: "TextInput",
+  Alert: { alert: native.alert },
   Keyboard: {
     dismiss: () => {},
     addListener: (name: string, listener: (event: object) => void) => {
@@ -166,6 +168,7 @@ beforeEach(() => {
   native.window = { width: 390, height: 844, fontScale: 1, scale: 3 };
   native.announced = [];
   native.focused = [];
+  native.alert.mockClear();
   stubAnimationFrames();
 });
 
@@ -1362,6 +1365,25 @@ describe("a task's files on iPhone, on the engine", () => {
     expect(chat.props.accessibilityElementsHidden).toBe(false);
     await waitForScreen(() => native.focused.at(-1) === "chat-more");
     expect(scroll.scrollTo).not.toHaveBeenCalled();
+  });
+
+  it("#1862: a More choice saved before the connection changed cannot open Task details", async () => {
+    const { chat, drawn } = await setup();
+    const { offer, rows } = one(drawn, "chat-more").props.menu;
+    expect(rows).toContainEqual(expect.objectContaining({ id: "details", title: "Task details" }));
+    await act(async () => {
+      chat.me.client.store.update((state) => ({
+        ...state,
+        connection: { ...state.connection, target: state.connection.target + 1 },
+      }));
+    });
+    const more = one(drawn, "chat-more");
+    expect(more.props.menu.offer).not.toBe(offer);
+    await act(async () => more.props.onChoose({ nativeEvent: { id: "details", offer } }));
+    expect(native.alert).toHaveBeenCalledExactlyOnceWith(
+      expect.stringContaining("This task changed"),
+    );
+    expect(all(drawn, "task-info")).toHaveLength(0);
   });
 
   it("drops a result from a reader that left, and closes task info when the connection changes", async () => {

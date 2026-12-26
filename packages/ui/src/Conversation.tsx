@@ -3046,6 +3046,12 @@ export function Conversation({
   useEffect(() => {
     const gone = lastFocus.current;
     if (!gone || gone.isConnected) return;
+    // Search handles focus in the press. Forget the old chat's control even if
+    // the result opened later, once its history loaded.
+    if (revealing) {
+      lastFocus.current = null;
+      return;
+    }
     const active = document.activeElement;
     if (active && active !== document.body) return;
     lastFocus.current = null;

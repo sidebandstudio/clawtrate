@@ -204,6 +204,8 @@ export class CodexAdapter implements AgentAdapter {
           : undefined;
       let session: CodexSession;
       try {
+        // A Stop can come while that server starts.
+        input.signal?.throwIfAborted();
         session = this.#start(input, codex, held, asking);
       } catch (error) {
         asking?.close();

@@ -22,6 +22,7 @@ export function useRunNow(
   covered: boolean,
   /** The connection the page was drawn on, or null once the routine is gone. */
   connection: string | null,
+  refreshHistory?: () => void,
 ) {
   const { client, send, redact } = useRuntime();
   // A note belongs to the connection it was asked on: a late answer from another one never shows.
@@ -66,6 +67,11 @@ export function useRunNow(
     sending.current = null;
     switch (result.status) {
       case "started":
+        if (result.retried) {
+          setNote(null);
+          refreshHistory?.();
+          return true;
+        }
         setNote({ status: "queued", lastRunAt: routine?.lastRunAt ?? null });
         return true;
       case "already-running":

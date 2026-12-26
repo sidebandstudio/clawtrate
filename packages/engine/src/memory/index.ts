@@ -16,6 +16,7 @@ import {
 } from "./items.ts";
 import type { KeptItem } from "./rows.ts";
 import {
+  folderIdentity,
   MEMORY_ARCHIVE_FILE,
   PROFILE_FILE,
   readBotFile,
@@ -28,7 +29,10 @@ import {
   asMessage,
   BotError,
   codeOf,
+  FILE_HELD,
+  FILE_MAY_BE_HELD,
   hashText,
+  idAt,
   PLAIN_NAME,
   readFile,
   walk,
@@ -65,6 +69,60 @@ export interface MemoryPlace {
   readonly cantNote?: (taskId: string) => string | undefined;
   /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
   saving?(file: string, scope: MemoryScope, save: () => void): void;
+}
+
+/** An app save can wait for a file. Only its synchronous call sees this check. */
+export interface SaveCheck {
+  bot(place: MemoryPlace, botId: string): boolean;
+  candidates(keys: string[], archive?: string): Set<string>;
+  reserve(key: string, archive?: string): void;
+}
+const saveChecks = new WeakMap<EngineRecord, SaveCheck>();
+
+/** A skill save reads the file before sending its write. Pin the bot for that read too. */
+export function saveBotMatches(place: MemoryPlace, botId: string): boolean {
+  return saveChecks.get(place.record)?.bot(place, botId) ?? true;
+}
+
+function appSave(place: MemoryPlace, botId: string): SaveCheck | undefined {
+  if (botId && !saveBotMatches(place, botId)) throw new BotError("not-found", "no such bot");
+  return saveChecks.get(place.record);
+}
+
+export function withSaveCheck<T>(record: EngineRecord, check: SaveCheck, call: () => T): T {
+  const previous = saveChecks.get(record);
+  saveChecks.set(record, check);
+  try {
+    return call();
+  } finally {
+    if (previous) saveChecks.set(record, previous);
+    else saveChecks.delete(record);
+  }
+}
+
+export const SETTINGS_UNVERIFIED =
+  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
+
+/** A later attempt needs both the original bot record and the same, still identifiable folder. */
+export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () => boolean {
+  const row = record.view((state) => state.bot(id));
+  let folder;
+  try {
+    folder = idAt(join(botsRoot, id));
+  } catch {
+    return () => false;
+  }
+  if (!row || !folder?.isDirectory()) return () => false;
+  const { createdAt, botSequence } = row;
+  return () => {
+    const now = record.view((state) => state.bot(id));
+    if (now?.botSequence !== botSequence || now.createdAt !== createdAt) return false;
+    // folderIdentity compares the original device and file number before reading the settings.
+    const identity = folderIdentity(botsRoot, { id, createdAt }, id, folder);
+    if (identity === "unverified")
+      throw new BotError("unavailable", asMessage(SETTINGS_UNVERIFIED));
+    return identity === "own";
+  };
 }
 
 /** Why a device that isn't the owner's can't change the person's profile. */
@@ -904,12 +962,13 @@ export function replace(
   return undefined;
 }
 
-/** Takes `line` out of `file`'s archive again; left there, a second Undo answers as it can. */
-function dropEntry(place: MemoryPlace, botId: string, file: MemoryFile, line: string): void {
+/** Whether the archive no longer holds the entry for a change that failed. */
+function dropEntry(place: MemoryPlace, botId: string, file: MemoryFile, line: string): boolean {
   try {
     changeArchive(place, botId, archiveOf(file), (text) => withoutLine(text, line));
+    return true;
   } catch {
-    // Left in the archive.
+    return false;
   }
 }
 
@@ -1435,6 +1494,7 @@ export function addItem(
   if (scope === "task" && (taskId === undefined || !own(taskId))) {
     throw new BotError("not-found", "that conversation is gone");
   }
+  appSave(place, botId)?.reserve(keyOf(botId, fileFor(scope, taskId ?? "")));
   const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
   remember(place, botId, taskId ?? "", scope, text, source, at);
 }
@@ -1452,8 +1512,16 @@ export function changeItem(
   files = filesOf(place, botId),
 ): void {
   const line = text === null ? null : itemText(text);
+  // A lock can prevent reading the item. Once a file is ruled out, a later save there
+  // may add the same words again. Never return to that file on a retry.
+  const save = appSave(place, botId);
+  const remaining = save?.candidates(
+    files.map((file) => keyOf(botId, file)),
+    line !== null && botId ? keyOf(botId, BOT_ARCHIVE) : undefined,
+  );
   for (const file of files) {
     const key = keyOf(botId, file);
+    if (remaining && !remaining.has(key)) continue;
     let found = false;
     let entry: string | undefined;
     try {
@@ -1470,7 +1538,10 @@ export function changeItem(
           // A person can change a link and then put it back. Each edit supersedes the bot's
           // correction even if its words stay the same.
           if (line !== null && now !== undefined && next !== content) {
+            save?.reserve(key, keyOf(botId, archiveOf(file)));
             entry = recordReplaced(place, botId, file, item.text, now, PERSON, at);
+          } else {
+            save?.reserve(key);
           }
           return next;
         },
@@ -1478,10 +1549,22 @@ export function changeItem(
         at,
       );
     } catch (error) {
-      if (entry !== undefined) dropEntry(place, botId, file, entry);
+      // Replaying a held save after a failed rollback would add the same archive entry twice.
+      if (
+        entry !== undefined &&
+        !dropEntry(place, botId, file, entry) &&
+        error instanceof BotError &&
+        (error.message === asMessage(FILE_HELD) || error.message === asMessage(FILE_MAY_BE_HELD))
+      ) {
+        throw new BotError(
+          "unavailable",
+          "the memory didn't change, but its archive still has a copy. Close any program using either file and try again",
+        );
+      }
       throw error;
     }
     if (found) return;
+    remaining?.delete(key);
   }
   const theirs = shutFrom(place);
   if (
@@ -1554,6 +1637,7 @@ export function writtenByPerson<T>(
   write: () => T,
 ): T {
   const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
+  appSave(place, botId)?.reserve(file ? keyOf(botId, file) : `bot/${botId}/${path}`);
   if (file === undefined) return write();
   heldNotes(place, file);
   try {

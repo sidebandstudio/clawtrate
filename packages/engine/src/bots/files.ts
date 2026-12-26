@@ -56,6 +56,10 @@ export type { BotErrorCode };
 export const asMessage = (sentence: string): string =>
   `${sentence.charAt(0).toLowerCase()}${sentence.slice(1, -1)}`;
 
+export const FILE_HELD = "Another program has this file open. Close it and try again.";
+export const FILE_MAY_BE_HELD =
+  "Another program may have this file open. Close it and try again, or check your permission to edit it.";
+
 export class BotError extends Error {
   readonly code: BotErrorCode;
   /** The name of the bot's file it is about, for a copy that fails to say which. */
@@ -326,6 +330,7 @@ function openPlainFile<T>(
   } catch (error) {
     if (codeOf(error) === "ENOENT") return undefined;
     if (codeOf(error) === "ELOOP") throw new BotError("invalid", "not a plain file");
+    if (codeOf(error) === "EBUSY") throw new BotError("unavailable", asMessage(FILE_HELD));
     throw error;
   }
   try {
@@ -580,6 +585,13 @@ export function writeFile(
     } catch (error) {
       // A rename that found no file at the random name went through a folder that changed.
       confirm(folders);
+      if (entry !== undefined) {
+        const code = codeOf(error);
+        if (code === "EBUSY") throw new BotError("unavailable", asMessage(FILE_HELD));
+        if (code === "EACCES" || code === "EPERM") {
+          throw new BotError("unavailable", asMessage(FILE_MAY_BE_HELD));
+        }
+      }
       throw error;
     }
     confirm(folders);
