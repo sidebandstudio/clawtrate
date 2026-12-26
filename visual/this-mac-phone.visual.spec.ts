@@ -44,6 +44,9 @@ async function sheet(page: Page, wifi: string, theme: Theme) {
   return shown;
 }
 
+const UNREADABLE =
+  "Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.";
+
 const LEADS = /^It leads to homelab on your Wi-Fi\. Expires at .+\.$/;
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
@@ -261,6 +264,59 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
       });
 
+      test("#5752: the engine's key can't be read: Try again is the main button and says that it tried, Make a new key asks first, and the next try makes the code", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "key-unreadable", theme);
+        const why = shown.getByTestId("wifi-problem");
+        const again = shown.getByRole("button", { name: "Try again" });
+        const newKey = shown.getByRole("button", { name: "Make a new key" });
+        await expect(why).toHaveText(UNREADABLE);
+        await expect(again).toBeFocused();
+        await expect(again).toHaveAttribute("data-variant", "primary");
+        await picture(page, name("key-unreadable"));
+        await hold(page);
+        await page.keyboard.press("Enter");
+        await expect(shown.getByRole("button", { name: "Turning on…" })).toBeFocused();
+        await expect(newKey).toHaveCount(0);
+        await release(page);
+        await expect(why).toHaveText(`Tried again, with the same result. ${UNREADABLE}`);
+        await expect(again).toBeFocused();
+        await picture(page, name("key-tried-again"));
+        await newKey.click();
+        const ask = page.getByRole("alertdialog", { name: "Make a new key?" });
+        await expect(ask.getByRole("button", { name: "Cancel" })).toBeFocused();
+        await page.keyboard.press("Enter");
+        await expect(ask).toHaveCount(0);
+        await expect(newKey).toBeFocused();
+        await again.click();
+        await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+      });
+
+      test("#5752: after Make a new key under Try again, the keyboard is on the button that makes the code", async ({
+        page,
+      }) => {
+        const shown = await sheet(page, "key-unreadable", theme);
+        await shown.getByRole("button", { name: "Make a new key" }).click();
+        const ask = page.getByRole("alertdialog", { name: "Make a new key?" });
+        // The key is made, and the code it then asks for is held.
+        await page.evaluate(() => {
+          type Host = { invoke(command: { type: string }): Promise<unknown>; hold(): void };
+          const fixture = (window as unknown as { clawtrateFixture: Host }).clawtrateFixture;
+          const invoke = fixture.invoke.bind(fixture);
+          fixture.invoke = (command) => {
+            if (command.type === "phoneWifiCode") fixture.hold();
+            return invoke(command);
+          };
+        });
+        await ask.getByRole("button", { name: "Make a new key" }).click();
+        await expect(ask).toHaveCount(0);
+        // The engine listens again by itself once it has a key.
+        await expect(shown.getByRole("button", { name: "Making a code…" })).toBeFocused();
+        await release(page);
+        await expect(shown.getByTestId("phone-leads")).toHaveText(LEADS);
+      });
+
       test("Sharing: the Wi-Fi as its own line, with Turn off sharing…", async ({ page }) => {
         const settings = await computer(page, "on", theme);
         const card = settings.getByTestId("this-mac-sharing");
@@ -448,6 +504,28 @@ test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing c
         await ask.getByRole("button", { name: "Try again" }).click();
         await expect(ask).toHaveCount(0);
         await expect(card.getByText("Reachable on your Wi-Fi")).toBeVisible();
+      });
+
+      test("#5752: its key can't be read: Try again says that it tried, and the Wi-Fi is on once the key can be read", async ({
+        page,
+      }) => {
+        const settings = await computer(page, "key-unreadable", "dark");
+        const card = settings.getByTestId("this-mac-sharing");
+        await expect(card.getByRole("button")).toHaveText([
+          "Try again",
+          "Make a new key",
+          "Turn off sharing…",
+        ]);
+        const again = card.getByRole("button", { name: "Try again" });
+        await again.click();
+        await expect(
+          card.getByRole("alert").getByText(`Tried again, with the same result. ${UNREADABLE}`),
+        ).toBeVisible();
+        await expect(again).toBeFocused();
+        await picture(page, `this-mac-phone-sharing-key-tried-again-dark-${size.name}.png`);
+        await again.click();
+        // The button is gone: the keyboard is on the line that says it is on.
+        await expect(card.getByText("Reachable on your Wi-Fi")).toBeFocused();
       });
     });
 });

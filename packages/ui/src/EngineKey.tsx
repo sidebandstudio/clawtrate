@@ -1,6 +1,8 @@
 // The engine's own key, which devices check, is gone or can't be read: what a screen that needs it
-// says, and Make a new key, which asks first. Only the person at this computer has one made here;
-// for another computer the sentence names it, and how a new one is made there.
+// says, and Make a new key, which asks first. One that can't be read is asked for once more by Try
+// again, the main button, and Make a new key stands under its sentence (#5752). Only the person at
+// this computer has one made here; for another computer the sentence names it, and how a new one is
+// made there.
 import type {
   BackgroundEngineAnswer,
   BotHome,
@@ -40,6 +42,8 @@ export const KEY_WORDS = {
     "Clawtrate isn't allowed to move the old key. An administrator of this Mac has to move the folder “lan” out of the folder “.clawtrate-engine” in your home folder. Then press Try again.",
   copy: "Copy command",
   tryAgain: "Try again",
+  /** Before the sentence of a key that still can't be read after Try again. */
+  again: "Tried again, with the same result.",
   cancel: "Cancel",
 } as const;
 
@@ -183,5 +187,19 @@ export function MakeNewKeyBody({
   );
 }
 
+/** Why the key stops a screen; `again` once Try again found it as unreadable as before. */
+export type KeyStop = KeyMissing & { again?: true };
+
+/** Whether what stopped a screen is a key that is there and can't be read. */
+export const keyUnreadable = (stop: unknown): stop is KeyStop & { why: "unreadable" } => {
+  const { kind, why } = (stop ?? {}) as Partial<KeyMissing>;
+  return kind === "no-key" && why === "unreadable";
+};
+
+/** `answer`, to an ask made while the screen said `before`: marked when the key still can't be read. */
+export const askedAgain = <T extends object>(before: unknown, answer: T): T & { again?: true } =>
+  keyUnreadable(before) && keyUnreadable(answer) ? { ...answer, again: true } : answer;
+
 /** A problem that is the engine's key, on this computer: its sentence. */
-export const keyLine = ({ why }: KeyMissing): string => KEY_WORDS.here[why];
+export const keyLine = ({ why, again }: KeyStop): string =>
+  again ? `${KEY_WORDS.again} ${KEY_WORDS.here[why]}` : KEY_WORDS.here[why];
