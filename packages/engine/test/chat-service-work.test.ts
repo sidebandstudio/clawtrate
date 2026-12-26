@@ -352,9 +352,9 @@ it.each([
     await first.call("run", { seq: late[0]!.seq });
     await soon(() => expect(asked).toEqual(["GET"]));
     // One runs, and one waits behind it.
-    service.deliver(linkId, { threadId: "100.1" });
+    service.deliver(linkId, { threadId: "100.1", sentAt: first.clock.now() });
     await soon(() => expect(first.opened).toMatchObject([{ asksEveryTime: true }]));
-    service.deliver(linkId, { threadId: "100.1" });
+    service.deliver(linkId, { threadId: "100.1", sentAt: first.clock.now() });
     const chats = (engine: typeof first) =>
       Promise.all(engine.tasks().map(({ id }) => engine.snapshot(id)));
     const turns = async (engine: typeof first) =>
@@ -383,7 +383,7 @@ it.each([
     expect(again.links()).toMatchObject({ links: [{ use: "off" }], waiting: [] });
     for (const { seq } of late)
       await expect(again.call("run", { seq })).rejects.toThrow("already settled");
-    service.deliver(linkId, { threadId: "100.1" });
+    service.deliver(linkId, { threadId: "100.1", sentAt: clock.now() });
     await soon(() => expect(service.texts()).toEqual(["The light is on."]));
     expect(again.opened).toMatchObject([{ answersOnly: true }]);
     expect(asked).toEqual([]);
