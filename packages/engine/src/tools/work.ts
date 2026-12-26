@@ -9,7 +9,7 @@ import type { StateView } from "../types.ts";
 import { askQuestion } from "./ask-question.ts";
 import { CHANGED, NotAllowed, NOT_ANSWERED, STOPPED } from "./asking.ts";
 import { openFor } from "./google-send.ts";
-import { calendarAsked, refusedAccess, usedFor } from "./google.ts";
+import { namesNoDays, refusedAccess, usedFor } from "./google.ts";
 import { MEMORY_TOOLS_ELSEWHERE } from "./memory.ts";
 import { readTask } from "./read-task.ts";
 import { sendFile } from "./send-file.ts";
@@ -129,9 +129,8 @@ export async function allowedAccounts(
   const card = () => record.view((state) => state.request(turnId, requestId));
   if (!mayAsk) return;
   stillOpen();
-  // Times that name no days: the tool says so, and nobody's yes would change it.
-  const days = () => record.view((state) => calendarAsked(state, tool.name, input));
-  if (capability === "calendar-read" && days() === undefined) return;
+  // The tool says so itself, and nobody's yes would change it.
+  if (namesNoDays(tool.name, input)) return;
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
     // The account as the record names it, never as the bot wrote it.
