@@ -262,7 +262,7 @@ async function open(
   const browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`);
   const page = await until("the window's page", 60_000, () => {
     const pages = browser.contexts().flatMap((context) => context.pages());
-    return pages.find((each) => !each.url().startsWith("devtools:")) ?? null;
+    return pages.find((each) => !/^(devtools|data):/u.test(each.url())) ?? null;
   });
   return { running, browser, page };
 }
