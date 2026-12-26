@@ -198,7 +198,9 @@
     .composer-status,
     .status-thought,
     .saved-wait,
-    .task-context
+    .task-context,
+    .reply-quote,
+    .replies-link
   ) {
   background: var(--bg-pane);
   border-radius: var(--chat-small);
@@ -211,6 +213,10 @@
 }
 .conversation:has(> .chat-landscape > canvas) .turn[data-role="user"] .msg-caption {
   margin-left: auto;
+}
+/* Its ground ends where the messages do, and touches neither the one above nor its own. */
+.conversation:has(> .chat-landscape > canvas) .reply-quote {
+  margin: 6px 3px 5px auto;
 }
 .conversation:has(> .chat-landscape > canvas) .empty > div {
   border-radius: 20px;
