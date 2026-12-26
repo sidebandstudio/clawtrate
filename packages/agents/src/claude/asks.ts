@@ -30,7 +30,7 @@
 
 import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type {
   CanUseTool,
   HookInput,
@@ -241,6 +241,13 @@ const PLACE_READ = new Map([
   ["LSP", "filePath"],
 ]);
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
+/** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
+const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
+/**
+ * Whether `path` starts as one on another computer, or a device, does on Windows. Told by its
+ * spelling alone.
+ */
+const onShare = (path: string): boolean => sep === "\\" && /^[\\/]{2}/u.test(path);
 /** What a tool that goes online is given to open or look up, as its card shows it. */
 const WEB_ASKED = new Map([
   ["WebFetch", "url"],
@@ -1019,11 +1026,13 @@ export class Asks {
     // A pattern leads on from any path, so for one a handed file is a place like any other.
     if (handed && tool !== "Glob") return false;
     const from = cwd ?? folder;
-    if (leadsOut(folder, from, path)) return true;
+    const far = (at: string) => onShare(at) && !onShare(folder);
+    if (far(path) || leadsOut(folder, from, path)) return true;
     if (tool !== "Glob") return false;
     const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
-    const start = pattern.split(/[*?[{\\]/u, 1)[0]!;
-    return pattern.includes("..") || leadsOut(folder, resolve(from, path), start);
+    const start = pattern.split(WILDCARD, 1)[0]!;
+    if (pattern.includes("..") || far(start)) return true;
+    return leadsOut(folder, resolve(from, path), start);
   }
 
   /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */
@@ -1473,11 +1482,12 @@ function programPlaces(call: Called): { notes?: string; outputs: string[] } {
   };
 }
 
-/** Whether `path` is a whole path that leads into `place`. */
+/** Whether `path` is a whole path that leads into `place`; one on a share, by its spelling. */
 const isIn = (place: string | undefined, path: unknown): boolean =>
   place !== undefined &&
   typeof path === "string" &&
   isAbsolute(path) &&
+  !(onShare(path) && !onShare(place)) &&
   !leadsOut(place, place, path);
 
 const skillFile = (name: string) => join(".claude", "skills", name, "SKILL.md");
