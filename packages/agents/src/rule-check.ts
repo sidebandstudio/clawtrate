@@ -2,8 +2,16 @@
 // input: the check Claude Code's hook answers with, and the scripted agent plays.
 
 import { lstatSync } from "node:fs";
-import { isAbsolute, join, relative } from "node:path";
-import { pathReadings, systemPath } from "./paths.ts";
+import { join, relative } from "node:path";
+import {
+  leadsInto,
+  type Lookups,
+  type Near,
+  near,
+  pathReadings,
+  SYSTEM_LOOKUPS,
+  systemPath,
+} from "./paths.ts";
 import {
   type Blocked,
   type BotRules,
@@ -45,6 +53,7 @@ export function ruleRefusal(
   tool: string,
   input: Readonly<Record<string, unknown>>,
   cwd: string = folder,
+  look: Lookups = SYSTEM_LOOKUPS,
 ): Blocked | undefined {
   const pattern = denyingRule(rules.deny, tool, input) ?? resourceRule(rules.deny, tool, input);
   if (pattern !== undefined) return { what: refusedWords(pattern, tool), rule: denyRule(pattern) };
@@ -53,7 +62,7 @@ export function ruleRefusal(
   const rule = writeOnlyRule(rules.writeOnly);
   const path = input[key];
   if (typeof path !== "string" || path === "") return { what: "changing files", rule };
-  const place = writePlace(folder, rules.writeOnly, path, cwd);
+  const place = writePlace(folder, rules.writeOnly, path, cwd, near(folder, look));
   if (place.allowed) return undefined;
   const what =
     place.inFolder === undefined
@@ -65,36 +74,32 @@ export function ruleRefusal(
 /**
  * Whether a write at `path`, read from `cwd`, stays within `writeOnly`, read from `folder`: every
  * place it can mean (`pathReadings`) leads, links followed, to a listed path or below one, a listed
- * path itself leading to a place in the folder; and it is no second name of a file elsewhere.
- * `inFolder`, its path in the folder when it is in it.
+ * path itself leading to a place in the folder; and it is no second name of a file elsewhere. One
+ * on another computer does not, and is not looked at. `inFolder`, its path in the folder when it is
+ * in it.
  */
 function writePlace(
   folder: string,
   writeOnly: readonly string[],
   path: string,
   cwd: string,
+  look: Near,
 ): { allowed: boolean; inFolder?: string } {
   // Claude Code's file tools take a `~` as the person's home, which is outside the bot's folder.
   if (/^~(?=[\\/]|$)/u.test(path.trim())) return { allowed: false };
-  const home = systemPath(folder);
+  const readings = pathReadings(path, cwd);
+  if (look.others(readings).length > 0) return { allowed: false };
+  const within = (parent: string, child: string) =>
+    leadsInto(parent.normalize("NFC"), child.normalize("NFC"), look);
+  const home = systemPath(folder, look);
   const places = writeOnly
-    .map((entry) => systemPath(join(folder, entry)))
+    .map((entry) => systemPath(join(folder, entry), look))
     .filter((place) => within(home, place));
-  const ats = pathReadings(path, cwd).map((reading) => systemPath(reading));
+  const ats = readings.map((reading) => systemPath(reading, look));
   const first = ats[0] as string;
   const inFolder = within(home, first) ? relative(home, first) : undefined;
   const allowed = ats.every((at) => places.some((place) => within(place, at)) && !hardLinked(at));
   return { allowed, ...(inFolder === undefined || inFolder === "" ? {} : { inFolder }) };
-}
-
-/**
- * Whether `child` is `parent` or below it, both as `systemPath` gives them, in one Unicode form.
- * shortcut: case is told apart even where the file system does not, so a write spelled in another
- * case is refused; compare by entry (`sameEntry`) if that ever refuses a real write.
- */
-function within(parent: string, child: string): boolean {
-  const rest = relative(parent.normalize("NFC"), child.normalize("NFC"));
-  return rest === "" || (!isAbsolute(rest) && !rest.startsWith(".."));
 }
 
 /** A file with more than one name: writing it changes the file at the other name too. */

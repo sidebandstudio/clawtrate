@@ -99,8 +99,9 @@ export type Pressed = {
 
 /**
  * The words answer this question. Typed for a secret (`secret`), they never go as a message
- * while there are any; `aside` holds the words the box held before, an ordinary draft that comes
- * back once the answer is done with (#5923). Emptied, an answer keeps only what it set aside.
+ * while there are any, and live only while the app runs; `aside` holds the words the box held
+ * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
+ * answer keeps only what it set aside.
  */
 type Answering = { answer: string; secret?: true; aside?: string };
 // Closing the preview is a choice about one question, even before the first word.
@@ -270,16 +271,12 @@ function parse(value: string | null): Kept {
           const question = answers[key];
           if (record(question) && words(question.separateFor))
             return [key, text, { separateFor: question.separateFor }];
-          if (record(question) && words(question.answer))
-            return [
-              key,
-              text,
-              {
-                answer: question.answer,
-                ...(question.secret === true && { secret: true as const }),
-                ...(words(question.aside) && { aside: question.aside }),
-              },
-            ];
+          if (record(question) && words(question.answer)) {
+            const aside = words(question.aside) ? { aside: question.aside } : {};
+            // Kept by a build that kept words typed for a secret: those go, as at any launch.
+            if (question.secret === true) return [key, "", { answer: question.answer, ...aside }];
+            return [key, text, { answer: question.answer, ...aside }];
+          }
           return [key, text, words(question) ? question : null];
         }),
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
@@ -412,6 +409,19 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
     waiting = [];
     // Held words whose gateway hasn't named itself go once it has, under its name.
     const holding = held.filter((each) => !each.key.startsWith(LOCAL));
+    // Words typed for a secret live only while the app runs (#5923): kept as an emptied box is,
+    // with only the words the answer set aside.
+    const kept = new Map(
+      [...order].map((key): [string, [string, DraftQuestion]] => {
+        const answering = answerOf(answers.get(key));
+        if (!answering?.secret) return [key, [drafts.get(key) ?? "", answers.get(key) ?? null]];
+        const { answer, aside } = answering;
+        return [key, ["", aside ? { answer, aside } : null]];
+      }),
+    );
+    const keptAnswers = [...kept].flatMap(([key, [, question]]) =>
+      question === null ? [] : [[key, question] as const],
+    );
     const done =
       last || order.size > 0 || holding.length > 0 || lost.size > 0
         ? store.set(
@@ -420,8 +430,8 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
               ...(session && edited.size && { edited: Object.fromEntries(edited) }),
               ...(last && { last }),
               // Every draft, oldest change first, as it gives way here: a chip alone, no words.
-              drafts: Object.fromEntries([...order].map((key) => [key, drafts.get(key) ?? ""])),
-              ...(answers.size > 0 ? { answers: Object.fromEntries(answers) } : {}),
+              drafts: Object.fromEntries([...kept].map(([key, [text]]) => [key, text])),
+              ...(keptAnswers.length > 0 ? { answers: Object.fromEntries(keptAnswers) } : {}),
               ...(chips.size > 0 ? { chips: Object.fromEntries(chips) } : {}),
               ...(tasks.size > 0 ? { taskKeys: Object.fromEntries(tasks) } : {}),
               // How many files went with them, never the files: those aren't kept.
