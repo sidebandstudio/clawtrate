@@ -374,7 +374,7 @@ export function useConnectionsSection({
       if (bot) return;
       goneSaid.current = false;
       setBotId(GONE);
-    } else if (permits && over === null && !goneSaid.current) {
+    } else if (permits && !goneSaid.current) {
       goneSaid.current = true;
       announce(first === undefined ? ACCESS_WORDS.noBots : ACCESS_WORDS.botGone);
     }
