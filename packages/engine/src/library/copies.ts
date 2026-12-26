@@ -97,12 +97,26 @@ export const LIBRARY_COPY_LATER =
 export const libraryOwnWaits = (path: string): string =>
   `The bot's own skill is still in its archive, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run puts the skill back.`;
 
+/** The same where that can't be told, on Windows: `folder` is the first on the way that can't be checked. */
+export const libraryOwnUnchecked = (folder: string): string =>
+  `The bot's own skill is still in its archive, because Clawtrate can't check ${folder} in the bot's folder. It may be a link, or a folder that can't be opened. Nothing in it was changed. The bot's next run tries again.`;
+
 /** Why a skill that is off is still in the way at `path`, where its copy was. */
 export const libraryCopyBlocked = (path: string): string =>
   `This skill couldn't be removed, because something else is at ${path} in the bot's folder. Move or delete that, and the bot's next run tries again.`;
 
 /** Why a copy was left as it was, as a person's sentence. */
 class CopyLeft extends Error {}
+/** A folder in the bot's that couldn't be listed, by its path there. */
+class Unlisted extends Error {
+  readonly code: unknown;
+  readonly folder: string;
+  constructor(folder: string, cause: unknown) {
+    super("a folder couldn't be listed", { cause });
+    this.code = codeOf(cause);
+    this.folder = folder;
+  }
+}
 /** The engine closed, or the bot left, between two steps: all stays as in a start cut short. */
 class Stopped extends Error {}
 
@@ -290,7 +304,13 @@ export function createCopies(options: {
         if (place.length === 1) throw error;
         return []; // A link in the way of a place: nothing goes through it.
       }
-      return readdirSync(at)
+      let names: string[];
+      try {
+        names = readdirSync(at);
+      } catch (error) {
+        throw new Unlisted(place.join("/"), error);
+      }
+      return names
         .filter(
           (each) =>
             folded(each) === folded(name) &&
@@ -377,7 +397,10 @@ export function createCopies(options: {
       unlink(botId, basename(entry.at));
     }
   };
-  /** Where the bot has something of the name again that keeps one from where it stood, `made` aside. */
+  /**
+   * Where the bot has something of the name again that keeps one from where it stood, `made` aside.
+   * Throws when that can't be told, on Windows by what is said of it.
+   */
   const takenAgain = (
     botId: string,
     own: OwnMove,
@@ -386,9 +409,22 @@ export function createCopies(options: {
   ): string | undefined => {
     // Those that stood there side by side do again, beside a shared one too.
     const beside = [...own.places, ...rows.copyNames(botId).map((name) => `skills/${name}`)];
-    return takenBy(botId, basename(entry.at), made === undefined ? [] : [made]).find(
-      (at) => folded(at) === folded(entry.at) || !beside.includes(at),
-    );
+    const again = () =>
+      takenBy(botId, basename(entry.at), made === undefined ? [] : [made]).find(
+        (at) => folded(at) === folded(entry.at) || !beside.includes(at),
+      );
+    if (process.platform !== "win32") return again();
+    let folder: string | undefined;
+    try {
+      const at = again();
+      folder = at && dirname(at);
+      // Listed, and still not known when it can't be looked at: it may be the engine's own junction.
+      if (at !== undefined) entryAt(join(folderOf(botId), at));
+      return at;
+    } catch (error) {
+      folder ??= error instanceof Unlisted ? error.folder : "skills";
+      throw new CopyLeft(libraryOwnUnchecked(folder));
+    }
   };
   /**
    * The junction where an original stood, in the folders `place`, when it leads to the bot's unchanged
@@ -426,17 +462,26 @@ export function createCopies(options: {
     }
   };
   /**
-   * The folders down to an original's place where an agent's program looks, when anything is there; none
-   * of them when that can't be told.
+   * On Windows, the folders down to an original's place where an agent's program looks, when anything
+   * is there. Throws what is said of it when that can't be told.
    */
   const standing = (botId: string, { at }: OwnAside): Folder[] | undefined => {
-    const parts = at.split("/");
-    if (parts.length === 2) return undefined;
+    const parts = at.split("/").slice(0, -1);
+    if (parts.length === 1) return undefined;
     try {
-      const place = walk(folderOf(botId), parts.slice(0, -1), false);
+      const place = walk(folderOf(botId), parts, false);
       return place && entryAt(join(place.at(-1)!.path, basename(at))) ? place : undefined;
     } catch {
-      return [];
+      const ways = parts.map((_, index) => parts.slice(0, index + 1));
+      const shut = ways.find((way) => {
+        try {
+          seeFolder(join(folderOf(botId), ...way));
+          return false;
+        } catch {
+          return true;
+        }
+      });
+      throw new CopyLeft(libraryOwnUnchecked((shut ?? parts).join("/")));
     }
   };
   /** Those in the archive that go back as the skill is now. Off, a changed copy is where one goes. */
@@ -448,31 +493,33 @@ export function createCopies(options: {
         mayBeArchived(botId, entry.as),
     );
   /**
-   * Looks at every destination before any of them is touched: the first that is `taken`, and with the
-   * shared copy `going` in this step the junctions to it, the `links` that make room.
+   * Looks at every destination before any of them is touched: why one can't be gone back to, a taken
+   * one before one that can't be checked, and with the shared copy `going` in this step the junctions
+   * to it, the `links` that make room.
    */
   const checkReturns = (
     botId: string,
     own: OwnMove,
     copy: BotCopy,
     going = false,
-  ): { links: LinkInWay[]; taken?: string } => {
+  ): { links: LinkInWay[]; why?: string | undefined } => {
     const links: LinkInWay[] = [];
-    let first: string | undefined;
+    let taken: string | undefined;
+    let unknown: string | undefined;
     for (const entry of waitingOf(botId, own, copy)) {
-      const taken = takenAgain(botId, own, entry, copy.has?.name);
-      if (taken !== undefined) {
-        first ??= taken;
-        continue;
+      try {
+        const again = takenAgain(botId, own, entry, copy.has?.name);
+        // A junction looks like the engine's own link to takenBy, but Windows keeps it in place.
+        const place = again === undefined ? standing(botId, entry) : undefined;
+        if (again === undefined && place === undefined) continue;
+        const link = going && place ? linkInWay(botId, copy, place, entry) : undefined;
+        if (link === undefined) taken ??= again ?? entry.at;
+        else links.push(link);
+      } catch (error) {
+        unknown ??= whyLeft(error);
       }
-      // A junction looks like the engine's own link to takenBy, but Windows keeps it in place.
-      const place = standing(botId, entry);
-      if (place === undefined) continue;
-      const link = going && place.length > 0 ? linkInWay(botId, copy, place, entry) : undefined;
-      if (link === undefined) first ??= entry.at;
-      else links.push(link);
     }
-    return { links, ...(first !== undefined && { taken: first }) };
+    return { links, why: taken === undefined ? unknown : libraryOwnWaits(taken) };
   };
   /** `LibraryCopies.waiting`. */
   const waiting = (botId: string): string[] =>
@@ -513,7 +560,8 @@ export function createCopies(options: {
   };
   /**
    * Puts back what no longer stands aside, each by its own name and exactly where it was; one whose
-   * name the bot has taken again waits in the archive until it is free. What isn't in the archive is
+   * name the bot has taken again waits in the archive until it is free, and one that can't be moved,
+   * for an Undo too, until the next run; the others go back all the same. What isn't in the archive is
    * back already, from a start cut short, or never left. On Windows a link still in a place stays.
    */
   const giveBack = (botId: string, skillId: string) => {
@@ -525,21 +573,28 @@ export function createCopies(options: {
       ({ as, copy: was }) => isArchived(botId, as) && (copy.on || was === undefined),
     );
     let taken: string | undefined;
+    const failed: { at: string; error: unknown }[] = [];
     // Its changed copy first: its row is there already (`settleCopy`), and it stood there last.
     for (const entry of left.toSorted((a, b) => Number(!a.copy) - Number(!b.copy))) {
       if (staysAside(own, entry, copy)) continue;
+      // So where that one couldn't go back, none before it takes its place.
+      if (failed.some(({ at }) => folded(at) === folded(entry.at))) continue;
       const name = basename(entry.at);
-      const inPlace = process.platform === "win32" && standing(botId, entry) !== undefined;
-      const again = takenAgain(botId, own, entry) ?? (inPlace ? entry.at : undefined);
-      if (again !== undefined) {
-        taken = again;
-        continue;
+      try {
+        const inPlace = process.platform === "win32" && standing(botId, entry) !== undefined;
+        const again = takenAgain(botId, own, entry) ?? (inPlace ? entry.at : undefined);
+        if (again !== undefined) {
+          taken = again;
+          continue;
+        }
+        // The engine's links of that name, made again as the run goes on: one may stand in its place,
+        // or lead to a skill that has gone.
+        unlinkSkill(folderOf(botId), name);
+        moveOwn(botId, entry, false);
+        left = left.filter((each) => each !== entry);
+      } catch (error) {
+        failed.push({ at: entry.at, error });
       }
-      // The engine's links of that name, made again as the run goes on: one may stand in its place, or
-      // lead to a skill that has gone.
-      unlinkSkill(folderOf(botId), name);
-      moveOwn(botId, entry, false);
-      left = left.filter((each) => each !== entry);
     }
     // What a person agreed to and this run couldn't do is for the next one.
     const isToDo = own.move === "out" && copy.on;
@@ -547,7 +602,10 @@ export function createCopies(options: {
     const move = isToDo ? "out" : isBack ? "back" : "away";
     const next = { ...own, move, entries: left } as const;
     rows.setOwn(skillId, botId, isToDo || left.length > 0 ? next : undefined);
+    // A taken place is told first: the person can free it. Then one that couldn't be checked.
     if (taken !== undefined) throw new CopyLeft(libraryOwnWaits(taken));
+    if (failed.length > 0)
+      throw (failed.find(({ error }) => error instanceof CopyLeft) ?? failed[0]!).error;
   };
   /**
    * Moves an unchanged copy out of the way, compared once more there, where nothing finds it by its
@@ -652,7 +710,10 @@ export function createCopies(options: {
   const takeLinks = (botId: string, skillId: string, links: readonly LinkInWay[]) => {
     const undoing = rows.owns(botId)[skillId]?.move === "back";
     for (const link of links) {
-      if (!takeLink(botId, link) && undoing) throw new CopyLeft(libraryOwnWaits(link.at));
+      if (takeLink(botId, link) || !undoing) continue;
+      // Looked at anew: the junction, or what took its place, still stands there or it has all changed.
+      const stands = isArchived(botId, link.as) && standing(botId, link) !== undefined;
+      throw new CopyLeft(stands ? libraryOwnWaits(link.at) : LIBRARY_COPY_CHANGING);
     }
   };
   /**
@@ -790,13 +851,14 @@ export function createCopies(options: {
     }
     let links: LinkInWay[] = [];
     if (windows && own) {
-      // Nothing of an Undo is done while one of its places is taken. Anything else goes on without.
+      // Nothing of an Undo is done while one of its places is taken or can't be checked. Anything else
+      // goes on without.
       const undoing = own.move === "back";
       try {
         // Nor while its archive can't be looked at, which this throws for.
         if (undoing) for (const { as } of own.entries) isArchived(botId, as);
         const found = checkReturns(botId, own, copy, isGoing(botId, copy, own));
-        if (undoing && found.taken !== undefined) throw new CopyLeft(libraryOwnWaits(found.taken));
+        if (undoing && found.why !== undefined) throw new CopyLeft(found.why);
         links = found.links;
       } catch (error) {
         if (undoing) throw error;

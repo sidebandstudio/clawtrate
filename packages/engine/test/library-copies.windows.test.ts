@@ -10,14 +10,18 @@ import {
   readFileSync,
   readdirSync,
   readlinkSync,
+  rmdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, linkBotSkills } from "../src/bots/index.ts";
+import { libraryOwnUnchecked } from "../src/library/copies.ts";
+import { libraryLeftKey } from "../src/library/forget.ts";
 import { createLibrary } from "../src/library/library.ts";
 import { createFileStore } from "../src/tools/files.ts";
 import { testRecord } from "./helpers.ts";
@@ -80,6 +84,16 @@ async function aside(place: string, both = false) {
     ...{ home, folder, original, other, copy, archive },
     run: () => library.copies.place(botId, "again", false),
     link: () => linkBotSkills(botsRoot, botId, {}, undefined, () => library.copies.waiting(botId)),
+    /** Why a skill isn't as it should be in the bot's folder, as the record keeps it. */
+    why: () => {
+      const db = new DatabaseSync(join(home, "record.sqlite"));
+      try {
+        const row = db.prepare("SELECT value FROM meta WHERE key = ?").get(libraryLeftKey(botId));
+        return row && Object.values(JSON.parse(String(row.value)))[0];
+      } finally {
+        db.close();
+      }
+    },
     keptText: () => readFileSync(join(archive, kept!, "SKILL.md"), "utf8"),
     after: async (action: keyof typeof ACTIONS) => {
       expect(ACTIONS[action]()).toHaveProperty("value");
@@ -119,25 +133,67 @@ describe.runIf(process.platform === "win32")("a junction where the original skil
     expect(readdirSync(archive)).toEqual([]);
   });
 
-  it("#2112: an original held open as it goes back gets no link in its place, and the next run brings it back", async () => {
-    const { original, other, archive, after, link, run } = await aside(".claude", true);
-    const held = readdirSync(archive).find(
-      (name) => readFileSync(join(archive, name, "SKILL.md"), "utf8") === "The other.",
-    )!;
-    const fd = openSync(join(archive, held, "SKILL.md"), "r");
-    try {
-      await after("Off");
-    } finally {
-      closeSync(fd);
-    }
-    expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
-    expect(readdirSync(archive)).toEqual([held]);
-    expect(await link()).toEqual([]);
-    expect(lstatSync(other, { throwIfNoEntry: false })).toBeUndefined();
-    await run();
-    expect(readFileSync(join(other, "SKILL.md"), "utf8")).toBe("The other.");
-    expect(readdirSync(archive)).toEqual([]);
-  });
+  it.each(
+    (["Off", "Delete", "Rename"] as const).flatMap((action) =>
+      ([".claude", ".agents"] as const).map((place) => [action, place] as const),
+    ),
+  )(
+    "#2112: %s with the original of %s held open brings the other one back at once, puts no link in the held one's place, and the next run brings that back too",
+    async (action, place) => {
+      const at = await aside(".claude", true);
+      const both = [
+        { path: at.original, text: "Original." },
+        { path: at.other, text: "The other." },
+      ];
+      const [first, free] = place === ".claude" ? both : both.toReversed();
+      const held = readdirSync(at.archive).find(
+        (name) => readFileSync(join(at.archive, name, "SKILL.md"), "utf8") === first!.text,
+      )!;
+      const fd = openSync(join(at.archive, held, "SKILL.md"), "r");
+      try {
+        await at.after(action);
+        expect(readFileSync(join(free!.path, "SKILL.md"), "utf8")).toBe(free!.text);
+        expect(readdirSync(at.archive)).toEqual([held]);
+        // With "tides" there after a rename, it has something to link.
+        await at.link();
+        expect(lstatSync(first!.path, { throwIfNoEntry: false })).toBeUndefined();
+      } finally {
+        closeSync(fd);
+      }
+      await at.run();
+      for (const { path, text } of both) {
+        expect(lstatSync(path).isDirectory()).toBe(true);
+        expect(readFileSync(join(path, "SKILL.md"), "utf8")).toBe(text);
+      }
+      expect(readdirSync(at.archive)).toEqual([]);
+    },
+  );
+
+  it.each([".claude", ".claude/skills"])(
+    "#2112: with a junction at %s itself the original waits in the archive, nothing behind it changes, and the reason names that folder",
+    async (link) => {
+      const { home, folder, original, copy, archive, keptText, after, run, why } =
+        await aside(".claude");
+      const elsewhere = join(home, "elsewhere");
+      const behind = join(elsewhere, link === ".claude" ? "skills" : ".");
+      mkdirSync(behind, { recursive: true });
+      symlinkSync(copy, join(behind, "tide"), "junction");
+      rmSync(original);
+      rmSync(join(folder, link), { recursive: true });
+      symlinkSync(elsewhere, join(folder, link), "junction");
+      await after("Undo");
+      expect(why()).toBe(libraryOwnUnchecked(link));
+      expect(readFileSync(join(copy, "SKILL.md"), "utf8")).toContain("Shared.");
+      expect(readlinkSync(join(behind, "tide"))).toBe(copy);
+      expect(keptText()).toBe("Original.");
+      // The junction itself, never what it leads to.
+      rmdirSync(join(folder, link));
+      await run();
+      expect(why()).toBeUndefined();
+      expect(readFileSync(join(original, "SKILL.md"), "utf8")).toBe("Original.");
+      expect(readdirSync(archive)).toEqual([]);
+    },
+  );
 
   it.each([
     ["Off", ".claude", "another folder"],
