@@ -1,4 +1,5 @@
 import { reviewOf } from "@clawtrate/core";
+import { botEffectHandlers, openRecord } from "@clawtrate/engine";
 import type * as Fs from "node:fs";
 import {
   existsSync,
@@ -14,6 +15,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { claim, laneHeads } from "../../engine/src/effects.ts";
 import { bot, connected, engine, peer, until } from "./engine.ts";
 
 // Stand in for a program holding a file open, sometimes after the settings have gone.
@@ -363,6 +365,44 @@ function history(home: string) {
   } finally {
     db.close();
   }
+}
+
+for (const original of ["recorded", "recovered"]) {
+  it(`#6116: a ${original} folder moved to Trash before settlement stays gone on replay`, async () => {
+    const { first, home, bots, botId, folder, purge } = await setup(0);
+    await purge(false);
+    await first.close();
+    const trash = { platform: "darwin", home: tempDir("trash-"), env: {} } as const;
+    const bin = join(trash.home, ".Trash");
+    mkdirSync(bin);
+    const path = join(home, "record.sqlite");
+    const record = openRecord(path, { botsRoot: bots });
+    const db = new DatabaseSync(path);
+    try {
+      if (original === "recovered")
+        db.prepare("DELETE FROM meta WHERE key = ?").run("removed-folder:" + botId);
+      const at = first.clock.now();
+      record.commit({ id: "purge", kind: "bot.purge", payload: { botId }, at });
+      const queued = laneHeads(db).find(({ kind }) => kind === "bot.purge")!;
+      const effect = claim(db, queued.effectId, at)!;
+      // Stop after the move, before committing the worker's report.
+      const work = botEffectHandlers(record, bots, undefined, trash)["bot.purge"]!;
+      expect((await work(effect))?.payload).toMatchObject({ ok: true, folder: "trash" });
+    } finally {
+      db.close();
+      record.close();
+    }
+    expect(existsSync(folder)).toBe(false);
+    const next = await engine([], { home, trash });
+    const { client } = await peer(next.address);
+    await connected(client);
+    await until(client, () => !client.bot(botId));
+    await next.close();
+    expect(unfinished(home)).toEqual([]);
+    expectNoRemoval(home);
+    expect(readdirSync(bin)).toEqual([botId]);
+    expect(readFileSync(join(bin, botId, "sheet.csv"), "utf8")).toBe("Mine");
+  });
 }
 
 it("#6116: an already absent entry finishes the pending purge and its owner history once", async () => {

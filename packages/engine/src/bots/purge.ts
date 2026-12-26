@@ -68,7 +68,7 @@ type Result = Pick<BotPurged, "folder" | "filesLeft">;
 interface Target extends Removal {
   createdAt: number;
   // An older removal or an interrupted move. Pin the first folder seen across short retries.
-  recover?: { id: string; db: DatabaseSync; seen?: string };
+  recover?: { id: string; seen?: string };
 }
 
 function parentIds(root: string): string | undefined {
@@ -78,7 +78,13 @@ function parentIds(root: string): string | undefined {
   return removed && `${bots}/${removed}`;
 }
 
-function attempt(root: string, entry: string, target: Target, trash?: TrashPlace): Result {
+function attempt(
+  root: string,
+  entry: string,
+  target: Target,
+  trash: TrashPlace | undefined,
+  save: (verified: { identity: string; parents: string }) => void,
+): Result {
   try {
     const parents = parentIds(root);
     if (!parents || (target.parents && parents !== target.parents)) return { filesLeft: "changed" };
@@ -112,16 +118,18 @@ function attempt(root: string, entry: string, target: Target, trash?: TrashPlace
     const noBirth = found.birthtimeNs === 0n && identity === madeIdentityOf(found);
     if (!expected || found.ino === 0n || (!noBirth && !sameFolder(expected, found)))
       return { filesLeft: "changed" };
-    target.parents = parents;
     // Only a previously verified folder with a birth time can lose bot.json and still have files removed.
-    if (idAt(join(from, "bot.json"))) {
+    const settings = idAt(join(from, "bot.json"));
+    if (settings) {
       if (readRemoved(root, entry).createdAt !== createdAt) return { filesLeft: "changed" };
-      if (!identity && recover) {
-        rememberRemoval(recover.db, id, expected);
-        target.identity = expected;
-      }
     } else if (!identity) return { filesLeft: "changed" };
-    else if (noBirth) {
+    // A crash after the move or unlink can leave only the parents for replay to verify.
+    if (!identity || !target.parents) {
+      save({ identity: expected, parents });
+      target.identity = expected;
+      target.parents = parents;
+    }
+    if (!settings && noBirth) {
       // The last unlink succeeded but the directory itself may have been busy. Without
       // settings we can only remove the empty directory, never its contents or move it.
       try {
@@ -155,24 +163,23 @@ export async function purgeFolder(
   bot: { id: string; createdAt: number },
   trash?: TrashPlace,
 ): Promise<Result> {
-  const saved = savedRemoval(db, REMOVED + bot.id);
+  const key = REMOVED + bot.id;
+  const saved = savedRemoval(db, key);
   const target: Target = {
     createdAt: bot.createdAt,
     ...saved,
-    ...(!saved.identity && { recover: { id: bot.id, db } }),
+    ...(!saved.identity && { recover: { id: bot.id } }),
   };
-  let result = attempt(root, entry, target, trash);
+  const run = () =>
+    attempt(root, entry, target, trash, (verified) => writeMeta(db, key, JSON.stringify(verified)));
+  let result = run();
   for (const ms of [50, 100, 150]) {
     if (!result.filesLeft || result.filesLeft === "changed") break;
     await delay(ms);
-    result = attempt(root, entry, target, trash);
+    result = run();
   }
   // Without a verified identity there is nothing safe to retry at startup.
-  const { identity, parents } = target;
-  if (!identity) return { filesLeft: "changed" };
-  if (parents && (result.filesLeft === "busy" || result.filesLeft === "unavailable"))
-    writeMeta(db, REMOVED + bot.id, JSON.stringify({ identity, parents }));
-  return result;
+  return target.identity ? result : { filesLeft: "changed" };
 }
 
 interface PendingPurge extends Removal {
@@ -195,7 +202,9 @@ export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace)
   for (const { key, value } of pending) {
     const entry = String(key).slice(PENDING.length);
     const target = pendingPurge(String(value));
-    const { folder, filesLeft } = attempt(root, entry, target, trash);
+    const { folder, filesLeft } = attempt(root, entry, target, trash, (verified) =>
+      writeMeta(db, String(key), JSON.stringify({ ...target, ...verified })),
+    );
     transaction(db, () => {
       if (folder) {
         if (target.deletion) recordDeletion(db, target.deletion);
@@ -215,8 +224,7 @@ export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace)
           }),
         );
         if (filesLeft !== "changed") {
-          // Save the parents too if an older retry just verified the original folder.
-          writeMeta(db, String(key), JSON.stringify({ ...target, ref }));
+          if (!target.ref) writeMeta(db, String(key), JSON.stringify({ ...target, ref }));
           return;
         }
       }
