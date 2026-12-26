@@ -13,8 +13,10 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { SYSTEM_LOOKUPS } from "../src/paths.ts";
 import { OwnSettings } from "../src/settings-files.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { compactJson, costlyCommand, ordinaryFile, writing } from "./ordinary-file.ts";
 
 const MADE = ["bot.json", ".claude\\settings.json"];
 const NOT_MADE = [".mcp.json", ".claude\\settings.local.json"];
@@ -175,6 +177,91 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     spawnSync(GIT_BASH, ["--noprofile", "--norc", script], { windowsHide: true, timeout: 90_000 });
     check("Git Bash", all, ["case", "bash", "junction"]);
   }, 120_000);
+
+  it("#NNNN: are known by the home's names that the shells reach them by", () => {
+    const home = tempDir("own-home-");
+    const bot = join(home, "pip");
+    const env = {
+      ...process.env,
+      ...{ USERPROFILE: home, HOME: home, HOMEDRIVE: home.slice(0, 2), HOMEPATH: home.slice(2) },
+    };
+    const given = { cwd: home, env, windowsHide: true, timeout: 30_000 };
+    const powershell = ["-NoProfile", "-NonInteractive", "-Command"];
+    const shells: [string, readonly string[], (path: string) => void][] = [
+      [
+        "cmd",
+        ["%USERPROFILE%"],
+        (path) =>
+          spawnSync(CMD, ["/d", "/s", "/c", `"echo changed>"${path}""`], {
+            ...given,
+            windowsVerbatimArguments: true,
+          }),
+      ],
+      [
+        "PowerShell",
+        ["$env:USERPROFILE", "$HOME", "~"],
+        (path) =>
+          spawnSync("powershell.exe", [...powershell, `Set-Content ${path} changed`], given),
+      ],
+      [
+        "Git Bash",
+        ["~", "$HOME", "${HOME}"],
+        (path) =>
+          spawnSync(GIT_BASH, ["--noprofile", "--norc", "-c", `echo changed > ${path}`], given),
+      ],
+    ];
+    const reachedBy: string[] = [];
+    for (const [shell, names, run] of shells) {
+      for (const name of names) {
+        mkdirSync(bot, { recursive: true });
+        writeFileSync(join(bot, "bot.json"), "{}");
+        const path = `${name}${shell === "Git Bash" ? "/pip/" : "\\pip\\"}bot.json`;
+        run(path);
+        if (readFileSync(join(bot, "bot.json"), "utf8") === "{}") continue;
+        reachedBy.push(`${shell} by ${name}`);
+        for (const folders of [undefined, []]) {
+          const own = new OwnSettings(bot, undefined, [], home, folders);
+          expect(own.command(`echo changed > ${path}`, [bot]), path).toBe("named");
+        }
+      }
+    }
+    console.log(`settings reached from the home: ${reachedBy.join(", ")}`);
+    for (const sure of ["cmd by %USERPROFILE%", "PowerShell by $env:USERPROFILE", "Git Bash by ~"])
+      expect(reachedBy).toContain(sure);
+  }, 120_000);
+
+  it("#NNNN: let a command that writes a file of 12 KB through, without a long wait", () => {
+    const home = tempDir("own-long-");
+    const bot = botIn(home, "bot");
+    let count = 0;
+    const look = {
+      entry: (path: string) => {
+        count += 1;
+        return SYSTEM_LOOKUPS.entry(path);
+      },
+      target: SYSTEM_LOOKUPS.target,
+    };
+    const own = new OwnSettings(bot, look, [], home, []);
+    const timed = (what: string, command: string) => {
+      count = 0;
+      const started = performance.now();
+      const found = own.command(command, [bot, join(bot, "notes")]);
+      const took = performance.now() - started;
+      console.log(`${what} looked into in ${Math.round(took)} ms, by ${count} look-ups`);
+      return { found, took };
+    };
+    for (const text of [ordinaryFile(12 * 1024), compactJson(12 * 1024)]) {
+      for (const [by, command] of writing("notes.js", text)) {
+        const { found, took } = timed(`a ${by} command of 12 KB`, command);
+        expect(found, by).toBe("none");
+        // Far above what it takes, so that a busy computer doesn't fail it.
+        expect(took, by).toBeLessThan(5_000);
+      }
+    }
+    // For its time in the log. It reads each `~` as the home, so the check is given one.
+    timed("the costliest command", costlyCommand());
+    expect(count).toBeGreaterThan(24_000);
+  }, 30_000);
 
   it("#NNNN: leaves another file alone, which changes no settings file", () => {
     const bot = botIn(tempDir("own-other-"), "bot");

@@ -42,9 +42,15 @@ export const OWN_SETTINGS: readonly (readonly string[])[] = [
   [".claude"],
 ];
 
-/** `path` with the user's home in place of its spelling at the start (`~`, `$HOME`). */
+/** How a command names the user's home at a path's start, on Windows by its shells' names too. */
+const HOME =
+  sep === "\\"
+    ? /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)(?=[\\/]|$)/iu
+    : /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u;
+
+/** `path` with the user's home in place of its name at the start. */
 const atHome = (path: string, home: string | undefined): string =>
-  home === undefined ? path : path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u, () => home);
+  home === undefined ? path : path.replace(HOME, () => home);
 
 /**
  * Folders listed whole, by their place in the bot's folder: the folder itself, and everything in
@@ -140,11 +146,28 @@ export function fromFolder(cwd: string, path: string, home?: string): string {
   return isAbsolute(at) ? at : `${cwd}${sep}${at}`;
 }
 
-/** A command longer than this is not looked into: it is asked about as any command is. */
+/**
+ * A command longer than this is not looked into: it is asked about as any command is, and refused
+ * for a bot with rules that doesn't ask.
+ */
 export const COMMAND_MAX_CHARS = 16_384;
 
-/** The most look-ups one command's check makes; past them it is asked about as any command is. */
+/** The most look-ups one command's check makes; past them it is one too long to look into. */
 export const COMMAND_LOOKUPS = 4_096;
+/**
+ * The same for a bot that doesn't ask, which is refused what is past it. A command that writes an
+ * ordinary file of 12 KB takes up to 6,200, each word read from two folders, and up to 19,500 on
+ * Windows, where a word can be read in more ways. Many more there would hold the engine up.
+ */
+export const COMMAND_LOOKUPS_UNASKED = sep === "\\" ? 24_576 : 8_192;
+
+/**
+ * How much longer than the bot's own folder a path may be to be followed part by part: each part
+ * costs look-ups. Linux opens no path past 4,096 characters and a Mac none past 1,024. Windows opens
+ * longer ones than 512, but no ordinary spelling is that long, and a command full of them would hold
+ * the engine up.
+ */
+const PATH_MAX_CHARS = sep === "\\" ? 512 : process.platform === "darwin" ? 1_024 : 4_096;
 
 /** What a command's check found: a word naming a listed place, none, or too much to look into. */
 export type CommandCheck = "named" | "none" | "unchecked";
@@ -295,10 +318,14 @@ export class OwnSettings {
    * a program that tidies a path first would write it. In a folder listed whole also as spelled
    * alone, links not followed, so a link in it to a file elsewhere is in it too. A folder on the
    * way counts by the file system's id as well as by name (`spelledAs`). On Windows it holds for
-   * every place the path can mean there (`pathReadings`).
+   * every place the path can mean there (`pathReadings`). One that starts with a name of the user's
+   * home (`~`) is read there and as written. A reading over `PATH_MAX_CHARS` is left out.
    */
   path(given: string, cwd = this.#folder, look: Lookups = this.#look): boolean {
-    const readings = pathReadings(atHome(given, this.#userHome), cwd);
+    const longest = Math.max(this.#folder.length, this.#home.length) + PATH_MAX_CHARS;
+    const readings = this.#homed(given)
+      .flatMap((path) => pathReadings(path, cwd))
+      .filter((reading) => reading.length <= longest);
     for (const reading of readings) {
       const at = systemPath(reading, look);
       if (this.#places.some((place) => sameEntry(spelledAs(at, place, look), place, look)))
@@ -336,15 +363,18 @@ export class OwnSettings {
    * part, and every word read from a folder listed whole or in one, as any name may be in it. Each
    * path is looked at once in a command, so a word costs about as many look-ups as it has parts. A
    * command over `COMMAND_MAX_CHARS`, or one needing more than `COMMAND_LOOKUPS` look-ups, is not
-   * looked into. One that reaches a listed place without naming it is not caught: it is put to the
-   * person as any command is. A working computer's check reads more of each word (`#reaches`).
+   * looked into; for a bot that doesn't ask the bound is `COMMAND_LOOKUPS_UNASKED`. One that
+   * reaches a listed place without naming it is not caught: it is put to the person as any command
+   * is, or runs for a bot that doesn't ask. A working computer's check reads more of each word
+   * (`#reaches`).
    */
   command(command: string, cwds: readonly string[]): CommandCheck {
     if (command.length > COMMAND_MAX_CHARS) return "unchecked";
+    const most = this.#wholes.length === 0 ? COMMAND_LOOKUPS_UNASKED : COMMAND_LOOKUPS;
     let used = 0;
     const spend = () => {
       used += 1;
-      if (used > COMMAND_LOOKUPS) throw SPENT;
+      if (used > most) throw SPENT;
     };
     const look = remembered({
       entry: (path) => {
@@ -503,11 +533,16 @@ export class OwnSettings {
   #wordNames(word: string, cwd: string, inWhole: ReadonlySet<string>, look: Lookups): boolean {
     if ((this.#wholes.length > 0 && PARTED.test(word)) || inWhole.has(cwd))
       return this.path(word, cwd, look);
-    const paths = [
-      fromFolder(cwd, word, this.#userHome),
-      ...windowsReadings(atHome(word, this.#userHome), cwd),
-    ];
+    const paths = this.#homed(word).flatMap((path) => [
+      fromFolder(cwd, path),
+      ...windowsReadings(path, cwd),
+    ]);
     return [...new Set(paths)].some((path) => this.#named(path, look));
+  }
+
+  /** `path` as written and, where it starts with a name of the user's home, from there. */
+  #homed(path: string): string[] {
+    return [...new Set([path, atHome(path.trim(), this.#userHome)])];
   }
 
   /** Those of `folders` that are a folder listed whole or in one, each looked at once. */

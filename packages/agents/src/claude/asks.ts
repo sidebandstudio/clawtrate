@@ -104,6 +104,11 @@ const OWN_SETTINGS_BLOCKED: Blocked = {
   what: "changing this bot's settings files",
   rule: "a bot with rules can't change its settings files",
 };
+/** What a bot with rules is refused when a command can't be looked into for its settings files. */
+const TOO_LONG_BLOCKED: Blocked = {
+  what: "a command too long to check",
+  rule: "a bot with rules can't run a command too long to check",
+};
 /** What a call is refused as when its rules could not be checked against it. */
 const UNCHECKED_BLOCKED: Blocked = {
   what: "a call its rules could not be checked against",
@@ -112,11 +117,12 @@ const UNCHECKED_BLOCKED: Blocked = {
 
 /**
  * What a row says of a call `rule` refused on another machine, in this engine's own words: `rule`
- * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the two above. Else none.
+ * names one of the bot's `rules`, as `ruleRefusal` does, or is one of the three above. Else none.
  */
 export const blockedBy = (rules: BotRules | undefined, rule: unknown): Blocked | undefined =>
   [
     OWN_SETTINGS_BLOCKED,
+    TOO_LONG_BLOCKED,
     UNCHECKED_BLOCKED,
     ...(rules?.deny ?? []).map((each) => ({ what: deniedWords(each), rule: denyRule(each) })),
     ...(rules?.writeOnly ? [{ what: "changing files", rule: writeOnlyRule(rules.writeOnly) }] : []),
@@ -459,7 +465,8 @@ export class Asks {
    * (`OpenSessionInput.ownFolderOnly`). `askFirst`: the patterns a call is put to the person for in
    * every mode, matched as `denyingRule` matches them (`OpenSessionInput.askFirst`); with any, the
    * bot's settings files are refused as with rules. `setup`: of a bot that asks before changes, or
-   * every time; with `strict` it was started as one whose folder isn't plain.
+   * every time; with `strict` it was started as one whose folder isn't plain. `home`: the user's, as
+   * the session's commands know it.
    */
   constructor(
     emit: (event: AgentEvent) => void,
@@ -474,6 +481,7 @@ export class Asks {
     askFirst: readonly string[] = [],
     setup?: Setup,
     strict = false,
+    home?: string,
   ) {
     this.#emit = emit;
     this.#asking = asking;
@@ -492,7 +500,7 @@ export class Asks {
     this.#own =
       workSettings ??
       ((asking || ruled) && folder !== undefined
-        ? new OwnSettings(folder, undefined, [], undefined, asking ? OWN_SETTINGS_FOLDERS : [])
+        ? new OwnSettings(folder, undefined, [], home, asking ? OWN_SETTINGS_FOLDERS : [])
         : undefined);
   }
 
@@ -580,7 +588,7 @@ export class Asks {
    * call that cannot be checked against them is denied too. Then a write to one of the bot's own
    * settings files, or a command naming one, is denied: with `OWN_SETTINGS_REFUSAL` when asking.
    * When asking, a command too much to look into is put to the person (`ask`) even when a rule
-   * allows it; with rules alone it is not, as rules never ask. In a session that asks every time,
+   * allows it; with rules alone it is denied, as rules never ask. In a session that asks every time,
    * `#everyTimeSays` decides, and for a bot that asks before changes `#strictSays` where its folder
    * isn't plain or something from elsewhere was brought in. What a tool server offers to read is put
    * to the person wherever its tools are (`#offers`). A tool the bot asks about before each
@@ -726,6 +734,7 @@ export class Asks {
         input.cwd,
       );
     } catch {
+      if (!this.#asking && !this.#working) return deny(UNCHECKED_BLOCKED);
       found = "unchecked";
     }
     if (found === "refused" || (found === "unchecked" && this.#working)) {
@@ -734,6 +743,12 @@ export class Asks {
         ? deny(OWN_SETTINGS_BLOCKED, OWN_SETTINGS_REFUSAL)
         : deny(OWN_SETTINGS_BLOCKED);
     }
+    if (
+      found === "unchecked" &&
+      !this.#asking &&
+      !this.#ruleAsks(input.tool_name, toolInput as Record<string, unknown>)
+    )
+      return deny(TOO_LONG_BLOCKED, `${refusalText(TOO_LONG_BLOCKED.what)} Split it up.`);
     const relative = this.#working || this.#kept;
     if (relative && this.#asking && event === "PreToolUse" && input.cwd !== this.#folder)
       this.#toolFolders.set(input.tool_use_id, input.cwd);

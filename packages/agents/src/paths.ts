@@ -3,6 +3,7 @@
 // the last part included, is not inside, wherever it leads. And where a path leads as the system
 // resolves it, links followed, for the checks that go by the real file rather than its spelling.
 import { lstatSync, readlinkSync, type Stats } from "node:fs";
+import { homedir } from "node:os";
 import {
   basename,
   dirname,
@@ -246,12 +247,20 @@ export function windowsReadings(path: string, from: string): readonly string[] {
 /**
  * Every place `path`, read from the absolute `from`, can mean before any link is followed: as
  * written, with its `.` and `..` taken from the text, and on Windows as `windowsReadings` gives it.
- * A check that keeps something from being reached holds for each.
+ * Each without the spaces and line ends around the path, which Claude Code's file tools take off,
+ * and then with them. A check that keeps something from being reached holds for each.
  */
 export function pathReadings(path: string, from: string): readonly string[] {
-  const written = isAbsolute(path) ? path : `${from}${sep}${path}`;
-  return [...new Set([written, normalize(written), ...windowsReadings(path, from)])];
+  const readings = [...new Set([path.trim(), path])].flatMap((each) => {
+    const written = isAbsolute(each) ? each : `${from}${sep}${each}`;
+    return [written, normalize(written), ...windowsReadings(each, from)];
+  });
+  return [...new Set(readings)];
 }
+
+/** The user's home, as `env` says it, else as the system does. */
+export const homeOf = (env: Readonly<Record<string, string>>): string =>
+  (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
 
 /**
  * Whether `path` starts as one on another computer, or a device, does on Windows. Told by its

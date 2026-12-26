@@ -5,7 +5,8 @@ import { describe, expect, it, vi } from "vitest";
 import { Asks } from "../src/claude/asks.ts";
 import { leadsOut, pathReadings } from "../src/paths.ts";
 import { ruleRefusal } from "../src/rule-check.ts";
-import { OwnSettings } from "../src/settings-files.ts";
+import { COMMAND_LOOKUPS_UNASKED, OwnSettings } from "../src/settings-files.ts";
+import { compactJson, numberTable, ordinaryFile, writing } from "./ordinary-file.ts";
 import { windowsDisk } from "./windows-disk.ts";
 
 vi.mock("node:path", async (original) => {
@@ -186,6 +187,102 @@ describe("a bot's settings on Windows", () => {
     expect(await says("PowerShell", { command: "1|%{$_ > notes.txt}" })).toBeUndefined();
   });
 
+  it.each([
+    ["that asks", new OwnSettings(BOT, disk, [], "C:\\bots")],
+    ["with rules alone", new OwnSettings(BOT, disk, [], "C:\\bots", [])],
+  ])("#NNNN: are known by the home's everyday names, for a bot %s", (_, held) => {
+    for (const home of ["~", "$HOME", "${HOME}", "%USERPROFILE%", "$env:USERPROFILE"]) {
+      for (const name of [home, home.toLowerCase()]) {
+        for (const file of ["bot.json", ".mcp.json", ".claude\\settings.json"]) {
+          const path = `${name}\\pip\\${file}`;
+          for (const command of [
+            `echo {} > ${path}`,
+            `copy evil.json "${path}"`,
+            `Set-Content -Path:${path} -Value x`,
+            `echo {} > "${path.replaceAll("\\", "/")}"`,
+          ])
+            expect(held.command(command, [BOT]), command).toBe("named");
+          expect(held.path(path), path).toBe(true);
+        }
+      }
+      for (const command of [
+        `dir ${home}`,
+        `type "${home}\\notes.txt"`,
+        `Get-Content ${home}\\pip\\notes.txt`,
+        `Get-ChildItem ${home}\\Downloads -Filter *.pdf`,
+      ])
+        expect(held.command(command, [BOT]), command).toBe("none");
+    }
+  });
+
+  it.each([
+    ["that asks", undefined],
+    ["with rules alone", []],
+  ])("#NNNN: are known by a path of up to 512 characters, for a bot %s", (_, folders) => {
+    // A link to the bot's folder that lies deep in another one.
+    const link = `C:\\${"deep folder\\".repeat(40)}link`;
+    const far = windowsDisk([`${BOT}\\bot.json`], {}, { [link]: BOT });
+    const held = new OwnSettings(BOT, far, [], undefined, folders);
+    const path = `${link}\\bot.json`;
+    expect(path.length).toBeGreaterThan(490);
+    expect(path.length).toBeLessThan(512);
+    for (const each of [path, `C:\\${"x\\..\\".repeat(400)}${path.slice(3)}`]) {
+      expect(held.path(each)).toBe(true);
+      expect(held.command(`echo {} > "${each}"`, [BOT])).toBe("named");
+    }
+  });
+
+  it.each([
+    ["that asks", undefined],
+    ["with rules alone", []],
+  ])("#NNNN: are known in a folder that is itself deeper than that, for a bot %s", (_, folders) => {
+    const bot = `C:\\${"deep folder\\".repeat(60)}pip`;
+    expect(bot.length).toBeGreaterThan(700);
+    const deep = windowsDisk([
+      `${bot}\\bot.json`,
+      `${bot}\\.claude\\settings.json`,
+      `${bot}\\sub\\`,
+    ]);
+    const held = new OwnSettings(bot, deep, [], undefined, folders);
+    for (const file of ["bot.json", ".mcp.json", ".claude\\settings.json"]) {
+      for (const path of [
+        file,
+        `.\\${file}`,
+        `sub\\..\\${file}`,
+        `${bot}\\${file}`,
+        `${bot}\\${file}.`,
+      ]) {
+        expect(held.path(path), path).toBe(true);
+        expect(held.command(`echo {} > "${path}"`, [bot]), path).toBe("named");
+      }
+      expect(held.command(`echo {} > "..\\${file}"`, [bot, `${bot}\\sub`]), file).toBe("named");
+    }
+    expect(held.command("echo hi > notes.txt", [bot])).toBe("none");
+  });
+
+  it("#NNNN: let a bot with rules alone write a file of 12 KB in one command", () => {
+    let count = 0;
+    const look = {
+      entry: (path: string) => {
+        count += 1;
+        return disk.entry(path);
+      },
+      target: disk.target,
+    };
+    const counting = new OwnSettings(BOT, look, [], undefined, []);
+    // A path longer than any can be isn't looked up, but for what is short once it is tidied.
+    expect(counting.command(`echo ${"a\\".repeat(7_500)}bot.json`, [BOT])).toBe("none");
+    expect(count).toBeLessThan(100);
+    expect(counting.command(`echo ${"a\\..\\".repeat(3_000)}bot.json`, [BOT])).toBe("named");
+    const texts = [ordinaryFile, numberTable, compactJson].map((text) => text(12 * 1024));
+    for (const [by, command] of texts.flatMap((text) => writing("notes\\out.js", text))) {
+      count = 0;
+      expect(counting.command(command, [BOT, "C:\\src"]), by).toBe("none");
+      expect(count, by).toBeLessThan(COMMAND_LOOKUPS_UNASKED);
+      expect(counting.command(`${command}\ncopy a bot.json`, [BOT, "C:\\src"]), by).toBe("named");
+    }
+  });
+
   it("#NNNN: are held for a bot with rules alone as well", () => {
     for (const path of placed("bot.json").flatMap(ended)) {
       expect(ruled.path(path), path).toBe(true);
@@ -256,6 +353,7 @@ describe("what a path can mean on Windows", () => {
     ["/d/a", ["/d/a", "\\d\\a", "C:\\d\\a", "d:\\a"]],
     ["..", [`${BOT}\\..`, "C:\\bots"]],
     ["... \\a", [`${BOT}\\... \\a`, `${BOT}\\a`, "C:\\bots\\a"]],
+    [" D:\\a\n", ["D:\\a", `${BOT}\\ D:\\a\n`, `${BOT}\\ D\\a\n`]],
   ])("#NNNN: is every place it can lead to: %s", (path, places) => {
     expect(pathReadings(path, BOT)).toEqual(places);
   });

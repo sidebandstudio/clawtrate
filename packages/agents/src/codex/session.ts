@@ -99,6 +99,7 @@ import {
   toolOn,
   TOOLS_MAX,
 } from "../rules.ts";
+import { homeOf } from "../paths.ts";
 import { OWN_SETTINGS_RULE, OwnSettings, WORK_SETTINGS_REFUSAL } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import { childEnded, type CodexProcess } from "./transport.ts";
@@ -229,7 +230,9 @@ export class CodexSession implements AgentSession {
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#own =
       input.workSettings ??
-      (input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined);
+      (input.permissionMode === "ask"
+        ? new OwnSettings(input.cwd, undefined, [], homeOf(input.env))
+        : undefined);
     this.#engine = engineServer(input);
     this.#ownServers = ownServers;
     this.#ruled = ruledServers;

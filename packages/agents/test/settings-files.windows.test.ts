@@ -14,6 +14,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import type { Lookups } from "../src/paths.ts";
 import {
   COMMAND_LOOKUPS,
+  COMMAND_LOOKUPS_UNASKED,
   COMMAND_MAX_CHARS,
   commandWords,
   LOADED_FOLDERS,
@@ -26,6 +27,7 @@ import {
 } from "../src/settings-files.ts";
 import { SYSTEM_LOOKUPS } from "../src/paths.ts";
 import { twoSpellings } from "./codex-folder.ts";
+import { numberTable, ordinaryFile, writing } from "./ordinary-file.ts";
 
 /** A check of paths against the bot in `folder`'s listed places. */
 const ownSettings = (folder: string, look?: Lookups) => {
@@ -309,6 +311,52 @@ describe("the check's cost and its edges", () => {
     expect(own.command(whole, [bot])).toBe("none");
   });
 
+  it.each([
+    ["that asks", OWN_SETTINGS_FOLDERS],
+    ["with rules alone", []],
+  ])(
+    "#NNNN: looks into a command that writes a file of 12 KB to its end, for a bot %s",
+    (_, all) => {
+      const { bot, other } = folders();
+      const { look, count } = counted();
+      const own = new OwnSettings(bot, look, [], undefined, all);
+      // On Windows a word can be read in more ways, so there the bot that asks is asked about it.
+      const looks = sep === "/" || all.length === 0;
+      for (const [by, command] of writing("notes/out.js", ordinaryFile(12 * 1024))) {
+        const before = count();
+        expect(own.command(command, [bot, other]), by).toBe(looks ? "none" : "unchecked");
+        const most = sep === "/" ? COMMAND_LOOKUPS : COMMAND_LOOKUPS_UNASKED;
+        expect(count() - before, by).toBeLessThan(most);
+        expect(own.command(`${command}\ncp a bot.json`, [bot, other]), by).toBe("named");
+      }
+    },
+    30_000,
+  );
+
+  it("#NNNN: looks into a command that writes a table of 12 KB, for a bot with rules alone", () => {
+    const { bot, other } = folders();
+    const { look, count } = counted();
+    const own = new OwnSettings(bot, look, [], undefined, []);
+    for (const [by, command] of writing("notes/out.csv", numberTable(12 * 1024))) {
+      const before = count();
+      expect(own.command(command, [bot, other]), by).toBe("none");
+      expect(count() - before, by).toBeLessThan(COMMAND_LOOKUPS_UNASKED);
+      expect(own.command(`${command}\ncp a bot.json`, [bot, other]), by).toBe("named");
+    }
+  }, 30_000);
+
+  it("#NNNN: looks up no path longer than any can be, and still finds one that is short once tidied", () => {
+    const { bot } = folders();
+    const { look, count } = counted();
+    for (const all of [OWN_SETTINGS_FOLDERS, []]) {
+      const own = new OwnSettings(bot, look, [], undefined, all);
+      const before = count();
+      expect(own.command(`echo ${"a/".repeat(7_500)}bot.json`, [bot])).toBe("none");
+      expect(count() - before).toBeLessThan(100);
+      expect(own.command(`echo x > ${"a/../".repeat(3_000)}bot.json`, [bot])).toBe("named");
+    }
+  });
+
   it("finds in a command a link to a listed file, or a second name of one, by any name", () => {
     const { root, bot } = folders();
     symlinkSync(join(bot, "bot.json"), join(bot, "about.txt"));
@@ -326,6 +374,72 @@ describe("the check's cost and its edges", () => {
     expect(decomposed).not.toBe(composed);
     expect(ownSettings(composed)(join(decomposed, ".mcp.json"))).toBe(true);
     expect(ownSettings(decomposed)(join(composed, ".claude", "settings.local.json"))).toBe(true);
+  });
+});
+
+describe("a bot's own settings below the user's home", () => {
+  /** A bot's folder two folders below a home of its own, and its check. */
+  function below(folders?: typeof OWN_SETTINGS_FOLDERS) {
+    const home = tempDir("own-home-");
+    const bot = join(home, "bots", "pip");
+    mkdirSync(join(bot, ".claude"), { recursive: true });
+    writeFileSync(join(bot, "bot.json"), "{}");
+    writeFileSync(join(home, "notes.txt"), "notes");
+    return { bot, own: new OwnSettings(bot, undefined, [], home, folders) };
+  }
+
+  it.each([
+    ["that asks", OWN_SETTINGS_FOLDERS],
+    ["with rules alone", []],
+  ])("#NNNN: are known by the home's everyday names, for a bot %s", (_, folders) => {
+    const { bot, own } = below(folders);
+    for (const home of ["~", "$HOME", "${HOME}"]) {
+      for (const file of ["bot.json", ".mcp.json", ".claude/settings.json"]) {
+        const path = `${home}/bots/pip/${file}`;
+        for (const command of [
+          `echo {} > ${path}`,
+          `cp evil.json "${path}"`,
+          `rm -f ${path}`,
+          `sh -c 'echo {} > ${path}'`,
+          `cp x --target-file=${path}`,
+        ])
+          expect(own.command(command, [bot]), command).toBe("named");
+        expect(own.path(path), path).toBe(true);
+        expect(own.covers(path), path).toBe(true);
+      }
+      expect(own.command(`rm -rf ${home}/bots/pip/.claude`, [bot])).toBe("named");
+      expect(own.command(`echo {} > "${home}"/bots/pip/bot.json`, [bot])).toBe("named");
+    }
+  });
+
+  it.each([
+    ["that asks", OWN_SETTINGS_FOLDERS],
+    ["with rules alone", []],
+  ])("#NNNN: leave ordinary commands at the home alone, for a bot %s", (_, folders) => {
+    const { bot, own } = below(folders);
+    for (const command of [
+      "ls ~",
+      "ls -la $HOME",
+      "cat ~/notes.txt",
+      'cat "$HOME/notes.txt"',
+      "head -5 ${HOME}/.zshrc",
+      "grep -r todo ~/projects --include=*.md",
+      "find ~/Downloads -name '*.pdf'",
+      "cat ~/bots/pip/notes.md",
+      "cat ~/bot.json",
+      "ls ~/bots/pip",
+      "cd ~/projects && git status",
+      "echo hi > ~/notes.txt",
+      "echo ~pat $HOMEPAGE",
+    ])
+      expect(own.command(command, [bot]), command).toBe("none");
+  });
+
+  it("#NNNN: are still known where a folder itself is named like the home", () => {
+    const { bot, own } = below();
+    symlinkSync(bot, join(bot, "~"));
+    expect(own.command("echo {} > './~/bot.json'", [bot])).toBe("named");
+    expect(own.command("echo {} > '~'/bot.json", [bot])).toBe("named");
   });
 });
 

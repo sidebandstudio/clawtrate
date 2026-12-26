@@ -3,7 +3,7 @@
 
 import { lstatSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
-import { pathReadings, systemPath, windowsReadings } from "./paths.ts";
+import { pathReadings, systemPath } from "./paths.ts";
 import {
   type Blocked,
   type BotRules,
@@ -74,6 +74,8 @@ function writePlace(
   path: string,
   cwd: string,
 ): { allowed: boolean; inFolder?: string } {
+  // Claude Code's file tools take a `~` as the person's home, which is outside the bot's folder.
+  if (/^~(?=[\\/]|$)/u.test(path.trim())) return { allowed: false };
   const home = systemPath(folder);
   const places = writeOnly
     .map((entry) => systemPath(join(folder, entry)))
@@ -81,9 +83,7 @@ function writePlace(
   const ats = pathReadings(path, cwd).map((reading) => systemPath(reading));
   const first = ats[0] as string;
   const inFolder = within(home, first) ? relative(home, first) : undefined;
-  const files = [first, ...windowsReadings(path, cwd).map((reading) => systemPath(reading))];
-  const allowed =
-    ats.every((at) => places.some((place) => within(place, at))) && !files.some(hardLinked);
+  const allowed = ats.every((at) => places.some((place) => within(place, at)) && !hardLinked(at));
   return { allowed, ...(inFolder === undefined || inFolder === "" ? {} : { inFolder }) };
 }
 

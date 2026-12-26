@@ -1,9 +1,12 @@
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import { join } from "node:path";
+import type { HookInput, SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import { AcpAdapter } from "../src/acp/adapter.ts";
 import { COPILOT } from "../src/acp/copilot.ts";
 import { KIRO } from "../src/acp/kiro.ts";
 import { OPENCODE } from "../src/acp/opencode.ts";
+import { Asks } from "../src/claude/asks.ts";
 import { Translator } from "../src/claude/events.ts";
 import { queryOptions } from "../src/claude/launch.ts";
 import { Secrets } from "../src/codex/scrub.ts";
@@ -34,6 +37,7 @@ import {
   ruleStatuses,
   unenforced,
 } from "../src/rules.ts";
+import { COMMAND_MAX_CHARS } from "../src/settings-files.ts";
 import type { AgentSession, ReplayOptions, WorkItemEvent } from "../src/index.ts";
 import {
   closed,
@@ -137,6 +141,23 @@ describe("#3548: a bot's rules as a person sets them", () => {
 });
 
 describe("#3548: Claude Code's hook holds a bot's rules", () => {
+  // By Windows' limit this command isn't too long, so the case isn't in `rules.windows.test.ts`.
+  it("#NNNN: refuses a command that takes too many look-ups to check", async () => {
+    const folder = tempDir("bot-rules-");
+    const asks = new Asks(() => {}, false, undefined, folder, undefined, { deny: ["web"] });
+    const deep = Array.from({ length: 300 }, (_, n) => `${n}${"/a".repeat(20)}/bot.json`).join(" ");
+    expect(deep.length).toBeLessThan(COMMAND_MAX_CHARS - 10);
+    // From a folder below the bot's own: each word is looked up from both.
+    const input = {
+      ...{ hook_event_name: "PreToolUse", session_id: "s", transcript_path: "/nowhere" },
+      ...{ cwd: join(folder, "notes"), tool_name: "Bash", tool_input: { command: `rm ${deep}` } },
+      tool_use_id: "toolu_1",
+    } as HookInput;
+    const said = await asks.beforeTool("turn-1", input);
+    expect(JSON.stringify(said)).toContain("a command too long to check. Split it up.");
+    expect(asks.blocked("toolu_1")?.what).toBe("a command too long to check");
+  });
+
   it("#4320: Claude Code is told to ask about the connected tools a bot asks about, in full access and in a conversation taken up again", () => {
     const callbacks = {
       canUseTool: async () => ({ behavior: "allow" as const }),

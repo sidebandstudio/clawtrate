@@ -36,6 +36,7 @@ import { Secrets } from "../codex/scrub.ts";
 import { agentCommands, KEPT_OWN_COMMANDS, type OfferedCommand } from "../commands.ts";
 import { forConversation, turnText } from "../context.ts";
 import { isPicture, withFiles, withUnseenFiles } from "../files.ts";
+import { homeOf } from "../paths.ts";
 import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
@@ -339,6 +340,7 @@ export class ClaudeSession implements AgentSession {
           }
         : undefined,
       deps.strict !== undefined,
+      homeOf(input.env),
     );
     const resumed = input.resumeSessionId;
     this.#resuming = resumed !== undefined;
