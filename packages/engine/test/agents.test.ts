@@ -36,6 +36,7 @@ import {
   type StartProgram,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { z } from "zod";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   fetchInstaller,
@@ -4041,7 +4042,7 @@ describe("an install on Windows", () => {
 
     // The PowerShell that may be given a policy is only ever started for these two makers.
     expect(Object.keys(WINDOWS_INSTALLERS)).toEqual(["claude", "codex"]);
-    expect(installAgent.input.agent.safeParse("opencode").success).toBe(false);
+    expect(z.object(installAgent.input).safeParse({ agent: "opencode" }).success).toBe(false);
   });
 
   it("#2109: gives Codex's installer its own address, the host it is served from, and its one variable", async () => {
