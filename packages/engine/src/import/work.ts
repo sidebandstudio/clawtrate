@@ -27,6 +27,7 @@ import { BotError, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
+  folderIdentity,
   readBotFileBytes,
   SKILL_MAX_BYTES,
   writeBotFile,
@@ -37,7 +38,7 @@ import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule
 import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
-import type { DirectRequest } from "../bots/work.ts";
+import { isReady, recheckFolder, type DirectRequest } from "../bots/work.ts";
 import { holdsCorrection, withoutCorrected, type MemoryPlace } from "../memory/index.ts";
 import type { EngineRecord } from "../record.ts";
 import { isOffered, MODEL_TEXT_MAX_CHARS } from "../wire/frames.ts";
@@ -953,10 +954,21 @@ export function importEffectHandlers(options: {
           // Made by this run, so its Undo removes it; a bot found here is left out of that.
           if (made.events.some((event) => event.kind === "import.bot")) result.made = true;
         }
-        const row = await settled(botId);
+        await settled(botId);
         // Given even when it is not ready, so a bot this run made can still be undone.
         result.botId = botId;
-        if (row?.status !== "ready") return gone(`bot${upper(row?.status ?? "missing")}`);
+        // The folder at its path is checked as it is now: files are copied only into the bot's own.
+        await recheckFolder(record, botsRoot, botId, new AbortController().signal);
+        const row = record.view((state) => state.bot(botId as string));
+        // One this run made has the folder it was just given.
+        if (
+          row === undefined ||
+          !isReady(record, botId) ||
+          (result.made !== true && folderIdentity(botsRoot, row) !== "own")
+        ) {
+          const status = row?.status === "ready" ? "missing" : (row?.status ?? "missing");
+          return gone(`bot${upper(status)}`);
+        }
         // Checked again as it is now, after the waits: nothing is copied into such a bot.
         if (!offered(botId)) return gone("botNotOffered");
         await copyFiles(bot, botId, result);

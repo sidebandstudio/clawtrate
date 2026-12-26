@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync,
+  copyFileSync,
   existsSync,
   linkSync,
   mkdirSync,
@@ -63,6 +64,7 @@ import {
   Live,
   openRecord,
   readBotFile,
+  recheckFolder,
   startEngine,
   writeBotFile,
   type EngineRecord,
@@ -1982,6 +1984,83 @@ describe("bringing bots over again after Undo", () => {
     expect(again.bots.map((bot) => bot.made)).toEqual([undefined, undefined]);
     expect(e.record.shell().bots).toHaveLength(2);
   });
+
+  /** Marks the bot's folder missing while a change waits, and lets the change fail there. */
+  async function missingAfterAChange(e: Engine, botId: string, folder: string) {
+    const release = hold("bot.change");
+    await ask(e.peer, "command", "bot.update", { botId, model: "other" });
+    await recheckFolder(e.record, e.botsRoot, botId);
+    writeFileSync(folder, "");
+    release();
+    await vi.waitFor(() => {
+      expect(e.record.view((state) => state.botWorkWaiting(botId))).toBe(false);
+    });
+    rmSync(folder);
+    expect(e.record.view((state) => state.bot(botId))).toMatchObject({
+      status: "ready",
+      failure: "missing",
+    });
+  }
+
+  it.each([
+    ["found missing", "own", true],
+    ["found missing", "another bot's", false],
+    ["found missing", "an empty", false],
+    ["found missing", "no", false],
+    ["found missing while a change waited", "own", true],
+    ["found missing while a change waited", "another bot's", false],
+    ["found missing while a change waited", "an empty", false],
+    ["not looked at since", "own", true],
+    ["not looked at since", "another bot's", false],
+    ["not looked at since", "an empty", false],
+    ["not looked at since", "no", false],
+  ])(
+    "#2112: bringing over again into a bot %s, with %s folder at its path (copies: %s)",
+    async (state, there, gets) => {
+      const made = makeHome();
+      const e = await engine({ home: made.root, env: { OPENCLAW_STATE_DIR: made.dir } });
+      const botId = (await importAll(e)).bots[0]?.botId as string;
+      const folder = join(e.botsRoot, botId);
+      const away = join(e.home, "away");
+      renameSync(folder, away);
+      if (state === "found missing") await recheckFolder(e.record, e.botsRoot, botId);
+      if (state === "found missing while a change waited")
+        await missingAfterAChange(e, botId, folder);
+      if (there === "own") renameSync(away, folder);
+      else if (there !== "no") mkdirSync(folder);
+      if (there === "another bot's") {
+        const settings = JSON.parse(readFileSync(join(away, "bot.json"), "utf8")) as object;
+        writeFileSync(join(folder, "bot.json"), JSON.stringify({ ...settings, createdAt: 1 }));
+        copyFileSync(join(away, "SOUL.md"), join(folder, "SOUL.md"));
+      }
+      write(join(made.mainWorkspace, "SOUL.md"), "# Changed since\n");
+      write(join(made.mainWorkspace, "memory/new.md"), "New.\n");
+      write(
+        join(made.mainWorkspace, "skills/fresh/SKILL.md"),
+        "---\nname: fresh\ndescription: New.\n---\n",
+      );
+      const before = existsSync(folder) && treeHash(folder);
+
+      const row = await importAll(e);
+      expect(row.status).toBe("done");
+      // The other bot comes over whichever folder is there.
+      expect(row.bots[1]?.left).not.toHaveProperty("botMissing");
+      const failure = e.record.view((view) => view.bot(botId))?.failure;
+      if (gets) {
+        expect(row.bots[0]?.came).toMatchObject({ files: 1, filesUpdated: 1 });
+        expect(readFileSync(join(folder, "SOUL.md"), "utf8")).toBe("# Changed since\n");
+        expect(failure).toBeNull();
+      } else {
+        expect(existsSync(folder) && treeHash(folder)).toEqual(before);
+        expect(row.bots[0]?.came).toEqual({});
+        const { botFailed = 0, botMissing = 0 } = row.bots[0]?.left ?? {};
+        expect(botFailed + botMissing).toBe(1);
+        // An empty folder may be the bot's own with its settings lost, so the bot stays ready.
+        const unsure = state === "not looked at since" && there === "an empty";
+        expect(failure).toBe(unsure ? null : "missing");
+      }
+    },
+  );
 
   /** Holds bot work of `kind` until the returned function is called. */
   function hold(kind: string): () => void {
