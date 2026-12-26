@@ -121,6 +121,45 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     expect(Helper.all[0]!.stopped).toBe(true);
   });
 
+  it("#6068: a turn that ends first leaves the helper its whole start, and it rests ten seconds once ready", async () => {
+    const turn = helper.prepareReports();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const release = await turn;
+    await vi.advanceTimersByTimeAsync(2_500);
+    release();
+    await vi.advanceTimersByTimeAsync(12_500);
+    expect(Helper.all[0]!.stopped).toBe(false);
+    const folder = helper.holdFolder([top]);
+    Helper.all[0]!.ready();
+    expect(await (await folder)!()).toBe(true);
+    expect(Helper.all).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(Helper.all[0]!.stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Helper.all[0]!.stopped).toBe(true);
+  });
+
+  it("#6068: with nobody waiting, one that gets ready rests after ten seconds and one that never does ends at thirty", async () => {
+    const turn = async () => {
+      const ready = helper.prepareReports();
+      await vi.advanceTimersByTimeAsync(5_000);
+      (await ready)();
+    };
+    await turn();
+    await vi.advanceTimersByTimeAsync(15_000);
+    Helper.all[0]!.ready();
+    await vi.advanceTimersByTimeAsync(9_999);
+    expect(Helper.all[0]!.stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Helper.all[0]!.stopped).toBe(true);
+    await turn();
+    await vi.advanceTimersByTimeAsync(24_999);
+    expect(Helper.all[1]!.stopped).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(Helper.all[1]!.stopped).toBe(true);
+    expect(Helper.all).toHaveLength(2);
+  });
+
   it("#6068: a start that never comes ends after thirty seconds, allows nothing and is not repeated for each file", async () => {
     const folder = helper.holdFolder([top]);
     await vi.advanceTimersByTimeAsync(29_999);
@@ -152,6 +191,36 @@ describe("the Windows folder helper, when PowerShell starts slowly", () => {
     // The helper stays, and the next report has its own time.
     expect(Helper.all[0]!.stopped).toBe(false);
     expect(report()).toEqual(some);
+    release();
+  });
+
+  it.each([
+    ["is late", 0],
+    ["is lost with the helper", -1],
+  ])("#6068: an answer that %s is no answer, never a refusal", async (_, answer) => {
+    const file = { name: "plan.md", entry };
+    const start = async () => {
+      const turn = helper.prepareReports();
+      Helper.all.at(-1)!.ready();
+      return turn;
+    };
+    vi.spyOn(Atomics, "wait").mockReturnValue("timed-out");
+    let release = await start();
+    Helper.answer = answer;
+    expect(helper.verifyPaths(top.path, top.whole!)!(["plan.md"], [entry])).toBeUndefined();
+    expect(Helper.all[0]!.stopped).toBe(true);
+    release();
+    // Nor is a file held without one, or a read kept whose release got none.
+    release = await start();
+    expect(helper.holdPath([top], file)).toBeUndefined();
+    expect(Helper.all[1]).toMatchObject({ asked: ["file"], stopped: true });
+    release();
+    Helper.answer = 2;
+    release = await start();
+    const end = helper.holdPath([top], file)!;
+    Helper.answer = answer;
+    expect(end()).toBe(false);
+    expect(Helper.all[2]).toMatchObject({ asked: ["file", "end"], stopped: true });
     release();
   });
 

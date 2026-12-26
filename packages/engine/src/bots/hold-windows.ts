@@ -244,8 +244,9 @@ function start(): Worker | undefined {
   return worker;
 }
 
+/** Lets an idle helper stop. One that still starts has its whole `START_MS`, and rests once ready. */
 function rest(worker: Worker): void {
-  if (worker !== pipe || held !== 0) return;
+  if (worker !== pipe || held !== 0 || starting) return;
   worker.unref();
   clearTimeout(idle);
   if (reporting === 0) idle = setTimeout(() => stop(worker), 10_000).unref();
