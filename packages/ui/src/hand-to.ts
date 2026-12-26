@@ -31,14 +31,25 @@ export function sentHere(handTo: HandTo, text: string): { text: string; caret: n
 // Beside a draft's words, the bot it goes to instead of the task's own: kept the same way and as long
 // as the words, so they never come back for another bot than the one chosen, also when that bot is
 // gone meanwhile (the engine then refuses the send). With none kept, a draft goes to the task's own.
-const draftHandTo = new Map<string, HandTo | null>();
+// What storage held as this window wrote it is remembered beside it: anything else there since is
+// another window's, and counts.
+const draftHandTo = new Map<string, { raw: string | null; handTo: HandTo | null }>();
 const keptAt = (key: string) => `clawtrate.draft-hand-to.${key}`;
+const stored = (key: string): string | null => {
+  try {
+    return localStorage.getItem(keptAt(key));
+  } catch {
+    // Storage may be unavailable; the draft still lives for this page.
+    return null;
+  }
+};
 
 export function readDraftHandTo(key: string): HandTo | null {
+  const raw = stored(key);
   const here = draftHandTo.get(key);
-  if (here !== undefined) return here;
+  if (here?.raw === raw) return here.handTo;
   try {
-    const kept = JSON.parse(localStorage.getItem(keptAt(key)) ?? "null") as HandTo | null;
+    const kept = JSON.parse(raw ?? "null") as HandTo | null;
     const whole = [kept?.botId, kept?.name, kept?.insert].every((each) => typeof each === "string");
     return whole ? kept : null;
   } catch {
@@ -47,13 +58,13 @@ export function readDraftHandTo(key: string): HandTo | null {
 }
 
 export function writeDraftHandTo(key: string, handTo: HandTo | null): void {
-  draftHandTo.set(key, handTo);
   try {
     if (handTo) localStorage.setItem(keptAt(key), JSON.stringify(handTo));
     else localStorage.removeItem(keptAt(key));
   } catch {
-    // Storage may be unavailable; the draft still lives for this page.
+    // Storage may be full or unavailable; the draft still lives for this page.
   }
+  draftHandTo.set(key, { raw: stored(key), handTo });
 }
 
 type Meant = { text: string; handTo: HandTo | null };

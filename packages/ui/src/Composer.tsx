@@ -77,6 +77,7 @@ import {
   draftArrived,
   isSecretDraft,
   keptDraft,
+  latestDraft,
   letGoTyped,
   markArrived,
   moveKept,
@@ -86,6 +87,7 @@ import {
 } from "./kept-drafts.ts";
 import { attachedAs, keepFiles, keptFilesOf, limitPreviews, type Attached } from "./kept-files.ts";
 import { onLinkWords, takeLinkWords } from "./link-words.ts";
+import { followWindows } from "./other-windows.ts";
 import { holdFiles, holdRecording } from "./unsent-here.ts";
 import { DEFAULT_LIMITS, messageRefusal, refusalFor, size } from "./file-limits.ts";
 import {
@@ -188,7 +190,7 @@ const LONG_PRESS_MS = 500;
 
 // Beside a draft's words, the keys of the tasks added to it, in order, and nothing else about them:
 // kept the same way and as long as the words.
-const draftTasks = new Map<string, string[]>();
+const draftTasks = new Map<string, { kept: string; keys: string[] }>();
 /** A chip's refusal: the engine's sentence, and what became of its thread when it is that. */
 const linkRefusalOf = (error: unknown) => ({
   reason: error instanceof Error ? error.message : String(error),
@@ -196,11 +198,15 @@ const linkRefusalOf = (error: unknown) => ({
 });
 
 function readDraftTasks(key: string): string[] {
-  return draftTasks.get(key) ?? readDraftList(`clawtrate.draft-tasks.${key}`);
+  const kept = readDraftList(`clawtrate.draft-tasks.${key}`);
+  const here = draftTasks.get(key);
+  // Other ones there than this window left: another window's, on the same draft.
+  return here?.kept === kept.join("\n") ? here.keys : kept;
 }
 function writeDraftTasks(key: string, keys: string[]): void {
-  draftTasks.set(key, keys);
-  writeDraftList(`clawtrate.draft-tasks.${key}`, keys);
+  const at = `clawtrate.draft-tasks.${key}`;
+  writeDraftList(at, keys);
+  draftTasks.set(key, { kept: readDraftList(at).join("\n"), keys });
 }
 
 /**
@@ -361,7 +367,7 @@ export function keepTakenBack(
   const taken = recalled(back.text);
   bringBack(place, taken.quotes, message.quotes);
   draftAnew(home);
-  const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+  const typed = { text: latestDraft(home), handTo: readDraftHandTo(home) };
   const kept = givenBack({ text: taken.words, handTo: null }, typed);
   writeDraft(home, kept.typed.trim() ? `${kept.refused}\n\n${kept.typed}` : kept.refused);
   writeDraftHandTo(home, kept.handTo);
@@ -999,9 +1005,12 @@ export function Composer({
     };
     const stop = onDraftWritten(draftKey, read);
     // Read once now too: a composer that went as this one was drawn (a stand-in's, its words
-    // heard as it went) wrote before this one listened.
-    read();
-    return stop;
+    // heard as it went) wrote before this one listened, or another window did.
+    const stopWindows = followWindows(draftKey, () => draftWritten(draftKey));
+    return () => {
+      stop();
+      stopWindows();
+    };
   }, [draftKey]);
   // Of a file only added here, its name alone survives a reload. Returning to a task in this window
   // can still recover it.
@@ -1019,8 +1028,12 @@ export function Composer({
     return names;
   });
   if (missingFiles.length && (files.some(isOnlyHere) || !hasDraft)) setMissingFiles([]);
+  const namesHere = useRef("");
   useEffect(() => {
     const names = [...files.map((file) => file.name), ...missingFiles];
+    // Names of none of this window's files are another window's, on the same draft: they stay.
+    if (hasDraft && names.length === 0 && namesHere.current !== namesKey) return;
+    namesHere.current = names.length > 0 ? namesKey : "";
     writeDraftList(namesKey, hasDraft ? names : []);
   }, [namesKey, hasDraft, files, missingFiles]);
   const putDraft = useCallback(
@@ -1100,7 +1113,7 @@ export function Composer({
   // with the draft it belongs to, before a speech result or a task switch can use it.
   const restoreWords = useCallback(
     (words: string, from: "engine edit" | "gateway edit" | "failed send" | "gone chip") => {
-      const current = readDraft(draftHome(draftNow.current));
+      const current = latestDraft(draftHome(draftNow.current));
       if (!current.trim()) {
         // What is typed next goes on after the name put back, not into it.
         const back = from === "gone chip" ? `${words} ` : words;
@@ -1122,7 +1135,7 @@ export function Composer({
   const restoreMeant = useCallback(
     (meant: Parameters<typeof givenBack>[0], from: Parameters<typeof restoreWords>[1]) => {
       const home = draftHome(draftNow.current);
-      const typed = { text: readDraft(home), handTo: readDraftHandTo(home) };
+      const typed = { text: latestDraft(home), handTo: readDraftHandTo(home) };
       const back = givenBack(meant, typed);
       if (back.typed !== typed.text) setText(back.typed);
       restoreWords(back.refused, from);
@@ -1180,7 +1193,7 @@ export function Composer({
   const putWords = useCallback(
     (words: string) => {
       const { start, end } = dictatedAt.current;
-      const placed = placeWords(readDraft(draftHome(draftNow.current)), start, end, words);
+      const placed = placeWords(latestDraft(draftHome(draftNow.current)), start, end, words);
       setText(placed.text);
       caretAt.current = placed.caret;
     },
@@ -1212,7 +1225,7 @@ export function Composer({
       if (!words) return;
       const home = draftHome(now.current);
       // The box's own words may stand under others there now (`followDraft`): so do these.
-      const [draft, own] = [readDraft(home), boxNow.current];
+      const [draft, own] = [latestDraft(home), boxNow.current];
       const under = own !== "" && draft.endsWith(own) ? draft.length - own.length : 0;
       const text =
         draft === "" || under > 0 || draft === own
@@ -1752,7 +1765,7 @@ export function Composer({
       // What is sent leaves the field: its words and its files. Anything typed or added after the
       // press stays, also in a composer drawn meanwhile where the draft went (a stand-in's, its
       // conversation arrived).
-      const before = readDraft(draftHome(draftNow.current));
+      const before = latestDraft(draftHome(draftNow.current));
       const left =
         before === words
           ? ""
@@ -1787,7 +1800,7 @@ export function Composer({
             attachmentIds: extra.map((each) => each.file.id),
           });
         const home = draftHome(draftNow.current);
-        if (left !== "" && readDraft(home) === left && readDraftHandTo(home) === null) {
+        if (left !== "" && latestDraft(home) === left && readDraftHandTo(home) === null) {
           setText(before);
           setHandTo(goingTo);
         } else restoreMeant({ text: words, handTo: goingTo }, "failed send");
