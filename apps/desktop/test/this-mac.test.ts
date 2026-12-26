@@ -2080,6 +2080,32 @@ describe("what keeps the app from joining by itself again", () => {
     },
   );
 
+  it("#6058: a join approved after the app opens still needs a saved sign-in", async () => {
+    const at = mac();
+    await ownWithABot(at);
+    const there = await background(at.home, { waitForYes: "always" });
+    const tablet = await answering(there.owner, there.port);
+    const box = fakeBox();
+    let available = true;
+    box.available = async () => available;
+    const store = sealedComputerStore(at.kept, box);
+    const { told, open } = tellsOfWait(dropRevoke);
+    const { here } = await start(at, { store, open, startMs: 0 });
+    await told;
+    expect(await here.store.load()).toBeNull();
+    available = false;
+    await tablet.says(true);
+    await vi.waitFor(() => expect(here.status().offer).toBe("unfinished"));
+    await here.quit();
+    expect(await there.devices()).toHaveLength(2);
+    expect(await store.load()).toBeNull();
+    available = true;
+    await store.cancelled!.flush();
+    await start(at);
+    expect((await there.devices()).map(({ name }) => name)).toEqual(["Tablet"]);
+    expect(await keptAt(at)).toEqual([]);
+  });
+
   it("#6058: a saved background device clears its stale removal on restart without another dial", async () => {
     const at = mac();
     await ownWithABot(at);

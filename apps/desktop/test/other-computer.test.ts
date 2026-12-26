@@ -347,6 +347,32 @@ describe("bots on another computer", () => {
     expect(queue.full).toBe(false);
   });
 
+  it("#6058: a Wi-Fi removal waits for the saved key even when the engine id matches", async () => {
+    const dir = tempDir("kept-");
+    const queue = sealedComputerStore(join(dir, "machine"), fakeBox()).cancelled!;
+    const slot = queue.reserve("Study", "code");
+    if ("waiting" in slot) throw new Error("Full too soon");
+    const key = "A".repeat(43);
+    slot.remember({ engineId: "study", key, deviceId: "old", token: "stand-in", via: "lan" });
+    await queue.flush();
+    const open = vi.fn(() => refusingSocket("credential"));
+    const retry = (pin: string) =>
+      retryCodeRemovals(
+        queue,
+        open,
+        { host: "studio.local:4900", lan: { pin, hosts: [] } },
+        "study",
+        1000,
+        AbortSignal.timeout(5000),
+      );
+    await retry("B".repeat(43));
+    expect(open).not.toHaveBeenCalled();
+    expect(readdirSync(dir)).toHaveLength(1);
+    await retry(key);
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("#6058: a tunnel to the same engine leaves a failed Wi-Fi removal for the next Wi-Fi connection", async () => {
     const local = await thisMac();
     const other = await otherComputer();
