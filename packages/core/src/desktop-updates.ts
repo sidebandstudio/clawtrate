@@ -255,6 +255,10 @@ export interface DesktopUpdates {
    * this ends when nothing moved.
    */
   moveToApplications(): Promise<void>;
-  /** Accepted means preparation began. Only lastAttempt observes the running version after relaunch. */
-  restart(offerId: string): Promise<DesktopUpdateReply>;
+  /**
+   * Accepted means preparation began. Only lastAttempt observes the running version after relaunch.
+   * A request made while another for the same offer had no answer yet, as `seenRevision` tells, is
+   * that one: it gets the same answer, and the person is asked nothing again.
+   */
+  restart(offerId: string, seenRevision: number): Promise<DesktopUpdateReply>;
 }

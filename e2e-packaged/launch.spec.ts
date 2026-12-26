@@ -225,7 +225,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     await page.evaluate(() =>
       (
         window as unknown as { clawtrateHost: { desktopUpdates: DesktopUpdates } }
-      ).clawtrateHost.desktopUpdates.restart("absent"),
+      ).clawtrateHost.desktopUpdates.restart("absent", 0),
     ),
   ).toMatchObject({ outcome: "stale", snapshot: { lastAttempt: null } });
   // A packaged app does not look for the development gateway.
