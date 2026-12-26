@@ -5,6 +5,7 @@ import { chmodSync, unlinkSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import {
   askControlWithin,
+  NoEngineError,
   checkControlPath,
   controlPath,
   socketAt,
@@ -15,6 +16,12 @@ import type { ServerOwner } from "./server.ts";
 import { administratorTerminals, type MadeCode, type TerminalPlace } from "./administrator.ts";
 import { TUNNEL_REQUEST_MS } from "./tunnel/tunnel.ts";
 import { ENGINE_VERSION } from "./version.ts";
+import {
+  askWindowsControl,
+  startWindowsControl,
+  type ControlConnections,
+} from "./control-windows.ts";
+import { checkWindowsHome, type WindowsHomeCheck } from "./home-windows.ts";
 
 export {
   checkControlPath,
@@ -303,23 +310,14 @@ export interface ControlOptions {
 }
 
 /**
- * Listens at `<home>/control.sock`. Called only once the home's lock is held: a socket left by an
- * engine that died is removed then; a link or anything else at that path is refused.
+ * The connections of a control socket or channel: each one's request answered as the owner, with
+ * its limits, its deadline and its busy answer. `cut` ends every one still open.
  */
-export async function startControlSocket(
-  home: string,
+export function controlConnections(
   engine: ControlEngine,
-  { clock, platform, terminal }: ControlOptions,
-): Promise<ControlSocket> {
-  const terminals = administratorTerminals(clock, terminal);
-  const path = controlPath(home);
-  checkControlPath(path, platform);
-  const found = socketAt(path);
-  if (found !== undefined) {
-    if (!found.isSocket()) throw new Error(`${path} is not a socket; it is left as it is.`);
-    unlinkSync(path);
-  }
-
+  clock: ControlOptions["clock"],
+  terminals?: ReturnType<typeof administratorTerminals>,
+): ControlConnections {
   /** Every connection, to be cut when the socket closes. */
   const open = new Set<Socket>();
   /**
@@ -387,7 +385,38 @@ export async function startControlSocket(
     });
   };
 
-  const server: Server = createServer({ allowHalfOpen: true }, serve);
+  return {
+    serve,
+    cut: () => {
+      for (const socket of open) socket.destroy();
+    },
+  };
+}
+
+/**
+ * Listens at `<home>/control.sock`; on Windows, where no socket file keeps other accounts out, on
+ * the channel of `control-windows.ts`. Called only once the home's lock is held: a socket left by an
+ * engine that died is removed then; a link or anything else at that path is refused.
+ */
+export async function startControlSocket(
+  home: string,
+  engine: ControlEngine,
+  { clock, platform, terminal }: ControlOptions,
+): Promise<ControlSocket> {
+  if (platform === "win32") {
+    const connections = controlConnections(engine, clock);
+    return startWindowsControl(home, connections, CONTROL_DEADLINE_MS);
+  }
+  const connections = controlConnections(engine, clock, administratorTerminals(clock, terminal));
+  const path = controlPath(home);
+  checkControlPath(path, platform);
+  const found = socketAt(path);
+  if (found !== undefined) {
+    if (!found.isSocket()) throw new Error(`${path} is not a socket; it is left as it is.`);
+    unlinkSync(path);
+  }
+
+  const server: Server = createServer({ allowHalfOpen: true }, connections.serve);
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(path, () => {
@@ -398,7 +427,7 @@ export async function startControlSocket(
   let closing: Promise<void> | undefined;
   const shutDown = async (): Promise<void> => {
     const stopped = new Promise<void>((resolve) => server.close(() => resolve()));
-    for (const socket of open) socket.destroy();
+    connections.cut();
     await stopped;
     // Gone already when the server removed it itself.
     if (socketAt(path)?.isSocket()) unlinkSync(path);
@@ -414,10 +443,21 @@ export async function startControlSocket(
   return { close };
 }
 
-/** `askControlWithin`, for as long as the engine may take to answer that kind (`CONTROL_WAIT_MS`). */
-export const askControl = (
+/**
+ * `askControlWithin`, for as long as the engine may take to answer that kind (`CONTROL_WAIT_MS`). On
+ * Windows the home is checked first (`checkHome`, else `checkWindowsHome`), and only then is its
+ * control file read: one another account could have put there names a program that is not the
+ * engine. A home not there has no engine.
+ */
+export async function askControl(
   home: string,
   request: ControlRequest,
   platform: NodeJS.Platform,
-): Promise<ControlAnswer> =>
-  askControlWithin(home, request, platform, CONTROL_WAIT_MS[request.request]);
+  checkHome: WindowsHomeCheck = checkWindowsHome,
+): Promise<ControlAnswer> {
+  const wait = CONTROL_WAIT_MS[request.request];
+  if (platform !== "win32") return askControlWithin(home, request, platform, wait);
+  const checked = await checkHome(home, "reach");
+  if (checked.found === "missing") throw new NoEngineError(`${home} is not there.`);
+  return askWindowsControl(checked.home, request, wait, CONTROL_DEADLINE_MS);
+}

@@ -28,7 +28,6 @@ import { MAC_COMPUTER_LINK } from "./mac/enabled.ts";
 import { realEngineOptions } from "./real.ts";
 import { Refusal, refusalJson } from "./refusal.ts";
 import {
-  personCommandUnavailable,
   runLanOff,
   runLanOn,
   runPair,
@@ -230,11 +229,9 @@ const ownUpdate = (): StartUpdate =>
 /** `serve`, `pair`, `status` or `sharing off`, run for the person at this computer. */
 async function personCommand(command: string, argv: readonly string[]): Promise<void> {
   const { platform } = process;
-  const unavailable = personCommandUnavailable(command, platform);
   const json =
     command === "pair" || command === "status" || (command === "tunnel" && argv[0] === "on");
   const fail = failFor(json ? argv : []);
-  if (unavailable !== undefined) return fail(new Refusal(unavailable, "platform"));
   const personHome = homedir();
   const { stdout } = process;
   const program = typedProgram(ownProgramRoot(), personHome);
@@ -242,6 +239,15 @@ async function personCommand(command: string, argv: readonly string[]): Promise<
     const stop = new AbortController();
     process.once("SIGTERM", () => stop.abort());
     process.once("SIGINT", () => stop.abort());
+    // A Windows console gives Ctrl+C (SIGINT), Ctrl+Break and the closing of its window, after
+    // which Windows ends the process within seconds; the control file goes first as the engine
+    // closes. Task Manager's End task, signing out and shutting down give nothing: the file stays,
+    // a command finds nothing that proves the key behind it and says no engine runs, and the next
+    // start replaces it.
+    if (platform === "win32") {
+      process.once("SIGBREAK", () => stop.abort());
+      process.once("SIGHUP", () => stop.abort());
+    }
     const real = realEngineOptions(process.env);
     const { closed } = await runServe({
       argv,
