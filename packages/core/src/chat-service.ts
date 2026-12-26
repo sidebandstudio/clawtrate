@@ -560,6 +560,13 @@ export interface ChatSend {
    */
   eventId?: string;
   reply?: string;
+  /**
+   * The answer to `eventId` is there whole once this is posted. The engine may never hear that it
+   * was, so from then on the service says nothing more of that one: not that the engine is gone, nor
+   * that some of the answer is in Clawtrate alone. A file that Discord takes with its post has no
+   * such word, as what became of it comes beside the connection.
+   */
+  last?: true;
   what:
     /** To everyone in the place. For a shared one the engine has its person's yes. */
     | { as: "post"; text: string }

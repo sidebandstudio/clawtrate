@@ -225,6 +225,7 @@ it("#4187: a late message waits in a chat of its own, and Answer starts it", asy
     credential: SECRET,
     showsServiceWaits: true,
   });
+  service.ahead += 20 * 60_000;
   engine.clock.advance(20 * 60_000);
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));

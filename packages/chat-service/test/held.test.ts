@@ -6,6 +6,7 @@ import {
   chatSignInText,
   type ChatDelivery,
   type ChatFromService,
+  type ChatSend,
 } from "@clawtrate/core";
 import { sign } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -348,6 +349,29 @@ describe("a question whose computer can't be reached", () => {
     },
   );
 
+  it("#5841: goes on saying that it waits as a whole answer from before the cut is looked at", async () => {
+    const sent: ChatSend["what"][] = [];
+    const { connects, passes, room, told } = createRoom(undefined, {
+      send: async (_, { what }) => {
+        sent.push(what);
+        return { outcome: "posted" };
+      },
+    });
+    const { cut, say } = await connects();
+    await room.deliver(question("e1"));
+    const what = { as: "post", text: "The light is on." };
+    const ids = { sendId: "s1", linkId: "link-1", threadId: "1", eventId: "e1" };
+    await say({ t: "call", id: "c1", kind: "send", ...ids, at: Date.now(), last: true, what });
+    await passes(0);
+    cut();
+    await passes(90 * SECOND);
+    expect(await room.deliver(question("e2"))).toBe("held");
+    await passes(20 * SECOND);
+    await passes(20 * SECOND);
+    expect(told).toEqual([["e2", "held"]]);
+    expect(sent).toEqual([what]);
+  });
+
   it("#5721: leaves only ids in the store, and none once it is over", async () => {
     const { kept, passes, room } = createRoom();
     const before = [...kept.keys()];
@@ -446,6 +470,19 @@ describe("a question whose computer can't be reached", () => {
     expect(await asks("link-3", "U2", person - 1)).toEqual(Array(person - 1).fill("held"));
     const rest = all - 2 * person + 1;
     expect(await asks("link-4", "U3", rest + 1)).toEqual([...Array(rest).fill("held"), "away"]);
+  });
+
+  it("#5841: doesn't wait when that is one more in its chat than the engine takes, with what runs there", async () => {
+    const { connects, room } = createRoom();
+    const { cut } = await connects();
+    expect(await room.deliver(question("runs"))).toBe("running");
+    cut();
+    const said: Delivered[] = [];
+    for (let i = 1; i <= MAX_HELD.person; i += 1)
+      said.push(await room.deliver(question(`e${i}`, { threadId: `${i}` })));
+    expect(said).toEqual([...Array(MAX_HELD.person - 1).fill("held"), "away"]);
+    // Nothing runs in this one.
+    expect(await room.deliver(question("e9", { linkId: "link-2" }))).toBe("held");
   });
 
   it("#5721: keeps its room awake for its two minutes and no longer, one timer for all that wait", async () => {
