@@ -3,6 +3,7 @@
 // files, and at its right only what acts on the file; the strip of pages closed at first; the chat's
 // composer floating at its foot to ask about the file; one way out. Dark, at 1440 and phone width.
 // The scene is the engine's record (apps/desktop/src/fixture/bot-files.ts).
+import type { ClawtrateState } from "../packages/core/src/types.ts";
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
 
@@ -47,6 +48,8 @@ async function reading(page: Page, name = PDF, access = "write") {
   if (name === PDF) await expect(count(page)).toHaveText("1 / 2");
 }
 
+const codeButton = (page: Page) => page.getByRole("button", { name: /^disk_sizes\.py, Code/ });
+
 async function searchWhileReading(
   page: Page,
   group: string,
@@ -59,7 +62,11 @@ async function searchWhileReading(
     `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on${extra}`,
     "dark",
   );
-  await openFile(page, CODE);
+  const opener = codeButton(page);
+  await opener.focus();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(reader(page)).toHaveAttribute("data-state", "content");
   await page.getByTestId("artifact-wide").click();
   await expect(bar(page)).toBeVisible();
   await page.keyboard.press("ControlOrMeta+k");
@@ -169,7 +176,7 @@ for (const size of [WIDE, PHONE])
 test.describe("Search over a file on a phone", () => {
   test.use(contextFor(PHONE, "dark"));
 
-  test("#1411: a message that needs its history opens without moving focus to the heading or transcript", async ({
+  test("#1411: a delayed message result leaves focus alone when the old chat file button disappears", async ({
     page,
   }) => {
     await searchWhileReading(
@@ -180,8 +187,36 @@ test.describe("Search over a file on a phone", () => {
       "&src=unlisted",
     );
     await expect(page.locator(".transcript [data-found]")).toBeInViewport();
+    await expect(codeButton(page)).toHaveCount(0);
+    await settle(page);
     await expect(page.locator(".conversation h1")).not.toBeFocused();
     await expect(page.locator(".transcript")).not.toBeFocused();
+    await expect(page.locator(".composer-input")).toBeVisible();
+    await expect(page.locator(".composer-input")).not.toBeFocused();
+  });
+
+  test("#1411: once Search has landed, losing a focused file button returns focus to the composer", async ({
+    page,
+  }) => {
+    await searchWhileReading(page, "messages", "disk report", "Write up the disk report");
+    await expect(page.locator(".transcript [data-found]")).toBeInViewport();
+    await settle(page);
+    await codeButton(page).focus();
+    await expect(codeButton(page)).toBeFocused();
+    // The next snapshot of the same chat no longer has the file.
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { setState: (change: (state: ClawtrateState) => ClawtrateState) => void };
+      };
+      clawtrateFixture.setState((state) => {
+        const key = "agent:otto:disk-space";
+        const transcript = state.transcripts[key]!;
+        const items = transcript.items.slice(0, 1);
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, items } } };
+      });
+    });
+    await expect(codeButton(page)).toHaveCount(0);
+    await expect(page.locator(".composer-input")).toBeFocused();
   });
 
   for (const [which, term, title] of [
