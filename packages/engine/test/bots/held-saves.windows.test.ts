@@ -145,6 +145,24 @@ describe.runIf(process.platform === "win32")("saving a file held open on Windows
     60_000,
   );
 
+  it("#6117: a retry waits for a program to release the bot's settings too", async () => {
+    const e = await notes();
+    const memory = await heldOpen(e.path, "ReadWrite");
+    e.save();
+    await e.stillWaiting();
+    await memory.release();
+    const settings = await heldOpen(join(e.folder, "bot.json"), "None");
+    e.clock.advance(100);
+    await e.stillWaiting();
+    expect(readFileSync(e.path, "utf8")).toBe(before);
+    expect(e.leftovers()).toEqual([]);
+    await settings.release();
+    e.clock.advance(100);
+    expect(await e.peer.next()).toMatchObject({ id: "save", ok: true });
+    expect(readFileSync(e.path, "utf8")).toBe(text);
+    expect(e.leftovers()).toEqual([]);
+  }, 60_000);
+
   it("#6117: a memory item rolls its archive back until the file can be replaced", async () => {
     const e = await notes();
     e.peer.send({ t: "read", id: "list", kind: "bot.memory", payload: { botId: e.botId } });

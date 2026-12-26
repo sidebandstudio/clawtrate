@@ -32,7 +32,7 @@ import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
 import { asMessage, BotError, FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
-import { sameSaveBot, type SaveCheck, withSaveCheck } from "./memory/index.ts";
+import { sameSaveBot, type SaveCheck, SETTINGS_UNVERIFIED, withSaveCheck } from "./memory/index.ts";
 import type { DiskNames } from "./bots/index.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
@@ -276,8 +276,8 @@ const MAX_WAITING_SAVES = 32;
 const SAVE_WAITING = "Another save is still waiting for this file. Try again.";
 interface FileSave {
   connection: Connection;
-  possible?: (key: string) => boolean;
-  keys?: string[];
+  keys?: Set<string>;
+  archive?: string;
   sameBot?: () => boolean;
   retries: number;
   cancel?: () => void;
@@ -291,15 +291,21 @@ function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
       save.sameBot = sameSaveBot(place, botId);
       return true;
     },
-    possible(matches) {
-      if (!save.keys) save.possible = matches;
+    candidates(keys, archive) {
+      if (!save.keys) {
+        save.keys = new Set(keys);
+        if (archive) save.archive = archive;
+      }
+      return save.keys;
     },
-    reserve(...keys) {
-      save.keys = keys;
-      delete save.possible;
+    reserve(key, archive) {
+      save.keys = new Set([key]);
+      if (archive) save.archive = archive;
+      else delete save.archive;
       for (const earlier of saves) {
         if (earlier === save) break;
-        if (keys.some((key) => earlier.keys?.includes(key) ?? earlier.possible?.(key)))
+        const blocks = (file: string) => earlier.keys?.has(file) || earlier.archive === file;
+        if (blocks(key) || (archive && blocks(archive)))
           throw new BotError("unavailable", asMessage(SAVE_WAITING));
       }
     },
@@ -3782,6 +3788,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
             !answer.ok &&
             (answer.reason === FILE_HELD ||
               answer.reason === FILE_MAY_BE_HELD ||
+              answer.reason === SETTINGS_UNVERIFIED ||
               answer.reason === SAVE_WAITING)
           ) {
             saves.add(save);

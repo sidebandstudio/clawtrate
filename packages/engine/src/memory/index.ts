@@ -74,8 +74,8 @@ export interface MemoryPlace {
 /** An app save can wait for a file. Only its synchronous call sees this check. */
 export interface SaveCheck {
   bot(place: MemoryPlace, botId: string): boolean;
-  possible(matches: (key: string) => boolean): void;
-  reserve(...keys: string[]): void;
+  candidates(keys: string[], archive?: string): Set<string>;
+  reserve(key: string, archive?: string): void;
 }
 const saveChecks = new WeakMap<EngineRecord, SaveCheck>();
 
@@ -100,27 +100,28 @@ export function withSaveCheck<T>(record: EngineRecord, check: SaveCheck, call: (
   }
 }
 
+export const SETTINGS_UNVERIFIED =
+  "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.";
+
 /** A later attempt needs both the original bot record and the same, still identifiable folder. */
 export function sameSaveBot({ record, botsRoot }: MemoryPlace, id: string): () => boolean {
   const row = record.view((state) => state.bot(id));
-  const folderAt = () => {
-    try {
-      return idAt(join(botsRoot, id));
-    } catch {
-      return undefined;
-    }
-  };
-  const folder = folderAt();
+  let folder;
+  try {
+    folder = idAt(join(botsRoot, id));
+  } catch {
+    return () => false;
+  }
   if (!row || !folder?.isDirectory()) return () => false;
   const { createdAt, botSequence } = row;
   return () => {
     const now = record.view((state) => state.bot(id));
-    return (
-      now?.botSequence === botSequence &&
-      now.createdAt === createdAt &&
-      folderAt()?.birthtimeNs === folder.birthtimeNs &&
-      folderIdentity(botsRoot, { id, createdAt }, id, folder) === "own"
-    );
+    if (now?.botSequence !== botSequence || now.createdAt !== createdAt) return false;
+    // folderIdentity compares the original device and file number before reading the settings.
+    const identity = folderIdentity(botsRoot, { id, createdAt }, id, folder);
+    if (identity === "unverified")
+      throw new BotError("unavailable", asMessage(SETTINGS_UNVERIFIED));
+    return identity === "own";
   };
 }
 
@@ -1511,19 +1512,16 @@ export function changeItem(
   files = filesOf(place, botId),
 ): void {
   const line = text === null ? null : itemText(text);
-  // A lock may prevent even reading the item. Until it can be identified, keep later
-  // writes to its possible files in order. Reading a candidate alone never waits on a save.
+  // A lock can prevent reading the item. Once a file is ruled out, a later save there
+  // may add the same words again. Never return to that file on a retry.
   const save = appSave(place, botId);
-  let checked = 0;
-  save?.possible((key) =>
-    files.some(
-      (file, index) =>
-        index >= checked &&
-        (keyOf(botId, file) === key || (line !== null && keyOf(botId, archiveOf(file)) === key)),
-    ),
+  const remaining = save?.candidates(
+    files.map((file) => keyOf(botId, file)),
+    line !== null && botId ? keyOf(botId, BOT_ARCHIVE) : undefined,
   );
   for (const file of files) {
     const key = keyOf(botId, file);
+    if (remaining && !remaining.has(key)) continue;
     let found = false;
     let entry: string | undefined;
     try {
@@ -1566,7 +1564,7 @@ export function changeItem(
       throw error;
     }
     if (found) return;
-    checked++;
+    remaining?.delete(key);
   }
   const theirs = shutFrom(place);
   if (

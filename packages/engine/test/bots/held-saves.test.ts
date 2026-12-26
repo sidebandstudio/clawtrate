@@ -68,12 +68,20 @@ async function setUp(name: string, ...failures: string[]) {
     who.send({ t: "ping" });
     expect(await who.next()).toEqual({ t: "pong" });
   };
+  // Calls that should have finished must answer before the next pong, without another timer.
+  const answered = async <T>(call: Promise<T>, who = peer) => {
+    await ping(who);
+    const result = await Promise.race([call, Promise.resolve(undefined)]);
+    expect(result, "The save was still waiting after the next pong.").toBeDefined();
+    return result!;
+  };
   const read = () => readFileSync(path, "utf8");
   const memory = () =>
     name === "profile/USER.md"
       ? listProfile({ record, botsRoot, profile }).items
       : listMemory({ record, botsRoot }, botId).items;
   return {
+    answered,
     attempts,
     botsRoot,
     clock,
@@ -123,7 +131,7 @@ it("#6117: a file still held after half a second stays intact and the same edit 
   expect(e.attempts).toEqual([0, 100, 200, 300, 400, 500]);
   expect(e.read()).toBe(before);
   expect(e.files()).toEqual(e.original);
-  expect(await e.save()).toMatchObject({ ok: true });
+  expect(await e.answered(e.save())).toMatchObject({ ok: true });
   expect(e.read()).toBe(text);
 });
 
@@ -260,16 +268,16 @@ it.each(["bot", "profile", "personal"])(
         ? other.call("bot.memory.add", { botId, scope, text: before })
         : other.call("profile.memory.add", { text: before });
     await e.ping(other);
-    const separate = await other.call("bot.file.write", {
+    const separate = other.call("bot.file.write", {
       botId,
       name: "AGENTS.md",
       hash: hashText(""),
       text,
     });
-    expect(separate.ok).toBe(true);
+    expect(await e.answered(separate, other)).toMatchObject({ ok: true });
     e.clock.advance(100);
-    expect(await remove).toMatchObject({ ok: true });
-    expect(await add).toMatchObject({ ok: true });
+    expect(await e.answered(remove)).toMatchObject({ ok: true });
+    expect(await e.answered(add, other)).toMatchObject({ ok: true });
     expect(e.memory().map((entry) => entry.text)).toEqual([before.trim()]);
   },
 );
@@ -297,15 +305,70 @@ it.each(["bot.file.write", "bot.memory.add", "bot.memory.item"])(
   },
 );
 
-it.each(["unreadable folder identity", "new record", "new folder with copied settings"])(
+it("#6117: a delayed save waits for the original bot's settings to become readable", async () => {
+  const e = await setUp("MEMORY.md", "EBUSY");
+  const saved = e.save();
+  await e.ping();
+  disk.held = join(e.botsRoot, botId, "bot.json");
+  e.clock.advance(100);
+  expect(e.attempts).toEqual([0]);
+  disk.held = undefined;
+  e.clock.advance(100);
+  expect(await e.answered(saved)).toMatchObject({ ok: true });
+  expect(e.attempts).toEqual([0, 200]);
+  expect(e.read()).toBe(text);
+});
+
+it("#6117: a skill read still waits when the settings file is held on its retry", async () => {
+  const name = "skills/notes/SKILL.md";
+  const e = await setUp(name);
+  disk.held = e.path;
+  e.peer.send({ t: "read", id: "skill", kind: "bot.file", payload: { botId, name } });
+  await e.ping();
+  disk.held = join(e.botsRoot, botId, "bot.json");
+  e.clock.advance(100);
+  await e.ping();
+  disk.held = undefined;
+  e.clock.advance(100);
+  e.peer.send({ t: "ping" });
+  expect(await e.peer.next()).toMatchObject({ id: "skill", ok: true, value: { text: before } });
+  expect(await e.peer.next()).toEqual({ t: "pong" });
+});
+
+it("#6117: unreadable bot settings stop a save after its original half second", async () => {
+  const e = await setUp("MEMORY.md", "EBUSY");
+  e.peer.send({
+    t: "call",
+    id: "edit",
+    kind: "bot.file.write",
+    payload: { botId, name: "MEMORY.md", hash: hashText(before), text },
+  });
+  await e.ping();
+  disk.held = join(e.botsRoot, botId, "bot.json");
+  for (let n = 0; n < 4; n++) e.clock.advance(100);
+  await e.ping();
+  e.clock.advance(100);
+  e.peer.send({ t: "ping" });
+  expect(await e.peer.next()).toMatchObject({
+    ok: false,
+    id: "edit",
+    reason:
+      "Clawtrate couldn't verify this bot's settings. Close any program using them and try again.",
+  });
+  expect(await e.peer.next()).toEqual({ t: "pong" });
+  expect(e.attempts).toEqual([0]);
+  expect(e.read()).toBe(before);
+  disk.held = undefined;
+  expect(await e.answered(e.save())).toMatchObject({ ok: true });
+});
+
+it.each(["new record", "new folder with copied settings"])(
   "#6117: a delayed save refuses an unproved bot after a change to its %s",
   async (change) => {
     const e = await setUp("MEMORY.md", "EBUSY");
     const saved = e.save();
     await e.ping();
-    if (change === "unreadable folder identity") {
-      disk.held = join(e.botsRoot, botId, "bot.json");
-    } else if (change === "new record") {
+    if (change === "new record") {
       const db = new DatabaseSync(e.db);
       try {
         db.exec("UPDATE bots SET bot_sequence = bot_sequence + 1");
@@ -318,9 +381,7 @@ it.each(["unreadable folder identity", "new record", "new folder with copied set
       writeFileSync(e.path, before);
     }
     e.clock.advance(100);
-    disk.held = undefined;
-    for (let n = 0; n < 4; n++) e.clock.advance(100);
-    expect(await saved).toMatchObject({ ok: false });
+    expect(await e.answered(saved)).toMatchObject({ ok: false, reason: "No such bot." });
     expect(e.read()).toBe(before);
   },
 );
@@ -343,9 +404,11 @@ it("#6117: a synchronous refusal frees the next save in line", async () => {
   await e.ping();
   expect(e.read()).toBe(before);
   e.clock.advance(100);
-  expect(await first).toMatchObject({ ok: true });
-  expect(await second).toMatchObject({ ok: false, reason: "stale" });
-  expect(await third).toMatchObject({ ok: true });
+  expect(await e.answered(Promise.all([first, second, third]))).toMatchObject([
+    { ok: true },
+    { ok: false, reason: "stale" },
+    { ok: true },
+  ]);
   expect(e.read()).toBe(`${text}\n- Last.\n`);
 });
 
@@ -360,7 +423,7 @@ it("#6117: closing the waiting peer discards its queued save", async () => {
   other.socket.close();
   await closed;
   e.clock.advance(100);
-  expect(await first).toMatchObject({ ok: true });
+  expect(await e.answered(first)).toMatchObject({ ok: true });
   expect(e.read()).toBe(text);
 });
 
@@ -379,18 +442,18 @@ it("#6117: shutdown cancels the held save and its queue", async () => {
 it("#6117: a full queue refuses another save and frees its places when the lock clears", async () => {
   const e = await setUp("MEMORY.md", "EBUSY");
   const waiting = Array.from({ length: 32 }, () => e.save());
-  expect(await e.save()).toMatchObject({
+  expect(await e.answered(e.save())).toMatchObject({
     ok: false,
     reason: "Another save is still waiting for this file. Try again.",
   });
   expect(e.attempts).toEqual([0]);
   e.clock.advance(100);
-  const replies = await Promise.all(waiting);
+  const replies = await e.answered(Promise.all(waiting));
   expect(replies.filter((reply) => reply.ok)).toHaveLength(1);
   expect(replies.slice(1).every((reply) => reply.reason === "stale")).toBe(true);
-  expect(await e.peer.call("bot.memory.add", { botId, scope: "bot", text: "Last." })).toMatchObject(
-    { ok: true },
-  );
+  expect(
+    await e.answered(e.peer.call("bot.memory.add", { botId, scope: "bot", text: "Last." })),
+  ).toMatchObject({ ok: true });
   expect(e.read()).toBe(`${text}\n- Last.\n`);
 });
 
@@ -410,8 +473,8 @@ it("#6117: a pending profile edit leaves a bot's own memory item free to change"
   await e.ping();
   const during = readFileSync(memory, "utf8");
   e.clock.advance(100);
-  expect(await profile).toMatchObject({ ok: true });
-  expect(await edited).toMatchObject({ ok: true });
+  expect(await e.answered(profile)).toMatchObject({ ok: true });
+  expect(await e.answered(edited)).toMatchObject({ ok: true });
   expect(during).toBe(text);
 });
 
@@ -425,8 +488,8 @@ it("#6117: an exclusive lock preserves order before the item can even be read", 
   const added = e.peer.call("bot.memory.add", { botId, scope: "bot", text: before });
   await e.ping();
   e.clock.advance(100);
-  expect(await removed).toMatchObject({ ok: true });
-  expect(await added).toMatchObject({ ok: true });
+  expect(await e.answered(removed)).toMatchObject({ ok: true });
+  expect(await e.answered(added)).toMatchObject({ ok: true });
   expect(e.memory().map((entry) => entry.text)).toEqual([before.trim()]);
 });
 
@@ -439,8 +502,8 @@ it("#6117: a queued edit also needs the original bot when its turn comes", async
   createBot(e.botsRoot, { id: botId, name: "Bot", agent: "codex", at: 1 });
   writeFileSync(e.path, before);
   e.clock.advance(100);
-  expect(await first).toMatchObject({ ok: false });
-  expect(await second).toMatchObject({ ok: false });
+  expect(await e.answered(first)).toMatchObject({ ok: false });
+  expect(await e.answered(second)).toMatchObject({ ok: false });
   expect(e.attempts).toEqual([0]);
   expect(e.read()).toBe(before);
 });
@@ -457,29 +520,37 @@ it("#6117: an item edit follows an earlier held write to its archive", async () 
   await e.ping(other);
   const during = readFileSync(memory, "utf8");
   e.clock.advance(100);
-  expect(await archive).toMatchObject({ ok: true });
-  expect(await edit).toMatchObject({ ok: true });
+  expect(await e.answered(archive)).toMatchObject({ ok: true });
+  expect(await e.answered(edit, other)).toMatchObject({ ok: true });
   expect(during).toBe(before);
   expect(readFileSync(memory, "utf8")).toBe(text);
   expect(e.read().startsWith(text)).toBe(true);
   expect(e.read().match(/<!-- archived /g)).toHaveLength(1);
 });
 
-it("#6117: a held replacement keeps its place ahead of a later archive write", async () => {
-  const e = await setUp("MEMORY.md", "EBUSY");
-  const name = "archive/memory.md";
-  const archive = join(e.botsRoot, botId, name);
-  mkdirSync(dirname(archive), { recursive: true });
-  writeFileSync(archive, before);
-  const edit = e.peer.call("bot.memory.item", { botId, id: e.memory()[0]!.id, text });
-  await e.ping();
-  const replace = e.peer.call("bot.file.write", { botId, name, hash: hashText(before), text });
-  await e.ping();
-  e.clock.advance(100);
-  expect(await edit).toMatchObject({ ok: true });
-  expect(await replace).toMatchObject({ ok: false, reason: "stale" });
-  expect(readFileSync(archive, "utf8").startsWith(before)).toBe(true);
-});
+it.each(["read", "rename"])(
+  "#6117: a replacement held at the %s keeps its place ahead of a later archive write",
+  async (step) => {
+    const e = await setUp("MEMORY.md", ...(step === "rename" ? ["EBUSY"] : []));
+    const name = "archive/memory.md";
+    const archive = join(e.botsRoot, botId, name);
+    mkdirSync(dirname(archive), { recursive: true });
+    writeFileSync(archive, before);
+    const id = e.memory()[0]!.id;
+    if (step === "read") disk.held = e.path;
+    const edit = e.peer.call("bot.memory.item", { botId, id, text });
+    await e.ping();
+    disk.held = undefined;
+    const replace = e.peer.call("bot.file.write", { botId, name, hash: hashText(before), text });
+    await e.ping();
+    e.clock.advance(100);
+    expect(await e.answered(Promise.all([edit, replace]))).toMatchObject([
+      { ok: true },
+      { ok: false, reason: "stale" },
+    ]);
+    expect(readFileSync(archive, "utf8").startsWith(before)).toBe(true);
+  },
+);
 
 it.each(["initial read", "retry"])(
   "#6117: a blocked item lookup releases the profile ruled out on the %s",
@@ -500,8 +571,32 @@ it.each(["initial read", "retry"])(
     const during = readFileSync(profile, "utf8");
     disk.held = undefined;
     e.clock.advance(100);
-    expect(await edit).toMatchObject({ ok: true });
-    expect(await add).toMatchObject({ ok: true });
+    expect(await e.answered(edit)).toMatchObject({ ok: true });
+    expect(await e.answered(add)).toMatchObject({ ok: true });
     expect(during).toContain("New profile item.");
   },
 );
+
+it("#6117: a stale removal cannot erase words added back to a profile it ruled out", async () => {
+  const e = await setUp("profile/USER.md");
+  const other = await owner(e.server.port);
+  writeFileSync(e.path, "Said.\n");
+  const id = e.memory()[0]!.id;
+  expect(
+    await e.answered(other.call("profile.memory.item", { id, text: null }), other),
+  ).toMatchObject({ ok: true });
+  disk.held = join(e.botsRoot, botId, "MEMORY.md");
+  const stale = e.peer.call("bot.memory.item", { botId, id, text: null });
+  await e.ping();
+  expect(
+    await e.answered(other.call("profile.memory.add", { text: "Said." }), other),
+  ).toMatchObject({ ok: true });
+  expect(e.memory().map((item) => item.text)).toEqual(["Said."]);
+  disk.held = undefined;
+  e.clock.advance(100);
+  expect(await e.answered(stale)).toMatchObject({
+    ok: false,
+    reason: "That memory changed since it was listed.",
+  });
+  expect(e.memory().map((item) => item.text)).toEqual(["Said."]);
+});

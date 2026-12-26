@@ -950,13 +950,13 @@ export function botReaders(options: {
       if (typeof botId !== "string") return { refused: BAD_READ };
       const row = record.view((state) => state.bot(botId));
       if (row?.status !== "ready" && row?.failure !== "missing") return { refused: NO_SUCH_BOT };
-      if (!saveBotMatches(options, botId)) return { refused: NO_SUCH_BOT };
       // Queued file work can defer the change to the record, but the read already knows the path.
       const missing = () => {
         const { title, reason } = missingFolderWords(row.name, join(botsRoot, botId));
         return { refused: `${title} ${reason}` };
       };
       try {
+        if (!saveBotMatches(options, botId)) return { refused: NO_SUCH_BOT };
         // A folder put back under the same name must still belong to this bot.
         const seen = row.failure === "missing" ? await returningFolder(botsRoot, botId) : undefined;
         const own = row.failure === "missing" ? row.createdAt : undefined;
