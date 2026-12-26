@@ -829,6 +829,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       };
       const screen = page.getByTestId("other-screen");
       await steps(screen);
+      await picture(page, `other-computer-passphrase-dark-${size.name}.png`);
       await screen.getByRole("button", { name: /^About Your SSH key/ }).click();
       await expect(screen.getByRole("note")).toContainText("Windows' SSH agent");
       await page.keyboard.press("Escape");
@@ -836,6 +837,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await settings.locator('[data-machine="ssh"] .mh-open').click();
       const card = settings.getByTestId("other-waiting");
       await steps(card);
+      await picture(page, `other-computer-passphrase-page-dark-${size.name}.png`);
       await card.getByRole("button", { name: "Try again" }).click();
       await expect(card.getByRole("button", { name: "Copy command" })).toHaveCount(0);
     });
