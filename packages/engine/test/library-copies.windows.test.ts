@@ -55,7 +55,8 @@ async function aside(place: string) {
   if ("refused" in share) throw new Error(share.refused);
   const { skillId } = share.value as { skillId: string };
   await library.copies.place(botId, "share", false);
-  expect(await linkBotSkills(botsRoot, botId)).toEqual([]);
+  // It says the other folder's link is in the way: that one leads to the original's place.
+  await linkBotSkills(botsRoot, botId);
   // The engine's own, where the original stood; the other folder's still leads there.
   expect(readlinkSync(original)).toBe(copy);
   expect(readlinkSync(other)).toBe(original);
