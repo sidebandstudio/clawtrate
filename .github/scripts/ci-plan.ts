@@ -247,6 +247,8 @@ export const WINDOWS_PATHS = [
   "test/packaged-overlay-diagnostics.test.ts",
   "packages/agents/test/windows-attachments.test.ts",
   "packages/agents/test/windows-installs.ts",
+  // The stand-in Kiro that kiro-install.windows.test.ts starts by its path.
+  "packages/agents/test/acp/fake-kiro.mjs",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",
