@@ -1494,7 +1494,7 @@ Each file has `path` and `name`. `path` is its exact path in the bot's folder, i
 
 When a work item reports a change through a link, the engine keeps that change outside for the rest of the item, even after the link disappears. On Windows this includes a stream or a name ending in periods or spaces. For another case or a short 8.3 name, the engine compares the entries by volume and file ID. If a folder holds two distinct entries, the ordinary file stays available even when the same report names the link first. If the engine cannot tell them apart, it keeps the change outside. See `changeNamer` in `turns/changes.ts`.
 
-When a file check fails, `task.files` leaves the file off the page and adds one to its optional `unchecked` count. The app follows `next` even on an empty page. The desktop Library adds the counts and shows them separately from files that did not fit. Unchecked files keep their pins. A file reported as missing loses its pin, including a hard link. The iPhone app and older desktop apps ignore the count. With an older engine there is no count to show. If a preview fails because the bot can't read the file, the app offers another try.
+When a file check fails, `task.files` leaves the file off the page and adds one to its optional `unchecked` count. The app follows `next` even on an empty page. The desktop Library and a task's page on the iPhone add the counts and show them separately from files that did not fit. Unchecked files keep their pins. A file reported as missing loses its pin, including a hard link. Older apps ignore the count. With an older engine there is no count to show. If a preview fails because the bot can't read the file, the app offers another try.
 
 What is refused or held back:
 

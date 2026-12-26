@@ -36,7 +36,7 @@ import { hostReadsSave } from "../BotFiles.tsx";
 import { readPreference, writePreference } from "../preferences.ts";
 import { shownStamp } from "../stamp.ts";
 import { FileRow, onRowKeys, type RowPin } from "./FileRow.tsx";
-import { folderOf, shownFolder, taskFileKey } from "./files-format.ts";
+import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-format.ts";
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
@@ -887,9 +887,7 @@ function TaskLevel({
   const all = list?.files ?? [];
   const unchecked = list?.unchecked ?? 0;
   const uncheckedNote = unchecked > 0 && (
-    <p className="files-note">
-      {unchecked} {unchecked === 1 ? "file" : "files"} couldn't be checked.
-    </p>
+    <p className="files-note">{uncheckedSentence(unchecked)}</p>
   );
   // A file being written that the list does not have yet shows at the top of Changed.
   const writingNew: TaskFile[] = unchecked
