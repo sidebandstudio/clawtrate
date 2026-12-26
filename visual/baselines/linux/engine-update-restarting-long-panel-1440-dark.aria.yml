@@ -1,0 +1,3 @@
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Restarting Clawtrate on Devbox… This is taking longer than usual. With a long chat history it can take up to 25 minutes. Your chats are safe.
