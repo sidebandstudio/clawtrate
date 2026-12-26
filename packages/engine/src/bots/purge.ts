@@ -10,7 +10,7 @@ import { madeIdentityOf, sameFolder } from "../subscriptions/home.ts";
 import type { StoredEvent } from "../types.ts";
 import type { BotPurged } from "../wire/frames.ts";
 import { recordDeletion, type Deletion } from "./deleted.ts";
-import { codeOf, idAt } from "./files.ts";
+import { asMessage, BotError, codeOf, FILE_HELD, idAt } from "./files.ts";
 import { readRemoved, removedEntry } from "./index.ts";
 import { trashFolder, type TrashPlace } from "./trash.ts";
 
@@ -147,7 +147,9 @@ function attempt(
     const code = codeOf(error);
     if (code === "not-found" || code === "invalid") return { filesLeft: "changed" };
     // Windows can also report a sharing violation as EPERM, just like a permission refusal.
-    return { filesLeft: code === "EBUSY" ? "busy" : "unavailable" };
+    const busy =
+      code === "EBUSY" || (error instanceof BotError && error.message === asMessage(FILE_HELD));
+    return { filesLeft: busy ? "busy" : "unavailable" };
   }
 }
 

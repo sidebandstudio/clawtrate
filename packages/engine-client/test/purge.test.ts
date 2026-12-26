@@ -31,6 +31,7 @@ const disk = vi.hoisted(() => ({
   reused: 0n,
   birthChanged: false,
   holdEmpty: false,
+  holdSettings: false,
   code: "EBUSY",
   held: 0,
   partial: false,
@@ -76,7 +77,12 @@ vi.mock("node:fs", async (load) => {
       throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
     fs.rmdirSync(path);
   };
-  return { ...fs, rmSync, lstatSync, rmdirSync };
+  const openSync: typeof fs.openSync = (path, flags, mode) => {
+    if (disk.holdSettings && path === join(disk.folder, "bot.json"))
+      throw Object.assign(new Error(disk.code), { code: disk.code });
+    return fs.openSync(path, flags, mode);
+  };
+  return { ...fs, rmSync, lstatSync, rmdirSync, openSync };
 });
 
 async function setup(held: number, partial = false) {
@@ -98,6 +104,7 @@ async function setup(held: number, partial = false) {
     disk.reused = 0n;
     disk.birthChanged = false;
     disk.holdEmpty = false;
+    disk.holdSettings = false;
     disk.code = "EBUSY";
   });
   const purge = (deleteFiles = true) =>
@@ -741,6 +748,22 @@ it("#6116: startup keeps files when the settings now name a different bot", asyn
   await engine([], { home });
   expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
 });
+
+for (const code of ["EBUSY", "EPERM", "EACCES"]) {
+  it(`#6116: ${code} opening removed settings reports the cause and retries at startup`, async () => {
+    const { first, home, folder, purge } = await setup(0);
+    disk.code = code;
+    disk.holdSettings = true;
+    expect(await purge()).toMatchObject({ filesLeft: code === "EBUSY" ? "busy" : "unavailable" });
+    expect(existsSync(join(folder, "sheet.csv"))).toBe(true);
+    await first.close();
+    disk.holdSettings = false;
+    const next = await engine([], { home });
+    expect(existsSync(folder)).toBe(false);
+    await next.close();
+    expectNoRemoval(home);
+  });
+}
 
 for (const code of ["EPERM", "EACCES"]) {
   it(`#6116: ${code} retries without claiming a file is open`, async () => {
