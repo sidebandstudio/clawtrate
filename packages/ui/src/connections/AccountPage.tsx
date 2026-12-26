@@ -455,7 +455,7 @@ function BotTabs({
     const from = bots.findIndex((each) => `${id}-tab-${each.id}` === held);
     const next =
       event.key === "ArrowRight"
-        ? (from + 1) % bots.length
+        ? (at + 1) % bots.length
         : event.key === "ArrowLeft"
           ? (from - 1 + bots.length) % bots.length
           : event.key === "Home"
