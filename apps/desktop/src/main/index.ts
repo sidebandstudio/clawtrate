@@ -1653,13 +1653,14 @@ async function startInterface(): Promise<void> {
   ipcMain.handle("clawtrate:command", async (event, raw: unknown, origin: unknown) => {
     const command = parseBridgeCommand(raw);
     // The files a page added are this app's to keep or let go, whichever computer is in use by now.
-    const files = answerWaitingFiles(
-      command,
-      policy.attachments!,
-      (ids) =>
-        origin !== originOf(client.state) ||
-        !policy.attachments!.belongTo(ids, client.state.botHomeId),
-    );
+    const store = policy.attachments;
+    const files =
+      store &&
+      answerWaitingFiles(
+        command,
+        store,
+        (ids) => origin !== originOf(client.state) || !store.belongTo(ids, client.state.botHomeId),
+      );
     if (files) return files.answer;
     if (
       command.type !== "useBotHome" &&
@@ -1689,7 +1690,7 @@ async function startInterface(): Promise<void> {
           notifications.calling(null);
         old?.dispose();
         // Nothing can name the files that page added and didn't send any more.
-        policy.attachments!.releasePage(id);
+        policy.attachments?.releasePage(id);
       });
       session = engine!.session(policy, recovery);
       sessions.set(id, session);
