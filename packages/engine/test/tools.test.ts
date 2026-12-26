@@ -3331,6 +3331,38 @@ if (process.argv[2] === "serve") {
     },
   );
 
+  it.each([{ took: true }, { took: false, why: "no active turn" }])(
+    "#6093: what the bot's program says late of an earlier message doesn't end a wait for another bot: %o",
+    async (answer) => {
+      const e = await engine({ canSteer: true });
+      const { taskId, token } = await e.working("ada");
+      const { call } = await e.client(token);
+      const extra = () =>
+        e.record.snapshot(taskId).messages.find((message) => message.text === "Extra")!;
+      e.commit("message.send", { taskId, text: "Extra" });
+      await vi.waitFor(() => expect(extra().handed).toBe(true));
+      const { id: messageId, turnId } = extra();
+      e.commit("message.requeue", { messageId, silent: true });
+      expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({ messageId, status: "failed" });
+      let over = false;
+      const sent = call("message_bot", { bot: "Bo", message: "How many loaves?", wait: true });
+      void sent.then(() => (over = true));
+      await vi.waitFor(() =>
+        expect(
+          e.record.shell().tasks.find((task) => task.botId === "bo" && !task.isMain)?.status,
+        ).toBe("running"),
+      );
+      const said = until(e.record, (event) => event.kind === "message.steered");
+      e.commit("message.answered-late", { messageId, turnId, ...answer });
+      await said;
+      // A wait that ended here would have answered its call by the end of one more call.
+      await call("list_routines", {});
+      expect(over).toBe(false);
+      e.commit("message.send", { taskId, text: "Leave the loaves." });
+      expect((await sent).text).toContain("Its reply did not come in time.");
+    },
+  );
+
   it("#4255: a call given up by an id two calls of the session carry ends neither", async () => {
     const e = await engine();
     const { taskId, token } = await e.working();
