@@ -659,12 +659,23 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
   };
   const ready = reload().catch(() => {});
 
-  /** Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). */
+  /**
+   * Held words back in the draft `key`, first in the field, with their chip (`returnedDraft`). Over
+   * words typed for a secret they go first in what the answer set aside instead (#5923).
+   */
   const bringBack = (each: Holding, key: string) => {
-    const now = { text: get(key), chip: chips.get(key) ?? null };
-    const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
-    assign(key, draft.text);
-    assignChip(key, draft.chip);
+    const answering = answerOf(answers.get(key));
+    if (answering?.secret) {
+      const aside = [bodyOf(each.chip, each.text), answering.aside ?? ""]
+        .filter((part) => part.trim() !== "")
+        .join("\n");
+      assign(key, get(key), { ...answering, aside });
+    } else {
+      const now = { text: get(key), chip: chips.get(key) ?? null };
+      const draft = returnedDraft(now, [{ words: each.text, chip: each.chip }]);
+      assign(key, draft.text);
+      assignChip(key, draft.chip);
+    }
     if (each.taskKeys.length === 0) return;
     const rank = (task: string) => {
       const at = each.drafted.indexOf(task);

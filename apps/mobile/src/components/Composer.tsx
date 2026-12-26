@@ -1170,7 +1170,8 @@ export function Composer({
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
             title: backTitle(error, taskKey ? W.notSent : W.notStarted),
-            reason: refusalWords(error, redact),
+            // Set aside, not in the box, while the box holds words typed for a secret.
+            reason: drafts.secret(where) ? W.afterAnswer : refusalWords(error, redact),
             ...(quiet && { quiet }),
           });
         }

@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
+import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
 import { createDrafts } from "../src/drafts.ts";
 import { homeWork } from "../src/lists.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
@@ -1041,6 +1042,43 @@ describe("#5923: words for a bot's question and for a message stay apart, on the
     expect(all(renderer, "quote-sheet")).toHaveLength(1);
     expect(all(renderer, "composer-quote")).toHaveLength(0);
     expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5923: Take back over words typed for a secret sets the message aside, and it comes back to the box after the answer", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    // Only a question its run left open, after Stop, leaves a send to wait for the connection.
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "outgoing-cancelQueued"));
+    await settle(() => transcript().outbox.length === 0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(
+      one(renderer, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual(["Message taken back.", "It comes back to the box after your answer."]);
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await press(one(renderer, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
   });
 
   it("#5923: words written before a question arrives go as a message, not as its answer", async () => {
