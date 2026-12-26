@@ -1799,6 +1799,7 @@ const bot = flagged<Bot>()({
   rules: json(MAX_BOT_RULES_CHARS),
   // At most 64 names, as its rules.
   askFirst: json(MAX_BOT_RULES_CHARS),
+  askStatus: json(MAX_BOT_RULES_CHARS),
   asksWithout: text(MAX_MESSAGE_LINE_CHARS),
   canAsk: json(2_048),
   google: json(2_048),

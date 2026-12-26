@@ -69,6 +69,7 @@ const PIP = {
   permissions: "full",
   tools: ["mcp__mail__send", "mcp__mail__read"],
   askFirst: ["mcp__mail__send", "mcp__clawtrate__message_bot"],
+  askStatus: { mcp__mail__send: "bypassable", mcp__clawtrate__message_bot: "bypassable" },
   canAsk: { connected: true },
 } as Bot;
 
@@ -176,10 +177,10 @@ describe("#5004: what a bot asks about first, on iPhone", () => {
   it("#5004: Rules lists what the bot asks about first, each with Remove, and a new rule offers Can't use or Ask first where the bot can ask", async () => {
     await rules(PIP);
     expect(found("profile-ask-first-mcp__mail__send").map(textOf)).toEqual([
-      "Use mail to sendBypassable. Holds once Pip has Only these files and asks before running programs.",
+      "Use mail to sendHolds once Pip has Only these files and asks before running programs.Bypassable",
     ]);
     expect(found("profile-ask-first-mcp__clawtrate__message_bot").map(textOf)).toEqual([
-      "Message another botStarts a task with that bot.",
+      "Message another botStarts a task with that bot.Holds once Pip has Only these files and asks before running programs.Bypassable",
     ]);
     const row = found("profile-ask-first-mcp__mail__send")[0]!.parent!;
     await act(async () => row.findByProps({ label: "Remove" }).props.onPress({ nativeEvent: {} }));
@@ -288,12 +289,13 @@ describe("#5080: Ask first for running programs and the web, on iPhone", () => {
 
   it("#5080: while Pip may change any file, programs and the web on Ask first are bypassable, and Rules says what makes them hold and that only you answer", async () => {
     const allowed = [{ kind: "tool", tool: "WebSearch" }];
-    await rules({ ...PIP, askFirst: ["shell", "web"], allowed } as Bot);
+    const askStatus = { shell: "bypassable", web: "bypassable" };
+    await rules({ ...PIP, askFirst: ["shell", "web"], askStatus, allowed } as Bot);
     expect(found("profile-ask-first-shell").map(textOf)).toEqual([
-      "Run programs on this computerCommands and scripts.Bypassable. Holds once Pip has Only these files.",
+      "Run programs on this computerCommands and scripts.Holds once Pip has Only these files.Bypassable",
     ]);
     expect(found("profile-ask-first-web").map(textOf)).toEqual([
-      "Browse the webSearches, pages and other online tools.Bypassable. Holds once Pip has Only these files.",
+      "Browse the webSearches, pages and other online tools.Holds once Pip has Only these files.Bypassable",
     ]);
     const page = textOf(view!.root);
     expect(page).toContain(
@@ -302,12 +304,40 @@ describe("#5080: Ask first for running programs and the web, on iPhone", () => {
     expect(page).toContain(
       "While Browse the web is on Ask first, Pip asks before the web searches and pages here too. Remove that rule and they're allowed again.",
     );
+  });
 
-    await act(async () => view?.unmount());
-    const onlyNotes = { deny: [], writeOnly: ["notes/"], status: { deny: {} } };
-    await rules({ ...PIP, askFirst: ["web"], rules: onlyNotes } as Bot);
-    expect(found("profile-ask-first-web").map(textOf)).toEqual([
-      "Browse the webSearches, pages and other online tools.",
-    ]);
+  it("#4320: Rules marks each Ask first row as the engine says it holds: Enforced, Bypassable, or Not known yet, also on an engine that doesn't say", async () => {
+    const [mail, message] = PIP.askFirst!;
+    const { askStatus: _said, ...older } = PIP;
+    for (const [status, word, dot] of [
+      ["enforced", "Enforced", "accent-line"],
+      ["bypassable", "Bypassable", "warn"],
+      ["unknown", "Not known yet", "text-faint"],
+      [undefined, "Not known yet", "text-faint"],
+    ] as const) {
+      const askStatus = status && { askStatus: { [mail!]: status, [message!]: status } };
+      await rules({ ...older, ...askStatus } as Bot);
+      for (const pattern of [mail, message]) {
+        const row = found(`profile-ask-first-${pattern}`)[0]!;
+        expect(textOf(row).endsWith(word)).toBe(true);
+        expect(textOf(row).includes("Holds once")).toBe(status === "bypassable");
+        expect(row.findByProps({ systemName: "circle.fill" }).props.color).toBe(
+          themeFor("dark").c[dot],
+        );
+      }
+      await act(async () => view?.unmount());
+    }
+  });
+
+  it("#4320: on Codex a row the bot can't run with says Not enforced and why, and one it can says it can be got around", async () => {
+    const [mail, message] = PIP.askFirst!;
+    const askStatus = { [mail!]: "not-enforced", [message!]: "bypassable" };
+    await rules({ ...PIP, askStatus, canAsk: { connected: false } } as Bot, {}, "codex");
+    expect(textOf(found(`profile-ask-first-${mail}`)[0]!)).toBe(
+      "Use mail to sendCodex can't ask before this. Pip won't run until you remove it.Not enforced on Codex",
+    );
+    expect(textOf(found(`profile-ask-first-${message}`)[0]!)).toBe(
+      "Message another botStarts a task with that bot.Codex can't limit which files Pip changes, so this can be got around.Bypassable",
+    );
   });
 });
