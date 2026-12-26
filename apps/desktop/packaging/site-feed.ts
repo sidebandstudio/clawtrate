@@ -599,7 +599,7 @@ export interface WindowsBeta {
   url: string;
   size: number;
   sha256: string;
-  /** The trial run that let it out, and the commit of main that run was at. */
+  /** The trial run that lets the site offer it, and the commit of main that run was at. */
   trial: { run: string; commit: string };
 }
 
@@ -717,7 +717,7 @@ export async function writeWindowsFeed(
         installer.digest !== `sha256:${served.sha256}`
       )
         throw new Error("it serves an installer other than the one its Windows feed names");
-      // Last, so that GitHub's silence stops the site only for a beta that would go out.
+      // Last, so that GitHub's silence stops the site only for a beta it would offer.
       const proof = await threeTries(
         `GitHub's proof of the trial record of ${tag}`,
         () => prove(record, served.sha256),

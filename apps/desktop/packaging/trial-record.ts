@@ -1,6 +1,7 @@
 // What the site needs of a Windows beta's trial record (site-feed.ts): its name on the release, the
-// few fields that decide whether that beta goes out, and GitHub's own proof that the trial workflow
-// made the file, on main. windows-trial.ts writes the record, and the workflow's last job attests it.
+// few fields that decide whether the site offers that beta, and GitHub's own proof that the trial
+// workflow made the file, on main. windows-trial.ts writes the record, and the workflow's last job
+// attests it.
 // The Site workflow loads this file with nothing installed, so it loads no package.
 //
 // The proof is checked with `gh`, in three steps, so that "there is no proof" or "the proof fails" is

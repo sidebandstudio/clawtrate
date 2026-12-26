@@ -52,6 +52,11 @@ describe("a Windows beta's trial record", () => {
     ],
     ["has no verdict", { verdict: undefined }, "its upgrade trial did not pass"],
     ["names no candidate", { candidate: undefined }, "is of another version"],
+    [
+      "has the beta's tag and another version",
+      { candidate: { ...BETA, version: "0.3.0" } },
+      "is of another version",
+    ],
     ["says the proof in words", { oneFeedFile: { proven: "true" } }, "did not prove"],
   ] as Array<[string, object | (() => string), string]>)(
     "#5499: a record that %s is refused",

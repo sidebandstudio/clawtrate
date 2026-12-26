@@ -68,6 +68,7 @@ import {
   unbundle,
   type Signed,
   type TrialBuilds,
+  type TrialRecord,
 } from "../packaging/windows-trial.ts";
 
 function keyPair() {
@@ -420,6 +421,52 @@ describe("the trial's result record", () => {
       expect(record.oneFeedFile.cases[missing]).toEqual({ version: null, proven: false });
     },
   );
+
+  it("#5499: a case that failed proves nothing, also when its app read the one feed file", () => {
+    const failed = reading("0.3.0", () => ({})).cases.map((each) =>
+      each.case === "idle-upgrade" ? { ...each, outcome: "failed" as const } : each,
+    );
+    const { oneFeedFile } = base(failed);
+    expect(oneFeedFile.proven).toBe(false);
+    expect(oneFeedFile.cases["idle-upgrade"]).toEqual({ version: "0.3.0", proven: false });
+  });
+
+  it("#5499: writing the record of a failed trial ends with an error, so nothing attests it", () => {
+    const write = (conclusion: string) => {
+      const busy = (name: string) => (name === "busy-upgrade" ? conclusion : "success");
+      for (const { id } of rows(1)) {
+        const name = OUTCOMES[id % 100]!;
+        mkdirSync(join(dir, String(id)), { recursive: true });
+        writeFileSync(
+          join(dir, String(id), "result.json"),
+          JSON.stringify({ case: name, outcome: busy(name) === "success" ? "passed" : "failed" }),
+        );
+      }
+      const { candidate, predecessor, feeds } = base([]);
+      const [cases] = Object.values(attempts(1, busy));
+      const out = join(dir, TRIAL_RECORD_NAME);
+      const code = main(
+        ["record", out],
+        {
+          GITHUB_REPOSITORY: "sidebandstudio/clawtrate",
+          GITHUB_SERVER_URL: "https://github.com",
+          GITHUB_RUN_ID: "202",
+          GITHUB_RUN_ATTEMPT: "1",
+          INPUTS_ATTEMPT: "1",
+          CASES_DIR: dir,
+          CANDIDATE: JSON.stringify(candidate),
+          PREDECESSOR: JSON.stringify(predecessor),
+          FEED_DIGESTS: JSON.stringify(feeds),
+          JOBS_BY_ATTEMPT: JSON.stringify({ "1": [job(INPUTS_JOB, 1), ...cases!] }),
+          ARTIFACT_ROWS: JSON.stringify(rows(1)),
+        },
+        () => {},
+      );
+      return { code, verdict: (JSON.parse(readFileSync(out, "utf8")) as TrialRecord).verdict };
+    };
+    expect(write("success")).toEqual({ code: 0, verdict: "passed" });
+    expect(write("failure")).toEqual({ code: 1, verdict: "failed" });
+  });
 
   it("#4005: a rerun with no result cannot reuse a previous pass", () => {
     const jobs = {
