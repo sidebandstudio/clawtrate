@@ -129,6 +129,7 @@ import { APP_ID, windowsAppUserModelId } from "./identity.ts";
 import { givesSwitch, LinkInbox, linkArgument, receiveLink } from "./links.ts";
 import { fromFramedPage } from "./framed.ts";
 import { ServicePages } from "./service-pages.ts";
+import { onNetworkChange } from "./network-change.ts";
 import { loadNotices } from "./notices.ts";
 import {
   electronNotifier,
@@ -1204,6 +1205,12 @@ async function startOnEngine(): Promise<boolean> {
     pkg: ENGINE_PACKAGE,
     deviceName: deviceNameOf(hostname()),
   });
+  // After sleep, and on another network, a connection may be gone with nothing to say so (#5870).
+  const askEach = () => {
+    for (const client of engine!.homeClients().values()) client.lookNow();
+  };
+  powerMonitor.on("resume", askEach);
+  onNetworkChange(askEach);
   // Its owner's phone codes, for the window only while it shows this computer's own bots.
   if (!started.joined) {
     thisMacPhone = phoneWifiHost(started.client as unknown as OwnerEngine, {
