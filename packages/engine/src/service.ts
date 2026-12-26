@@ -82,6 +82,8 @@ export type ServiceStarter = (command: readonly string[], deadline?: number) => 
 
 /** A service program that has not finished by then is ended. */
 export const SERVICE_COMMAND_MS = 30_000;
+// A blocking systemctl restart can spend systemd's default 90 seconds just stopping the old engine.
+const SYSTEMD_RESTART_MS = 100_000;
 /** `loginctl enable-linger` has this long of its own: it asks nothing and is tried only once. */
 export const LINGER_COMMAND_MS = 10_000;
 /** A service program that prints more than this, both outputs together, is ended. */
@@ -670,8 +672,13 @@ export function packagedService(
     restart: async () => {
       const ran = await starter(system.again[0]!);
       // Not loaded, so not running: loaded and started, never stopped first.
-      if (ran.code !== 0) return runAll(starter, system, system.start, stopWaitMs);
-      await runAll(starter, system, system.again.slice(1), stopWaitMs);
+      const commands = ran.code !== 0 ? system.start : system.again.slice(1);
+      const start: ServiceStarter = (command, deadline) =>
+        starter(
+          command,
+          platform === "linux" && command[2] === "restart" ? SYSTEMD_RESTART_MS : deadline,
+        );
+      await runAll(start, system, commands, stopWaitMs);
     },
   };
 }

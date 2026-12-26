@@ -52,9 +52,11 @@ import {
 import {
   runBounded,
   runService,
+  SERVICE_COMMAND_MS,
   SYSTEMD_UNIT,
   type ServiceOptions,
   type ServiceRun,
+  type ServiceStarter,
 } from "../src/service.ts";
 import {
   MAX_PACKAGE_BYTES,
@@ -335,7 +337,7 @@ interface Stand {
   revive: () => void;
   printed: () => string;
   /** The service's programs: recorded, and a restart starts the engine on `current`. */
-  starter: (command: readonly string[]) => Promise<ServiceRun>;
+  starter: ServiceStarter;
   options: (argv?: readonly string[], change?: Partial<UpdateOptions>) => UpdateOptions;
   /** `update` with `argv`; its refusal's reason, or undefined. */
   update: (
@@ -734,6 +736,47 @@ describe("update", () => {
     expect(s.ran.map((each) => each.command[0])).not.toContain("codesign");
     expect(s.ran.find((each) => each.command[0] === "tar")!.env).toEqual({ PATH: "/usr/bin:/bin" });
   });
+
+  for (const [duration, unloaded, result] of [
+    [90_001, false, undefined],
+    [99_999, true, undefined],
+    [100_001, false, "rolled-back"],
+    ["failed", false, "rolled-back"],
+  ] as const) {
+    it(`#5915: a Linux update waits for systemd and goes back on timeout or failure (${duration})`, async () => {
+      const s = stand();
+      const start = s.starter;
+      const installed: number[] = [];
+      s.starter = (command, deadline = SERVICE_COMMAND_MS) => {
+        if (command[2] === "restart") installed.push(deadline);
+        return start(command);
+      };
+      await installService(s);
+      expect(installed).toEqual([SERVICE_COMMAND_MS]);
+      serve(s, systemPackage("2.0.0"));
+      const attempts: string[] = [];
+      s.starter = async (command, deadline = SERVICE_COMMAND_MS) => {
+        if (command[2] !== "restart") {
+          expect(deadline).toBe(SERVICE_COMMAND_MS);
+          if (unloaded && command[2] === "reset-failed" && s.service.length === 0) {
+            return { code: 1, stdout: "", stderr: "Unit not loaded" };
+          }
+          return start(command);
+        }
+        const version = readlinkSync(join(s.root, "current"));
+        attempts.push(version);
+        const elapsed = version === "1.0.0" ? 90_001 : duration;
+        if (elapsed === "failed") return { code: 1, stdout: "", stderr: "Job failed" };
+        s.now += Math.min(elapsed, deadline);
+        if (elapsed >= deadline) return { code: null, stdout: "", stderr: "Timed out" };
+        return start(command);
+      };
+      expect(await s.update(["--json"])).toBe(result);
+      expect(attempts).toEqual(result === undefined ? ["2.0.0"] : ["2.0.0", "1.0.0"]);
+      expect(s.engine).toBe(result === undefined ? "2.0.0" : "1.0.0");
+      expect(readlinkSync(join(s.root, "current"))).toBe(s.engine);
+    });
+  }
 
   it("with --home, restarts the service only when it runs that home", async () => {
     const s = stand();

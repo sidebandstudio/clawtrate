@@ -608,7 +608,7 @@ node packages/engine/src/bin.ts service status [--home <folder>]
 - With no `--home`, each command uses the home the unit names, else `~/.clawtrate-engine`, and the lines that say to install again name that home. A `--home` that differs from the unit's moves the service there, and `install` says so before it changes anything.
 - `service uninstall` stops the service and removes its unit. The engine's home, its record and its bots stay. When the stop fails, the unit is removed only when the system says the service is not loaded (`launchctl print` exits with 113, "Could not find service") or not active (`systemctl --user show` says `LoadState=not-found` or `ActiveState=inactive`); otherwise it stays, and the command says why. The 113 is the code the system's tool gives for a service it cannot find; any other answer counts as not being able to tell, so the worst case is a unit left in place with a line saying why.
 - `service status` says whether the unit is installed and what it runs; whether the system has it loaded and running, loaded and not running, or not loaded, with the line that repairs it; and whether the engine answers on its socket, with its port and sharing.
-- Each program `service` runs is ended after 30 seconds or past 64 KB of output, and one cleaned line of what it said is printed.
+- Each program `service` runs is ended after 30 seconds or past 64 KB of output, and one cleaned line of what it said is printed. During a Linux update, `systemctl --user restart` gets 100 seconds because systemd may spend 90 seconds stopping the old engine.
 
 #### Brought up to date: `update`
 
