@@ -24,7 +24,7 @@ import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
 import { createOwnSkills } from "./bots/own-skills.ts";
-import { canAsk } from "./bots/can-ask.ts";
+import { type AskingBot, askStatus, canAsk } from "./bots/can-ask.ts";
 import {
   botCreate,
   botUpdate,
@@ -657,13 +657,16 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
     /** Whether a bot that works there can send a file from there, as that computer last said. */
     const sendsFiles = (machine: string | null | undefined): boolean | undefined =>
       machine == null ? undefined : (machines || undefined)?.sendsFiles(machine);
-    // What `bot.update` takes and the shell offers.
-    const canAskOf = canAsk({
+    const asking = {
       here: says,
-      there: (worksOn, { id, agent }) =>
+      there: (worksOn: string, { id, agent }: AskingBot) =>
         (machines || undefined)
           ?.adapter(worksOn, { botId: id, agent, subscription: agent })
           ?.capabilities(),
+    };
+    // What `bot.update` takes and the shell offers.
+    const canAskOf = canAsk({
+      ...asking,
       notGiven: ({ agent, rules, worksOn }, here) =>
         // One that hasn't said counts as one that can, as an agent there does (`there`).
         notGivenTo(here, reachesT3)(agent, rules, worksOn != null, sendsFiles(worksOn) !== false),
@@ -1122,6 +1125,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       programs,
       canAskEveryTime: (agent) => knownToAskEveryTime(agents, agent),
       canAsk: canAskOf,
+      askStatus: askStatus(asking),
       canAskEveryTimeNow: (agent, botId) =>
         canAskEveryTimeNow(agents, agent, { env, cwd: join(botsRoot, botId) }),
       runsOnItsOwn: options.runsOnItsOwn === true,

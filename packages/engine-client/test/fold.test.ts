@@ -1443,10 +1443,12 @@ describe("the shell and the connection", () => {
       foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
     const says = {
       askFirst: ["mcp__mail__send"],
+      askStatus: { mcp__mail__send: "bypassable" as const },
       canAsk: { without: ["send_file"], connected: "needs-update" as const },
     };
     expect(folded(says)).toMatchObject(says);
-    for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+    for (const key of ["askFirst", "askStatus", "canAsk"])
+      expect(folded({})).not.toHaveProperty(key);
   });
 
   it("#5080: carries what a bot works without while it asks first, in the engine's words", () => {

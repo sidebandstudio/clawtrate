@@ -1142,6 +1142,36 @@ describe("a turn on the machine a bot works on", { timeout: 60_000 }, () => {
     );
   });
 
+  it("#4320: how well what a bot asks about first holds goes by the computer it works on, and isn't known while that is away", async () => {
+    const mail = "mcp__mail__send";
+    const message = "mcp__clawtrate__message_bot";
+    const at = await machineAndHome(
+      new ScriptedAgent({
+        turns: [],
+        capabilities: {
+          permissionModes: [...MODES],
+          askFirst: true,
+          asksShellAndWeb: true,
+          asksEveryTime: true,
+        },
+      }),
+      "agent = 'claude', subscription = 'claude', subscription_chosen = 1",
+      undefined,
+      { record: listed([mail, "shell", message]), agent: "claude" },
+    );
+    const files = { deny: [], writeOnly: ["notes.md"] };
+    expect(await command(at.me, "bot.update", { botId: at.botId, rules: files })).toMatchObject({
+      ok: true,
+    });
+    const said = async () => ((await botNow(at.me, "Pip")) as { askStatus?: unknown }).askStatus;
+    const all = (status: string) => ({ [mail]: status, shell: status, [message]: status });
+    expect(await said()).toEqual(all("enforced"));
+    await at.drop();
+    expect(await said()).toEqual(all("unknown"));
+    await at.back();
+    await settle(async () => expect(await said()).toEqual(all("enforced")));
+  });
+
   it.each([
     ["any tool", {}, "everything on Pip's list", ["connected", "shell", "web"]],
     [

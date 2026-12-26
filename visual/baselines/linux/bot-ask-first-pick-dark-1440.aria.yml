@@ -147,7 +147,8 @@
         - 'button "About Can''t use course to submit assignment: Bypassable"'
         - button "Remove Can't use course to submit assignment": Remove
       - listitem:
-        - text: Can't make a bot A new bot with a job of its own. Enforced
+        - text: Can't make a bot A new bot with a job of its own. Bypassable
+        - 'button "About Can''t make a bot: Bypassable"'
         - button "Remove Can't make a bot": Remove
     - heading "Ask first" [level=4]
     - button "About Ask first"

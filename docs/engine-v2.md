@@ -1951,7 +1951,16 @@ What a rule can name comes from the bot's agent program. A session reports its t
 
 ### Tools a bot asks about before each use
 
-`askFirst` (`bot.update` `{ botId, askFirst }`, scope `manage`, `null` for none) lists the tools the person is asked about before each use, in full access too. It only adds a question: a tool its rules deny is refused with no card, and Ask before changes goes on asking about the rest. An entry is one of the engine's own tools in `ASK_FIRST_TOOLS`, as `mcp__clawtrate__<tool>`, a connected one, as `mcp__<server>` or `mcp__<server>__<tool>`, or, as the rules name them, `shell` for running commands and `web` for going online: at most 64 (`checkAskFirst` in [`rules.ts`](../packages/agents/src/rules.ts)). The Mac app sets it on a bot's Rules page, which puts a tool on this list or among the ones its rules deny. While the bot may change any file, that page marks `shell`, `web` and a connected tool on the list Bypassable, until the bot has Only these files and, for `web` and a connected tool, `shell` is on the list or denied too.
+`askFirst` (`bot.update` `{ botId, askFirst }`, scope `manage`, `null` for none) lists the tools the person is asked about before each use, in full access too. It only adds a question: a tool its rules deny is refused with no card, and Ask before changes goes on asking about the rest. An entry is one of the engine's own tools in `ASK_FIRST_TOOLS`, as `mcp__clawtrate__<tool>`, a connected one, as `mcp__<server>` or `mcp__<server>__<tool>`, or, as the rules name them, `shell` for running commands and `web` for going online: at most 64 (`checkAskFirst` in [`rules.ts`](../packages/agents/src/rules.ts)). The Mac app sets it on a bot's Rules page, which puts a tool on this list or among the ones its rules deny. That page says how well each holds.
+
+The shell's bot carries `askStatus` beside `askFirst`, for everyone it carries that to: a status for each tool on the list that the rules leave the bot to use (`askStatuses` in [`rules.ts`](../packages/agents/src/rules.ts), given by [`bots/can-ask.ts`](../packages/engine/src/bots/can-ask.ts)). It goes by the measure of `ruleStatus`, for the engine's own tools too:
+
+- `not-enforced`: its program can't ask about it, or only once the program or Clawtrate is updated where the bot works. The bot's turns don't run.
+- `unknown`: the program hasn't been looked at since the engine started or since it changed, or the computer the bot works on isn't connected. The engine asks about its own tools itself, so one of those is `unknown` only where it hangs on whether `shell` asks.
+- `enforced`: the bot's writes are limited, and, for any but `shell`, `shell` is denied or asks first too.
+- `bypassable`: anything else. Codex and OpenCode hold no file rule, so there it is all the engine's own tools ever are.
+
+The app shows that status and works out none itself. For `unknown`, and on an engine from before `askStatus`, it says "Not known yet".
 
 | Tools                                   | Claude Code 2.1.337 and later | Codex, OpenCode          | Kiro, Copilot |
 | --------------------------------------- | ----------------------------- | ------------------------ | ------------- |

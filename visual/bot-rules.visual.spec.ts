@@ -15,6 +15,7 @@ import {
   type Theme,
   THEMES,
 } from "./fixture.ts";
+import { ASKS_HELD, askStatuses, RULES_ENFORCED } from "../packages/agents/src/rules.ts";
 import { approvalCard } from "../packages/engine-client/src/fold/cards.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
@@ -78,11 +79,16 @@ const ASKED_ON = {
   codex: ["own"],
   opencode: ["own"],
 };
+/** How well each of `askFirst` holds, as the engine says it once it has looked at the program. */
+const statusOf = (agent: string, rules: Bot["rules"], askFirst: string[] = []) =>
+  askStatuses(askFirst, rules, RULES_ENFORCED[agent] ?? [], (kind) =>
+    (ASKS_HELD[agent] ?? []).includes(kind),
+  );
 const ROUTINES = OWN_TOOLS.slice(6).map((tool) => `mcp__clawtrate__${tool}`);
 const HELD: NonNullable<Bot["rules"]> = {
   deny: ["mcp__course__submit_assignment", "mcp__clawtrate__make_bot"],
   status: {
-    deny: { mcp__course__submit_assignment: "bypassable", mcp__clawtrate__make_bot: "enforced" },
+    deny: { mcp__course__submit_assignment: "bypassable", mcp__clawtrate__make_bot: "bypassable" },
   },
 };
 
@@ -99,7 +105,7 @@ async function withRules(
   rules: Bot["rules"],
   tools: string[] | undefined,
   askFirst?: string[],
-  more: Pick<Bot, "asksWithout" | "canAsk" | "worksOn" | "needsSubscription"> = {},
+  more: Pick<Bot, "askStatus" | "asksWithout" | "canAsk" | "worksOn" | "needsSubscription"> = {},
 ) {
   await openFixture(page, PANE, theme);
   await page.evaluate(
@@ -233,7 +239,12 @@ async function withRules(
             bots: state.bots.map((each) => {
               if (each.id !== "otto") return each;
               const left = (each.askFirst ?? []).filter((one) => !remove.includes(one));
-              return { ...each, askFirst: [...left, ...add] };
+              const added = Object.fromEntries(add.map((one) => [one, "bypassable"]));
+              return {
+                ...each,
+                askFirst: [...left, ...add],
+                askStatus: { ...each.askStatus, ...added },
+              };
             }),
           }));
         if (command.type === "setBotAskFirst") return;
@@ -256,7 +267,11 @@ async function withRules(
       rules: rules ?? null,
       tools,
       askFirst,
-      more: { canAsk: { connected: agent === "claude" }, ...more },
+      more: {
+        askStatus: statusOf(agent, rules, askFirst),
+        canAsk: { connected: agent === "claude" },
+        ...more,
+      },
       asked: { tools: OWN_TOOLS, on: ASKED_ON },
     },
   );
@@ -631,6 +646,10 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       // The "i" is beside the heading, not in its name.
       await expect(tab.getByRole("heading", { name: "Ask first", exact: true })).toBeVisible();
       await expect(tab.getByRole("button", { name: "About Ask first" })).toBeVisible();
+      // The engine's own tools by the same measure as a rule.
+      await expect(
+        tab.getByTestId("bot-ask-first-tools").locator(".settings-card-state"),
+      ).toHaveText(Array(3).fill("Bypassable"));
       const kind = await pickRule(page, "Use mail to read inbox");
       await expect(kind).toHaveText("Can't use");
       await kind.click();
@@ -672,6 +691,35 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect
         .poll(() => page.evaluate(() => (window as unknown as { rulesSent: unknown[] }).rulesSent))
         .toEqual([expect.objectContaining({ type: "setBotAskFirst", add: ["web"] })]);
+    });
+
+    test("#4320: each tool a bot asks about first says how well that holds: Enforced, or Not known yet while its engine can't tell", async ({
+      page,
+    }) => {
+      const list = ["shell", "web", "mcp__mail__send", "mcp__clawtrate__message_bot"];
+      const files = { deny: [], writeOnly: ["habits.md"] };
+      const rules = { ...files, status: { deny: {}, writeOnly: "bypassable" } };
+      await withRules(page, "dark", "claude", rules, TOOLS, list);
+      const tab = await openRules(page);
+      const states = tab.getByTestId("bot-ask-first-tools").locator(".settings-card-state");
+      await expect(states).toHaveText(Array(4).fill("Enforced"));
+      for (const status of ["unknown", null]) {
+        await page.evaluate((status) => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state: ClawtrateState) => ({
+            ...state,
+            bots: state.bots.map((each) => {
+              if (each.id !== "otto") return each;
+              const { askStatus: _, ...rest } = each;
+              if (status === null) return rest;
+              const said = each.askFirst!.map((tool) => [tool, status]);
+              return { ...rest, askStatus: Object.fromEntries(said) };
+            }),
+          }));
+        }, status);
+        await expect(states).toHaveText(Array(4).fill("Not known yet"));
+        await expect(tab.getByText("Holds once")).toHaveCount(0);
+      }
     });
 
     test("#5080: on Codex running programs can only be turned off, and the page points to Ask before changes", async ({
