@@ -1435,12 +1435,9 @@ it("#5940: a sign-in that goes missing while the engine runs ends that account's
   });
   expect([s.fake.api, s.fake.refreshes]).toEqual([[], 0]);
   expect(s.history(desk)).toMatchObject([{ outcome: "failed", count: 0 }]);
-  const states = () =>
-    s.record.shell().connections!.map(({ id, state, grants }) => [id, state, grants.length]);
-  expect(states()).toEqual([
-    [desk, "needs-reconnect", 0],
-    [club, "connected", 1],
-  ]);
+  const state = (id: string) => s.record.shell().connections!.find((each) => each.id === id);
+  expect(state(desk)).toMatchObject({ state: "needs-reconnect", grants: [] });
+  expect(state(club)).toMatchObject({ state: "connected", grants: [{ botId: "bot-1" }] });
   expect(await s.call("bot-1", "read_calendar", { account: CLUB })).toMatchObject({
     refused: false,
   });
@@ -1449,9 +1446,15 @@ it("#5940: a sign-in that goes missing while the engine runs ends that account's
 it("#5940: a sign-in found missing just before the owner signs in again doesn't end the new one", async () => {
   const s = await setup();
   const desk = await s.connect(DESK);
-  const token = (await s.google.keychain.get(desk))!;
+  const newer = {
+    ...(await s.google.keychain.get(desk))!,
+    access: "access-newer",
+    refresh: "offline-newer",
+  };
+  await s.google.keychain.delete(desk);
   const get = s.google.keychain.get;
   let reads = 0;
+  const saved: string[] = [];
   // It is gone for the call, and again as the call looks once more: the new one is saved meanwhile.
   s.google.keychain.get = async (id) => {
     if (++reads < 2) return undefined;
@@ -1465,14 +1468,15 @@ it("#5940: a sign-in found missing just before the owner signs in again doesn't 
       at: 900,
       payload: { ...payload, id, ifChange },
     });
-    expect(receipt.status).toBe("accepted");
+    await s.google.keychain.set(id, newer);
+    saved.push(receipt.status);
     return undefined;
   };
   const signal = new AbortController().signal;
   await expect(s.accounts.use!.access(desk, signal)).rejects.toThrow();
-  expect(reads).toBe(2);
+  expect([reads, saved]).toEqual([2, ["accepted"]]);
   expect(s.record.shell().connections).toMatchObject([{ id: desk, state: "connected" }]);
-  expect(await s.accounts.use!.access(desk, signal)).toBe(token.access);
+  expect(await s.accounts.use!.access(desk, signal)).toBe("access-newer");
 });
 
 it("#3683: when a build no longer offers a group the account holds, renewal is refused and the bot is told the owner must reconnect it", async () => {
