@@ -281,7 +281,12 @@ describe("the plan", () => {
       "e2e-packaged/windows-beta/app.ts",
       "e2e-packaged/real-update/verdict.ts",
     ])
-      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
+      expect(pr([file]), file).toEqual({
+        ...unitAndWindows,
+        "windows-package": true,
+        macos: true,
+        "macos-package": true,
+      });
     // The probe imports neither the trial nor its unit test, which the unit job runs.
     for (const file of [
       "e2e-packaged/windows-beta/trial.ts",
