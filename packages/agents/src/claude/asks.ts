@@ -243,11 +243,6 @@ const PLACE_READ = new Map([
 const PLACE_OPTIONAL = new Set(["Glob", "Grep"]);
 /** What ends the part of a pattern that is a path. On Windows `\` parts names, as `/` does. */
 const WILDCARD = sep === "\\" ? /[*?[{]/u : /[*?[{\\]/u;
-/**
- * Whether `path` starts as one on another computer, or a device, does on Windows. Told by its
- * spelling alone.
- */
-const onShare = (path: string): boolean => sep === "\\" && /^[\\/]{2}/u.test(path);
 /** The whole folders a pattern starts with: behind its last separator may be half a name. */
 const FOLDERS = sep === "\\" ? /^.*[\\/]/su : /^.*\//su;
 /** The folders above the last name in a path, whether or not a separator ends it. */
@@ -1079,8 +1074,7 @@ export class Asks {
     // A pattern leads on from any path, so for one a handed file is a place like any other.
     if (handed && tool !== "Glob") return false;
     const from = cwd ?? folder;
-    const far = (at: string) => onShare(at) && !onShare(folder);
-    if (far(path) || leadsOut(folder, from, path)) return true;
+    if (leadsOut(folder, from, path)) return true;
     if (tool !== "Glob") return false;
     const pattern = typeof input.pattern === "string" ? input.pattern.trim() : "";
     if (SIGNED?.test(pattern)) return true;
@@ -1095,7 +1089,7 @@ export class Asks {
       const start = each.split(WILDCARD, 1)[0]!;
       places.add(start).add((start === each ? ABOVE : FOLDERS).exec(start)?.[0] ?? "");
     }
-    return [...places].some((at) => far(at) || leadsOut(folder, base, at));
+    return [...places].some((at) => leadsOut(folder, base, at));
   }
 
   /** The pattern this call of `tool` is put to the person for, whatever the mode, or none. */
@@ -1550,7 +1544,6 @@ const isIn = (place: string | undefined, path: unknown): boolean =>
   place !== undefined &&
   typeof path === "string" &&
   isAbsolute(path) &&
-  !(onShare(path) && !onShare(place)) &&
   !leadsOut(place, place, path);
 
 const skillFile = (name: string) => join(".claude", "skills", name, "SKILL.md");

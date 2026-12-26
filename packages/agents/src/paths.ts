@@ -253,15 +253,33 @@ export function pathReadings(path: string, from: string): readonly string[] {
   return [...new Set([written, normalize(written), ...windowsReadings(path, from)])];
 }
 
-/** Whether `path`, read from `from`, may lead out of `folder`. */
-export function leadsOut(folder: string, from: string, path: string): boolean {
-  const root = systemPath(folder);
-  return (
-    path.startsWith("~") ||
-    pathReadings(path, from).some((each) => {
-      const to = systemPath(each);
-      // Compared as the system does: on Windows a drive or a folder in another case is the same.
-      return relative(root, to) !== "" && !isPathInside(root, to);
-    })
-  );
+/**
+ * Whether `path` starts as one on another computer, or a device, does on Windows. Told by its
+ * spelling alone.
+ */
+const onShare = (path: string): boolean => sep === "\\" && /^[\\/]{2}/u.test(path);
+
+/**
+ * Whether `path`, read from `from`, may lead out of `folder`. One that can mean a place on another
+ * computer does, by its spelling, so nothing is looked up there; not where `folder` is on one too.
+ */
+export function leadsOut(
+  folder: string,
+  from: string,
+  path: string,
+  look: Lookups = SYSTEM_LOOKUPS,
+): boolean {
+  if (path.startsWith("~")) return true;
+  const readings = pathReadings(path, from);
+  if (!onShare(folder) && readings.some(onShare)) return true;
+  const root = systemPath(folder, look);
+  return readings.some((each) => {
+    const to = systemPath(each, look);
+    // Compared as the system does: on Windows a drive or a folder in another case is the same,
+    // unless the disk has another folder by that name.
+    const at = to.slice(0, root.length);
+    const [here, own] = at === root ? [] : [look.entry(at), look.entry(root)];
+    if (here && own && (here.dev !== own.dev || here.ino !== own.ino)) return true;
+    return relative(root, to) !== "" && !isPathInside(root, to);
+  });
 }

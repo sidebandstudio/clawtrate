@@ -142,6 +142,9 @@ describe.each([KEPT, PLAIN, STRICT])("a bot %s", (bot) => {
       `\\\\?\\${folder}\\`,
       `\\\\.\\${folder}\\`,
       "\\\\.\\pipe\\",
+      "\\??\\UNC\\server\\share\\",
+      "FileSystem::\\\\server\\share\\",
+      "Microsoft.PowerShell.Core\\FileSystem::\\\\server\\share\\",
     ];
     await goesOut(places);
     // With a conversation, a read may also be of Claude Code's own notes, which need no yes in a
@@ -149,7 +152,7 @@ describe.each([KEPT, PLAIN, STRICT])("a bot %s", (bot) => {
     const notes: Call = ["Read", { file_path: join(conversation, "..", "memory", "a.md") }];
     expect(await said(bot, notes, conversation)).toBe(bot === PLAIN ? "let be" : elsewhere);
     await goesOut(places, conversation);
-    expect(looked.filter((path) => /^[\\/]{2}/u.test(path))).toEqual([]);
+    expect(looked.filter((path) => /^[\\/]{2}|server/u.test(path))).toEqual([]);
   });
 
   it(`#2110: a bot ${bot} looks in its own folder with no card, with either slash`, async () => {

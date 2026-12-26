@@ -3,7 +3,7 @@
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it, vi } from "vitest";
 import { Asks } from "../src/claude/asks.ts";
-import { pathReadings } from "../src/paths.ts";
+import { leadsOut, pathReadings } from "../src/paths.ts";
 import { ruleRefusal } from "../src/rule-check.ts";
 import { OwnSettings } from "../src/settings-files.ts";
 import { windowsDisk } from "./windows-disk.ts";
@@ -222,6 +222,28 @@ it("#NNNN: a bot that may write in one folder alone stays in it on Windows, howe
   const outside = ["..\\day.txt", "C:..\\day.txt", "D:day.txt", "... \\day.txt", "\\day.txt"];
   for (const path of inside) expect(refused(path), path).toBe(false);
   for (const path of outside) expect(refused(path), path).toBe(true);
+});
+
+it("#NNNN: a folder that differs by case alone is another one where the disk has both", () => {
+  const usual = (path: string) => leadsOut(BOT, BOT, path, disk);
+  const names = ["C:", BOT, "C:\\bots", "C:\\bots\\Pip", "C:\\Bots", "C:\\Bots\\pip"];
+  const telling = {
+    entry: (path: string) => {
+      const at = names.indexOf(path);
+      return at === -1 ? undefined : { dev: 1n, ino: BigInt(at), isSymbolicLink: () => false };
+    },
+    target: disk.target,
+  };
+  const both = (path: string) => leadsOut(BOT, BOT, path, telling);
+  for (const path of ["C:\\bots\\Pip", "C:\\Bots\\pip", "..\\Pip"])
+    for (const each of [path, `${path}\\notes.txt`]) {
+      expect(usual(each), each).toBe(false);
+      expect(both(each), each).toBe(true);
+    }
+  for (const path of [BOT, `${BOT}\\notes.txt`, "notes.txt", "NOTES.TXT"]) {
+    expect(usual(path), path).toBe(false);
+    expect(both(path), path).toBe(false);
+  }
 });
 
 describe("what a path can mean on Windows", () => {
