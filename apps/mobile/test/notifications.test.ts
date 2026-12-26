@@ -589,7 +589,7 @@ it("#5925: forgetting the computer takes its bots' names from the notification e
     forgetNames: vi.fn(async (_engineId: string) => {}),
     forget: vi.fn(async () => {}),
   };
-  host.push = { sender: sender.url, system, briefs };
+  host.push = { sender: sender.url, system, briefs, keychain };
   const runtime = await pair();
   runtime.push!.showWords!.set(true);
   const engineId = runtime.client.state.connection.gatewayId!;
