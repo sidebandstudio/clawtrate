@@ -486,4 +486,63 @@ test.describe("preparing a page", () => {
     expect(seen.requests).toEqual([]);
     await close();
   });
+
+  // Ways an address can be out of the cleaning's sight. The frame's own policy is the lock that
+  // stops each by itself; what the cleaning does to it comes on top.
+  const HIDDEN = {
+    "spelled with escapes in a style": {
+      html: `<style>@\\69mport "${OUTSIDE}sheet.css"; p { background: u\\72l("${OUTSIDE}escaped.png") }</style><p style='border-image: \\75rl(${OUTSIDE}inline.png)'>Styles</p>`,
+      asks: ["outside:sheet.css", "outside:escaped.png", "outside:inline.png"],
+    },
+    "in a document of its own": {
+      html: `<iframe src='data:text/html,<img src=${OUTSIDE}framed.png>'></iframe><object data='data:text/html,<img src=${OUTSIDE}object.png>'></object>`,
+      asks: ["outside:framed.png", "outside:object.png"],
+    },
+  };
+  for (const [how, { html, asks }] of Object.entries(HIDDEN))
+    test(`#1417: an address ${how} loads nothing`, async ({ page, browser }) => {
+      const control = await frameIn(browser, { srcdoc: html, sandbox: PERMISSIVE, policy: null });
+      for (const asked of asks) await expect.poll(() => control.seen.requests).toContain(asked);
+      await control.close();
+      await withCleaning(page);
+      const prepared = await prepare(page, html);
+      expect(prepared.status).toBe("ready");
+      for (const srcdoc of [withPolicy(html), prepared.srcdoc!]) {
+        const { seen, close } = await frameIn(browser, {
+          srcdoc,
+          sandbox: PERMISSIVE,
+          policy: null,
+        });
+        expect(seen.requests).toEqual([]);
+        await close();
+      }
+    });
+
+  test("#1417: a formula that reads as something else the second time loads nothing", async ({
+    page,
+    browser,
+  }) => {
+    const html = `<p>Formula</p><form><math><mtext></form><form><mglyph><style></math><img src=${OUTSIDE}formula.png></style>`;
+    await withCleaning(page);
+    // Read once its picture is a style's text; written out and read again, it is a picture.
+    const [first, second] = await page.evaluate((html) => {
+      const read = (text: string) => new DOMParser().parseFromString(text, "text/html");
+      const once = read(html);
+      const again = once.documentElement.outerHTML;
+      return [once.images.length, again] as const;
+    }, html);
+    expect(first).toBe(0);
+    const control = await frameIn(browser, { srcdoc: second, sandbox: PERMISSIVE, policy: null });
+    await expect.poll(() => control.seen.requests).toContain("outside:formula.png");
+    await control.close();
+    const prepared = await prepare(page, html);
+    expect(prepared.status).toBe("ready");
+    const policy = `<meta http-equiv="Content-Security-Policy" content="${PAGE_POLICY}">`;
+    // Each lock by itself: the cleaning, and the policy on the page as it reads the second time.
+    for (const srcdoc of [prepared.srcdoc!.replace(policy, ""), withPolicy(second)]) {
+      const { seen, close } = await frameIn(browser, { srcdoc, sandbox: PERMISSIVE, policy: null });
+      expect(seen.requests).toEqual([]);
+      await close();
+    }
+  });
 });
