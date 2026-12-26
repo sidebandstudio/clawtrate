@@ -178,6 +178,57 @@ test.describe("sent in chat behaviour", () => {
     );
   });
 
+  test("#1540: loading an older file's message keeps the reader steps and Back focus", async ({
+    page,
+  }) => {
+    await open(page);
+    await listOld(page);
+    await page.getByRole("button", { name: /^\d+ earlier files?$/ }).click();
+    const old = page
+      .getByTestId("sent-earlier")
+      .locator(".file-row")
+      .filter({ hasText: "old-survey.md" });
+    await old.click();
+    const previous = reader(page).getByRole("button", { name: "Previous file" });
+    await expect(previous).toBeVisible();
+    await page.evaluate((task) => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const transcripts = state.transcripts as Record<string, { items: unknown[] }>;
+        const current = transcripts[task]!;
+        const message = {
+          id: "old-message",
+          role: "assistant",
+          timestamp: 1,
+          blocks: [],
+          model: null,
+          files: [
+            {
+              artifactId: "artifact_managed_media_old-survey",
+              name: "old-survey.md",
+              mimeType: "text/markdown",
+              sizeBytes: 900,
+              messageId: "old-message",
+            },
+          ],
+        };
+        return {
+          ...state,
+          transcripts: {
+            ...transcripts,
+            [task]: { ...current, items: [message, ...current.items], hasMore: false },
+          },
+        };
+      });
+    }, TASK);
+    await settle(page);
+    await expect(previous).toBeVisible();
+    await previous.click();
+    await reader(page).getByRole("button", { name: "Next file" }).click();
+    await expect(reader(page).getByRole("heading", { name: "old-survey.md" })).toBeVisible();
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await expect(old).toBeFocused();
+  });
+
   test("#4560: a file that isn't in the chat is said so each time it's asked for, however late the page is drawn", async ({
     page,
   }) => {

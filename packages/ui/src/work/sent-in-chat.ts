@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { isKind, type LibraryFilter } from "./library.ts";
 import { isDocument, sentEntries, type SentDocumentOf } from "./sent-documents.ts";
-import { opens, pictureFile, type Handed } from "./reader-steps.ts";
+import { opens, pictureFile, placeIn, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
 export type SentRow = Handed & { opens: boolean };
@@ -76,9 +76,20 @@ export function sentList(
   return { rows: all.slice(0, MAX_HANDED_FILES), total: Math.max(total, all.length) };
 }
 
-/** The key of a file's row in the group, for Back to come back to it. */
+/** Back follows the file's id even when loading older messages adds its message id. */
 export const sentRowKey = (file: ChatFile) =>
-  `sent:${file.messageId ?? ""}:${file.artifactId ?? `name:${file.name}`}`;
+  file.artifactId === null
+    ? `sent:${file.messageId ?? ""}:name:${file.name}`
+    : `sent:id:${file.artifactId}`;
+
+/** A file opened before its message loaded now has that message's row in the list. */
+export function sentPlace(rows: SentRow[], file: ChatFile) {
+  const current =
+    file.messageId === undefined && file.artifactId !== null
+      ? rows.find((row) => row.file.artifactId === file.artifactId)?.file
+      : undefined;
+  return placeIn(rows, current ?? file);
+}
 
 /** The line under a group that shows only part of the task's files. */
 export const sentCut = (list: SentList): string | null =>

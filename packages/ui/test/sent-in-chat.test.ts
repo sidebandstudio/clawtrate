@@ -29,6 +29,7 @@ import {
   sentCut,
   sentEntries,
   sentList,
+  sentPlace,
   sentRowKey,
   shownSent,
   type SentDocument,
@@ -134,11 +135,22 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
   });
 
   it("F-635: a row's key is the file's own, for Back to come back to it", () => {
-    expect(sentRowKey(report)).toBe("sent:m1:artifact_managed_media_report.md");
+    expect(sentRowKey(report)).toBe("sent:id:artifact_managed_media_report.md");
     expect(sentRowKey(missing)).toBe("sent:m2:name:gps-track.bin");
     expect(html(sentList(TASK, null))).toContain(
-      'data-row="sent:m1:artifact_managed_media_report.md"',
+      'data-row="sent:id:artifact_managed_media_report.md"',
     );
+  });
+
+  it("#1540: a listed file keeps its place by id when two messages send the same name", () => {
+    const another = file("report.md", "later", { artifactId: "another-report" });
+    const held = item("later", NOW, [another]);
+    const listed = gateway([["report.md", 1]]);
+    const opened = sentList(transcript([held], true), listed).rows[1]!.file;
+    const loaded = sentList(transcript([item("m1", NOW - 1, [report]), held]), null);
+    expect(sentPlace(loaded.rows, opened)?.previous?.file).toBe(another);
+    expect(sentRowKey(opened)).toBe(sentRowKey(report));
+    expect(sentRowKey(opened)).not.toBe(sentRowKey(another));
   });
 
   it("F-635: Next from the group opens the row below, the next older file; from the conversation, the one below in the conversation", () => {

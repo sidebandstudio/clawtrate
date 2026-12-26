@@ -44,7 +44,6 @@ import { Reader, type View } from "./Reader.tsx";
 import {
   handedFiles,
   opens,
-  placeIn,
   placeOf,
   placeWords,
   rowOf,
@@ -66,6 +65,7 @@ import {
   entryName,
   isDocument,
   sentEntries,
+  sentPlace,
   sentRowKey,
   shownSent,
   type SentDocument,
@@ -401,7 +401,7 @@ export function FilesTab({
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
       ? level.request.list === "files"
-        ? placeIn(sent.rows, level.request.file)
+        ? sentPlace(sent.rows, level.request.file)
         : placeOf(transcript, level.request)
       : null;
   // The other text files handed over in this task, to compare the open one with (F-638).
