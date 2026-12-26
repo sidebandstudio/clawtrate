@@ -260,7 +260,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     }
     // For its time in the log. It reads each `~` as the home, so the check is given one.
     timed("the costliest command", costlyCommand());
-    expect(count).toBeGreaterThan(24_000);
+    expect(count).toBeGreaterThan(20_000);
   }, 30_000);
 
   it("#6034: leaves another file alone, which changes no settings file", () => {

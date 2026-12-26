@@ -157,9 +157,10 @@ export const COMMAND_LOOKUPS = 4_096;
 /**
  * The same for a bot that doesn't ask, which is refused what is past it. A command that writes an
  * ordinary file of 12 KB takes up to 6,200, each word read from two folders, and up to 19,500 on
- * Windows, where a word can be read in more ways. Many more there would hold the engine up.
+ * Windows, where a word can be read in more ways. The slowest command known takes about 0.09 ms a
+ * look-up there, nearly two seconds in all: more would hold the engine up.
  */
-export const COMMAND_LOOKUPS_UNASKED = sep === "\\" ? 24_576 : 8_192;
+export const COMMAND_LOOKUPS_UNASKED = sep === "\\" ? 20_480 : 8_192;
 
 /**
  * How much longer than the bot's own folder a path may be to be followed part by part: each part
