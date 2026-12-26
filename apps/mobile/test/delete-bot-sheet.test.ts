@@ -85,7 +85,7 @@ afterEach(async () => {
   onClose.mockReset();
 });
 
-async function open(read: BotDeleteRead) {
+async function open(read: BotDeleteRead, current = state) {
   send.mockImplementation(async (command) =>
     command.type === "readBotDelete"
       ? read
@@ -107,7 +107,7 @@ async function open(read: BotDeleteRead) {
       createElement(
         ThemeContext.Provider,
         { value: themeFor("dark") },
-        createElement(DeleteBotSheet, { bot: pip, name: "Pip", state, onClose }),
+        createElement(DeleteBotSheet, { bot: pip, name: "Pip", state: current, onClose }),
       ),
     );
   });
@@ -125,6 +125,36 @@ const button = (testID: string) =>
 const folder = () => byId("bot-delete-folder");
 const type = (value: string) => act(async () => byId("bot-delete-type").props.onChangeText(value));
 const deletes = () => send.mock.calls.filter(([command]) => command.type === "deleteBot");
+
+it("#6117: the iPhone warns before Delete stops a bot waiting for an answer", async () => {
+  await open(engineRead(), {
+    ...state,
+    tasksByBot: {
+      pip: [
+        {
+          key: "plan",
+          botId: "pip",
+          sessionId: null,
+          title: "Plan",
+          preview: null,
+          updatedAt: null,
+          status: "waiting",
+          unread: false,
+        },
+      ],
+    },
+  });
+  expect(textOf(byId("bot-delete-stops"))).toContain(
+    "Pip is working now. Deleting it stops that work.",
+  );
+  expect(deletes()).toHaveLength(0);
+  send.mockReturnValueOnce(new Promise(() => {}));
+  await type("Pip");
+  await act(async () => button("bot-delete-confirm").props.onPress({ nativeEvent: {} }));
+  expect(textOf(byId("bot-delete-stops"))).toBe("Stopping Pip…");
+  expect(button("bot-delete-confirm").props.disabled).toBe(true);
+  expect(deletes()).toHaveLength(1);
+});
 
 it("F-050 F-276: the sheet lists what goes and what stays in the desktop's words, and deletes once the name is typed, with the folder when the switch is on", async () => {
   await open(engineRead());

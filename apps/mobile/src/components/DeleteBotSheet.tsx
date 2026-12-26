@@ -34,7 +34,7 @@ import {
   leadLine,
   removesHeading,
   resultView,
-  STOPS_WORK,
+  stopsWork,
 } from "../../../../packages/ui/src/bots/delete-words.ts";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { useRuntime } from "../runtime.ts";
@@ -312,8 +312,8 @@ export function DeleteBotSheet({
                 <Txt testID="bot-delete-final" weight="strong" color="danger">
                   {finalLine(name, ticked, on)}
                 </Txt>
-                <Txt testID="bot-delete-stops" color="text-muted">
-                  {STOPS_WORK}
+                <Txt testID="bot-delete-stops" color="text-muted" accessibilityLiveRegion="polite">
+                  {busy ? `Stopping ${name}…` : stopsWork(name, state.tasksByBot[bot.id])}
                 </Txt>
                 <Txt weight="medium" accessibilityElementsHidden>
                   {confirmLabel(read.confirm)}

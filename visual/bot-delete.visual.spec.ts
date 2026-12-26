@@ -159,12 +159,58 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone))
         await dialog.getByRole("button", { name: "Delete Pip" }).click();
         await expect(dialog.getByRole("heading", { name: "Pip wasn't deleted" })).toBeVisible();
         await expect(dialog.getByTestId("delete-result")).toHaveText(
-          "A file in the bot's folder is open in another program. Close the file there and try again.",
+          "Another program has its folder open. Close it there and try again.",
         );
         await settle(page);
         await expect(page).toHaveScreenshot(`delete-bot-held-${theme}-${size.name}.png`);
         await dialog.getByRole("contentinfo").getByRole("button", { name: "Close" }).click();
         await expect(page.getByRole("button", { name: "Delete bot…" })).toBeVisible();
+        expect(await sentDeletes(page)).toHaveLength(1);
+      });
+
+      test("#6117: Delete warns about active work and reports the stop even if the folder stays", async ({
+        page,
+      }) => {
+        await openFixture(page, `${PIP}&access=admin&delresult=held-stopped`, theme);
+        await setConnection(page, {
+          engine: true,
+          computer: "this PC",
+          gatewayRequestedScopes: [],
+        });
+        await page.getByRole("button", { name: "Delete bot…" }).click();
+        const dialog = page.getByTestId("delete-bot");
+        const warning = "Pip is working now. Deleting it stops that work.";
+        await expect(dialog.getByTestId("delete-stops")).not.toContainText(warning);
+        await page.evaluate(() => {
+          const host = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          host.clawtrateFixture.setState((state) => ({
+            ...state,
+            tasksByBot: {
+              ...state.tasksByBot,
+              pip: state.tasksByBot.pip!.map((task, i) =>
+                i === 0 ? { ...task, status: "running" as const } : task,
+              ),
+            },
+          }));
+        });
+        await expect(dialog.getByTestId("delete-stops")).toContainText(warning);
+        await expect(dialog).toHaveAccessibleDescription(
+          /Pip is working now\. Deleting it stops that work\./,
+        );
+        await settle(page);
+        await expect(dialog).toHaveScreenshot(`delete-bot-working-${theme}-${size.name}.png`);
+        await hold(page);
+        await dialog.getByTestId("delete-type").fill("Pip");
+        await dialog.getByRole("button", { name: "Delete Pip" }).click();
+        await expect(dialog.getByTestId("delete-stops")).toHaveText("Stopping Pip…");
+        await expect(dialog.getByRole("button", { name: "Deleting Pip…" })).toBeDisabled();
+        await release(page);
+        await expect(dialog.getByRole("heading", { name: "Pip wasn't deleted" })).toBeVisible();
+        await expect(dialog.getByTestId("delete-result")).toHaveText(
+          "Another program has its folder open. Close it there and try again. The work Pip was doing was stopped.",
+        );
         expect(await sentDeletes(page)).toHaveLength(1);
       });
 

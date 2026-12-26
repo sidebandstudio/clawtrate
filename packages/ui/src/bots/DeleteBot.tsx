@@ -20,7 +20,7 @@ import {
   type GatewayStamp,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useBridge } from "../bridge.tsx";
+import { useBridge, useClawtrateSelector } from "../bridge.tsx";
 import { atStart, engineMachine } from "../format.ts";
 import { CloseIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
@@ -32,7 +32,7 @@ import {
   deleteOffer,
   finalLine,
   finalUndoLine,
-  STOPS_WORK,
+  stopsWork,
   folderLabel,
   folderOption,
   keepsHeading,
@@ -86,6 +86,7 @@ export function DeleteBot({
   onClose: (deleted: boolean, undo?: { name: string; stamp: GatewayStamp }) => void;
 }) {
   const bridge = useBridge();
+  const botTasks = useClawtrateSelector((state) => state.tasksByBot[bot.id]);
   // The bot as the latest read names it: what is shown is what a confirmation sends.
   const nameOf = useCallback(
     (read: BotDeleteRead | null) => (read?.listed && read.name ? read.name : bot.name),
@@ -246,6 +247,7 @@ export function DeleteBot({
     const name = nameOf(facts);
     const tasks = bridge.getState().tasksByBot[bot.id] ?? [];
     setPhase({ at: "deleting", read: facts });
+    if (on !== undefined) setSaid(`Stopping ${name}…`);
     bridge
       .invoke({
         type: "deleteBot",
@@ -571,7 +573,7 @@ export function DeleteBot({
             </p>
             {stopsShown && (
               <p className="b-delete-lead" id="b-delete-stops" data-testid="delete-stops">
-                {STOPS_WORK}
+                {busy ? `Stopping ${name}…` : stopsWork(name, botTasks)}
               </p>
             )}
             <label className="b-field">

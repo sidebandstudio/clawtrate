@@ -57,7 +57,7 @@
     - heading "Pip wasn't deleted" [level=2]
     - button "Close"
   - list:
-    - listitem: A file in the bot's folder is open in another program. Close the file there and try again.
+    - listitem: Another program has its folder open. Close it there and try again.
   - contentinfo:
     - button "Close"
   - status: Pip wasn't deleted

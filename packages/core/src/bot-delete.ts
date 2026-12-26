@@ -25,9 +25,20 @@ import { type ClawtrateState, type GatewayStamp } from "./types.ts";
 export const MAX_SHARED_NAMES = 8;
 /** A name shown in the dialog; a longer one is cut for display, and confirmed by the bot's id. */
 export const MAX_SHOWN_NAME_CHARS = 256;
-/** A held file blocked the move in either direction. */
+/** A held file blocked Undo. */
 export const BOT_FILE_BUSY =
   "A file in the bot's folder is open in another program. Close the file there and try again.";
+
+/** A confirmed stop is separate from the reason the folder stayed in place. */
+export function botMoveFailed(reason: "busy" | "denied", stoppedBot?: string): string {
+  const advice =
+    reason === "busy"
+      ? "Another program has its folder open. Close it there and try again."
+      : "Check that Clawtrate has permission to move the folder. If another program has a file open, close it and try again.";
+  return stoppedBot === undefined
+    ? advice
+    : `${advice} The work ${stoppedBot} was doing was stopped.`;
+}
 
 /**
  * Whether the bot's workspace folder may be offered for removal. `shared`: another bot the
@@ -153,7 +164,7 @@ export type BotDeleteOutcome =
    */
   | {
       kind: "unconfirmed";
-      /** The engine confirmed the first move failed, so the bot is still there. */
+      /** The engine couldn't stop the bot or move its folder. The bot is still there. */
       moveFailed?: true;
       message: string;
       deleteFiles: boolean;

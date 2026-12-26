@@ -1,0 +1,24 @@
+- alertdialog "Delete Pip?":
+  - banner:
+    - heading "Delete Pip?" [level=2]
+    - button "Close"
+  - paragraph: You can undo this for a few seconds after you delete Pip.
+  - heading "This PC removes" [level=3]
+  - list:
+    - listitem: Pip, with its settings and its place in your sidebar
+    - listitem: Any access to your accounts, any Slack or Discord link, and work queued or in progress; Undo doesn't bring these back
+  - checkbox "Also remove this bot's folder"
+  - text: Also remove this bot's folder
+  - heading "Clawtrate asks this PC to keep" [level=3]
+  - list:
+    - listitem: Its tasks and routines stay on this computer's disk
+    - listitem: Its folder, with its job, instructions, memory, skills and files
+    - listitem: What Pip said in other bots' tasks
+  - contentinfo:
+    - paragraph: Once Undo is gone, the app can't bring Pip and its tasks back.
+    - paragraph: Pip is working now. Deleting it stops that work. Clawtrate will cancel this bot's queued work. Other bots can keep working.
+    - text: "To confirm, type the bot's name: Pip"
+    - 'textbox "To confirm, type the bot''s name: Pip"'
+    - button "Cancel"
+    - button "Delete Pip" [disabled]
+  - status

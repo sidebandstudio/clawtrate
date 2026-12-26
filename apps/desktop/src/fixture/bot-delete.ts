@@ -30,12 +30,14 @@
 //            stored conversations (OpenClaw 2026.11's refusal); Finish removing is refused the
 //            same way. pendingonce: as pending, and Finish removing ends it.
 //            busy: the engine cleared the chats, but a file is still open.
-//            held: the folder couldn't move. undoheld: it can't move back on the first Undo.
+//            held or held-stopped: the folder couldn't move, with or without a run.
+//            undoheld: it can't move back on the first Undo.
 //            undofails: on the engine, Undo finds the folder gone; undolost: the connection drops
 //            before Undo's first answer, and the next one brings the bot back.
 
 import {
   BOT_FILE_BUSY,
+  botMoveFailed,
   confirmMatches,
   confirmTargetOf,
   endsWithBot,
@@ -276,11 +278,14 @@ export function botDeleteCommands(params: BotDeleteParams) {
         };
       if (params.result === "failed")
         return { kind: "not-sent", message: "Not connected to the gateway." };
-      if (params.result === "held")
+      if (params.result === "held" || params.result === "held-stopped")
         return {
           kind: "unconfirmed",
           moveFailed: true,
-          message: BOT_FILE_BUSY,
+          message: botMoveFailed(
+            "busy",
+            params.result === "held-stopped" ? (read.name ?? command.botId) : undefined,
+          ),
           deleteFiles,
           listed: true,
         };

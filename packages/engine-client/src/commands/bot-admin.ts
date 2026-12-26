@@ -1,6 +1,7 @@
 // Deleting a bot, and its picture: what their dialogs read before anything is written, and the write.
 import {
   BOT_FILE_BUSY,
+  botMoveFailed,
   confirmMatches,
   confirmTargetOf,
   endsWithBot,
@@ -27,11 +28,19 @@ import { heldTo, pictureOf, untilBot } from "./bots.ts";
 
 export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing was deleted.";
 
-function moveFailure(failure: ShellBot["failure"]): string | undefined {
-  if (failure === "file-busy") return BOT_FILE_BUSY;
-  if (failure === "move-denied")
-    return "Check that Clawtrate has permission to move the folder. If another program has a file open, close it and try again.";
-  return undefined;
+function deleteFailure(failure: ShellBot["failure"], name: string): string | undefined {
+  switch (failure) {
+    case "stop-unconfirmed":
+      return `${name} couldn't be stopped.`;
+    case "file-busy":
+    case "file-busy-stopped":
+      return botMoveFailed("busy", failure === "file-busy-stopped" ? name : undefined);
+    case "move-denied":
+    case "move-denied-stopped":
+      return botMoveFailed("denied", failure === "move-denied-stopped" ? name : undefined);
+    default:
+      return undefined;
+  }
 }
 
 /** Why Undo of a delete brought nothing back, or why nothing says so yet. */
@@ -47,9 +56,11 @@ export const RESTORE_REFUSED = {
 
 /** Why the engine's restore left the bot as it is, and whether another try may bring it back. */
 export function whyNotBack(bot: ShellBot | undefined): { message: string; again: boolean } {
-  const message = bot && moveFailure(bot.failure);
-  if (message) return { message, again: true };
   switch (bot?.failure) {
+    case "file-busy":
+      return { message: BOT_FILE_BUSY, again: true };
+    case "move-denied":
+      return { message: botMoveFailed("denied"), again: true };
     case null:
       return { message: RESTORE_REFUSED.unconfirmed, again: true };
     case undefined:
@@ -182,10 +193,10 @@ export const BOT_ADMIN_COMMANDS = {
         bot === undefined ||
         bot.status === "removed" ||
         (bot.failure !== null &&
-          (bot.failure !== before || moveFailure(bot.failure) !== undefined)),
+          (bot.failure !== before || deleteFailure(bot.failure, bot.name) !== undefined)),
     );
     if (left !== undefined && left.status !== "removed") {
-      const reason = moveFailure(left.failure);
+      const reason = deleteFailure(left.failure, left.name);
       return {
         kind: "unconfirmed",
         ...(reason && { moveFailed: true }),
