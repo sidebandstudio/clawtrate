@@ -243,6 +243,19 @@ export function restartWaitingMessages(
   return warnings.join(" ");
 }
 
+/** The chat with a message still on its way to the engine, which holds an update back; or null. */
+export function chatStillSending(
+  state: Outboxes & Pick<ClawtrateState, "connection">,
+): { botId: string; key: string } | null {
+  if (!state.connection.engine) return null;
+  for (const [key, { outbox }] of Object.entries(state.transcripts)) {
+    if (outbox.every((message) => isOver(message, true))) continue;
+    const bot = state.bots.find(({ id }) => state.tasksByBot[id]?.some((task) => task.key === key));
+    if (bot) return { botId: bot.id, key };
+  }
+  return null;
+}
+
 /** What says where the bots the app shows run: their homes, and the connection to their engine. */
 type BotsShown = Pick<ClawtrateState, "connection" | "bots" | "tasksByBot"> &
   Partial<Pick<ClawtrateState, "botHomes">>;

@@ -35,7 +35,7 @@ import { designerProgress } from "./appearance/designer/progress.ts";
 import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { keepsSend } from "./kept-sends.ts";
-import { restartWaitingMessages } from "./update-restart.ts";
+import { chatStillSending, restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
 import { Settings, type SettingsSection } from "./Settings.tsx";
 import type { Machine } from "./setup/MachinesSection.tsx";
@@ -412,6 +412,7 @@ export function App({
       accounts={state.accounts}
       bots={state.bots}
       waitingMessages={waitingMessages}
+      stillSending={chatStillSending(state)}
       updateReading={updated}
       initialSection={openSection}
       initialAccount={openAccount}
