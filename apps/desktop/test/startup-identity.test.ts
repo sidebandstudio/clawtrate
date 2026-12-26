@@ -1444,6 +1444,40 @@ describe("Clawtrate links at startup", () => {
   });
 });
 
+it("#6091: on Windows somebody is at a chat only in a window that can be seen, on a PC in use", async () => {
+  const atChat = await import("../src/main/at-chat.ts");
+  const look = vi.fn();
+  const follow = vi.spyOn(atChat, "followAtChat").mockReturnValue({ show: vi.fn(), look });
+  const { powerMonitor } = await import("electron");
+  const state = vi.fn(() => "active" as ReturnType<typeof powerMonitor.getSystemIdleState>);
+  powerMonitor.getSystemIdleState = state;
+  onTestFinished(() => {
+    follow.mockRestore();
+    Reflect.deleteProperty(powerMonitor, "getSystemIdleState");
+  });
+  await startUp("win32", true);
+  await vi.waitFor(() => expect(follow).toHaveBeenCalledOnce());
+  const { driven, inFront, inUse } = follow.mock.calls[0]![0];
+  const win = recorded.windows[0]!;
+  Object.assign(win, { focused: true, visible: true, minimized: false });
+  expect([inFront(), driven()]).toEqual([true, 0]);
+  // Windows still calls it focused, and its page is told nothing.
+  win.minimized = true;
+  win.listeners.get("minimize")!();
+  expect([inFront(), look.mock.calls.length]).toEqual([false, 1]);
+  Object.assign(win, { minimized: false, visible: false });
+  win.listeners.get("hide")!();
+  expect([inFront(), look.mock.calls.length]).toEqual([false, 2]);
+  Object.assign(win, { focused: false, visible: true });
+  expect(inFront()).toBe(false);
+  expect(inUse!()).toBe(true);
+  expect(state).toHaveBeenCalledWith(120);
+  for (const other of ["idle", "locked", "unknown"] as const) {
+    state.mockReturnValue(other);
+    expect(inUse!(), other).toBe(false);
+  }
+});
+
 it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());

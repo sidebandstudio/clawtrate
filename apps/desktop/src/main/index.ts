@@ -73,7 +73,7 @@ import {
 import { hostname, userInfo } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { followAtChat } from "./at-chat.ts";
+import { AT_CHAT_MS, followAtChat } from "./at-chat.ts";
 import { applyTaskBadge, dotBitmap, parseBadgeCount } from "./badge.ts";
 import { watchLowPower } from "./low-power.ts";
 import { dictateSwitch, macSpeech, type StartHelper } from "./dictate.ts";
@@ -667,6 +667,9 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
+    // Windows can leave a window in front as it is minimized or hidden, with nobody at its chat.
+    win.on("minimize", () => atChat?.look());
+    win.on("hide", () => atChat?.look());
   }
   win.on("closed", () => {
     if (window !== win) return;
@@ -2092,12 +2095,18 @@ async function startInterface(): Promise<void> {
     on: (channel, listen) => void ipcMain.on(channel, listen),
   });
   // The chat somebody is at here: its answers don't also go to their phones (#5276). Never from a
-  // build that isn't told when a bot has the Mac.
-  if (process.platform === "darwin" && macMode !== "local") {
+  // Mac build that isn't told when a bot has the Mac. No bot or paired device has a Windows PC.
+  const windows = process.platform === "win32";
+  if (windows || (process.platform === "darwin" && macMode !== "local")) {
     const following = followAtChat({
       app,
       power: powerMonitor,
-      inFront: () => !saver && inFront(),
+      inFront: () =>
+        !saver && inFront() && !(windows && (window!.isMinimized() || !window!.isVisible())),
+      // Windows also says when it was locked before the app started, and that its screen saver is on.
+      ...(windows && {
+        inUse: () => powerMonitor.getSystemIdleState(AT_CHAT_MS / 1000) === "active",
+      }),
       driven: () => macDriven,
       tell: (chat) => {
         if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.present?.(chat);
