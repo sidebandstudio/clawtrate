@@ -28,6 +28,7 @@ import { createDrafts, type Drafts } from "../src/drafts.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { RuntimeContext } from "../src/runtime.ts";
 import { ReplyBar } from "../src/components/MessageActions.tsx";
+import { InlineQuoteBar } from "../src/components/ReplyQuotes.tsx";
 import { replyWords } from "../src/reply-quotes.ts";
 import { VerticalBarHost } from "../src/components/VerticalBar.tsx";
 import { Chat } from "../src/screens/Chat.tsx";
@@ -54,6 +55,8 @@ const native = vi.hoisted(() => ({
   dismissed: 0,
   /** A file being sent is read once this settles, when a test holds it. */
   reading: null as Promise<void> | null,
+  /** The person's text size, 1 for the default. */
+  fontScale: 1,
 }));
 
 vi.mock("react-native", async () => {
@@ -75,7 +78,7 @@ vi.mock("react-native", async () => {
       metrics: () => undefined,
     },
     Linking: { openURL: async () => {} },
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1, scale: 3 }),
+    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: native.fontScale, scale: 3 }),
     ActionSheetIOS: {
       showActionSheetWithOptions: (options: Sheet["options"], choose: Sheet["choose"]) =>
         native.sheets.push({ options, choose }),
@@ -150,6 +153,7 @@ beforeEach(() => {
   native.appState = "active";
   native.dismissed = 0;
   native.reading = null;
+  native.fontScale = 1;
   stubAnimationFrames();
 });
 
@@ -1335,6 +1339,39 @@ describe("words in the quote bar (#5921)", () => {
     expect(all(drawn, "quote-sheet")).toHaveLength(0);
   });
 
+  it("the passage being quoted sits on a quiet fill with no coloured edge, in the bar, the box and Select Text", async () => {
+    const { drawn } = await quoteChat();
+    const quiet = (id: string) => {
+      const { style } = one(drawn, id).props;
+      expect(style).toMatchObject({ backgroundColor: LIGHT["bg-selected"] });
+      expect(style.borderLeftWidth).toBeUndefined();
+    };
+    await quoteInBar(drawn, "Is this right?");
+    quiet("quote-excerpt");
+    await press(one(drawn, "quote-add"));
+    quiet("composer-quote");
+    await hold(drawn, theirs(drawn));
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    quiet("quote-excerpt");
+  });
+
+  it("the message a reply answers sits on the same quiet fill above the box, with no coloured edge", async () => {
+    const { drawn } = await quoteChat();
+    await hold(drawn, theirs(drawn));
+    await choose("Reply");
+    const [target] = one(drawn, "reply-bar").findAll(
+      (node) => typeof node.type === "string" && node.props.accessible === true,
+    );
+    expect(target!.props.style).toMatchObject({ backgroundColor: LIGHT["bg-selected"] });
+    expect(target!.props.style.borderLeftWidth).toBeUndefined();
+  });
+
   it("#5921: a quote refused after the person went to another computer goes back to its own chat, with its comment", async () => {
     const { answer, drawn } = await quoteChat();
     await quoteInBar(drawn, "Is this right?");
@@ -1442,27 +1479,26 @@ describe("a quote's comment not sent yet (#5864)", () => {
 });
 
 describe("the answer bar above the composer (#3824)", () => {
+  const shape = {
+    width: 459,
+    height: 667,
+    hasHinge: true,
+    sizeClass: "compact" as const,
+    verticalBarEdge: "right" as const,
+    nativeBar: true,
+    safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
+    regions: [],
+  };
+  const onFoldedDuo = (child: ReactElement) =>
+    createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, child);
+
   it("#3824: on the folded Duo the answer bar's title keeps to one line, so the chat keeps a strip above the keyboard at the largest text size", async () => {
-    const shape = {
-      width: 459,
-      height: 667,
-      hasHinge: true,
-      sizeClass: "compact" as const,
-      verticalBarEdge: "right" as const,
-      nativeBar: true,
-      safeArea: { top: 0, bottom: 34, left: 0, right: 82 },
-      regions: [],
-    };
     const title = async (folded: boolean) => {
       const bar = createElement(ReplyBar, {
         answer: { title: "Answering Wren" },
         onClear: () => {},
       });
-      const renderer = await mount(
-        folded
-          ? createElement(VerticalBarHost.Provider, { value: { shape, BarView: () => null } }, bar)
-          : bar,
-      );
+      const renderer = await mount(folded ? onFoldedDuo(bar) : bar);
       const words = renderer.root.find(
         (node) => typeof node.type === "string" && node.children.includes("Answering Wren"),
       );
@@ -1470,5 +1506,93 @@ describe("the answer bar above the composer (#3824)", () => {
     };
     expect(await title(true)).toBe(1);
     expect(await title(false)).toBeUndefined();
+  });
+
+  it("on the folded Duo a reply's bar keeps its title and the message to one line each, so its fill isn't cut under the header", async () => {
+    const lines = async (folded: boolean) => {
+      const bar = createElement(ReplyBar, {
+        target: { messageId: "m-1", sender: "Wren", text: "The disk is nearly full." },
+        onClear: () => {},
+      });
+      const renderer = await mount(folded ? onFoldedDuo(bar) : bar);
+      return renderer.root
+        .findAll((node) => node.type === ("Text" as never))
+        .map((node) => node.props.numberOfLines as number | undefined);
+    };
+    expect(await lines(true)).toEqual([1, 1]);
+    expect(await lines(false)).toEqual([undefined, 2]);
+  });
+
+  it("at the largest text size on the folded Duo a reply's bar shows only the name, and VoiceOver still hears Replying to", async () => {
+    const draw = async () => {
+      const renderer = await mount(
+        onFoldedDuo(
+          createElement(ReplyBar, {
+            target: { messageId: "m-1", sender: "Wren", text: "The disk is nearly full." },
+            onClear: () => {},
+          }),
+        ),
+      );
+      const bar = renderer.root.find(
+        (node) => typeof node.type === "string" && node.props.accessible === true,
+      );
+      return {
+        shown: bar.findAll((node) => node.type === ("Text" as never)).map(textOf),
+        spoken: bar.props.accessibilityLabel,
+      };
+    };
+    const spoken = "Replying to Wren: The disk is nearly full.";
+    expect(await draw()).toEqual({
+      shown: ["Replying to Wren", "The disk is nearly full."],
+      spoken,
+    });
+    native.fontScale = 3.1;
+    expect(await draw()).toEqual({ shown: ["Wren", "The disk is nearly full."], spoken });
+  });
+
+  it("at the largest text size on the folded Duo, the quote bar gives the passage's room to its comment field, which shows Comment and reads out the passage and the longer words, and puts Send beside Cancel", async () => {
+    const draw = async () => {
+      const renderer = await mount(
+        onFoldedDuo(
+          createElement(InlineQuoteBar, {
+            bot: "Wren",
+            passage: { at: 0, text: "check the cache", cut: false },
+            sends: true,
+            onAdd: () => null,
+            onKeep: () => {},
+            onSend: async () => null,
+            onCancel: () => {},
+          }),
+        ),
+      );
+      const ids = (...wanted: string[]) =>
+        renderer.root
+          .findAll((node) => typeof node.type === "string" && wanted.includes(node.props.testID))
+          .map((node) => node.props);
+      const field = ids("quote-comment")[0]!;
+      return {
+        excerpt: ids("quote-excerpt").length,
+        placeholder: field.placeholder,
+        label: field.accessibilityLabel,
+        hint: field.accessibilityHint,
+        pills: ids("quote-cancel", "quote-send", "quote-add").map((props) => props.testID),
+      };
+    };
+    expect(await draw()).toEqual({
+      excerpt: 1,
+      placeholder: "Add an optional comment…",
+      label: "Comment",
+      hint: undefined,
+      pills: ["quote-cancel", "quote-add", "quote-send"],
+    });
+    native.fontScale = 3.1;
+    // The placeholder says only Comment; VoiceOver, which reads the label first, still hears the rest.
+    expect(await draw()).toEqual({
+      excerpt: 0,
+      placeholder: "Comment",
+      label: "Add an optional comment…",
+      hint: "Wren: check the cache",
+      pills: ["quote-cancel", "quote-send", "quote-add"],
+    });
   });
 });

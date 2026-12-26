@@ -16,6 +16,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SkillsSection } from "../src/bots/BotSkills.tsx";
 import { setBotSettingsOpener, settlement } from "../src/bots/settings-request.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { botsNamed, followerIds, foundBy, skillRows } from "../src/settings/skills-list.ts";
@@ -74,6 +75,52 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
+
+it.each([true, false])(
+  "#2112: the bot shows both reasons once under the old skill name, with a local copy %s",
+  async (local) => {
+    const name = "notes";
+    const renamed = "The old copy couldn't be renamed.";
+    const taken = "A folder already has this name.";
+    const state = stateOf(BOTS);
+    const bridge = {
+      getState: () => state,
+      subscribe: () => () => {},
+      invoke: async () => ({
+        own: local ? [{ name, editable: true, shared: true }] : [],
+        agent: [],
+        left: [renamed, taken, renamed].map((why) => ({ name, why })),
+      }),
+    } as unknown as ClawtrateBridge;
+    const children = createElement(SkillsSection, {
+      botId: "wren",
+      name: "Wren",
+      agent: "Codex",
+      unused: [],
+      commandsRev: 0,
+      runs: "",
+      admin: true,
+      connection: state.connection,
+      removed: null,
+      changes: { by: () => null, gone: () => [] },
+      onOpen: vi.fn(),
+      onAdd: vi.fn(),
+      onUndo: vi.fn(),
+      onUndone: vi.fn(),
+      onReread: vi.fn(),
+      announce: vi.fn(),
+    });
+    let tree!: ReturnType<typeof create>;
+    await act(async () => {
+      tree = create(createElement(BridgeProvider, { bridge, children }));
+    });
+    opened = tree;
+    const rows = tree.root.findAll((node) => node.props.className === "b-row-main");
+    expect(rows).toHaveLength(1);
+    const reasons = tree.root.findAll((node) => node.type === "small");
+    expect(reasons.map((node) => node.children.join(""))).toEqual([renamed, taken]);
+  },
+);
 
 /** The page as in a window; `answer` is the stand-in's to each command that isn't a plain read. */
 async function mount(

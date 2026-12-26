@@ -841,6 +841,22 @@ export const waitsForYes = ({ state }: Pick<EngineClient, "state">) => {
   return join !== undefined && join.ended === undefined;
 };
 
+/** Close under the client, so it can still hear a yes that crossed Cancel. */
+export function closeWait(client: EngineClient, socket: EngineSocket | null, waitMs: number) {
+  return new Promise<void>((resolve) => {
+    const end = () => {
+      clearTimeout(timer);
+      stop();
+      resolve();
+    };
+    const timer = setTimeout(end, waitMs);
+    const stop = client.store.subscribe(({ connection: { status } }) => {
+      if (status !== "connecting" && status !== "connected") end();
+    });
+    socket?.close();
+  });
+}
+
 /**
  * Leaves `client`'s wait for a yes, which ends it there, and stops the client. A yes may cross the
  * leaving: `socket` is closed under the client and read on until it is closed, so a session made
@@ -853,18 +869,7 @@ export async function leaveWait(
   device: () => PairedDevice | null,
   waitMs: number,
 ): Promise<void> {
-  await new Promise<void>((resolve) => {
-    const end = () => {
-      clearTimeout(timer);
-      stop();
-      resolve();
-    };
-    const timer = setTimeout(end, waitMs);
-    const stop = client.store.subscribe(({ connection: { status } }) => {
-      if (status !== "connecting" && status !== "connected") end();
-    });
-    socket?.close();
-  });
+  await closeWait(client, socket, waitMs);
   const made = device();
   if (made === null) return client.stop();
   // A socket that is still closing takes nothing any more.

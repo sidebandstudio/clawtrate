@@ -1283,6 +1283,26 @@ describe("#2284: a task with history before its latest page", () => {
   });
 });
 
+it("#1862: a More choice cannot open Task details before the replacement session renders", async () => {
+  const { client } = await phone();
+  try {
+    const drawn = await draw(client);
+    const offer = one(drawn, "chat-more").props.menu.offer;
+    await act(async () => {
+      client.task("otto", KEY, (task) => ({ ...task, sessionId: "replacement", updatedAt: 21 }));
+      // The store has changed, but the button still shows the old menu.
+      const more = one(drawn, "chat-more");
+      expect(more.props.menu.offer).toBe(offer);
+      more.props.onChoose({ nativeEvent: { id: "details", offer } });
+    });
+    expect(one(drawn, "chat-more").props.menu.offer).not.toBe(offer);
+    expect(native.alerts.at(-1)?.title).toContain("This task changed");
+    expect(all(drawn, "task-info")).toHaveLength(0);
+  } finally {
+    client.stop();
+  }
+});
+
 it("F-646 MENU: a choice for a replaced session does not open Task details", async () => {
   const { client } = await phone();
   try {

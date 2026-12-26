@@ -1144,7 +1144,7 @@ for (const theme of ["dark", "light"] as const) {
         await away.getByRole("button", { name: "Verify" }).click();
         await prompt.getByRole("button", { name: "Verify with Tailscale" }).click();
         expect((await calls(page)).slice(1)).toEqual([
-          { type: "machineVerify", homeId: "home-box" },
+          { type: "machineVerify", homeId: "home-box", key: 77 },
         ]);
 
         // Another computer, offline: Retry on its page, for it alone.

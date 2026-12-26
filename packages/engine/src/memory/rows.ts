@@ -29,6 +29,8 @@ export interface MemoryRows {
   kept(file: string): Map<string, KeptItem>;
   /** The key of every file looked at. */
   files(): string[];
+  /** Keeps a file key for the next start even if the engine never saw its contents. */
+  keepForRemoval(file: string): void;
   /** Forgets every file whose key starts with `prefix`. */
   forget(prefix: string): void;
 }
@@ -87,6 +89,12 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         .prepare("SELECT file FROM memory_files")
         .all()
         .map((row) => String(row.file));
+    },
+    keepForRemoval(file) {
+      db.prepare("INSERT OR IGNORE INTO memory_files (file, hash) VALUES (?, ?)").run(
+        file,
+        hashText(""),
+      );
     },
     forget(prefix) {
       transaction(db, () => {

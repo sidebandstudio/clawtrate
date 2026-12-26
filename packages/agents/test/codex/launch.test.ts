@@ -1,5 +1,9 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { tempDir } from "../../../../test/temp-dir.ts";
 import {
+  CODEX_NOT_INSTALLED,
   codexLaunch,
   codexToStart,
   resolveOnWindows,
@@ -89,7 +93,7 @@ describe("starting Codex", () => {
     });
   });
 
-  it("leaves the command to the system elsewhere", async () => {
+  it("#5623: starts the program found on the PATH elsewhere, never its bare name", async () => {
     const read = (): never => {
       throw new Error("a file was read");
     };
@@ -98,9 +102,14 @@ describe("starting Codex", () => {
       arch: "arm64",
       files: { isFile: read, real: read, head: read },
     };
-    const codex = await codexToStart(env, undefined, mac);
-    expect(codex).toEqual({ path: "codex" });
-    expect(codexLaunch(input, codex).command).toBe("codex");
+    const folder = tempDir("codex-launch-");
+    const program = join(folder, "codex");
+    await expect(codexToStart({ PATH: folder }, undefined, mac)).rejects.toThrow(
+      CODEX_NOT_INSTALLED,
+    );
+    writeFileSync(program, "#!/bin/sh\n", { mode: 0o755 });
+    const codex = await codexToStart({ PATH: folder }, undefined, mac);
+    expect(codexLaunch(input, codex).command).toBe(program);
   });
 
   it("hides the tool server's token from the commands the agent runs", () => {

@@ -10,6 +10,7 @@ import {
   type MachineCall,
   type MachineResult,
   type MachineRun,
+  removalLimitWords,
   removalStop,
 } from "@clawtrate/core";
 import { namesInLine } from "../bots/runs-on-words.ts";
@@ -449,6 +450,10 @@ export function stopWords(
         line: [MACHINES_WORDS.checkEndedLine],
         ...tryAgain,
       };
+    case "removals-full": {
+      const words = removalLimitWords(result);
+      return words ? { title: words.title, line: [words.line], ...tryAgain } : unknownStop(name);
+    }
     case "connect-failed":
       return { title: W.connectFailed(here, name), line: [W.pressTryAgain], ...tryAgain };
     case "join-nobody":
