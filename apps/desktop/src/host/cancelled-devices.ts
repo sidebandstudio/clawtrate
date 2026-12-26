@@ -7,7 +7,14 @@ import { createHash, randomUUID } from "node:crypto";
 import { open, readdir, readFile, rename, rm } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 
-type Cancelled = { engineId: string; key: string; deviceId: string; token: string };
+type Cancelled = {
+  engineId: string;
+  key: string;
+  deviceId: string;
+  token: string;
+  /** A setup code's address or the LAN listener. Absent for SSH and the local engine. */
+  via?: string;
+};
 const MAX_PENDING = 100;
 export type RemovalSlot = {
   remember(entry: Cancelled): void;
@@ -121,8 +128,9 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       return held.size >= MAX_PENDING;
     },
     /** A setup link can show the key before the app has room to send its code and learn the id. */
-    heldFor(key: string) {
-      for (const { entry } of held.values()) if (entry?.key === key) return entry.engineId;
+    heldFor(key: string, via?: string) {
+      for (const { entry } of held.values())
+        if (entry?.key === key && entry.via === via) return entry.engineId;
       return null;
     },
     reserve(computer: string): RemovalSlot | { waiting: string } {
@@ -157,7 +165,14 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       await Promise.all(writes.values());
     },
 
-    async retry(engineId: string, dial: Dial, waitMs: number, signal: AbortSignal, key?: string) {
+    async retry(
+      engineId: string,
+      dial: Dial,
+      waitMs: number,
+      signal: AbortSignal,
+      key?: string,
+      via?: string,
+    ) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
       if (box) {
@@ -190,7 +205,8 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
             )
               continue;
           }
-          if (key !== undefined && entry.key !== key) continue;
+          // A different listener can refuse a live session as an unknown credential.
+          if (entry.via !== via || (key !== undefined && entry.key !== key)) continue;
           if (await revokeCancelled(entry, dial, waitMs, signal, true)) {
             if (name === final) await forget(entry);
             else await rm(at(name), { force: true });

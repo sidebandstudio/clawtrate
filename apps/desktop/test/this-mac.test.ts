@@ -53,6 +53,9 @@ import { installService, standInProgram } from "./background-program.ts";
 import {
   answering,
   byAccount,
+  boxTransport,
+  engineBox,
+  PKG,
   closesAfter,
   doorCode,
   hadDevice,
@@ -69,7 +72,7 @@ import {
   YES_WAIT_MS,
   type KeptComputer,
 } from "../src/host/other-computer.ts";
-import { withMachines } from "../src/host/machines.ts";
+import { sealedMachineStore, withMachines } from "../src/host/machines.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { dialSameComputer, runsBeside } from "../src/host/same-computer.ts";
 import {
@@ -946,6 +949,7 @@ describe("a wait for a yes", () => {
     reserve().remember({
       engineId: there.owner.state.connection.gatewayId!,
       key,
+      via: `ws://127.0.0.1:${there.port}/ws`,
       deviceId: "removed",
       token: "no-longer-accepted",
     });
@@ -1082,12 +1086,13 @@ describe("a wait for a yes", () => {
   /** The app opened on this Mac's own engine, whose join waits past its own wait. */
   async function hereThatWaits(
     leaving?: (tablet: Awaited<ReturnType<typeof answering>>) => Promise<void>,
+    under = dial,
   ) {
     const at = mac();
     const there = await background(at.home, { waitForYes: "always" });
     const tablet = await answering(there.owner, there.port);
     const own = heldWaits(4_001, 5_001);
-    const { told, open } = tellsOfWait(leaving ? closesAfter(dial, () => leaving(tablet)) : dial);
+    const { told, open } = tellsOfWait(leaving ? closesAfter(under, () => leaving(tablet)) : under);
     const opening = start(at, { open, pairMs: 4_001, startMs: 5_001 });
     await told;
     // Its start is over only once the wait is there, however slow this computer is.
@@ -1184,6 +1189,40 @@ describe("a wait for a yes", () => {
     expect(await here.cancel()).toBe(true);
     expect(here.shown()).not.toHaveProperty("join");
     expect(look).not.toHaveBeenCalled();
+  });
+
+  it("#6058: Enter link retries a late yes whose removal failed while this computer still says unfinished", async () => {
+    let dropped = false;
+    const { there, app } = await hereThatWaits(
+      (tablet) => tablet.says(true),
+      (url, host) => {
+        if (url.endsWith("/key") && !dropped) {
+          dropped = true;
+          throw new Error("Connection lost");
+        }
+        return dial(url, host);
+      },
+    );
+    app.here.attach({
+      restart: () => "restarting",
+      own: () => null,
+      addKept: async () => false,
+      add: async () => ({ kind: "failed", name: "This Mac" }),
+    });
+    const { runtime } = await openOn(app);
+    const { code, key } = (await there.owner.call("device.code.create", { host: null })) as {
+      code: string;
+      key: string;
+    };
+    expect(await app.here.cancel()).toBe(true);
+    await vi.waitFor(() => expect(dropped).toBe(true));
+    expect(app.here.status().offer).toBe("unfinished");
+    expect(await there.devices()).toHaveLength(2);
+    expect(
+      await runtime.connect(engineLink(`127.0.0.1:${there.port}`, code, undefined, key)),
+    ).toEqual({ kind: "connected" });
+    await connected(app.client!);
+    await vi.waitFor(async () => expect(await there.devices()).toHaveLength(2));
   });
 
   it("#4124: this Mac's own engine: after Enter link, the link its command printed connects the app that is open on it, once", async () => {
@@ -1518,6 +1557,43 @@ describe("a start after the engine moved to another port", () => {
       expect(await keptAt(at)).toMatchObject([{ device: { id: device!.id, token: "" } }]);
     }
   });
+
+  it.each(["disconnect", "timeout"])(
+    "#6058: a %s during the replacement device check releases the slot and keeps the earlier session",
+    async (failure) => {
+      const at = mac();
+      await ownWithABot(at);
+      const first = await background(at.home);
+      await typed(at, first);
+      const before = await keptAt(at);
+      await first.close();
+      const moved = await again(at, first.port);
+      const store = sealedComputerStore(at.kept, fakeBox());
+      const queue = store.cancelled!;
+      for (let i = 0; i < 99; i++) queue.reserve("Study");
+      const app = await start(at, {
+        store,
+        pairMs: 500,
+        startMs: 3000,
+        open: (url, host) => {
+          const socket = dial(url, host);
+          // Leave the binary carrier and its write callbacks intact for the pinned removal.
+          if (url.endsWith("/key")) return socket;
+          const send = socket.send.bind(socket);
+          socket.send = (data) => {
+            if (JSON.parse(data).kind !== "devices.list") send(data);
+            else if (failure === "disconnect") socket.close();
+          };
+          return socket;
+        },
+      });
+      expect(app.here.status().offer).toBe("unfinished");
+      await app.here.quit();
+      expect(queue.full).toBe(false);
+      expect(await moved.devices()).toMatchObject([{ id: before[0]!.device.id }]);
+      expect(await keptAt(at)).toEqual(before);
+    },
+  );
 
   it("#4124: a try to join again that can't tell which devices are there is the only one", async () => {
     const at = mac();
@@ -1899,21 +1975,69 @@ describe("what keeps the app from joining by itself again", () => {
     expect(await devices()).toHaveLength(1);
   });
 
+  const dropRevoke = (url: string, host?: string) => {
+    const socket = dial(url, host);
+    const send = socket.send.bind(socket);
+    socket.send = (data) => {
+      if (JSON.parse(data).kind === "device.revoke") socket.close();
+      else send(data);
+    };
+    return socket;
+  };
+
+  it("#6058: an unsaved background join fills the last place for both SSH and pasted codes", async () => {
+    const at = mac();
+    const here = await background(at.home);
+    const machines = sealedMachineStore(join(at.run, "machine"), null);
+    const queue = machines.cancelled!;
+    for (let i = 0; i < 99; i++) {
+      const slot = queue.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      slot.remember({ engineId: "old", deviceId: String(i), key: "old", token: "stand-in" });
+    }
+    const store = sealedComputerStore(at.kept, null, queue);
+    const started = await start(at, {
+      store: { ...store, save: async () => false },
+      open: dropRevoke,
+    });
+    expect(await here.devices()).toHaveLength(1);
+    expect(queue.full).toBe(true);
+    const app = await withOwn(at, started);
+    const box = await engineBox();
+    const fake = boxTransport(box, { streams: true, key: box.owner.engineKey! });
+    const runtime = await withMachines({
+      computers: app.runtime,
+      store: machines,
+      transport: fake.transport,
+      pkg: PKG,
+      deviceName: "Studio Mac",
+    });
+    onTestFinished(() => runtime.close());
+    runtime.add("box");
+    const stopped = await until(
+      runtime.client.store,
+      ({ connection: { machine } }) => machine?.run?.status === "stopped" && machine.run,
+    );
+    expect(stopped.results.connect).toEqual({ state: "removals-full", waiting: "Study" });
+    expect(fake.dials).toEqual([]);
+    const { code } = (await here.owner.call("device.code.create", { host: null })) as {
+      code: string;
+    };
+    expect(await runtime.connect(engineLink(`127.0.0.1:${here.port}`, code))).toMatchObject({
+      kind: "failed",
+      reason: expect.stringContaining("Study"),
+    });
+    expect(await here.devices()).toHaveLength(1);
+    expect(queue.full).toBe(true);
+  });
+
   it("#6058: a lost connection while removing an unsaved background join is retried on the next start", async () => {
     const at = mac();
     const { devices } = await background(at.home);
     const kept = sealedComputerStore(at.kept, fakeBox());
     const first = await start(at, {
       store: { ...kept, save: async () => false },
-      open: (url, host) => {
-        const socket = dial(url, host);
-        const send = socket.send.bind(socket);
-        socket.send = (data) => {
-          if (JSON.parse(data).kind === "device.revoke") socket.close();
-          else send(data);
-        };
-        return socket;
-      },
+      open: dropRevoke,
     });
     expect(first.here.status()).toMatchObject({ joined: false, offer: "unfinished" });
     await first.here.quit();

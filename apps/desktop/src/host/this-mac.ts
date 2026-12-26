@@ -66,7 +66,6 @@ import {
   idOf,
   listOf,
   pairByCode,
-  retryCodeRemovals,
   revokeDevice,
   REVOKE_WAIT_MS,
   withinRemovalWait,
@@ -1001,7 +1000,13 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       client.stop();
     };
     if (before !== null) {
-      const devices = await client.read("devices.list", {}).catch(() => null);
+      // A replacement has no reconnect to answer a read that was cut off.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const devices = await Promise.race([
+        client.readNow("devices.list", {}),
+        new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), pairMs))),
+      ]).catch(() => null);
+      clearTimeout(timer);
       if (devices === null) {
         // The one try, whose device may have stayed there: the person chooses whether to try again.
         status.offer = "unfinished";
@@ -1106,10 +1111,28 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     tell();
     return { found, known };
   };
+  const retryHere = ({ engineId: id, port }: Open) =>
+    withinRemovalWait(
+      REVOKE_WAIT_MS,
+      (signal) =>
+        removals.retry(
+          id,
+          (key) => open(engineUrl(`127.0.0.1:${port}`), { engineId: id }, key),
+          REVOKE_WAIT_MS,
+          signal,
+        ),
+      quit.signal,
+    );
   const looked = async (joins: Joins = (found) => join(found, null)): Promise<void> => {
     const both = await seen();
-    if (both === null || closed || status.offer !== null) return;
+    if (both === null || closed) return;
     const { found, known } = both;
+    if (status.offer !== null) {
+      // Enter link and Connect look once, then kick the client without another look. A late
+      // yes can still be on its way. Let the press proceed while that removal finishes.
+      if (joins === null && found.state === "open") void endings.then(() => retryHere(found));
+      return;
+    }
     const id = found.state === "open" ? found.engineId : known;
     if (id === null) {
       if (mark !== null && mark.engineId === null) return void (status.offer = "opened-without");
@@ -1124,14 +1147,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     }
     engineId = id;
     if (found.state === "open") {
-      await retryCodeRemovals(
-        removals,
-        open,
-        { host: `127.0.0.1:${found.port}` },
-        id,
-        REVOKE_WAIT_MS,
-        quit.signal,
-      );
+      await retryHere(found);
       if (closed) return;
     }
     /** This app's session there: the one this module holds, else the one the list has. */

@@ -467,7 +467,11 @@ export function sealedListStore<T extends { current: boolean }>(
  * pairing, or by their engine at the same address: an engine id alone, or an address alone, doesn't
  * say so.
  */
-export const sealedComputerStore = (path: string, box: SecretBox | null): ComputerStore => ({
+export const sealedComputerStore = (
+  path: string,
+  box: SecretBox | null,
+  cancelled = cancelledDevices(path, box),
+): ComputerStore => ({
   ...sealedListStore<KeptComputer>(path, box, {
     usable: isKept,
     marks: (kept) => [
@@ -478,7 +482,7 @@ export const sealedComputerStore = (path: string, box: SecretBox | null): Comput
         : [`engine ${JSON.stringify([kept.host, kept.engineId])}`]),
     ],
   }),
-  cancelled: cancelledDevices(path, box),
+  cancelled,
 });
 
 /** The name this device gives the other engine: the computer's own, else the app's. */
@@ -924,6 +928,7 @@ export function retryCodeRemovals(
         waitMs,
         signal,
         lan?.pin ?? key,
+        lan ? "lan" : engineUrl(host),
       ),
     quit,
   );
@@ -937,6 +942,7 @@ export function retryCodeRemovals(
 export async function pairByCode(options: {
   removals: ReturnType<typeof cancelledDevices>;
   key: string | undefined;
+  via?: string;
   open: Dial;
   deviceName: string;
   joinWaitMs: number;
@@ -957,26 +963,26 @@ export async function pairByCode(options: {
   revokeWaitMs: number;
 }): Promise<Paired> {
   const { open, deviceName, joinWaitMs, url, code, name, expired, here, quit } = options;
-  const { removals, revokeWaitMs } = options;
+  const { removals, revokeWaitMs, key, via } = options;
   if (removals.full) {
-    await withinRemovalWait(
-      revokeWaitMs,
-      async (signal) => {
-        const key = options.key;
-        const engineId = key && removals.heldFor(key);
-        if (engineId) {
-          await removals.retry(
+    const engineId = key && removals.heldFor(key, via);
+    if (engineId) {
+      await withinRemovalWait(
+        revokeWaitMs,
+        (signal) =>
+          removals.retry(
             engineId,
             (required) => open(url, { engineId }, required),
             revokeWaitMs,
             signal,
             key,
-          );
-        }
-        if (removals.full) await removals.flush();
-      },
-      quit,
-    );
+            via,
+          ),
+        quit,
+      );
+    }
+    // A slow retry may have used its whole wait while secure storage came back.
+    if (removals.full) await withinRemovalWait(revokeWaitMs, () => removals.flush(), quit);
     if (quit.aborted) return { refused: { kind: "cancelled" }, error: null };
   }
   const slot = removals.reserve(name);
@@ -1049,9 +1055,9 @@ export async function pairByCode(options: {
     // Capture the welcome before a disconnect can clear the key during a list write.
     const session = () => {
       const engineId = client.state.connection.gatewayId;
-      const key = options.key ?? client.engineKey;
-      return paired && engineId && key
-        ? { engineId, key, deviceId: paired.id, token: paired.token }
+      const pin = key ?? client.engineKey;
+      return paired && engineId && pin
+        ? { engineId, key: pin, deviceId: paired.id, token: paired.token, ...(via && { via }) }
         : null;
     };
     const discard = async (entry: ReturnType<typeof session>, closing: boolean) => {
@@ -1750,6 +1756,7 @@ export async function withOtherComputer(
     const paired = await pairByCode({
       removals,
       key,
+      via: pin ? "lan" : url,
       open: (address, kept, required = key) =>
         pin === undefined
           ? open(address, kept, required, (what) => (found = what))
