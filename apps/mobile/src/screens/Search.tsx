@@ -45,7 +45,7 @@ import {
 import { Avatar } from "../components/Avatar.tsx";
 import { LinkIcon, SearchIcon } from "../components/icons.tsx";
 import { PriorityRow } from "../components/PriorityRow.tsx";
-import { Button, EmptyPane, Txt } from "../components/ui.tsx";
+import { Button, EmptyPane, Name, Txt } from "../components/ui.tsx";
 import {
   drawnHere,
   placeLine,
@@ -631,25 +631,39 @@ function Row({
       {` · ${row.time}`}
     </Txt>
   ) : null;
-  const first =
-    row.mark === null ? (
-      row.first
-    ) : (
+  const { mark } = row;
+  const highlight = (part: string, offset: number) => {
+    if (!mark || mark[1] <= offset || mark[0] >= offset + part.length) return part;
+    const start = Math.max(0, mark[0] - offset);
+    const end = mark[1] - offset;
+    return (
       <>
-        {row.first.slice(0, row.mark[0])}
+        {part.slice(0, start)}
         <Txt size={TOUCH.bodyText} weight={row.kind === "task" ? "strong" : "medium"} color="text">
-          {row.first.slice(row.mark[0], row.mark[1])}
+          {part.slice(start, end)}
         </Txt>
-        {row.first.slice(row.mark[1])}
+        {part.slice(end)}
       </>
     );
+  };
   const sender =
     row.sender !== undefined ? (
       <Txt size={TOUCH.bodyText} color="text-muted" numberOfLines={stack ? undefined : 1}>
         {` · ${row.sender}`}
       </Txt>
     ) : null;
-  const name = (
+  const name = mark ? (
+    <Name
+      accessible={false}
+      size={TOUCH.bodyText}
+      weight={row.kind === "task" ? "medium" : "regular"}
+      color="text-muted"
+      numberOfLines={stack ? undefined : 1}
+      renderPart={highlight}
+    >
+      {row.first}
+    </Name>
+  ) : (
     <Txt
       size={row.kind === "action" ? S["text-base"] : TOUCH.bodyText}
       weight={
@@ -659,11 +673,10 @@ function Row({
             ? "medium"
             : "regular"
       }
-      color={row.mark === null ? "text" : "text-muted"}
       numberOfLines={stack ? undefined : 1}
       style={!stack && row.kind === "message" ? { flexShrink: 1 } : undefined}
     >
-      {first}
+      {row.first}
       {stack && sender}
       {stack && row.kind === "message" && time}
     </Txt>

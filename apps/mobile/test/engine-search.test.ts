@@ -102,6 +102,7 @@ const ASK = "Is the disk full?";
 const REPLY = "Clear the transcode cache in the grotto.";
 
 beforeEach(() => {
+  native.window.fontScale = 1;
   native.announced = [];
   native.focused = [];
   native.reduceMotion = false;
@@ -114,9 +115,10 @@ beforeEach(() => {
  * the week"; `more` is a message of yours sent there too. Search drawn over it, with the app's
  * counted holds and its scrubbing with SECRET known.
  */
-async function searchOn(more?: string) {
+async function searchOn(more?: string, names?: { name: string; label: string }) {
   const chat = await engineChat([[{ type: "say", pieces: [REPLY] }], []], {
     label: "Disk almost full",
+    ...names,
   });
   const send = (text: string) =>
     chat.session.apply({
@@ -282,6 +284,35 @@ describe("the search screen on the engine", () => {
     const match = title.find((node) => String(node.type) === "Text" && textOf(node) === "almost");
     expect(Object.assign({}, ...title.props.style).fontFamily).toBe(FONTS.medium);
     expect(Object.assign({}, ...match.props.style).fontFamily).toBe(FONTS.strong);
+  });
+
+  it("#1985: large Search results wrap bot and task names at spaces and keep the match across words", async () => {
+    native.window.fontScale = 3.1;
+    const name = "Trail Watercolourillustrations";
+    const label = `Check ${name}`;
+    const { chat, renderer } = await searchOn(undefined, { name, label });
+    await type(renderer, "ail water");
+
+    for (const [key, title, weight] of [
+      [`bot:${chat.botId}`, name, FONTS.medium],
+      [`task:${chat.key}`, label, FONTS.strong],
+    ] as const) {
+      const row = one(renderer, `search-option-${key}`);
+      expect(row.props.accessibilityRole).toBe("button");
+      expect(row.props.accessibilityLabel).toContain(title);
+      expect(row.findAll((node) => isHost(node) && node.props.accessible)).toHaveLength(0);
+      const words = row.findAll(
+        (node) => String(node.type) === "Text" && node.props.numberOfLines === 1,
+      );
+      expect(words.map(textOf)).toEqual(title.split(" "));
+      for (const word of words) expect(word.props.ellipsizeMode).toBe("tail");
+      const marks = row.findAll(
+        (node) =>
+          String(node.type) === "Text" &&
+          Object.assign({}, ...node.props.style).fontFamily === weight,
+      );
+      expect(marks.map(textOf)).toEqual(["ail", "Water"]);
+    }
   });
 
   it("Bots asks the engine nothing, and shows only bots", async () => {
