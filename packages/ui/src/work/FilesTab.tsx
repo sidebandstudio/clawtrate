@@ -52,6 +52,7 @@ import {
   type ReaderPlace,
 } from "./reader-steps.ts";
 import { comparableName } from "./artifact.ts";
+import { useGoneChanges } from "./cited-place.ts";
 import { ReaderSteps, type Step } from "./ReaderSteps.tsx";
 import {
   gatewayOf,
@@ -399,6 +400,7 @@ export function FilesTab({
 
   // Previous and Next move through the files of the list the file was opened from (F-633): the
   // conversation, or "Sent in chat" (F-635).
+  useGoneChanges();
   const place =
     level.kind === "artifact" && level.request.taskKey === taskKey
       ? level.request.list === "files"
@@ -416,6 +418,15 @@ export function FilesTab({
         )
       : [];
   const stepFocus = useRef<Step | null>(null);
+  const lostStepFocus = useRef(false);
+  // Check before the buttons leave the page. A late read can remove them after a move.
+  const watchSteps = useCallback((controls: HTMLSpanElement | null) => {
+    if (!controls) return;
+    return () => {
+      lostStepFocus.current = controls.contains(document.activeElement);
+    };
+  }, []);
+  const announceStep = useRef<ArtifactRequest | null>(null);
   const step = (from: ReaderPlace, to: Step) => {
     const target = to === "previous" ? from.previous : from.next;
     // A file the group opened, or one restored with its task, has no request in the pane.
@@ -423,12 +434,27 @@ export function FilesTab({
     choose();
     const moved = steppedRequest(level.request, target);
     if (artifactRequest) stepped.set(artifactRequest, moved);
-    stepFocus.current = to;
+    stepFocus.current = wide ? null : to;
+    announceStep.current = moved;
     focusNext.current = null;
     setStack((raw) => raw.map((each) => (each === level ? { ...level, request: moved } : each)));
-    const at = from.at + (to === "previous" ? -1 : 1);
-    announce(`${target.file.name}, ${placeWords({ at, count: from.count })}`);
   };
+  // Announce the place the new reader shows. A gone file drops out of the count as we leave it.
+  useEffect(() => {
+    if (level.kind !== "artifact" || level.request !== announceStep.current) return;
+    announceStep.current = null;
+    const name = level.request.file.name;
+    announce(place ? `${name}, ${placeWords(place)}` : name);
+  }, [level, place, announce]);
+  // The only file left has no step buttons. Give it the same focus as a file opened directly.
+  const hasSteps = place !== null;
+  useLayoutEffect(() => {
+    const lost = lostStepFocus.current;
+    lostStepFocus.current = false;
+    if (hasSteps || wide || level.kind !== "artifact" || (!stepFocus.current && !lost)) return;
+    stepFocus.current = null;
+    focusNext.current = previewTarget();
+  }, [level, hasSteps, wide]);
 
   // After a level changes: its scroll back, and focus where it belongs. A
   // folder's rows arrive after it mounts, so it asks again once they render.
@@ -499,7 +525,7 @@ export function FilesTab({
       watch.disconnect();
       release();
     };
-  }, [level]);
+  }, [level, hasSteps]);
 
   // Escape goes Back while docked; ⌘[ goes Back anywhere in Files.
   const onKey = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -744,7 +770,12 @@ export function FilesTab({
           stepper={place ? { place, onStep: (to) => step(place, to) } : null}
           steps={
             place && (
-              <ReaderSteps place={place} onStep={(to) => step(place, to)} focusRef={stepFocus} />
+              <ReaderSteps
+                place={place}
+                onStep={(to) => step(place, to)}
+                focusRef={stepFocus}
+                controlsRef={watchSteps}
+              />
             )
           }
         />
