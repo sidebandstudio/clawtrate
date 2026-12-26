@@ -94,7 +94,7 @@ vi.mock("react-native", () => ({
 vi.mock("../src/host/index.ts", () => {
   const iosHost: Partial<IosHost> = {
     // A joined session's drafts keep their files' copies in a folder: none here.
-    pickers: { kept: () => [] } as Partial<Pickers> as Pickers,
+    pickers: { kept: () => [], keptFolders: () => {} } as Partial<Pickers> as Pickers,
     createWebSocket: (url) => {
       host.opened.push(url);
       return new WebSocket(url) as unknown as WebSocketLike;

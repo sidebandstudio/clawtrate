@@ -4,9 +4,12 @@
 // (`keeping`), a file stays as long as it stands in the box, and until the engine has a message
 // sent with it: its copy moves to the session's own folder (`Pickers.keep`) and the draft keeps
 // it by name (`Drafts.setFiles`), so after iOS ends the app it is back in its box with the words;
-// copies no draft names any more are deleted then (`Pickers.kept`). A draft's words typed for a
-// secret, and so its files, are kept only while the app runs (`drafts.ts`). Elsewhere, files live
-// while the app runs, their copies in the cache, which the next launch sweeps (`Pickers.sweep`).
+// copies no draft names any more are deleted then (`Pickers.kept`). A file kept 30 days goes at
+// the next launch: its chip stays, saying to add it again, until it is removed. A copy that can't
+// be moved, as on a full phone, serves this launch only, and its chip says so at once. A draft's
+// words typed for a secret, and so its files, are kept only while the app runs (`drafts.ts`).
+// Elsewhere, files live while the app runs, their copies in the cache, which the next launch
+// sweeps (`Pickers.sweep`).
 // A file is read only as its message is sent: into core's store (`AttachmentStore`), whose room
 // core checks before the bytes are read, and from there, as the message takes it, into core's
 // outbox. So no file's content waits in memory with a draft, and the store's time limit never
@@ -39,6 +42,10 @@ export type Chip = {
   uri: string;
   /** Why it can't go, apart from the gateway's limits, which are checked as it is drawn. */
   error: string | null;
+  /** When it was kept with its draft across launches (`keeping`). */
+  keptAt?: number;
+  /** Its copy couldn't be kept: it is lost if the app closes. */
+  unkept?: true;
 };
 
 export type Attached = {
@@ -85,6 +92,8 @@ export type Attached = {
 };
 
 const NONE: readonly Chip[] = Object.freeze([]);
+/** How long a file is kept with its draft. */
+const KEPT_MS = 30 * 24 * 60 * 60_000;
 /** Deleted tasks' drafts remembered at most, for a pick or send still under way. */
 const MAX_DROPPED = 50;
 
@@ -164,12 +173,19 @@ export function createAttached(
       draft,
       [...sending, ...get(draft)]
         .sort((a, b) => order(a) - order(b))
-        .map((chip) => ({
-          copy: copyOf(chip),
-          name: chip.name,
-          mimeType: chip.mimeType,
-          bytes: chip.bytes,
-        })),
+        .flatMap(({ keptAt, ...chip }) =>
+          keptAt === undefined
+            ? []
+            : [
+                {
+                  copy: copyOf(chip),
+                  name: chip.name,
+                  mimeType: chip.mimeType,
+                  bytes: chip.bytes,
+                  at: keptAt,
+                },
+              ],
+        ),
     );
   };
   const put = (draft: string, chips: readonly Chip[]) => {
@@ -179,7 +195,7 @@ export function createAttached(
     notify();
   };
   const get = (draft: string) => drafts.get(draft) ?? NONE;
-  const chipOf = (file: PickedFile): Chip => {
+  const chipOf = (file: PickedFile & Pick<Chip, "keptAt" | "unkept">): Chip => {
     let error: string | null = null;
     try {
       validateAttachmentMeta(file.name, file.mimeType);
@@ -190,13 +206,12 @@ export function createAttached(
     return { key: `file-${next}`, ...file, error };
   };
   /** A copy to keep with its draft, moved to the session's folder. */
-  const own = (file: PickedFile): PickedFile => {
+  const own = (file: PickedFile): PickedFile & Pick<Chip, "keptAt" | "unkept"> => {
     if (!keeping) return file;
     try {
-      return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder) };
+      return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder), keptAt: Date.now() };
     } catch {
-      // Left in the cache, it serves this launch; a later one finds it gone and marks it unreadable.
-      return file;
+      return { ...file, unkept: true };
     }
   };
 
@@ -207,9 +222,15 @@ export function createAttached(
       restored = true;
       stop();
       const chosen = [...drafts.values(), ...[...going].map((each) => each.chips)].flat();
-      const back = [...kept].flatMap(([draft, files]) => files.map((file) => ({ draft, file })));
+      // shortcut: 30 days are counted at launch only; an app never closed that long keeps its
+      // files longer. Count them on coming back to the front too if that matters.
+      const ends = Date.now() - KEPT_MS;
+      const back = [...kept].flatMap(([draft, files]) =>
+        files.map((file) => ({ draft, file, ended: file.at < ends })),
+      );
+      const live = back.filter((each) => !each.ended);
       const uris = keeping.pickers.kept(keeping.folder, [
-        ...back.map(({ file }) => file.copy),
+        ...live.map(({ file }) => file.copy),
         ...chosen.map(copyOf),
       ]);
       const changed = new Set([
@@ -218,9 +239,15 @@ export function createAttached(
         ...[...going].map((e) => e.draft),
       ]);
       // After any chosen before the kept drafts were read.
-      for (const [at, { draft, file }] of back.entries()) {
-        const { name, mimeType, bytes } = file;
-        drafts.set(draft, [...get(draft), chipOf({ uri: uris[at]!, name, mimeType, bytes })]);
+      for (const each of back) {
+        const { name, mimeType, bytes, at: keptAt } = each.file;
+        // An ended one's copy is gone: its chip only says so.
+        const uri = each.ended ? each.file.copy : uris[live.indexOf(each)]!;
+        const chip = chipOf({ uri, name, mimeType, bytes, keptAt });
+        drafts.set(each.draft, [
+          ...get(each.draft),
+          each.ended ? { ...chip, error: ATTACH_WORDS.notKept } : chip,
+        ]);
       }
       for (const draft of changed) save(draft);
       notify();

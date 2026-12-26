@@ -26,6 +26,10 @@ export const ATTACH_WORDS = {
   noCamera: "This device has no camera. Choose Photos or Files instead.",
   /** A copy that couldn't be read as its message was sent. */
   unread: "Couldn't be read. Remove it and add it again.",
+  /** A file kept 30 days with its draft, then let go: the desktop's words for a file that's gone. */
+  notKept: "Wasn't kept. Add it again.",
+  /** A file whose copy couldn't be kept with its draft, after its size. */
+  notKeptIfClosed: "Won't be kept if Clawtrate closes.",
   /** A name or type the gateway can't be given (`validateAttachmentMeta`). */
   cannotName: "Its name or type can't be sent.",
   /** Send's reason while a file is over its limit: the desktop's words. */
@@ -99,6 +103,7 @@ export function attachedView(
     bytes: number;
     uri: string;
     error: string | null;
+    unkept?: true;
   }>,
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,
@@ -112,7 +117,9 @@ export function attachedView(
     return {
       key: chip.key,
       name: chip.name,
-      line: refusal ?? size(chip.bytes),
+      line:
+        refusal ??
+        (chip.unkept ? `${size(chip.bytes)}. ${ATTACH_WORDS.notKeptIfClosed}` : size(chip.bytes)),
       refused: refusal !== null,
       picture: isImageType(chip.mimeType),
       uri: chip.uri,

@@ -5,8 +5,9 @@
 // the app a copy in its cache, read only when the message is sent and deleted once it no longer
 // needs it (`attached.ts`); a file a held message gives back to be edited becomes such a copy
 // again (`write`). A copy kept with a draft across launches moves to a folder of the app's own,
-// one per session, which iOS doesn't clear as it may the cache (`keep`, `kept`). Photos asks the
-// system for its compatible form of each, so a HEIC
+// one per session, in Application Support, which iOS doesn't clear as it may the cache and the
+// Files app never shows (`keep`, `kept`, `keptFolders`). Photos asks the system for its
+// compatible form of each, so a HEIC
 // photo comes as the JPEG the system makes of it, which every bot can read; nothing else makes a
 // picture smaller. A camera photo is a JPEG at quality 0.8, so a 12-megapixel one fits the
 // gateway's picture limit. A file goes by the name, type and size of the copy handed over.
@@ -69,6 +70,11 @@ export type Pickers = {
    * there is deleted: no draft holds it any more.
    */
   kept(folder: string, names: readonly string[]): string[];
+  /**
+   * Delete the kept folders of every session but these: a phone restored from a backup has the
+   * files of sessions it no longer has.
+   */
+  keptFolders(folders: readonly string[]): void;
   /** Let go of a copy: only the app's own, in its cache or its kept folders, is ever deleted. */
   remove(uri: string, strict?: boolean): void;
   /** Delete the copies an earlier launch left in the cache: those kept with a draft stay. */
@@ -79,8 +85,8 @@ export type Pickers = {
 const EDITED = "Edited";
 /** The folders in the app's cache the pickers put their copies in, and nothing else. */
 const COPIES = ["ImagePicker", "DocumentPicker", "Pasted", EDITED];
-/** Where copies kept with drafts go (`keep`): in the app's documents, which the Files app can't see. */
-const KEPT = "Drafts";
+/** Where copies kept with drafts go (`keep`), a folder for each session in it. */
+const keptRoot = () => new Directory(Paths.cache.parentDirectory, "Application Support", "Drafts");
 
 /** The type a file goes as when its picker names none, as the desktop's. */
 const UNTYPED = "application/octet-stream";
@@ -177,14 +183,14 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       return copy.uri;
     },
     keep: (uri, folder) => {
-      const into = new Directory(Paths.document, KEPT, folder);
+      const into = new Directory(keptRoot(), folder);
       into.create({ intermediates: true, idempotent: true });
       const copy = new File(into, `${Date.now()}-${(written += 1)}`);
       new File(uri).moveSync(copy);
       return copy.uri;
     },
     kept: (folder, names) => {
-      const into = new Directory(Paths.document, KEPT, folder);
+      const into = new Directory(keptRoot(), folder);
       const named = new Set(names);
       try {
         for (const each of into.exists ? into.list() : []) if (!named.has(each.name)) each.delete();
@@ -193,12 +199,17 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       }
       return names.map((name) => new File(into, name).uri);
     },
+    keptFolders: (folders) => {
+      const root = keptRoot();
+      const saved = new Set(folders);
+      try {
+        for (const each of root.exists ? root.list() : []) if (!saved.has(each.name)) each.delete();
+      } catch {
+        // What is left goes at the next launch.
+      }
+    },
     remove: (uri, strict) => {
-      if (
-        !uri.startsWith(Paths.cache.uri) &&
-        !uri.startsWith(new Directory(Paths.document, KEPT).uri)
-      )
-        return;
+      if (!uri.startsWith(Paths.cache.uri) && !uri.startsWith(keptRoot().uri)) return;
       try {
         const copy = new File(uri);
         if (copy.exists) copy.delete();

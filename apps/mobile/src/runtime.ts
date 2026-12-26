@@ -186,13 +186,18 @@ export function startRuntime(): Runtime {
   const ios = createIosHost();
   arrangements = createArrangements(READS_STORE);
   if (ios.devEngine) return (runtime = createRuntime(ios, ios.devEngine));
-  const saved = ios.engineSessions
+  const sessions = ios.engineSessions
     .read()
-    .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null)
-    .map((joined) => createRuntime(ios, { joined }));
+    .filter(({ host }) => savedEngineUrl(host, ios.simulator) !== null);
+  // Kept files of sessions this phone no longer has, as after a restore from a backup, go.
+  ios.pickers.keptFolders(sessions.map(keptFolder));
+  const saved = sessions.map((joined) => createRuntime(ios, { joined }));
   machines.set(saved);
   return (runtime = saved[0] ?? createRuntime(ios, null));
 }
+
+/** The folder a session's drafts keep their files' copies in (`Pickers.keep`). */
+const keptFolder = (joined: EngineSession) => sha256Hex(utf8Bytes(sessionScope(joined)));
 
 function addMachine(ios: IosHost, joined: EngineSession, replaced?: Runtime) {
   const next = createRuntime(ios, { joined });
@@ -280,7 +285,7 @@ function createRuntime(
   const attached = createAttached(
     attachments,
     pickers,
-    scope === undefined ? undefined : { drafts, pickers, folder: sha256Hex(utf8Bytes(scope)) },
+    joined ? { drafts, pickers, folder: keptFolder(joined) } : undefined,
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
@@ -570,6 +575,7 @@ export function sampleRuntime(base: Runtime, close: () => void): Runtime {
       throw new Error(SAMPLE_READ_ONLY);
     },
     kept: () => [],
+    keptFolders: () => {},
     remove: () => {},
     sweep: () => {},
   };

@@ -212,7 +212,7 @@ vi.mock("expo-file-system", () => {
   class Directory {
     readonly uri: string;
     constructor(parent: { uri: string }, ...names: string[]) {
-      this.uri = `${parent.uri}${names.join("/")}`;
+      this.uri = [parent.uri.replace(/\/$/, ""), ...names].join("/");
     }
     get exists() {
       return native.exists.has(this.uri);
@@ -235,7 +235,7 @@ vi.mock("expo-file-system", () => {
   return {
     File,
     Directory,
-    Paths: { cache: { uri: CACHE }, document: { uri: "file:///documents/" } },
+    Paths: { cache: { uri: CACHE, parentDirectory: { uri: "file:///library/" } } },
   };
 });
 
@@ -317,15 +317,16 @@ function fakePickers(): FakePickers {
     swept: [],
     keep: (uri, folder) => {
       pickers.moved.push([uri, folder]);
-      const to = `file:///documents/Drafts/${folder}/${pickers.moved.length}`;
+      const to = `file:///library/Application Support/Drafts/${folder}/${pickers.moved.length}`;
       const content = pickers.content.get(uri);
       if (content !== undefined) pickers.content.set(to, content);
       return to;
     },
     kept: (folder, names) => {
       pickers.swept.push([folder, [...names]]);
-      return names.map((name) => `file:///documents/Drafts/${folder}/${name}`);
+      return names.map((name) => `file:///library/Application Support/Drafts/${folder}/${name}`);
     },
+    keptFolders: () => {},
   };
   return pickers;
 }
@@ -751,29 +752,74 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(await pickers.read("file:///cache/DocumentPicker/D4.pdf")).toBe("Ynl0ZXM=");
   });
 
-  it("#6052: a copy kept with a draft moves out of the cache into the app's own folder for its session, under a name of its own; a later launch keeps there only the copies still named, and the cache's sweep leaves them", () => {
+  it("#6052: a copy kept with a draft moves out of the cache into the app's own folder for its session, in Application Support, which the Files app doesn't show, under a name of its own; a later launch keeps there only the copies still named, and the cache's sweep leaves them", () => {
     const pickers = createPickers(device, paste);
     native.exists = new Set(["file:///cache/Pasted/A1.png"]);
     const kept = pickers.keep("file:///cache/Pasted/A1.png", "f0");
-    expect(kept).toMatch(/^file:\/\/\/documents\/Drafts\/f0\/\d+-1$/);
+    expect(kept).toMatch(/^file:\/\/\/library\/Application Support\/Drafts\/f0\/\d+-1$/);
     expect(native.asked).toEqual([
-      ["create", "file:///documents/Drafts/f0"],
+      ["create", "file:///library/Application Support/Drafts/f0"],
       ["move", "file:///cache/Pasted/A1.png", kept],
     ]);
     native.asked = [];
-    native.exists.add("file:///documents/Drafts/f0/left-by-a-crash");
-    native.exists.add("file:///documents/Drafts/other/1-1");
+    native.exists.add("file:///library/Application Support/Drafts/f0/left-by-a-crash");
+    native.exists.add("file:///library/Application Support/Drafts/other/1-1");
     const name = kept.slice(kept.lastIndexOf("/") + 1);
     expect(pickers.kept("f0", [name, "gone-1"])).toEqual([
       kept,
-      "file:///documents/Drafts/f0/gone-1",
+      "file:///library/Application Support/Drafts/f0/gone-1",
     ]);
-    expect(native.asked).toEqual([["delete", "file:///documents/Drafts/f0/left-by-a-crash"]]);
+    expect(native.asked).toEqual([
+      ["delete", "file:///library/Application Support/Drafts/f0/left-by-a-crash"],
+    ]);
     native.asked = [];
     pickers.sweep();
     expect(native.exists.has(kept)).toBe(true);
     pickers.remove(kept);
     expect(native.asked).toEqual([["delete", kept]]);
+  });
+
+  it("#6052: a phone restored from a backup deletes at launch the kept files no draft or waiting message names: those of a session it no longer has, and those its drafts lost", async () => {
+    const pickers = createPickers(device, paste);
+    const at = "file:///library/Application Support/Drafts";
+    const A = "engine-test|agent:otto:disk-space";
+    native.exists = new Set([
+      at,
+      `${at}/f0`,
+      `${at}/f0/1-1`,
+      `${at}/f0/1-2`,
+      `${at}/f0/1-3`,
+      `${at}/gone`,
+      `${at}/gone/1-1`,
+    ]);
+    // The sessions read at launch: only "f0" is still saved.
+    pickers.keptFolders(["f0"]);
+    expect(native.asked).toEqual([["delete", `${at}/gone`]]);
+    native.asked = [];
+    // f0's drafts name one file in a box and one of a message still waiting for the engine.
+    const drafts = createDrafts(
+      memoryStorage({
+        [DRAFTS_KEY]: JSON.stringify({
+          drafts: {},
+          held: [[A, "Check the shelf"]],
+          returned: [],
+          files: {
+            [A]: [
+              ["1-1", "shelf.png", "image/png", 10, Date.now()],
+              ["1-2", "notes.txt", "text/plain", 10, Date.now()],
+            ],
+          },
+        }),
+      }),
+    );
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f0",
+    });
+    await drafts.ready;
+    await until(() => attached.get(A).length === 2);
+    expect(native.asked).toEqual([["delete", `${at}/f0/1-3`]]);
   });
 });
 
@@ -1689,22 +1735,24 @@ describe("files and the end of the app, on the engine", () => {
     // Out of the cache iOS may clear, into the app's own folder for this session's drafts.
     expect(first.pickers.moved).toEqual([["file:///cache/DocumentPicker/shelf.png", "f"]]);
     await until(() => keptFiles(storage) !== undefined);
-    expect(keptFiles(storage)).toEqual({ [A]: [["1", "shelf.png", "image/png", SHOT.length]] });
-    expect(storage.data.get(DRAFTS_KEY)).not.toMatch(/file:|cache|documents/);
+    expect(keptFiles(storage)).toEqual({
+      [A]: [["1", "shelf.png", "image/png", SHOT.length, expect.any(Number)]],
+    });
+    expect(storage.data.get(DRAFTS_KEY)).not.toMatch(/file:|cache|library/);
     const second = await launch(storage);
     expect(second.attached.get(A)).toMatchObject([
       {
         name: "shelf.png",
         mimeType: "image/png",
         bytes: SHOT.length,
-        uri: "file:///documents/Drafts/f/1",
+        uri: "file:///library/Application Support/Drafts/f/1",
         error: null,
       },
     ]);
     // Only the copies a draft still holds stay in the folder.
     expect(second.pickers.swept).toEqual([["f", ["1"]]]);
     second.attached.remove(A, second.attached.get(A)[0]!.key);
-    expect(second.pickers.removed).toEqual(["file:///documents/Drafts/f/1"]);
+    expect(second.pickers.removed).toEqual(["file:///library/Application Support/Drafts/f/1"]);
     await until(() => keptFiles(storage) === undefined);
     const third = await launch(storage);
     expect(third.attached.get(A)).toEqual([]);
@@ -1747,8 +1795,8 @@ describe("files and the end of the app, on the engine", () => {
       returned: [],
       files: {
         [key]: [
-          ["1", "shelf.png", "image/png", SHOT.length],
-          ["2", "notes.txt", "text/plain", NOTES.length],
+          ["1", "shelf.png", "image/png", SHOT.length, expect.any(Number)],
+          ["2", "notes.txt", "text/plain", NOTES.length, expect.any(Number)],
         ],
       },
     });
@@ -1758,17 +1806,74 @@ describe("files and the end of the app, on the engine", () => {
     expect(again.drafts.get(key)).toBe("Check the shelf");
     expect([again.drafts.returned(key), again.drafts.lostFiles(key)]).toEqual([true, false]);
     expect(again.attached.get(key).map((chip) => [chip.name, chip.uri])).toEqual([
-      ["shelf.png", "file:///documents/Drafts/f/1"],
-      ["notes.txt", "file:///documents/Drafts/f/2"],
+      ["shelf.png", "file:///library/Application Support/Drafts/f/1"],
+      ["notes.txt", "file:///library/Application Support/Drafts/f/2"],
     ]);
     // Had the app gone on, the engine takes them: their copies go, and the draft keeps none.
     await act(() => chat.held.release());
     await settle(() => drawn.pickers.removed.length === 2);
     expect(drawn.pickers.removed).toEqual([
-      "file:///documents/Drafts/f/1",
-      "file:///documents/Drafts/f/2",
+      "file:///library/Application Support/Drafts/f/1",
+      "file:///library/Application Support/Drafts/f/2",
     ]);
     await settle(() => keptFiles(storage) === undefined);
+  });
+
+  it("#6052: a file kept 30 days goes: its words stay, and its chip says to add it again, also after the next launch, until it is removed", async () => {
+    const day = 24 * 60 * 60_000;
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf" },
+        held: [],
+        returned: [],
+        files: {
+          [A]: [
+            ["1-1", "old.png", "image/png", 10, Date.now() - 31 * day],
+            ["1-2", "new.png", "image/png", 10, Date.now() - 29 * day],
+          ],
+        },
+      }),
+    });
+    const first = await launch(storage);
+    expect(first.drafts.get(A)).toBe("Check the shelf");
+    expect(first.attached.get(A).map((chip) => [chip.name, chip.error])).toEqual([
+      ["old.png", "Wasn't kept. Add it again."],
+      ["new.png", null],
+    ]);
+    // Its copy goes; the other stays.
+    expect(first.pickers.swept).toEqual([["f", ["1-2"]]]);
+    const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
+    expect(view.rows.map((row) => [row.line, row.refused])).toEqual([
+      ["Wasn't kept. Add it again.", true],
+      ["1 KB", false],
+    ]);
+    await sleep(10);
+    const second = await launch(storage);
+    expect(second.attached.get(A).map((chip) => chip.error)).toEqual([
+      "Wasn't kept. Add it again.",
+      null,
+    ]);
+    second.attached.remove(A, second.attached.get(A)[0]!.key);
+    await sleep(10);
+    expect((await launch(storage)).attached.get(A).map((chip) => chip.name)).toEqual(["new.png"]);
+  });
+
+  it("#6052: a file whose copy can't be kept, as on a full phone, stays in the box for this launch, and its chip says at once that it won't be kept if Clawtrate closes", async () => {
+    const storage = memoryStorage();
+    const first = await launch(storage);
+    first.pickers.keep = () => {
+      throw new Error("No space left on the device.");
+    };
+    first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
+    const [chip] = first.attached.get(A);
+    expect(chip).toMatchObject({ uri: "file:///cache/DocumentPicker/shelf.png", error: null });
+    const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
+    expect(view.rows.map((row) => [row.line, row.refused])).toEqual([
+      ["1 KB. Won't be kept if Clawtrate closes.", false],
+    ]);
+    expect(view.sendReason).toBeNull();
+    await sleep(10);
+    expect(keptFiles(storage)).toBeUndefined();
   });
 
   it("#6052: files beside words typed for a secret live only while the app runs, as those words do (#6045)", async () => {

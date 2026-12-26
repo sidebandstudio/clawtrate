@@ -167,6 +167,7 @@ function fakePickers() {
     write: async () => "file:///cache/Edited/notes",
     keep: (uri: string) => uri,
     kept: () => [],
+    keptFolders: () => {},
     remove: () => {},
     sweep: () => {},
     pasted: () => () => {},

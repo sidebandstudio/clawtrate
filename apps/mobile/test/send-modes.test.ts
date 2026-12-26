@@ -222,6 +222,7 @@ function fakePickers() {
       pickers.swept.push([folder, names]);
       return names.map((name) => `file:///cache/DocumentPicker/${name}`);
     },
+    keptFolders: () => {},
   };
   return pickers;
 }

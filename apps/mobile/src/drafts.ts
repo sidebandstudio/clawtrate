@@ -91,8 +91,11 @@ export type Held = {
   tracked(): boolean;
 };
 
-/** A file kept with a draft: its copy's name in the app's own folder (`Pickers.keep`), as chosen. */
-export type KeptFile = { copy: string; name: string; mimeType: string; bytes: number };
+/**
+ * A file kept with a draft: its copy's name in the app's own folder (`Pickers.keep`), as chosen,
+ * and when it was kept.
+ */
+export type KeptFile = { copy: string; name: string; mimeType: string; bytes: number; at: number };
 
 /** What a Send was pressed with: the words apart from their chip, the chip, and the reply's quote. */
 export type Pressed = {
@@ -270,15 +273,17 @@ const keysOf = (value: unknown): string[] =>
 /** A kept file as `KeptFile` has it, or none: its copy's name is one name, never a path. */
 const keptFileOf = (value: unknown): KeptFile[] => {
   if (!Array.isArray(value)) return [];
-  const [copy, name, mimeType, bytes] = value as unknown[];
+  const [copy, name, mimeType, bytes, at] = value as unknown[];
   return words(copy) &&
     /^\w[\w.-]*$/.test(copy) &&
     words(name) &&
     typeof mimeType === "string" &&
     typeof bytes === "number" &&
     Number.isSafeInteger(bytes) &&
-    bytes >= 0
-    ? [{ copy, name, mimeType, bytes }]
+    bytes >= 0 &&
+    typeof at === "number" &&
+    Number.isFinite(at)
+    ? [{ copy, name, mimeType, bytes, at }]
     : [];
 };
 
@@ -493,11 +498,12 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
                     files: Object.fromEntries(
                       keptFiles.map(([key, list]) => [
                         key,
-                        list.map(({ copy, name, mimeType, bytes }) => [
+                        list.map(({ copy, name, mimeType, bytes, at }) => [
                           copy,
                           name,
                           mimeType,
                           bytes,
+                          at,
                         ]),
                       ]),
                     ),
