@@ -15,6 +15,7 @@ import {
 } from "../../ui/src/bots/words.ts";
 import { foldAccounts } from "../src/fold/accounts.ts";
 import { welcomed } from "../src/fold/connection.ts";
+import { foldShell } from "../src/fold/shell.ts";
 import { accountIdOf, AGENT_NAMES, DEFAULT_MODEL, defaultModelName } from "../src/index.ts";
 import { connected, engine, peer, stamp, until } from "./engine.ts";
 
@@ -234,6 +235,28 @@ describe("accounts' words on the engine", () => {
     expect(says(seen({ state: "looking" }, second))).toEqual(["Version 2 doesn't work yet", false]);
     expect(says(seen({ state: "not-found" }, second))[0]).toBe("Not on this Mac");
     expect(says(seen({ state: "ready" }, second))).toEqual([null, true]);
+  });
+
+  it("#5658: an old OpenCode's row carries how it is updated, and where that stands", () => {
+    const seen = (more: Partial<ShellAgent>) =>
+      foldShell(
+        welcomedOn(MAC),
+        shellOf([subscription("opencode")], [agentRow("opencode", more)]),
+        READ,
+      ).engineAgents?.[0];
+    const old = { programNeeds: "runs", canUpdate: true, updateCommand: "a command" } as const;
+    expect(seen(old)).toMatchObject(old);
+    for (const stands of ["updateWaits", "updating", "updateBroke", "updateLosesChats"])
+      expect(seen({ ...old, [stands]: true })).toMatchObject({ [stands]: true });
+    expect(seen({ programNeeds: "asks", homebrewAhead: true })).toMatchObject({
+      homebrewAhead: true,
+    });
+    expect(seen({ programNeeds: "asks", updateTo: "1.19.6" })).toMatchObject({
+      updateTo: "1.19.6",
+    });
+    const theirs = ["updateCommand", "homebrewAhead", "updateTo"];
+    for (const none of ["canUpdate", "updateWaits", "updating", "updateBroke", ...theirs])
+      expect(seen({})).not.toHaveProperty(none);
   });
 
   it("places a program on the computer only once a look has found it there", () => {

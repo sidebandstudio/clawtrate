@@ -78,6 +78,8 @@ const host = vi.hoisted(() => ({
   settings: new Map<string, unknown>(),
   /** The Keychain items the runtime keeps of its own: a joined session's drafts. */
   keychain: new Map<string, string>(),
+  /** While set, the Keychain refuses those items, as iOS does while the phone is locked. */
+  keychainLocked: false,
 }));
 
 vi.mock("react-native", () => ({
@@ -97,8 +99,14 @@ vi.mock("../src/host/index.ts", () => {
     randomId: randomUUID,
     devEngine: null,
     keychain: {
-      get: async (key) => host.keychain.get(key) ?? null,
-      set: async (key, value) => void host.keychain.set(key, value),
+      get: async (key) => {
+        if (host.keychainLocked) throw new Error("The phone is locked.");
+        return host.keychain.get(key) ?? null;
+      },
+      set: async (key, value) => {
+        if (host.keychainLocked) throw new Error("The phone is locked.");
+        host.keychain.set(key, value);
+      },
       delete: async (key) => void host.keychain.delete(key),
     },
     engineSessions: {
@@ -792,6 +800,49 @@ describe("joining an engine by its link", () => {
     } finally {
       runtime.client.stop();
       host.session = null;
+      host.opened = [];
+      host.settings.clear();
+      vi.resetModules();
+    }
+  });
+
+  it("#5919: drafts the Keychain refused while the phone was locked are read and saved once the app comes to the front", async () => {
+    const pair = codes();
+    expect(await redeem(pair.setup, await newLink())).toBe("paired");
+    host.session = pair.joined[0]!;
+    const item = `engine.drafts.${pair.joined[0]!.id}`;
+    const launch = async () => (await import("../src/runtime.ts")).startRuntime();
+    let runtime = await launch();
+    try {
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.drafts.ready;
+      const { key } = runtime.drafts.place(runtime.client.state.connection, "walk");
+      runtime.drafts.set(key, "Coast weekend");
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("Coast weekend"));
+      runtime.client.stop();
+      vi.resetModules();
+      host.keychainLocked = true;
+      runtime = await launch();
+      await runtime.drafts.ready;
+      expect(runtime.drafts.get(key)).toBe("");
+      host.keychainLocked = false;
+      runtime.away!(false);
+      await vi.waitFor(() => expect(runtime.drafts.get(key)).toBe("Coast weekend"));
+      host.keychainLocked = true;
+      runtime.drafts.set(key, "Coast weekend, with the dog");
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(host.keychain.get(item)).not.toContain("with the dog");
+      host.keychainLocked = false;
+      runtime.away!(false);
+      await vi.waitFor(() => expect(host.keychain.get(item)).toContain("with the dog"));
+      await whenState(runtime.client.store, (state) => state.connection.status === "connected");
+      await runtime.engineSession!.forget();
+      (await import("../src/runtime.ts")).shownRuntime.get().client.stop();
+    } finally {
+      runtime.client.stop();
+      host.session = null;
+      host.keychain.clear();
+      host.keychainLocked = false;
       host.opened = [];
       host.settings.clear();
       vi.resetModules();

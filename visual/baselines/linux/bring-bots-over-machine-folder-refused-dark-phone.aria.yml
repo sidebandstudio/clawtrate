@@ -41,5 +41,5 @@
     - text: openclaw
   - button "Look in folder"
   - paragraph: That folder isn't an OpenClaw or Hermes folder your user owns.
-  - paragraph: Sign-ins and keys never come over.
+  - paragraph: The sign-ins and keys that OpenClaw or Hermes keeps stay behind. A key saved in a chat, note, routine or skill can come along.
 - status

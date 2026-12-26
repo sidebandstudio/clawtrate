@@ -10,9 +10,11 @@ import {
 import * as Haptics from "expo-haptics";
 import type { SetupAsk } from "../../../packages/ui/src/bots/setup-ask.ts";
 import { botListStamp } from "../../../packages/ui/src/stamp.ts";
+import type { Held } from "./drafts.ts";
 import type { Runtime } from "./runtime.ts";
 
-export type PhoneAsk = SetupAsk & { firstMessage?: true };
+/** `held`: a first message's words, kept on this iPhone until they are in the chat. */
+export type PhoneAsk = SetupAsk & { firstMessage?: true; held?: Held };
 
 type Pending = PhoneAsk & {
   /** Every press sends under it, so a repeat of one that went is that message (`sendSetupMessage`). */
@@ -102,6 +104,7 @@ export function createSetupAsks(
           ask.messageId !== null &&
           (!status || status === "sent" || status === "handled" || status === "cancelled");
         if (settled || botListed(state, ask) === false) {
+          ask.held?.release();
           pending.delete(ask.botId);
           changed();
         }
@@ -146,13 +149,15 @@ export function createSetupAsks(
                 id: ask.id,
               });
               messageId = receipt.messageId;
+              ask.held?.sent(key, messageId);
             }
           } catch (error) {
             // A refusal leaves the same ask available for a press, with the engine's words, as the
             // composer's notice says them. One that went and whose answer was lost is in the chat
             // or on its way there, as the composer's: never offered again.
             unanswered = unansweredSend(error);
-            if (!unanswered) refused = error instanceof Error ? error.message : String(error);
+            if (unanswered) ask.held?.release();
+            else refused = error instanceof Error ? error.message : String(error);
             if (pressed && !unanswered && pending.get(task.botId) === sending)
               void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(
                 () => {},

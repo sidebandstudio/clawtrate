@@ -137,8 +137,8 @@ const FAILURES: Record<
     retry: true,
   },
   "not-running": {
-    why: () => "The engine hasn't come back after 5 minutes.",
-    there: (on) => `Clawtrate on ${on} hasn't come back after 5 minutes.`,
+    why: () => "The engine hasn't come back after 25 minutes.",
+    there: (on) => `Clawtrate on ${on} hasn't come back after 25 minutes.`,
     retry: true,
   },
   // The command refuses an engine not installed from a release too.
@@ -233,17 +233,15 @@ export const engineCheckDue = (
 
 /**
  * The bots a restart now would stop, by the engine client's own rule: a task of theirs running,
- * queued or waiting on the person. "Pip", "Pip and Otto", "Pip, Otto and 2 more".
+ * queued or waiting on the person. "Pip", "Pip and Otto", "Pip, Otto and 2 more". With
+ * `statuses`, only those with a task in one of them.
  */
 export function workingBots(
   state: Pick<ClawtrateState, "bots" | "tasksByBot">,
+  statuses: readonly string[] = ["running", "queued", "waiting"],
 ): { who: string; one: boolean } | null {
   const names = state.bots
-    .filter((bot) =>
-      state.tasksByBot[bot.id]?.some(
-        ({ status }) => status === "running" || status === "queued" || status === "waiting",
-      ),
-    )
+    .filter((bot) => state.tasksByBot[bot.id]?.some(({ status }) => statuses.includes(status)))
     .map((bot) => bot.name);
   if (names.length === 0) return null;
   const [first, second] = names;
@@ -399,7 +397,9 @@ export function engineCard(
       title: `${update.to} is installed. ${it ?? "The engine"} starts on it the next time it restarts.`,
       actions: [],
     };
-  const line = stops ?? `Updating restarts ${it ?? `the engine on ${on}`} for about a minute.`;
+  const line =
+    stops ??
+    `Updating restarts ${it ?? `the engine on ${on}`}. This usually takes about a minute. With a long chat history it can take longer.`;
   const press = it ? `Update ${it}` : "Update engine";
   if (overSsh)
     return {

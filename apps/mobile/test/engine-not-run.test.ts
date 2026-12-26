@@ -1,8 +1,8 @@
 // A failed turn's card in a chat on iPhone on the engine, against a real engine in this process with
 // its scripted agent, as the desktop's tests run it: "couldn't run" comes only from the engine's
 // `handed`; the card offers Try again from what the engine holds, which sends the message again
-// with its file by the id the engine holds it under; Dismiss removes the message that never ran,
-// held to the engine the chat was opened on. The card's presses are in engine-not-run-card.test.ts.
+// with its file by the id the engine holds it under; Dismiss keeps the message that never ran. The
+// card's presses are in engine-not-run-card.test.ts.
 // Every name and text is invented.
 
 import { randomUUID } from "node:crypto";
@@ -130,15 +130,11 @@ describe("a failed turn's card on the engine, on iPhone", () => {
     );
   });
 
-  it("removes the message that never ran on Dismiss, only on the engine the chat was opened on", async () => {
-    const { me, session, key, turn } = await failed([ANSWER], false);
-    const dismiss = { type: "dismissNotRun", key, runId: turn.id } as const;
-    await expect(
-      session.apply({ ...dismiss, stamp: { gatewayId: "another", target: 0 } }),
-    ).rejects.toThrow();
+  it("#5899: keeps the message that never ran on Dismiss, with its file", async () => {
+    const { me, session, key, messageId, turn } = await failed([ANSWER], false);
+    await session.apply({ type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) });
     expect(frames(me, "message.delete")).toEqual([]);
-    await session.apply({ ...dismiss, stamp: stamp(me.client) });
-    await until(me.client, () => persons(me, key).length === 0);
+    expect(persons(me, key).map((each) => [each.id, each.files.length])).toEqual([[messageId, 1]]);
   });
 });
 

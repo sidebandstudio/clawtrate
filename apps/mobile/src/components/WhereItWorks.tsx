@@ -47,6 +47,7 @@ import {
 import { firstModel } from "../../../../packages/ui/src/bots/words.ts";
 import { useYesToChange } from "../decides-itself.ts";
 import { refusalWords } from "../presentation/composer.ts";
+import { readsEarlier, runsOnLead } from "../presentation/runs-on.ts";
 import { useRuntime } from "../runtime.ts";
 import { S, useTheme } from "../theme/index.ts";
 import { Words } from "./FormWords.tsx";
@@ -313,6 +314,10 @@ export function MoveSheet({
     }
   };
   const muted = foregroundStyle(c["text-muted"]);
+  const reads =
+    sheet.same && choice && provider && choice.agent !== provider
+      ? readsEarlier(agentWord(choice.agent))
+      : null;
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -361,12 +366,19 @@ export function MoveSheet({
             <Section
               header={
                 <UIText testID="move-bot-lead" modifiers={[muted, font({ textStyle: "body" })]}>
-                  {redact(sheet.lead)}
+                  {redact(sheet.same ? runsOnLead(shown.name) : sheet.lead)}
                 </UIText>
               }
               footer={
-                sheet.states.length > 0 || (error !== null && sheet.away === null) ? (
+                reads !== null ||
+                sheet.states.length > 0 ||
+                (error !== null && sheet.away === null) ? (
                   <VStack alignment="leading" spacing={6}>
+                    {reads !== null ? (
+                      <Words color="text-muted" sub testID="move-bot-reads">
+                        {redact(reads)}
+                      </Words>
+                    ) : null}
                     {sheet.states.map((line) => (
                       <Words key={line} color="text-muted" sub testID="move-bot-state">
                         {redact(line)}
@@ -440,6 +452,7 @@ export function MoveSheet({
  */
 export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: ClawtrateState }) {
   const { redact } = useRuntime();
+  const { c } = useTheme();
   const { connection } = state;
   const [choosing, setChoosing] = useState(false);
   if (bot.needsSubscription !== true) return null;
@@ -453,6 +466,8 @@ export function NeedsSubscriptionLine({ bot, state }: { bot: Bot; state: Clawtra
         gap: S["space-3"],
         paddingHorizontal: S["space-4"],
         paddingVertical: S["space-2"],
+        // The chat passes under the message box it stands on.
+        backgroundColor: c.bg,
       }}
     >
       <Txt size={S["text-sm"]} color="text-muted" style={{ flex: 1 }}>

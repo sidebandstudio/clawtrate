@@ -38,6 +38,7 @@ import {
   callFromStep,
   GATEWAY_CUT_NOTE,
   gatewayStamp,
+  isActive,
   LIVE_UPDATES_NOT_STARTED,
   makeBotMainChat,
   type ActionCall,
@@ -51,6 +52,13 @@ import {
 } from "@clawtrate/core";
 import { runningTurn } from "@clawtrate/engine-client";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
+import {
+  liveRead,
+  recordedRunEffort,
+  recordRunEffort,
+  runEffortKey,
+  useRunEffortsVersion,
+} from "../../../../packages/ui/src/task-model.ts";
 import { MESSAGE_ACTION_WORDS } from "../presentation/message-actions.ts";
 import {
   CONVERSATION_WORDS as W,
@@ -250,7 +258,7 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { answerTarget, questionKey } from "../question-drafts.ts";
+import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
 import { QUOTE_WORDS, quoteJump } from "../reply-quotes.ts";
@@ -336,7 +344,6 @@ function redactRow(
       problems: redact(row.problems),
       text: redact(row.text),
       model: row.model && redact(row.model),
-      ...(row.effort ? { effort: redact(row.effort) } : {}),
     };
   return { ...row, text: redact(row.text) };
 }
@@ -600,8 +607,8 @@ function RowView({
   onEventDisclosureChange?: DisclosureChange;
   /** The message opened from Search: its bubble's ring, and how long it stays (`Ring`). */
   ring?: { reduce: boolean; done: () => void } | undefined;
-  /** What a run's ending acts in, and the effort its task asks for (`RunEnd.tsx`). */
-  ending?: { env: EndingEnv; effort: string | null };
+  /** What a run's ending acts in, and the effort each run asked for (`RunEnd.tsx`). */
+  ending?: { env: EndingEnv; effort: (runId: string) => string | null };
   /** A message between bots: its card's view, and what "Open in <bot>" does. */
   messaged?: {
     view: MessagedView | null;
@@ -733,7 +740,7 @@ function RowView({
     case "turn-error":
       return ending ? <TurnError row={row} env={ending.env} onToggle={toggled} /> : null;
     case "run-line":
-      return <RunRecord row={row} effort={row.effort ?? ending?.effort ?? null} />;
+      return <RunRecord row={row} effort={ending?.effort(row.runId) ?? null} />;
     case "memory-receipt":
       return <MemoryReceipt row={row} taskKey={taskKey} />;
     case "bot": {
@@ -1165,6 +1172,8 @@ export function Chat({
   const footGap = useScreenInsets().bottom;
   // What the keyboard and the composer riding on it cover of the chat above the composer.
   const keyboardInset = Math.max(0, keyboardHeight - footGap);
+  const [footHeight, setFootHeight] = useState(0);
+  const underfoot = hasComposer ? footHeight + footGap : 0;
   // Leave a reading area beside the keyboard, even with a multi-line draft at AX5.
   const tightChat =
     duo && stacked(fontScale) && keyboardHeight > 0 && windowHeight - keyboardHeight < 480;
@@ -1249,6 +1258,17 @@ export function Chat({
     () =>
       elsewhere(opened, gatewayStamp(state.connection)) ? [] : changesHere(receipts, task, opened),
   );
+  // Each turn's effort, recorded once when this app first sees it under way, from a row read on the
+  // live connection, as on the Mac: a turn it never saw running, as after a restart, has none.
+  const effortsRead = liveRead(state.discovery.tasksRead, state.connection);
+  const where = { key: task.key, botId: task.botId, sessionId: task.sessionId ?? null };
+  useEffect(() => {
+    if (!effortsRead) return;
+    for (const run of transcript?.runs ?? [])
+      if (isActive(run.state))
+        recordRunEffort(runEffortKey(where, effortsRead, run.id), task.effort ?? null);
+  });
+  const effortsRecorded = useRunEffortsVersion();
   // "task" or "bot": opened at that Model page.
   const [info, setInfo] = useState<boolean | "task" | "bot">(false);
   const menuGateway = gatewayStamp(state.connection);
@@ -1262,6 +1282,19 @@ export function Chat({
   };
   const [infoReveal, setInfoReveal] = useState<BackReveal | null>(null);
   const obscured = covered || showingInfo;
+  // Under Task info or another screen nobody reads the chat: its task is held as nobody reading
+  // it, so a reply that comes meanwhile is left unread on every device (#5925). Followed the other
+  // way first, so the engine never sees it unfollowed.
+  const { work } = runtime;
+  useEffect(() => {
+    if (!work || !taskOpen || !obscured) return;
+    work.follow(task.key, true);
+    work.unfollow(task.key);
+    return () => {
+      work.follow(task.key);
+      work.unfollow(task.key, true);
+    };
+  }, [work, taskOpen, obscured, task.key]);
   const visible = useRef(!obscured);
   useLayoutEffect(() => {
     const fits = extent.current.content <= extent.current.view - keyboardInset;
@@ -1378,6 +1411,22 @@ export function Chat({
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  // Words written before the question go as a message until the box is empty once (#5923).
+  const asMessage =
+    draft === null && answerMode && !extras && !filesAttached && separateFor !== answerMode.card.id
+      ? answerMode.card
+      : null;
+  const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
+  // Words set aside for an answer come back once the box answers nothing and is empty: the
+  // question was answered or closed, Clear was pressed, or the box turned to a message. Not
+  // before the chat is read, as after a relaunch: its question may still be open.
+  const aside = useSyncExternalStore(drafts.subscribe, () =>
+    drafts.get(draftKey) ? "" : drafts.aside(draftKey),
+  );
+  const backNow = answering || !ready ? "" : aside;
+  useEffect(() => {
+    if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
+  }, [backNow, drafts, draftKey]);
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
@@ -1399,14 +1448,24 @@ export function Chat({
   );
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
+    // Words typed for a secret go as nothing else until the box is empty (#5923).
+    if (secret && !(active && drafts.questionId(draftKey) === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
+    const words = drafts.get(draftKey);
+    // The box's message waits aside while it answers, and comes back in front of a message.
+    const parks =
+      active &&
+      words !== "" &&
+      drafts.questionId(draftKey) === null &&
+      drafts.separateFor(draftKey) !== id;
+    const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
-      drafts.get(draftKey),
+      parks ? "" : active ? words : [aside, words].filter(Boolean).join("\n"),
       undefined,
       undefined,
-      active ? id : { separateFor: id },
+      active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
     );
     if (active) setFocusAt((count) => count + 1);
   };
@@ -2116,7 +2175,12 @@ export function Chat({
     openedEvent,
     following,
     closedEvent,
-    hold: setHolding,
+    // The list also follows its end by itself, and turning `maintainScrollAtEnd` off doesn't stop
+    // that: still following, it would go to the end as the hold ends, when a card closes.
+    hold: (held) => {
+      if (held) scroller.current?.cancelScroll();
+      setHolding(held);
+    },
     keep: (key, held) => keepRow.current(key, held),
   });
 
@@ -2171,9 +2235,15 @@ export function Chat({
   });
   const [onModel] = useState(() => () => changeModel.current());
   // What a run's ending acts in: one object while the task, its bot and the gateway stay.
-  const [endingEnv] = useState(() => createLast<{ env: EndingEnv; effort: string | null }>());
+  const [endingEnv] = useState(() =>
+    createLast<{ env: EndingEnv; effort: (runId: string) => string | null }>(),
+  );
+  const shownOn = gatewayStamp(state.connection);
   const ending = endingEnv(
-    [task.key, bot.id, bot.name, opened, task.effort ?? null, !onOpenTask],
+    [
+      ...[task.key, task.sessionId, bot.id, bot.name, opened, !onOpenTask],
+      ...[effortsRecorded, shownOn.gatewayId, shownOn.target],
+    ],
     () => ({
       env: {
         taskKey: task.key,
@@ -2183,7 +2253,10 @@ export function Chat({
         onModel,
         onOpenTask: onOpenTask && ((target) => onOpen({ ...target, runId: null })),
       },
-      effort: task.effort ? redactExcerpt(task.effort) : null,
+      effort: (runId) => {
+        const effort = recordedRunEffort(runEffortKey(where, shownOn, runId));
+        return effort ? redactExcerpt(effort) : null;
+      },
     }),
   );
 
@@ -2195,7 +2268,7 @@ export function Chat({
     const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
-        <Empty title={W.waitingTitle} body={W.waitingBody} />
+        <Empty title={machine ? `Waiting for ${machine}` : W.waitingTitle} body={W.waitingBody} />
         {last && (
           <RowView
             row={redactRow({ kind: "running", id: "running", ...last }, redact)}
@@ -2417,7 +2490,7 @@ export function Chat({
             [
               bot,
               expanded(row.id),
-              runUnfolds(row, ending?.effort ?? null),
+              runUnfolds(row, row.finished && ending.effort(row.finished.runId)),
               !obscured && (row.running ? lineOnScreen : onScreen.has(key)),
               // Only a finished run's line is held, so a running one isn't drawn again for it.
               row.finished && actions.env?.drawn,
@@ -2429,7 +2502,7 @@ export function Chat({
                 line={row.running}
                 finished={row.finished}
                 text={row.text}
-                hasDetails={runUnfolds(row, ending?.effort ?? null)}
+                hasDetails={runUnfolds(row, row.finished && ending.effort(row.finished.runId))}
                 bot={bot}
                 open={expanded(row.id)}
                 onScreen={!obscured && (row.running ? lineOnScreen : onScreen.has(key))}
@@ -2754,243 +2827,264 @@ export function Chat({
             />
           </View>
         )}
-        <KeyboardAwareLegendList
-          ref={scroller}
-          testID="transcript"
-          accessibilityLabel="Conversation"
-          data={listRows}
-          keyExtractor={rowKey}
-          renderItem={renderItem}
-          extraData={listExtraData}
-          // A mounted row never takes another row's state. Offscreen rows can still unmount.
-          recycleItems={false}
-          initialScrollAtEnd={startAtEnd}
-          maintainScrollAtEnd={
-            !showingInfo && !holding && unseenAt === null && !restoring && !actions.inlineQuote
-          }
-          // Not following, the list takes up the end again only where the chat does: at it.
-          maintainScrollAtEndThreshold={atEnd && viewHeight > 0 ? NEAR_END / viewHeight : 0}
-          // A page can push the old viewport offscreen and replace its first stamp. The list
-          // anchors by surviving keys, also when Raw or streaming output grows a row above
-          // the reader. Row order matters here: layout callbacks can arrive out of order.
-          maintainVisibleContentPosition
-          keyboardOffset={footGap}
-          // The native near-end preset uses 20 points. Lift exactly when the chat follows.
-          keyboardLiftBehavior={
-            atEnd && !holding && !showingInfo && !actions.inlineQuote ? "always" : "never"
-          }
-          // A drag down takes the keyboard with it; a tap on a message's button acts at once.
-          keyboardDismissMode="interactive"
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{
-            // The compact header's own padding parts it from the transcript.
-            paddingTop: contentTop,
-            paddingHorizontal: S["space-4"],
-            paddingBottom: S["space-6"],
+        {/* The rows go on under the message box's glass: this clips them at the screen's foot, and
+            the list keeps its own height, so what counts as its end is unchanged. */}
+        <View
+          style={{
+            flex: 1,
+            marginBottom: -underfoot,
+            paddingBottom: underfoot,
+            overflow: "hidden",
           }}
-          ListHeaderComponent={
-            <View
-              onLayout={({ nativeEvent }) => {
-                // On iOS the list anchors rows but skips its header. A refresh note or loading
-                // line can change in the same frame as a prepend: add both movements without
-                // an absolute scroll, which would stop a drag handing off to momentum.
-                const previous = headerSize.current;
-                const height = nativeEvent.layout.height;
-                headerSize.current = height;
-                headerReady.current = listRows.length > 0;
-                // Then the saved place is checked again, once the list's own move for the new
-                // header has come as a scroll a frame later.
-                if (resumeAt.current)
-                  requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
-                // The loading line going moves the reader at once, not at the next size change.
-                if (pin.current && height !== previous) settlePinSoon();
-                if (
-                  !pin.current &&
-                  previous &&
-                  height !== previous &&
-                  !following.current &&
-                  scrollY.current >= contentTop + previous
-                )
-                  scroller.current?.setVisibleContentAnchorOffset(
-                    (offset) => offset + height - previous,
-                  );
-              }}
-            >
+        >
+          <KeyboardAwareLegendList
+            style={{ flex: 1, overflow: "visible" }}
+            ref={scroller}
+            testID="transcript"
+            accessibilityLabel="Conversation"
+            data={listRows}
+            keyExtractor={rowKey}
+            renderItem={renderItem}
+            extraData={listExtraData}
+            // A mounted row never takes another row's state. Offscreen rows can still unmount.
+            recycleItems={false}
+            initialScrollAtEnd={startAtEnd}
+            maintainScrollAtEnd={
+              !showingInfo && !holding && unseenAt === null && !restoring && !actions.inlineQuote
+            }
+            // Not following, the list takes up the end again only where the chat does: at it.
+            maintainScrollAtEndThreshold={atEnd && viewHeight > 0 ? NEAR_END / viewHeight : 0}
+            // A page can push the old viewport offscreen and replace its first stamp. The list
+            // anchors by surviving keys, also when Raw or streaming output grows a row above
+            // the reader. Row order matters here: layout callbacks can arrive out of order.
+            maintainVisibleContentPosition
+            keyboardOffset={footGap}
+            // The native near-end preset uses 20 points. Lift exactly when the chat follows.
+            keyboardLiftBehavior={
+              atEnd && !holding && !showingInfo && !actions.inlineQuote ? "always" : "never"
+            }
+            // A drag down takes the keyboard with it; a tap on a message's button acts at once.
+            keyboardDismissMode="interactive"
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{
+              // The compact header's own padding parts it from the transcript.
+              paddingTop: contentTop,
+              paddingHorizontal: S["space-4"],
+              paddingBottom: S["space-6"],
+            }}
+            ListHeaderComponent={
               <View
-                testID={TRANSCRIPT_START}
-                collapsable={false}
-                onLayout={(event) => measure(TRANSCRIPT_START, event)}
-                style={{ paddingBottom: S["space-2"] }}
-              />
-              {body}
-            </View>
-          }
-          ListFooterComponent={
-            setupAsk?.state === "unasked" ? (
-              <Empty
-                title={setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))}
-                body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
+                onLayout={({ nativeEvent }) => {
+                  // On iOS the list anchors rows but skips its header. A refresh note or loading
+                  // line can change in the same frame as a prepend: add both movements without
+                  // an absolute scroll, which would stop a drag handing off to momentum.
+                  const previous = headerSize.current;
+                  const height = nativeEvent.layout.height;
+                  headerSize.current = height;
+                  headerReady.current = listRows.length > 0;
+                  // Then the saved place is checked again, once the list's own move for the new
+                  // header has come as a scroll a frame later.
+                  if (resumeAt.current)
+                    requestAnimationFrame(() => requestAnimationFrame(bringIntoView));
+                  // The loading line going moves the reader at once, not at the next size change.
+                  if (pin.current && height !== previous) settlePinSoon();
+                  if (
+                    !pin.current &&
+                    previous &&
+                    height !== previous &&
+                    !following.current &&
+                    scrollY.current >= contentTop + previous
+                  )
+                    scroller.current?.setVisibleContentAnchorOffset(
+                      (offset) => offset + height - previous,
+                    );
+                }}
               >
-                {setupAsk.refused !== undefined && (
-                  <Txt
-                    testID="setup-ask-refused"
-                    accessibilityRole="alert"
-                    size={S["text-sm"]}
-                    color="text-muted"
-                    style={{ textAlign: "center" }}
-                  >
-                    {refusalWords(setupAsk.refused, redact)}
-                  </Txt>
-                )}
-                {setupAsk.job !== undefined && (
-                  <View testID="setup-ask-job" style={{ alignSelf: "stretch", gap: S["space-1"] }}>
-                    <Txt accessibilityRole="header" weight="medium">
-                      {JOB_ROW}
-                    </Txt>
-                    <Txt selectable color="text-muted">
-                      {redact(setupAsk.job)}
-                    </Txt>
-                  </View>
-                )}
-                <Button
-                  testID="ask-to-set-up"
-                  label={setupAsk.firstMessage ? "Retry" : askWords(redact(bot.name))}
-                  disabled={!online || !writes || !taskOpen}
-                  onPress={setupAsk.ask}
+                <View
+                  testID={TRANSCRIPT_START}
+                  collapsable={false}
+                  onLayout={(event) => measure(TRANSCRIPT_START, event)}
+                  style={{ paddingBottom: S["space-2"] }}
                 />
-              </Empty>
-            ) : null
-          }
-          onScroll={({ nativeEvent }) => {
-            if (showingInfo || (rewrap.current.place && !rewrap.current.fallback)) return;
-            actions.scrolled();
-            const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
-            // Before the view has its height, nothing says where the reader is.
-            if (layoutMeasurement.height === 0) return;
-            const inset = nativeEvent.contentInset?.bottom ?? keyboardInset;
-            const left = contentSize.height + inset - (contentOffset.y + layoutMeasurement.height);
-            if (resumeAt.current) {
+                {body}
+              </View>
+            }
+            ListFooterComponent={
+              setupAsk?.state === "unasked" ? (
+                <Empty
+                  title={
+                    setupAsk.firstMessage ? "Message not sent" : notAskedWords(redact(bot.name))
+                  }
+                  body={setupAsk.firstMessage ? redact(setupAsk.firstMessage) : null}
+                >
+                  {setupAsk.refused !== undefined && (
+                    <Txt
+                      testID="setup-ask-refused"
+                      accessibilityRole="alert"
+                      size={S["text-sm"]}
+                      color="text-muted"
+                      style={{ textAlign: "center" }}
+                    >
+                      {refusalWords(setupAsk.refused, redact)}
+                    </Txt>
+                  )}
+                  {setupAsk.job !== undefined && (
+                    <View
+                      testID="setup-ask-job"
+                      style={{ alignSelf: "stretch", gap: S["space-1"] }}
+                    >
+                      <Txt accessibilityRole="header" weight="medium">
+                        {JOB_ROW}
+                      </Txt>
+                      <Txt selectable color="text-muted">
+                        {redact(setupAsk.job)}
+                      </Txt>
+                    </View>
+                  )}
+                  <Button
+                    testID="ask-to-set-up"
+                    label={setupAsk.firstMessage ? "Retry" : askWords(redact(bot.name))}
+                    disabled={!online || !writes || !taskOpen}
+                    onPress={setupAsk.ask}
+                  />
+                </Empty>
+              ) : null
+            }
+            onScroll={({ nativeEvent }) => {
+              if (showingInfo || (rewrap.current.place && !rewrap.current.fallback)) return;
+              actions.scrolled();
+              const { contentOffset, contentSize, layoutMeasurement } = nativeEvent;
+              // Before the view has its height, nothing says where the reader is.
+              if (layoutMeasurement.height === 0) return;
+              const inset = nativeEvent.contentInset?.bottom ?? keyboardInset;
+              const left =
+                contentSize.height + inset - (contentOffset.y + layoutMeasurement.height);
+              if (resumeAt.current) {
+                scrollY.current = contentOffset.y;
+                if (!resumed(contentOffset.y, left + contentOffset.y)) return;
+                endRestore();
+              }
+              const held = openedEvent.current;
+              // Content that came in under a held event isn't followed, so the near-end
+              // margin doesn't count there: the hold lasts until the reader is within a
+              // point of the end. Otherwise leaving the margin ends the hold, though a
+              // scroll event from before expansion can still report the old end. The margin
+              // only keeps an end already followed, and never through the reader's own move.
+              const end =
+                (unseenAt === null || drags.current > unseenAt) &&
+                (left < 1 ||
+                  (unseenAt === null &&
+                    !held?.newBelow &&
+                    atEnd &&
+                    !moving.current &&
+                    left <= NEAR_END));
+              if (end && unseenAt !== null) setUnseenAt(null);
+              // The list's own move to keep a row below in place doesn't end the hold of a row it pinned.
+              if (!pin.current?.held && (held?.newBelow ? end : !end && held?.positioned)) {
+                openedEvent.current = null;
+                setHolding(false);
+              }
+              following.current = end && openedEvent.current === null;
+              setAtEnd(end);
               scrollY.current = contentOffset.y;
-              if (!resumed(contentOffset.y, left + contentOffset.y)) return;
-              endRestore();
-            }
-            const held = openedEvent.current;
-            // Content that came in under a held event isn't followed, so the near-end
-            // margin doesn't count there: the hold lasts until the reader is within a
-            // point of the end. Otherwise leaving the margin ends the hold, though a
-            // scroll event from before expansion can still report the old end. The margin
-            // only keeps an end already followed, and never through the reader's own move.
-            const end =
-              (unseenAt === null || drags.current > unseenAt) &&
-              (left < 1 ||
-                (unseenAt === null &&
-                  !held?.newBelow &&
-                  atEnd &&
-                  !moving.current &&
-                  left <= NEAR_END));
-            if (end && unseenAt !== null) setUnseenAt(null);
-            // The list's own move to keep a row below in place doesn't end the hold of a row it pinned.
-            if (!pin.current?.held && (held?.newBelow ? end : !end && held?.positioned)) {
-              openedEvent.current = null;
-              setHolding(false);
-            }
-            following.current = end && openedEvent.current === null;
-            setAtEnd(end);
-            scrollY.current = contentOffset.y;
-            if (contentOffset.y < EARLIER_AT) askEarlier(false);
-            place.current = readingPlace(
-              laidOut(),
-              scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
-            );
-            look();
-          }}
-          onScrollBeginDrag={() => {
-            // A drag takes over even if a jump to the end is still in flight.
-            openedEvent.current = null;
-            pin.current = null;
-            setHolding(false);
-            bringCard.current = false;
-            if (resumeAt.current) endRestore();
-            // A message opened from Search that hasn't been brought in yet stays where it is.
-            cancelJump();
-            drags.current += 1;
-            moving.current = true;
-            // With Reduce Motion the ring stays until the reader scrolls.
-            if (reduce) setRinged(null);
-          }}
-          onScrollEndDrag={() => {
-            moving.current = false;
-          }}
-          onMomentumScrollBegin={() => {
-            moving.current = true;
-          }}
-          onMomentumScrollEnd={() => {
-            moving.current = false;
-          }}
-          onLayout={({ nativeEvent }) => {
-            const { height } = nativeEvent.layout;
-            setViewHeight(height);
-            extent.current.view = height;
-            setTranscriptFits(extent.current.content <= height - keyboardInset);
-            resize("view", nativeEvent.layout.width);
-            look();
-            bringIntoView();
-            bringTarget();
-            revealField();
-            earlierByItself();
-          }}
-          onContentSizeChange={(width, height) => {
-            const grew = height > extent.current.content;
-            extent.current.content = height;
-            setTranscriptFits(height <= extent.current.view - keyboardInset);
-            resize("content", width);
-            // A held event isn't followed, so content that comes in below it shows
-            // Jump to latest, however near the end the hold left the reader.
-            const held = openedEvent.current;
-            if (grew && held?.positioned) {
-              held.newBelow = true;
-              setAtEnd(false);
-            }
-            // Closing can leave the reader at the end without a scroll event to say so.
-            if (
-              closedEvent.current &&
-              openedEvent.current === null &&
-              unseenAt === null &&
-              height - (scrollY.current + visibleHeight()) <= NEAR_END
-            ) {
-              following.current = true;
-              setAtEnd(true);
-            }
-            closedEvent.current = false;
-            if (showingInfo && grew && height > visibleHeight()) {
-              setUnseenAt(drags.current);
-              following.current = false;
-              setAtEnd(false);
-            }
-            // A reply can grow without scrolling. Once its rows report, remember the new
-            // share already read for the next fold or return from Recent.
-            const opened = openedEvent.current;
-            const pinned = pin.current;
-            if (pinned) {
-              settlePinSoon();
-              if (!pinned.held)
-                setTimeout(() => {
-                  if (pin.current === pinned) pin.current = null;
-                }, PIN_MS);
-            }
-            requestAnimationFrame(() => {
-              if (opened !== null) showOpenedEvent(opened);
-              if (rewrap.current.place && !rewrap.current.fallback) return;
+              if (contentOffset.y < EARLIER_AT) askEarlier(false);
               place.current = readingPlace(
                 laidOut(),
                 scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
               );
-            });
-            bringIntoView();
-            bringTarget();
-            earlierByItself();
-          }}
-        />
+              look();
+            }}
+            onScrollBeginDrag={() => {
+              // A drag takes over even if a jump to the end is still in flight.
+              openedEvent.current = null;
+              pin.current = null;
+              setHolding(false);
+              bringCard.current = false;
+              if (resumeAt.current) endRestore();
+              // A message opened from Search that hasn't been brought in yet stays where it is.
+              cancelJump();
+              drags.current += 1;
+              moving.current = true;
+              // With Reduce Motion the ring stays until the reader scrolls.
+              if (reduce) setRinged(null);
+            }}
+            onScrollEndDrag={() => {
+              moving.current = false;
+            }}
+            onMomentumScrollBegin={() => {
+              moving.current = true;
+            }}
+            onMomentumScrollEnd={() => {
+              moving.current = false;
+            }}
+            onLayout={({ nativeEvent }) => {
+              const { height } = nativeEvent.layout;
+              setViewHeight(height);
+              extent.current.view = height;
+              setTranscriptFits(extent.current.content <= height - keyboardInset);
+              resize("view", nativeEvent.layout.width);
+              look();
+              bringIntoView();
+              bringTarget();
+              revealField();
+              earlierByItself();
+            }}
+            onContentSizeChange={(width, height) => {
+              const grew = height > extent.current.content;
+              extent.current.content = height;
+              setTranscriptFits(height <= extent.current.view - keyboardInset);
+              resize("content", width);
+              // A held event isn't followed, so content that comes in below it shows
+              // Jump to latest, however near the end the hold left the reader.
+              const held = openedEvent.current;
+              if (grew && held?.positioned) {
+                held.newBelow = true;
+                setAtEnd(false);
+              }
+              // Closing can leave the reader at the end without a scroll event to say so. As on a
+              // scroll, the margin only keeps an end already followed, so a card closing near the
+              // end leaves the chat where it is.
+              const left = height - (scrollY.current + visibleHeight());
+              if (
+                closedEvent.current &&
+                openedEvent.current === null &&
+                unseenAt === null &&
+                (left < 1 || (atEnd && left <= NEAR_END))
+              ) {
+                following.current = true;
+                setAtEnd(true);
+              }
+              closedEvent.current = false;
+              if (showingInfo && grew && height > visibleHeight()) {
+                setUnseenAt(drags.current);
+                following.current = false;
+                setAtEnd(false);
+              }
+              // A reply can grow without scrolling. Once its rows report, remember the new
+              // share already read for the next fold or return from Recent.
+              const opened = openedEvent.current;
+              const pinned = pin.current;
+              if (pinned) {
+                settlePinSoon();
+                if (!pinned.held)
+                  setTimeout(() => {
+                    if (pin.current === pinned) pin.current = null;
+                  }, PIN_MS);
+              }
+              requestAnimationFrame(() => {
+                if (opened !== null) showOpenedEvent(opened);
+                if (rewrap.current.place && !rewrap.current.fallback) return;
+                place.current = readingPlace(
+                  laidOut(),
+                  scrollY.current > 0 ? scrollY.current + readingTop : scrollY.current,
+                );
+              });
+              bringIntoView();
+              bringTarget();
+              earlierByItself();
+            }}
+          />
+        </View>
         {/* Beside the card the run waits on, the pill only says so again, over its choices (#3222). */}
         {hasMessages && !atEnd && !cardOnScreen && !transcriptFits && quoteBack === null && (
           <JumpToLatest
@@ -3032,25 +3126,35 @@ export function Chat({
           </KeyboardStickyView>
         )}
       </View>
-      <KeyboardStickyView offset={{ opened: footGap }} style={{ backgroundColor: c.bg }}>
-        {/* Risen with the keyboard, the composer covers the transcript's foot down to the keyboard. */}
-        <View
-          pointerEvents="none"
-          style={{
-            position: "absolute",
-            top: "100%",
-            left: 0,
-            right: 0,
-            height: keyboardHeight,
-            backgroundColor: c.bg,
-          }}
-        />
+      <KeyboardStickyView
+        offset={{ opened: footGap }}
+        onLayout={({ nativeEvent }) => setFootHeight(nativeEvent.layout.height)}
+      >
+        {/* The chat fades under the message box, down to the keyboard or the screen's foot. */}
+        {hasComposer && (
+          <View
+            pointerEvents="none"
+            style={{
+              position: "absolute",
+              top: 0,
+              left: 0,
+              right: 0,
+              bottom: -Math.max(keyboardHeight, footGap),
+              // The quote bar has no glass of its own to be read on.
+              ...(actions.inlineQuote
+                ? { backgroundColor: c.bg }
+                : {
+                    backgroundImage: `linear-gradient(to bottom, ${c.bg}00, ${c.bg}cc ${footHeight}px, ${c.bg}cc)`,
+                  }),
+            }}
+          />
+        )}
         {actions.copying && (
           <Txt
             testID="copy-reading"
             size={S["text-sm"]}
             color="text-muted"
-            style={{ paddingHorizontal: S["space-4"] }}
+            style={{ paddingHorizontal: S["space-4"], backgroundColor: c.bg }}
           >
             {MESSAGE_ACTION_WORDS.reading}
           </Txt>
@@ -3070,6 +3174,7 @@ export function Chat({
               draft={task.key}
               answersHere={here}
               answer={answering}
+              asMessage={asMessage}
               onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
               autoFocus={autoFocus}
               replyToId={actions.replying?.messageId ?? null}
@@ -3077,7 +3182,31 @@ export function Chat({
               focusAt={focusAt}
               outside={outside}
               replyPreview={
-                previewId ? (
+                previewId && secret && !answering ? (
+                  <View
+                    testID="secret-closed"
+                    style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
+                  >
+                    <View
+                      accessible
+                      accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
+                      style={{ flex: 1 }}
+                    >
+                      <Txt size={S["text-sm"]} weight="medium">
+                        {CLOSED_SECRET.title}
+                      </Txt>
+                      <Txt size={S["text-sm"]} color="text-muted">
+                        {CLOSED_SECRET.text}
+                      </Txt>
+                    </View>
+                    <Button
+                      testID="secret-clear"
+                      small
+                      label="Clear"
+                      onPress={() => drafts.set(draftKey, "")}
+                    />
+                  </View>
+                ) : previewId ? (
                   <ReplyBar
                     answer={
                       // The card shows the question: the bar only says what Send answers.
@@ -3085,10 +3214,10 @@ export function Chat({
                         ? { title: redact(`Answering ${bot.name}`) }
                         : { title: "Unsent answer", text: "This question is unavailable." }
                     }
-                    disabled={sendingAnswer}
+                    disabled={sendingAnswer || secret}
                     onClear={() => switchAnswer(previewId, false)}
                   />
-                ) : answerMode && !extras && !filesAttached ? (
+                ) : asMessage ? null : answerMode && !extras && !filesAttached ? (
                   <Button
                     testID="answer-resume"
                     style={{ minHeight: TOUCH.taskRow }}

@@ -193,15 +193,17 @@ async function setup() {
   const join = (taskId: string, by: From = OWNERS) =>
     commit("message.hand", { messageId: send(taskId, by) });
   /** The owner's next message in the chat, once its turn is over. */
-  const next = ({ taskId, turnId }: { taskId: string; turnId: string }) => {
+  const next = ({ taskId, turnId }: { taskId: string; turnId: string }, asks = true) => {
     end(turnId);
-    return started(send(taskId));
+    return started(send(taskId), asks);
   };
   /** The turn the message a command sent for a bot starts. */
   const from = ({ events }: ReturnType<typeof commit>) => {
     const sent = events.find(({ kind }) => kind === "message.sent")!;
     return started(String(sent.payload.messageId));
   };
+  /** The bot no longer asks before changes. */
+  const fullAccess = () => db.prepare("UPDATE bots SET permissions = 'full' WHERE id = ?").run(BOT);
   /** What the bot asks another, or starts itself, in its turn. */
   const start = (
     { taskId, turnId }: { taskId: string; turnId: string },
@@ -232,7 +234,7 @@ async function setup() {
   return {
     ...{ ...remote, record, db, commit, grant, idOf, history, guesses, use: accounts.use! },
     botsRoot: home,
-    ...{ signIn, send, join, session, begin, end, chat, next, from, start, started },
+    ...{ signIn, send, join, session, begin, end, chat, next, from, start, started, fullAccess },
   };
 }
 
@@ -898,40 +900,95 @@ it("#4249: a read whose account is connected again meanwhile gives nothing of th
   expect(cards()).toEqual([]);
 });
 
-it("#4249: once a second person joined the engine, each read asks and the account says so, until they are removed", async () => {
+/** How a bot is set, and whether its session asks before changes. */
+const EITHER_WAY = [
+  ["asks before changes", true],
+  ["has Full access", false],
+] as const;
+
+it.each(EITHER_WAY)(
+  "#4249: once a second person joined the engine, each read of a bot that %s asks and the account says so, until they are removed",
+  async (_, asks) => {
+    const s = await setup();
+    if (!asks) s.fullAccess();
+    s.grant("calendar-read");
+    s.grant("read");
+    const saysSo = () => s.record.shell().connections!.map(({ readsAsk }) => readsAsk === true);
+    let there = await s.chat(OWNERS, asks);
+    expect(await there.asksToRead()).toBe(false);
+    expect(saysSo()).toEqual([false, false]);
+    addPerson(s.db);
+    expect(await there.asksToRead()).toBe(true);
+    expect(await there.asksToRead()).toBe(true);
+    expect(await there.asksTo("read_gmail")).toBe(true);
+    expect(saysSo()).toEqual([true, true]);
+    there = await s.next(there, asks);
+    expect(await there.asksToRead()).toBe(true);
+    s.db.exec("UPDATE people SET removed_at = 1");
+    expect(await there.asksToRead()).toBe(false);
+    expect(saysSo()).toEqual([false, false]);
+  },
+);
+
+it("#4249: on an engine several people use, a read of a bot with Full access reaches Google only after the yes", async () => {
   const s = await setup();
-  s.grant("calendar-read");
-  const saysSo = () => s.record.shell().connections!.map(({ readsAsk }) => readsAsk === true);
-  let there = await s.chat();
-  expect(await there.asksToRead()).toBe(false);
-  expect(saysSo()).toEqual([false, false]);
+  s.fullAccess();
   addPerson(s.db);
-  expect(await there.asksToRead()).toBe(true);
-  expect(await there.asksToRead()).toBe(true);
-  expect(saysSo()).toEqual([true, true]);
-  there = await s.next(there);
-  expect(await there.asksToRead()).toBe(true);
-  s.db.exec("UPDATE people SET removed_at = 1");
-  expect(await there.asksToRead()).toBe(false);
-  expect(saysSo()).toEqual([false, false]);
+  s.grant("calendar-read");
+  const { call, card, answer } = await s.chat(OWNERS, false);
+  for (const option of ["decline", "allow_once"]) {
+    const opened = card();
+    const read = call("read_calendar");
+    const requestId = await opened;
+    expect(s.fake.api).toEqual([]);
+    answer(requestId, option);
+    expect((await read).refused).toBe(option === "decline");
+  }
+  expect(s.fake.api).toHaveLength(1);
 });
 
-it("#4249: a read under way when a second person joins the engine gives nothing, and the next asks", async () => {
-  const s = await setup();
-  s.grant("calendar-read");
-  const { call, cards, asksToRead } = await s.chat();
-  s.fake.beforeApi = async () => {
-    s.fake.beforeApi = async () => {};
-    addPerson(s.db);
-  };
-  expect(await call("read_calendar")).toEqual({
-    refused: true,
-    text: "Several people use this engine now, so the person decides whether you read Calendar here. Clawtrate held back the result. Try again, and it asks them.",
-  });
-  expect(cards()).toEqual([]);
-  expect(s.history()).toEqual([["calendar-read", "blocked"]]);
-  expect(await asksToRead()).toBe(true);
-});
+it.each(EITHER_WAY)(
+  "#4249: a read under way when a second person joins the engine gives nothing, and the next asks, for a bot that %s",
+  async (_, asks) => {
+    const s = await setup();
+    if (!asks) s.fullAccess();
+    s.grant("calendar-read");
+    const { call, cards, asksToRead } = await s.chat(OWNERS, asks);
+    s.fake.beforeApi = async () => {
+      s.fake.beforeApi = async () => {};
+      addPerson(s.db);
+    };
+    expect(await call("read_calendar")).toEqual({
+      refused: true,
+      text: "Several people use this engine now, so the person decides whether you read Calendar here. Clawtrate held back the result. Try again, and it asks them.",
+    });
+    expect(cards()).toEqual([]);
+    expect(s.history()).toEqual([["calendar-read", "blocked"]]);
+    expect(await asksToRead()).toBe(true);
+  },
+);
+
+it.each(EITHER_WAY.flatMap(([how, asks]) => READS.map((read) => ({ ...read, how, asks }))))(
+  "#4249: $tool of a bot that $how sends Google nothing once a second person joined before its request",
+  async ({ tool, capability, asks }) => {
+    const s = await setup();
+    if (!asks) s.fullAccess();
+    s.grant(capability);
+    const { call, cards, asksTo } = await s.chat(OWNERS, asks);
+    const { get } = s.google.keychain;
+    s.google.keychain.get = async (id) => {
+      s.google.keychain.get = get;
+      addPerson(s.db);
+      return get(id);
+    };
+    expect((await call(tool)).refused).toBe(true);
+    expect(s.google.keychain.get).toBe(get);
+    expect(s.fake.api).toEqual([]);
+    expect(cards()).toEqual([]);
+    expect(s.history()).toEqual([[capability, "blocked"]]);
+    expect(await asksTo(tool)).toBe(true);
+  },
+);
 
 it("#4249: with a team, a read is refused with no card once someone else wrote in the chat", async () => {
   const s = await setup();

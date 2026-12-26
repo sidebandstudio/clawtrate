@@ -14,6 +14,7 @@ import {
   CHANNEL as SERVER_CHANNEL,
   createServer,
   DIRECT as BEAS,
+  idAt,
   OTHER_CHANNEL,
 } from "./listener/server.ts";
 import { BOT } from "./stand-ins.ts";
@@ -56,11 +57,14 @@ export interface Person {
   opens?(url: string): Promise<string>;
   /** Uses the app in a place while a link is being made, and reads what it says. */
   chooses(where: Where): Promise<void>;
-  /** Types to the app, and gives the thread that is in. `again`: the service sends it twice. */
+  /**
+   * Types to the app, and gives the thread that is in. `again`: the service sends it twice.
+   * `late`: it comes so long after it was typed.
+   */
   types(
     text: string,
     where?: Where,
-    more?: { thread?: string; file?: FileIn; again?: boolean },
+    more?: { thread?: string; file?: FileIn; again?: boolean; late?: number },
   ): Promise<string>;
   /** Everything that stands in the place now, their own messages left out. */
   sees(where?: Where): string[];
@@ -148,16 +152,16 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
     },
     /** Files the bot hands over in its next runs. */
     hands: {} as Record<string, string>,
-    /** The engine starts, or starts again over the same home, `ahead` of this computer's clock. */
-    async start(home?: string, ahead = 0) {
+    /** The engine starts, or starts again over the same home, with its clock `later` than it was. */
+    async start(home?: string, later = 0) {
       offline = false;
       const clock = steppedClock();
-      clock.advance(ahead);
+      if (home !== undefined) clock.advance(engine.clock.now() - clock.now() + later);
       const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
       engine = await chatEngine({ origin } as ChatStandIn, {
         ...(home !== undefined && { home }),
         clock,
-        config: { origin, discordKey: world.discord.publicKey },
+        config: { origin, discordKey: world.discord.publicKey, work: true },
         answer: (given) => {
           ends.given.push(given);
           return ends.answer(given);
@@ -263,6 +267,8 @@ export async function bothEnds({ reads }: { reads?: true } = {}) {
         replaces,
       });
       await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked", linkId }));
+      // Nobody asks within a blink of that, and each look moves the service's clock on a little.
+      await ends.passes(3_000);
       return linkId;
     },
     /** What a person wrote and what the bot said, of each chat the engine has. */
@@ -325,7 +331,8 @@ export function atSlack(ends: Ends): Person {
   const pressed = new Map<string, Line>();
   let count = 0;
   let last = { channel: "", ts: "" };
-  const stamp = () => `${(world.now() / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
+  const stamp = (late = 0) =>
+    `${((world.now() - late) / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
 
   /** What Slack makes of all it was asked for. */
   const lines = (): Line[] => {
@@ -420,14 +427,18 @@ export function atSlack(ends: Ends): Person {
       await say(where, "here", {});
       await world.host.settled();
     },
-    async types(text, where = "own", { thread, file, again } = {}) {
+    async types(text, where = "own", { thread, file, again, late } = {}) {
       const files = file && [
         { id: "F0IN", user: ANA, name: file.name, mimetype: "text/plain", size: file.size },
       ];
       const { ts } = await say(
         where,
         text,
-        { ...(thread && { thread_ts: thread }), ...(files && { subtype: "file_share", files }) },
+        {
+          ...(thread && { thread_ts: thread }),
+          ...(files && { subtype: "file_share", files }),
+          ...(late && { ts: stamp(late) }),
+        },
         again,
       );
       return thread ?? ts;
@@ -624,8 +635,9 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
       await interact(CHANNELS[where], { type: 2, data });
     },
-    async types(text, where = "own", { thread, file, again } = {}) {
+    async types(text, where = "own", { thread, file, again, late } = {}) {
       const channel = CHANNELS[where];
+      const id = late && { id: idAt(world.now() - late) };
       if (way === "command") {
         const options = [
           { type: 3, name: "question", value: text },
@@ -633,16 +645,17 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
         ];
         const resolved = file && { attachments: { [fileOf(file).id]: fileOf(file) } };
         const data = { type: 1, name: "ask", options, ...(resolved && { resolved }) };
-        return interact(channel, { type: 2, data }, undefined, again);
+        return interact(channel, { type: 2, data, ...id }, undefined, again);
       }
       const attachments = file ? [fileOf(file)] : [];
       const message =
         where === "own"
-          ? server.direct(text, { attachments })
+          ? server.direct(text, { attachments, ...id })
           : server.message({
               content: `<@${ME}> ${text}`,
               channel_id: thread ?? channel,
               attachments,
+              ...id,
             });
       const one = gateway.happen("MESSAGE_CREATE", message);
       last = message;

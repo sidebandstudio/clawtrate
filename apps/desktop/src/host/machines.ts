@@ -1874,15 +1874,17 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       return null;
     };
     let found = null as KeyFound | null;
+    let dialled: EngineSocket | null = null;
     const dial = (address: string) => {
       found = null;
-      return way(address, itsKey ?? machine.kept?.key, (what) => {
+      dialled = way(address, itsKey ?? machine.kept?.key, (what) => {
         found = what;
         // Said of the latest dial alone, behind the forward the machine holds.
         if (machine.forward !== held) return;
         if (what !== null) machine.gaveUp = { why: "key", found: what };
         else if (machine.gaveUp?.why === "key") machine.gaveUp = null;
       });
+      return dialled;
     };
     const refused = (): MachineResult => (found === null ? CONNECT_FAILED : keyResult(found));
     let keyed = given && held.dial(given.link);
@@ -1902,10 +1904,14 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     let pairs = device === null && pairsOnPress;
     const own = machine.client;
     let ownWay = own && dials.get(own);
-    /** This try is over: the machine's own client waits on, for the next one. */
+    /**
+     * This try is over: the machine's own client waits on, for the next one. A dial still opening
+     * would have it sign in and send what waits, so that one ends here.
+     */
     const leave = (client: EngineClient) => {
-      if (client === own) dials.set(client, ownWay!);
-      else client.stop();
+      if (client !== own) return client.stop();
+      dials.set(client, ownWay!);
+      dialled?.close();
     };
     if (device !== null) {
       const { status, gatewayId } = own?.state.connection ?? {};
@@ -1936,6 +1942,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (pairs) {
       let paired: PairedDevice | null = null;
       let socket: EngineSocket | null = null;
+      /** Whether the code went out on the connection it has now. */
+      let sent = false;
+      /** This try is over: no other connection is made for the code. */
+      let over = false;
       const pairing = createEngineClient({
         pair: { code: given?.link.code ?? code, name: deviceName },
         onPaired: (session) => (paired = session),
@@ -1946,8 +1956,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           const opened = given ? (keyed ?? held.dial(given.link)!) : dial(address);
           socket = opened;
           keyed = undefined;
+          // Once paired it signs in instead, which ends the session a yes made meanwhile.
+          if (over && paired === null) opened.close();
           const send = opened.send.bind(opened);
-          let sent = false;
+          sent = false;
           opened.send = (data) => {
             // Its first words are the code, on each connection: an engine from before the wait is
             // told them twice.
@@ -1975,6 +1987,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         next = pairing;
         device = paired;
       } else if (outcome === "failed" || outcome in NOT_LET_IN) {
+        over = true;
+        // Still on its way there, as after a Cancel while `ssh` signs in: the code never goes.
+        if (!sent) pairing.pause();
         endMade(pairing, () => paired, held, socket);
         refresh();
         return outcome in NOT_LET_IN ? NOT_LET_IN[outcome as keyof typeof NOT_LET_IN] : refused();

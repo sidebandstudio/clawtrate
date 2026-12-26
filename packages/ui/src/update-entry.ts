@@ -125,7 +125,11 @@ export function updateEntry(
         "download",
         "plain",
         state.version,
-        downloadBlocked(s.install) && !misplacedLines(s.install)?.button ? "updates" : "panel",
+        (s.install.kind === "unavailable-in-this-build" &&
+          s.install.reason === "windows-registration-failed") ||
+          (downloadBlocked(s.install) && !misplacedLines(s.install)?.button)
+          ? "updates"
+          : "panel",
       );
     case "downloading": {
       if (state.received >= state.expected)
