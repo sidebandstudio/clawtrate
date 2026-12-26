@@ -822,19 +822,31 @@ it("#4187: the first use of an account in a request asks, once, and Allow for th
   expect(read(f)).toBe(2);
 });
 
-it("#5924: a calendar read whose times are wrong asks for no account, and one put right does", async () => {
+it("#5924: a calendar read whose times are wrong asks for no account and waits for none, and one put right asks", async () => {
   const { f, linked } = await atWork();
-  const day = { account: DESK, from: "2026-12-22", to: "2026-12-23" };
-  const { turnId } = f.ask(linked, [tool("read_calendar", day), calendar("again")]);
-  expect((await f.press(turnId, "allow_request")).id).toBe(f.asked);
+  const wrong = { from: "2026-12-22", to: "2026-12-23" };
+  const why = "Give from and to as ISO 8601 times";
+  const { turnId } = f.ask(linked, [
+    tool("read_calendar", { account: DESK, ...wrong }),
+    calendar("again"),
+  ]);
+  await f.card(turnId);
+  // The one with the wrong times is over before anyone is asked, and one beside the card too.
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(why),
+  });
+  const other = await readsToo(f, wrong);
+  expect(other.result.isError).toBe(true);
+  expect(JSON.stringify(other)).toContain(why);
+  await f.press(turnId, "allow_request");
   await f.over(turnId);
   expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed", "completed"]);
-  expect(f.calls(turnId)[0]!.detail).toContain("Give from and to as ISO 8601 times");
   expect([f.requests(turnId).length, read(f)]).toEqual([1, 1]);
 });
 
-it.each(["decline", "allow_request"])(
-  "#5924: an account answered %s once its address is another's is refused, in its own history",
+it.each(["decline", "allow_request", "a page"])(
+  "#5924: an account answered by %s once its address is another's is refused, in its own history",
   async (option) => {
     const { f, linked } = await atWork();
     const home = await f.connect(HOME);
@@ -844,9 +856,11 @@ it.each(["decline", "allow_request"])(
     const rename = f.db.prepare("UPDATE connections SET address = ? WHERE id = ?");
     rename.run("nobody@example.com", f.desk);
     rename.run(DESK, home);
-    await f.press(turnId, option);
+    // A web page read meanwhile closes the accounts, and the card with them.
+    if (option === "a page") f.answer(turnId, beside(f, turnId, WEB), "allow_once");
+    else await f.press(turnId, option);
     await f.over(turnId);
-    expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed"]);
+    expect(f.calls(turnId)[0]!.status).toBe("failed");
     expect(read(f)).toBe(0);
     const history = (connectionId: string) =>
       f.record.readers()["connection.log"]!({ connectionId });
@@ -932,27 +946,31 @@ it("#4187: Don't allow refuses every use for the rest of the request, sending to
   expect([read(f), f.fake.sent]).toEqual([0, []]);
 });
 
+/** One more calendar read of the session's own, beside whatever its turn does. */
+const readsToo = (f: Engine, days: object = {}) => {
+  const { bearerToken, url } = f.opened[0]!.toolServer!;
+  return fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${bearerToken}`,
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "read_calendar", arguments: { account: DESK, ...days } },
+    }),
+  }).then(async (response) => (await response.json()) as { result: { isError?: boolean } });
+};
+
 it("#4187: two uses at once ask once", async () => {
   const { f, linked } = await atWork();
   const { turnId } = f.ask(linked, asks("ls", "file_change", "notes.md"));
   await f.card(turnId);
   // Two calls of the session's own, side by side.
-  const { bearerToken, url } = f.opened[0]!.toolServer!;
-  const call = () =>
-    fetch(url, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${bearerToken}`,
-        "Content-Type": "application/json",
-        Accept: "application/json, text/event-stream",
-      },
-      body: JSON.stringify({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "tools/call",
-        params: { name: "read_calendar", arguments: { account: DESK } },
-      }),
-    }).then(async (response) => (await response.json()) as { result: { isError?: boolean } });
+  const call = () => readsToo(f);
   // A call that waits for the card listens to the record until its answer comes.
   const subscribe = f.record.subscribe.bind(f.record);
   const waiting = new Set<object>();
