@@ -254,7 +254,7 @@ for (const theme of ["dark", "light"] as const)
   test.describe(`settings frame, its controls ${theme}`, () => {
     test.use(contextFor(WIDE, theme));
 
-    test("#5506: the half in use is lighter than its bar, and a menu and a time stand out from their card", async ({
+    test("#5506: the half in use is lighter than its bar, and menus, times and the reply limit stand out on their cards", async ({
       page,
     }) => {
       const settings = await open(page, theme, "&languages=several");
@@ -278,6 +278,7 @@ for (const theme of ["dark", "light"] as const)
       for (const [name, control] of [
         ["Voice", ".voice-select"],
         ["Notifications", ".quiet-hours-time .input"],
+        ["General", ".turn-limit-field .input"],
       ] as const) {
         await go(name);
         // The times stand there while quiet hours are on.
