@@ -24,6 +24,7 @@ export const FACE = {
 };
 export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
+export const TEAM_NAME = "Canary Team";
 export const ANA = "U0ANA";
 
 export async function createWorld({
@@ -112,7 +113,7 @@ export async function createWorld({
       return made;
     },
     /** A person in Slack says yes: what Slack sends their browser back with. */
-    approve(user = ANA, team = TEAM, name = "Team", token = `xoxb-${team}`) {
+    approve(user = ANA, team = TEAM, name = TEAM_NAME, token = `xoxb-${team}`) {
       const code = `slack-code-${slack.codes.size}-${Math.random().toString(36).slice(2)}`;
       slack.codes.set(code, { team, name, user, token });
       return code;

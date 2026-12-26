@@ -22,6 +22,7 @@ import { tmpdir } from "node:os";
 import type { DesktopUpdates } from "../packages/core/src/desktop-updates.ts";
 import { join } from "node:path";
 import { captureHostState } from "../apps/desktop/test/update/host-state.ts";
+import { printPhases } from "../apps/desktop/test/update/screen-test-phases.ts";
 import { readSteps } from "../apps/desktop/test/update/screen-test-steps.ts";
 import { observeRefusal } from "../apps/desktop/test/update/refusal-observation.ts";
 import { stopElectron } from "../apps/desktop/test/update/stop-electron.ts";
@@ -232,6 +233,7 @@ const test = base.extend<{
       if (testInfo.status === testInfo.expectedStatus) {
         // So the log measures each PowerShell step on this machine (#577).
         const steps = readSteps(profile);
+        if (process.platform === "win32") printPhases(profile);
         if (steps) console.log("Update steps", JSON.stringify(steps));
       } else {
         // The failure's one capture, which printed its steps and the host's status.

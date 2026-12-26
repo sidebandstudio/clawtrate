@@ -1,0 +1,49 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Collapse sidebar"
+  - navigation "Settings":
+    - button "Back to chats"
+    - heading "Settings" [level=2]
+    - button "Search settings"
+    - group "Preferences":
+      - heading "Preferences" [level=3]
+      - button "General"
+      - button "Appearance"
+    - group "Bots":
+      - heading "Bots" [level=3]
+      - button "Providers"
+      - button "Usage"
+    - group "Access":
+      - heading "Access" [level=3]
+      - button "Connections"
+      - button "Allowed without asking"
+    - group "System":
+      - heading "System" [level=3]
+      - button "Computers"
+      - button "Updates"
+      - button "Advanced"
+  - status
+- separator "Sidebar width"
+- region "This Mac Your bots":
+  - button "Back to Computers": Computers
+  - heading "This Mac Your bots" [level=3]
+  - text: Bots work while this Mac is awake. Running
+  - button "Bring your bots over None found on this Mac yet"
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for this Mac.
+  - button "Try again"
+  - alert: Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
+  - button "Make a new key"
+  - text: Disconnects every phone and app from your bots on this Mac, this app too.
+  - button "Remove all phones and apps"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove this Mac from this app…"
+  - status
+- status

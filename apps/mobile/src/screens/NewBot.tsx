@@ -165,7 +165,7 @@ function NewBot({
   onImport?: () => void;
   onStack: boolean;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
@@ -653,7 +653,6 @@ function NewBot({
                 autoFocus={draft.name.length === 0 && !atAccessibilitySize}
                 placeholder="Name"
                 placeholderTextColor={c["text-faint"]}
-                keyboardAppearance={scheme}
                 value={draft.name}
                 onChangeText={(name) => setDraft({ name })}
                 returnKeyType="next"

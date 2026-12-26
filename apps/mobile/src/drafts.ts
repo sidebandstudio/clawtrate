@@ -99,8 +99,9 @@ export type Pressed = {
 
 /**
  * The words answer this question. Typed for a secret (`secret`), they never go as a message
- * while there are any, and live only while the app runs; `aside` holds the words the box held before, an ordinary draft that comes
- * back once the answer is done with (#5923). Emptied, an answer keeps only what it set aside.
+ * while there are any, and live only while the app runs; `aside` holds the words the box held
+ * before, an ordinary draft that comes back once the answer is done with (#5923). Emptied, an
+ * answer keeps only what it set aside.
  */
 type Answering = { answer: string; secret?: true; aside?: string };
 // Closing the preview is a choice about one question, even before the first word.

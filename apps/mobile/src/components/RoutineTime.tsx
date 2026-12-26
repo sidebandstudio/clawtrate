@@ -50,7 +50,7 @@ export function RoutineTime({
   editable: boolean;
   onChangeText: (value: string) => void;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const { fontScale } = useWindowDimensions();
   const reduce = useReduceMotion(true);
   const match = /^([01]?\d|2[0-3]):([0-5]\d)$/u.exec(value.trim());
@@ -134,7 +134,6 @@ export function RoutineTime({
           placeholder="08:00"
           placeholderTextColor={c["text-faint"]}
           keyboardType="numbers-and-punctuation"
-          keyboardAppearance={scheme}
           autoCorrect={false}
           editable={editable}
           selectTextOnFocus

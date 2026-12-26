@@ -29,7 +29,7 @@ export function BriefProposal({
 }) {
   const { send, session, redact, readOn } = useRuntime();
   const { connection, routines, transcripts } = useClawtrateState();
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const items = transcripts[taskKey]?.items;
   const connected =
     connection.status === "connected" &&
@@ -69,7 +69,6 @@ export function BriefProposal({
   const where = routine?.target === "isolated" ? "a new task" : "this chat";
   const field = {
     editable: !busy,
-    keyboardAppearance: scheme,
     autoCorrect: false,
     selectTextOnFocus: true,
     returnKeyType: "done" as const,

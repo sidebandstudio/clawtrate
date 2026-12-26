@@ -7,7 +7,7 @@ import { useId, useRef, useState, type MouseEvent } from "react";
 import { BACKGROUND_WORDS, drawnOf } from "../background-engine.ts";
 import { FailedNote } from "../BackgroundEngine.tsx";
 import { useBridge } from "../bridge.tsx";
-import { KEY_WORDS, MakeNewKey } from "../EngineKey.tsx";
+import { askedAgain, KEY_WORDS, MakeNewKey, type KeyStop } from "../EngineKey.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { problemLine, tailscaleLine, WIFI_WORDS } from "../ThisMacPhone.tsx";
 
@@ -21,7 +21,9 @@ export function letInFailedWords(way: LetInWay, answer: BackgroundEngineAnswer):
   if (answer.kind === "not-let-in") {
     if ("tailscale" in answer) return tailscaleLine(answer.tailscale, HERE);
     if (answer.wifi.kind !== "no-key") return problemLine(answer.wifi, HERE);
-    return answer.wifi.why === "gone" ? W.keyGone : W.keyUnreadable;
+    const { why, again }: KeyStop = answer.wifi;
+    if (why === "gone") return W.keyGone;
+    return again ? `${KEY_WORDS.again} ${W.keyUnreadable}` : W.keyUnreadable;
   }
   return way === "tailscale"
     ? tailscaleLine("refused", HERE)
@@ -74,12 +76,17 @@ export function LetPhonesIn({
   const letIn = (by: LetInWay) => {
     if (running.current) return;
     running.current = true;
+    const before = failed?.kind === "not-let-in" && "wifi" in failed ? failed.wifi : null;
     setPress({ way: by, failed: null });
     const settle = (answer: BackgroundEngineAnswer) => {
       // On: the engine's own word of it, a moment later, puts the code's row here.
       if (answer.kind === "done") return;
       running.current = false;
-      setPress(letInFailedWords(by, answer) === null ? null : { way: by, failed: answer });
+      const said =
+        answer.kind === "not-let-in" && "wifi" in answer
+          ? { ...answer, wifi: askedAgain(before, answer.wifi) }
+          : answer;
+      setPress(letInFailedWords(by, said) === null ? null : { way: by, failed: said });
     };
     bridge
       .invoke({ type: "backgroundEngineLetIn", drawn: drawnOf(engine), way: by })

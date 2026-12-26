@@ -4,7 +4,14 @@
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
 import { basename, dirname, isAbsolute, join, normalize, parse, sep } from "node:path";
-import { type Lookups, SYSTEM_LOOKUPS, sameEntry, systemPath } from "./paths.ts";
+import {
+  type Lookups,
+  pathReadings,
+  SYSTEM_LOOKUPS,
+  sameEntry,
+  systemPath,
+  windowsReadings,
+} from "./paths.ts";
 
 /** What the bot is told when it tries. */
 export const OWN_SETTINGS_RULE = "In asks-first mode you can't change your own settings files.";
@@ -35,9 +42,15 @@ export const OWN_SETTINGS: readonly (readonly string[])[] = [
   [".claude"],
 ];
 
-/** `path` with the user's home in place of its spelling at the start (`~`, `$HOME`). */
+/** How a command names the user's home at a path's start, on Windows by its shells' names too. */
+const HOME =
+  sep === "\\"
+    ? /^(?:~|\$HOME|\$\{HOME\}|%USERPROFILE%|\$env:USERPROFILE)(?=[\\/]|$)/iu
+    : /^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u;
+
+/** `path` with the user's home in place of its name at the start. */
 const atHome = (path: string, home: string | undefined): string =>
-  home === undefined ? path : path.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/u, () => home);
+  home === undefined ? path : path.replace(HOME, () => home);
 
 /**
  * Folders listed whole, by their place in the bot's folder: the folder itself, and everything in
@@ -133,11 +146,29 @@ export function fromFolder(cwd: string, path: string, home?: string): string {
   return isAbsolute(at) ? at : `${cwd}${sep}${at}`;
 }
 
-/** A command longer than this is not looked into: it is asked about as any command is. */
+/**
+ * A command longer than this is not looked into: it is asked about as any command is, and refused
+ * for a bot with rules that doesn't ask.
+ */
 export const COMMAND_MAX_CHARS = 16_384;
 
-/** The most look-ups one command's check makes; past them it is asked about as any command is. */
+/** The most look-ups one command's check makes; past them it is one too long to look into. */
 export const COMMAND_LOOKUPS = 4_096;
+/**
+ * The same for a bot that doesn't ask, which is refused what is past it. A command that writes an
+ * ordinary file of 12 KB takes up to 6,200, each word read from two folders, and up to 19,500 on
+ * Windows, where a word can be read in more ways. The slowest command known takes about 0.09 ms a
+ * look-up there, nearly two seconds in all: more would hold the engine up.
+ */
+export const COMMAND_LOOKUPS_UNASKED = sep === "\\" ? 20_480 : 8_192;
+
+/**
+ * How much longer than the bot's own folder a path may be to be followed part by part: each part
+ * costs look-ups. Linux opens no path past 4,096 characters and a Mac none past 1,024. Windows opens
+ * longer ones than 512, but no ordinary spelling is that long, and a command full of them would hold
+ * the engine up.
+ */
+const PATH_MAX_CHARS = sep === "\\" ? 512 : process.platform === "darwin" ? 1_024 : 4_096;
 
 /** What a command's check found: a word naming a listed place, none, or too much to look into. */
 export type CommandCheck = "named" | "none" | "unchecked";
@@ -287,20 +318,25 @@ export class OwnSettings {
    * resolved (`systemPath`), or as spelled, its `.` and `..` taken from the text, then resolved, as
    * a program that tidies a path first would write it. In a folder listed whole also as spelled
    * alone, links not followed, so a link in it to a file elsewhere is in it too. A folder on the
-   * way counts by the file system's id as well as by name (`spelledAs`).
+   * way counts by the file system's id as well as by name (`spelledAs`). On Windows it holds for
+   * every place the path can mean there (`pathReadings`). One that starts with a name of the user's
+   * home (`~`) is read there and as written. A reading over `PATH_MAX_CHARS` is left out.
    */
   path(given: string, cwd = this.#folder, look: Lookups = this.#look): boolean {
-    const path = fromFolder(cwd, given, this.#userHome);
-    const tidied = normalize(path);
-    for (const spelling of new Set([path, tidied])) {
-      const at = systemPath(spelling, look);
+    const longest = Math.max(this.#folder.length, this.#home.length) + PATH_MAX_CHARS;
+    const readings = this.#homed(given)
+      .flatMap((path) => pathReadings(path, cwd))
+      .filter((reading) => reading.length <= longest);
+    for (const reading of readings) {
+      const at = systemPath(reading, look);
       if (this.#places.some((place) => sameEntry(spelledAs(at, place, look), place, look)))
         return true;
       if (this.#wholes.some(({ place }) => within(spelledAs(at, place, look), place, look)))
         return true;
     }
+    const tidied = readings.filter((reading) => normalize(reading) === reading);
     return this.#wholes.some(({ written }) =>
-      within(spelledAs(tidied, written, look), written, look),
+      tidied.some((reading) => within(spelledAs(reading, written, look), written, look)),
     );
   }
 
@@ -310,9 +346,12 @@ export class OwnSettings {
    */
   covers(path: string): boolean {
     if (this.path(path)) return true;
-    const at = systemPath(normalize(fromFolder(this.#folder, path, this.#userHome)), this.#look);
+    const ats = [
+      normalize(fromFolder(this.#folder, path, this.#userHome)),
+      ...windowsReadings(atHome(path, this.#userHome), this.#folder),
+    ].map((reading) => systemPath(reading, this.#look));
     for (let up = this.#home; ; up = dirname(up)) {
-      if (sameEntry(at, up, this.#look)) return true;
+      if (ats.some((at) => sameEntry(at, up, this.#look))) return true;
       if (dirname(up) === up) return false;
     }
   }
@@ -325,15 +364,18 @@ export class OwnSettings {
    * part, and every word read from a folder listed whole or in one, as any name may be in it. Each
    * path is looked at once in a command, so a word costs about as many look-ups as it has parts. A
    * command over `COMMAND_MAX_CHARS`, or one needing more than `COMMAND_LOOKUPS` look-ups, is not
-   * looked into. One that reaches a listed place without naming it is not caught: it is put to the
-   * person as any command is. A working computer's check reads more of each word (`#reaches`).
+   * looked into; for a bot that doesn't ask the bound is `COMMAND_LOOKUPS_UNASKED`. One that
+   * reaches a listed place without naming it is not caught: it is put to the person as any command
+   * is, or runs for a bot that doesn't ask. A working computer's check reads more of each word
+   * (`#reaches`).
    */
   command(command: string, cwds: readonly string[]): CommandCheck {
     if (command.length > COMMAND_MAX_CHARS) return "unchecked";
+    const most = this.#wholes.length === 0 ? COMMAND_LOOKUPS_UNASKED : COMMAND_LOOKUPS;
     let used = 0;
     const spend = () => {
       used += 1;
-      if (used > COMMAND_LOOKUPS) throw SPENT;
+      if (used > most) throw SPENT;
     };
     const look = remembered({
       entry: (path) => {
@@ -490,10 +532,18 @@ export class OwnSettings {
    * in a folder listed whole, is checked whole, as any name may be in such a folder.
    */
   #wordNames(word: string, cwd: string, inWhole: ReadonlySet<string>, look: Lookups): boolean {
-    const path = fromFolder(cwd, word, this.#userHome);
-    return (this.#wholes.length > 0 && PARTED.test(word)) || inWhole.has(cwd)
-      ? this.path(path, cwd, look)
-      : this.#named(path, look);
+    if ((this.#wholes.length > 0 && PARTED.test(word)) || inWhole.has(cwd))
+      return this.path(word, cwd, look);
+    const paths = this.#homed(word).flatMap((path) => [
+      fromFolder(cwd, path),
+      ...windowsReadings(path, cwd),
+    ]);
+    return [...new Set(paths)].some((path) => this.#named(path, look));
+  }
+
+  /** `path` as written and, where it starts with a name of the user's home, from there. */
+  #homed(path: string): string[] {
+    return [...new Set([path, atHome(path.trim(), this.#userHome)])];
   }
 
   /** Those of `folders` that are a folder listed whole or in one, each looked at once. */
@@ -514,8 +564,10 @@ export class OwnSettings {
   }
 }
 
+const WINDOWS = sep === "\\";
+
 /** A word of more than one part: it holds a separator, where Windows takes both. */
-const PARTED = sep === "\\" ? /[\\/]/u : /\//u;
+const PARTED = WINDOWS ? /[\\/]/u : /\//u;
 
 /** Where a word ends in a command, outside quotes. */
 const BREAK = /[\s;|&<>()`]/u;
@@ -523,13 +575,42 @@ const BREAK = /[\s;|&<>()`]/u;
 /** How deep quoted text is read again as a command, as in `sh -c '…'`. */
 const QUOTED_DEPTH = 2;
 
+/** The option in front of the path it is given, as in `-Path:notes.txt`. */
+const OPTION = /^[-/]{1,2}[\w-]+:(?=.)/su;
+
+/** What Windows' shells escape with, and a `^` that joins two lines. */
+const ESCAPES = /\^\r?\n|[`^]/gu;
+
 /**
  * The words of a command's text that could name a path: split at spaces and the shell's
  * operators, quotes taken off and escapes applied (each word also as written with its backslashes,
  * for a Windows path), the part after a word's first `=`, and the words of each quoted part read
- * again as a command. Nothing is expanded or understood: a word is only a spelling to look up.
+ * again as a command. On Windows also what follows an option's `:`, each part of a word parted at
+ * its commas, braces and `+`, and the words without the `^` or the backtick its shells escape with,
+ * a `^` joining two lines. And read once more with each `\` as part of a path, as its shells take
+ * it, so a folder's last `\` holds neither the space nor the quote behind it; there a quote behind a
+ * backtick is no quote. Nothing is expanded or understood: a word is only a spelling to look up.
  */
-export const commandWords = (command: string): string[] => [...new Set(shellWords(command).flat())];
+export function commandWords(command: string): string[] {
+  const words = shellWords(command).flat();
+  if (!WINDOWS) return [...new Set(words)];
+  const plain = slashed(command).replace(/`["']/gu, "");
+  const readings = [command.replace(ESCAPES, ""), plain, plain.replace(ESCAPES, "")];
+  // What each reading adds comes after the words before it, so it takes no look-up from them. One
+  // that differs in its slashes alone is the same path.
+  const known = new Set(words.map(slashed));
+  for (const word of [...new Set(readings)].flatMap((each) => shellWords(each).flat())) {
+    if (known.has(slashed(word))) continue;
+    known.add(slashed(word));
+    words.push(word);
+  }
+  const listed = words.flatMap((word) => [word, ...word.split(",")]);
+  const braced = listed.flatMap((word) => word.split(/[{}]/u));
+  const added = [...listed, ...braced].flatMap((word) => word.split("+"));
+  // The parts at braces and `+` come last, so they take no look-up from a word before them.
+  const more = [...listed, ...braced, ...added].filter(Boolean);
+  return [...new Set(more.flatMap((each) => [each, each.replace(OPTION, "")]))];
+}
 
 /** The words of `commandWords` in order, each with its spellings, then each quoted part's. */
 function shellWords(command: string, depth = 0): string[][] {
