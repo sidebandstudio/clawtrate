@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
   ENGINE_TICKET,
@@ -34,7 +36,22 @@ import type { Brief, BriefSummary, Message } from "../src/wire/frames.ts";
 import { readLine } from "../src/briefs/commands.ts";
 import { handBrief } from "../src/briefs/state.ts";
 import { pushKindOf } from "../src/devices/push.ts";
-import { EMPTY_BRIEF_MIGRATION, migrateTo, openDatabase } from "../src/schema.ts";
+import { RECORD } from "../src/record-copy.ts";
+import {
+  backFromNewer,
+  clearAttempt,
+  markOpened,
+  OPENED_KEY,
+  openForStart,
+  takeHomeLock,
+} from "../src/record-switch.ts";
+import {
+  EMPTY_BRIEF_MIGRATION,
+  migrateTo,
+  openDatabase,
+  RecordTooNewError,
+  SCHEMA_VERSION,
+} from "../src/schema.ts";
 import {
   BEFORE_HANDOFFS_WITHOUT_ROUTINE,
   BEFORE_PUBLISHED_BRIEFS,
@@ -1503,6 +1520,82 @@ function desk() {
   };
 }
 
+const ROUTINE_TABLES = ["check_ins", "check_in_runs"];
+
+/** What the routine tables hold: each column, key and index, and every row. */
+function routineTables(db: DatabaseSync) {
+  return ROUTINE_TABLES.map((table) => ({
+    table,
+    columns: db.prepare(`PRAGMA table_info("${table}")`).all(),
+    keys: db.prepare(`PRAGMA foreign_key_list("${table}")`).all(),
+    // An automatic index is named for the table it was made with, so it is compared by what it holds.
+    indexes: (
+      db.prepare(`PRAGMA index_list("${table}")`).all() as {
+        name: string;
+        unique: number;
+        origin: string;
+        partial: number;
+      }[]
+    )
+      .map(({ name, unique, origin, partial }) => ({
+        ...(!name.startsWith("sqlite_") && { name }),
+        unique,
+        origin,
+        partial,
+        columns: db.prepare(`PRAGMA index_info("${name}")`).all(),
+      }))
+      .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
+    rows: db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all(),
+  }));
+}
+
+/** Two routines and their history at the schema before `EMPTY_BRIEF_MIGRATION`, and what they hold. */
+function seedRoutines(db: DatabaseSync) {
+  migrateTo(db, EMPTY_BRIEF_MIGRATION - 1);
+  db.exec(`INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, task_id,
+        enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by,
+        source_id, created_at, started_by_task, chain_depth, removed_at, change_id, purpose,
+        reads_json, deliver_json, chain_json, undo_json, person_id, allowed, asked_for,
+        week_skipped_slot, unproven, skipped_daily, kept_for)
+      VALUES
+        ('brief', 'bot-1', 'Morning', 'Write my brief.',
+          '{"kind":"cron","expression":"30 7 * * 1-5","timeZone":"UTC"}', 'one-task', 'chat-1',
+          1, NULL, 172800000, 86400000, 'sent', NULL, 'person', NULL, 1000, NULL, 0, NULL,
+          'change-1', 'brief', '[{"kind":"tasks"},{"kind":"overnight"}]',
+          '{"chat":true,"phone":true}', NULL, NULL, 'person-1', 'owner', 1, NULL, 0, 0, NULL),
+        ('digest', 'bot-2', 'Digest', 'Sum up the day.',
+          '{"kind":"every","everyMs":3600000}', 'new-task', NULL, 0, 'person', NULL, 90000000,
+          'skipped-run-limit', 'Its bot had used its 20 runs for the day.', 'bot', 'import-7',
+          2000, 'task-0', 2, 95000000, 'change-2', 'digest', '[{"kind":"questions"}]',
+          '{"chat":true,"phone":false}', '{"from":"brief","depth":2}', '{"enabled":true}',
+          'person-2', 'operate', 0, 604800000, 1, 1, 'person-3')`);
+  db.exec(`INSERT INTO check_in_runs (id, check_in_id, slot, fired_at, task_id, turn_id,
+        status, reason)
+      VALUES
+        ('run-1', 'brief', 86400000, 86400050, 'chat-1', 'turn-1', 'sent', NULL),
+        ('run-2', 'brief', 82800000, 82800000, NULL, NULL, 'skipped-busy',
+          'Its last run has not finished.'),
+        ('run-3', 'digest', 90000000, 90000000, NULL, NULL, 'skipped-run-limit',
+          'Its bot had used its 20 runs for the day.'),
+        ('run-4', 'digest', 86400000, 86400100, 'task-9', 'turn-9', 'failed',
+          'This bot no longer exists.')`);
+  // Every column holds a value other than its default in some row, so none is left unchecked.
+  for (const table of ROUTINE_TABLES)
+    for (const { name, dflt_value } of db.prepare(`PRAGMA table_info("${table}")`).all() as {
+      name: string;
+      dflt_value: string | null;
+    }[])
+      expect(
+        db
+          .prepare(
+            `SELECT 1 FROM "${table}" WHERE "${name}" IS NOT NULL AND "${name}" IS NOT ${dflt_value ?? "NULL"}`,
+          )
+          .get(),
+        `${table}.${name}`,
+      ).toBeDefined();
+  return routineTables(db);
+}
+
 describe("a scheduled brief that skips empty mornings", () => {
   function morning(skipEmpty = true, reads = [...ALL_READS, { kind: "routines" }]) {
     const e = desk();
@@ -1572,87 +1665,77 @@ describe("a scheduled brief that skips empty mornings", () => {
 
   it("#5962: the upgrade keeps every value, column, key and index of existing routines and their history", () => {
     const path = recordPath();
-    const tables = ["check_ins", "check_in_runs"];
-    const shape = (db: DatabaseSync) =>
-      tables.map((table) => ({
-        table,
-        columns: db.prepare(`PRAGMA table_info("${table}")`).all(),
-        keys: db.prepare(`PRAGMA foreign_key_list("${table}")`).all(),
-        // An automatic index is named for the table it was made with, so it is compared by what it holds.
-        indexes: (
-          db.prepare(`PRAGMA index_list("${table}")`).all() as {
-            name: string;
-            unique: number;
-            origin: string;
-            partial: number;
-          }[]
-        )
-          .map(({ name, unique, origin, partial }) => ({
-            ...(!name.startsWith("sqlite_") && { name }),
-            unique,
-            origin,
-            partial,
-            columns: db.prepare(`PRAGMA index_info("${name}")`).all(),
-          }))
-          .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b))),
-        rows: db.prepare(`SELECT * FROM "${table}" ORDER BY rowid`).all(),
-      }));
     const old = new DatabaseSync(path);
     let before;
     try {
-      migrateTo(old, EMPTY_BRIEF_MIGRATION - 1);
-      old.exec(`INSERT INTO check_ins (id, bot_id, name, text, schedule_json, target, task_id,
-          enabled, paused_reason, next_run_at, last_run_at, last_status, last_error, made_by,
-          source_id, created_at, started_by_task, chain_depth, removed_at, change_id, purpose,
-          reads_json, deliver_json, chain_json, undo_json, person_id, allowed, asked_for,
-          week_skipped_slot, unproven, skipped_daily, kept_for)
-        VALUES
-          ('brief', 'bot-1', 'Morning', 'Write my brief.',
-            '{"kind":"cron","expression":"30 7 * * 1-5","timeZone":"UTC"}', 'one-task', 'chat-1',
-            1, NULL, 172800000, 86400000, 'sent', NULL, 'person', NULL, 1000, NULL, 0, NULL,
-            'change-1', 'brief', '[{"kind":"tasks"},{"kind":"overnight"}]',
-            '{"chat":true,"phone":true}', NULL, NULL, 'person-1', 'owner', 1, NULL, 0, 0, NULL),
-          ('digest', 'bot-2', 'Digest', 'Sum up the day.',
-            '{"kind":"every","everyMs":3600000}', 'new-task', NULL, 0, 'person', NULL, 90000000,
-            'skipped-run-limit', 'Its bot had used its 20 runs for the day.', 'bot', 'import-7',
-            2000, 'task-0', 2, 95000000, 'change-2', 'digest', '[{"kind":"questions"}]',
-            '{"chat":true,"phone":false}', '{"from":"brief","depth":2}', '{"enabled":true}',
-            'person-2', 'operate', 0, 604800000, 1, 1, 'person-3')`);
-      old.exec(`INSERT INTO check_in_runs (id, check_in_id, slot, fired_at, task_id, turn_id,
-          status, reason)
-        VALUES
-          ('run-1', 'brief', 86400000, 86400050, 'chat-1', 'turn-1', 'sent', NULL),
-          ('run-2', 'brief', 82800000, 82800000, NULL, NULL, 'skipped-busy',
-            'Its last run has not finished.'),
-          ('run-3', 'digest', 90000000, 90000000, NULL, NULL, 'skipped-run-limit',
-            'Its bot had used its 20 runs for the day.'),
-          ('run-4', 'digest', 86400000, 86400100, 'task-9', 'turn-9', 'failed',
-            'This bot no longer exists.')`);
-      // Every column holds a value other than its default in some row, so none is left unchecked.
-      for (const table of tables)
-        for (const { name, dflt_value } of old.prepare(`PRAGMA table_info("${table}")`).all() as {
-          name: string;
-          dflt_value: string | null;
-        }[])
-          expect(
-            old
-              .prepare(
-                `SELECT 1 FROM "${table}" WHERE "${name}" IS NOT NULL AND "${name}" IS NOT ${dflt_value ?? "NULL"}`,
-              )
-              .get(),
-            `${table}.${name}`,
-          ).toBeDefined();
-      before = shape(old);
+      before = seedRoutines(old);
     } finally {
       old.close();
     }
     const migrated = openDatabase(path);
     try {
-      expect(shape(migrated)).toEqual(before);
+      expect(routineTables(migrated)).toEqual(before);
       expect(migrated.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
     } finally {
       migrated.close();
     }
+  });
+
+  it("#5962: going back puts back the copy made before the upgrade, and the version before refuses the upgraded record untouched", () => {
+    const reads = EMPTY_BRIEF_MIGRATION - 1;
+    const home = join(tempDir("brief-back-"), "h");
+    mkdirSync(home, { recursive: true, mode: 0o700 });
+    const path = join(home, RECORD);
+    writeFileSync(path, "", { mode: 0o600 });
+    const old = new DatabaseSync(path);
+    let before;
+    try {
+      before = seedRoutines(old);
+      // Opened to apps by the release before, as a person who updates has it.
+      old.prepare("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(OPENED_KEY, reads);
+    } finally {
+      old.close();
+    }
+    const at = (file: string) => {
+      const db = new DatabaseSync(file, { readOnly: true });
+      try {
+        const { value } = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get()!;
+        return { schema: Number(value), tables: routineTables(db) };
+      } finally {
+        db.close();
+      }
+    };
+    // The version before, run as one of this build, as an update's way back runs it.
+    const back = (now: number) => {
+      const lock = takeHomeLock(home);
+      try {
+        return backFromNewer(home, { version: "1.0.0", now, reads }, lock);
+      } finally {
+        lock.release();
+      }
+    };
+    const first = openForStart(home, { version: "2.0.0", now: 1 });
+    try {
+      if (first.mode !== "closed") throw new Error(`Expected a migrating start, not ${first.mode}`);
+      expect(at(join(home, first.attempt.copy))).toEqual({ schema: reads, tables: before });
+    } finally {
+      first.db.close();
+      first.lock.release();
+    }
+    // That start never came up: the version before puts the copy back.
+    expect(back(2)).toBe("restored");
+    expect(at(path)).toEqual({ schema: reads, tables: before });
+    const second = openForStart(home, { version: "2.0.0", now: 3 });
+    try {
+      markOpened(second.db, SCHEMA_VERSION);
+      clearAttempt(home);
+    } finally {
+      second.db.close();
+      second.lock.release();
+    }
+    const bytes = readFileSync(path);
+    expect(() => back(4)).toThrow(RecordTooNewError);
+    expect(readFileSync(path)).toEqual(bytes);
   });
 
   it("#5962: ignores work and routines outside the selected sources", () => {
