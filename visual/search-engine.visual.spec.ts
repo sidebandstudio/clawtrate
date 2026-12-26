@@ -410,6 +410,9 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(chat).toContainText("Otto · Settled");
       const message = palette.getByRole("option", { name: `Message in ${title}, settled, from` });
       await expect(message).toContainText("Otto · Settled");
+      await expect(palette.getByTestId("search-announcer")).toHaveText(
+        "7 results: 2 tasks, 5 messages.",
+      );
       await settle(page);
       await expect(page).toHaveScreenshot(`search-engine-settled-dark-${size.name}.png`);
       await chat.click();
