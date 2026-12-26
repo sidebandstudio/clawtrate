@@ -129,13 +129,16 @@ async function drawn({ run: more, on, item, later = [], now = NOW, refuse, other
         .map((node) => spaced(textOf(node))),
     press: (name: string) =>
       act(async () => {
-        const button = buttons().find((node) => spaced(textOf(node)) === name)!;
+        const button = buttons().find(
+          (node) => spaced(textOf(node)) === name || node.props["aria-label"] === name,
+        )!;
         (button.props.onClick as () => void)();
       }),
   };
 }
 
 const TRY = "Try again at 7:20 PM";
+const CLOSE = "Dismiss this error";
 
 describe("a message sent again at its plan's reset", () => {
   it("#5276: the used-up card offers it, and a press sends no message now", async () => {
@@ -153,6 +156,17 @@ describe("a message sent again at its plan's reset", () => {
     expect(card.sent).toEqual([
       { type: "sendAtReset", key: "chat-1", runId: "run-1", cancel: true },
     ]);
+  });
+
+  it("#5899: with its card closed, the line in its place still says when it goes", async () => {
+    // Recorded before turns named their subscription: the ordinary card, which can be closed.
+    const { subscription: _, ...unnamed } = error;
+    const waiting = { error: unnamed, atReset: { at: RESET, state: "waiting" as const } };
+    const card = await drawn({ run: waiting });
+    expect(card.names()).toContain("Cancel");
+    await card.press(CLOSE);
+    expect(card.sent).toEqual([]);
+    expect(card.names()).toEqual([expect.stringMatching(/. · Trying again at 7:20 PM$/)]);
   });
 
   it("#5276: a move to another plan can be made while it waits; then nothing waits and Try again stands", async () => {

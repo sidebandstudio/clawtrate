@@ -172,6 +172,9 @@ export function engineClient(
     showsServiceWaits: true,
     // Keep recently visited chats ready for instant reopening via incremental `after` follow.
     cacheClosedTasks: 16,
+    // A connection that dies but looks open, after a network change, is let go and dialled again
+    // instead of waiting for its close; a message cut off by it goes again then (#5864).
+    liveness: true,
   });
   // A saved address can come to point at another machine. Never publish its welcome
   // to the session, even if it accepts the same device credential.
