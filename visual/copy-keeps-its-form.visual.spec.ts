@@ -195,6 +195,36 @@ test.describe("copy keeps its form", () => {
     expect(form).not.toMatch(/Source|Open larger|Sequence diagram between/);
   });
 
+  test("#1633: a selection ending on a diagram keeps its label in both forms", async ({ page }) => {
+    await openFixture(page, `scene=artifact-diagram&${OTTO_DISK}&panel=closed`, "dark");
+    const message = page.locator(".msg-unit .md").filter({ hasText: "Like this:" });
+    const picture = message.locator(".md-diagram img");
+    await expect(picture).toBeVisible();
+    const { partial, whole } = await picture.evaluate((image) => {
+      const md = image.closest("[data-markdown]")!;
+      const copyThrough = (end: Element) => {
+        const range = document.createRange();
+        range.setStart(md, 0);
+        range.setEndAfter(end);
+        const selection = window.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        const data = new DataTransfer();
+        md.dispatchEvent(
+          new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+        );
+        return { plain: data.getData("text/plain"), form: data.getData("text/html") };
+      };
+      return { partial: copyThrough(image), whole: copyThrough(md.lastElementChild!) };
+    });
+    const label = "Sequence diagram between Person, App and Gateway";
+    expect(partial.plain.trim()).toBe(`Like this:\n\n${label}`);
+    expect(partial.form).toBe(`<p>Like this:</p><p>${label}</p>`);
+    expect(whole.plain).toBe(`Like this:\n\n${label}\nAnd the report:`);
+    expect(whole.form).toContain("<pre><code>sequenceDiagram");
+    expect(whole.form).not.toContain(label);
+  });
+
   test("F-641: what isn't a plain kind never reaches the clean form: a script, a style, a handler, pictures, a frame, a bad address, a nested table, a direction control", async ({
     page,
   }) => {

@@ -295,8 +295,14 @@ function fromDom(node: Node, inCell = false): string {
   inTime();
   const name = node.tagName.toUpperCase();
   const inner = () => [...node.childNodes].map((child) => fromDom(child, inCell)).join("");
-  // A picture is its text alternative. (A diagram's picture is in a button, never copied; its
-  // source, drawn as code under it, is what a selection of it gives.)
+  // A whole diagram gives its source. A drag that ends on the picture stops before the
+  // source, so keep the picture's label without copying its button.
+  if (name === "FIGURE" && node.classList.contains("md-diagram")) {
+    const source = inner();
+    if (source) return source;
+    const alt = node.querySelector(".md-diagram-open img")?.getAttribute("alt");
+    return alt ? tag("p", textOf(alt)) : "";
+  }
   if (name === "IMG") {
     const alt = node.getAttribute("alt");
     return alt ? textOf(alt) : "";
@@ -355,7 +361,8 @@ export function plainOfSelection(selection: Selection): string {
       : [];
   const stand = pictures.map((img) => {
     const text = img.ownerDocument.createTextNode(img.getAttribute("alt")!);
-    img.after(text);
+    // A range ending just after the picture would leave text inserted there outside it.
+    img.before(text);
     return text;
   });
   try {
