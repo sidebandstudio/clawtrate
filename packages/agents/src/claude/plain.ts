@@ -8,11 +8,11 @@
 //
 // Nothing here is kept from one look to the next, so each look sees what is there then.
 
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FOLDER_PARTS, type FolderPart } from "../adapter.ts";
+import { homeOf } from "../paths.ts";
 import { folderInstructions, givenRules, rulesTogether, type GivenRules } from "./given.ts";
 
 /** What `.claude` may hold: words for the bot, and what Claude Code writes there and doesn't load. */
@@ -141,9 +141,38 @@ async function textIsPlain(
   }
 }
 
+/** Archiving a skill on Windows leaves its junction in place for a later restore. */
+async function missingOwnSkill(path: string, look: Look): Promise<boolean> {
+  const name = basename(path);
+  const skills = join(look.root, "skills");
+  if (!(await lstat(path)).isSymbolicLink()) return false;
+  const target = await readlink(path);
+  // The engine may have reached the bot through a short name or another path to its parent.
+  return (
+    isAbsolute(target) &&
+    basename(target) === name &&
+    (await realpath(dirname(path))) === join(look.root, ".claude", "skills") &&
+    (await lstat(skills)).isDirectory() &&
+    (await realpath(dirname(target))) === skills &&
+    (await entryAt(join(skills, name))) === undefined
+  );
+}
+
 /** A skill's folder: its `SKILL.md`, and no plugin's own description beside it. */
 async function skillIsPlain(path: string, look: Look): Promise<boolean> {
-  const real = await inside(path, look);
+  let real: string | undefined;
+  try {
+    real = await inside(path, look);
+  } catch (error) {
+    if (
+      process.platform === "win32" &&
+      (error as NodeJS.ErrnoException).code === "ENOENT" &&
+      (await missingOwnSkill(path, look))
+    ) {
+      return true;
+    }
+    throw error;
+  }
   if (real === undefined || !(await lstat(real)).isDirectory()) return false;
   const names = await namesIn(real, look);
   if (names.some((name) => /^\.claude/iu.test(name))) return false;
@@ -212,7 +241,7 @@ async function upFrom(folder: string, homes: readonly string[]): Promise<Set<str
 
 /** The person's home in `env`, as given and by where it leads. */
 async function homesOf(env: Readonly<Record<string, string>>): Promise<string[]> {
-  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  const home = homeOf(env);
   return [home, await realpath(home).catch(() => home)];
 }
 
