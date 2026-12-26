@@ -166,6 +166,40 @@ describe("the skills bots share, through the bridge", () => {
     expect(left.own).toMatchObject([{ botId: otto, name: "tide" }]);
   });
 
+  it("#6067: Settings and comparison agree on a skill with a byte order mark", async () => {
+    const { me, home, ada, otto, add, list, now } = await twoBots();
+    await add(ada, "tide", "Ask which harbor.");
+    // A Windows editor saved the file as UTF-8 with a byte order mark before it was shared.
+    const head = '\ufeff---\r\nname: tide\r\ndescription: "Reads the tide."\r\n---\r\n\r\n';
+    const original = { description: "Reads the tide.", text: "Ask which harbor.\r\n" };
+    writeFileSync(join(home, "bots", ada, "skills", "tide", "SKILL.md"), head + original.text);
+    const { skillId, versionId } = await me.apply({
+      type: "shareSkill",
+      ...{ name: "tide", from: { botId: ada }, botIds: [otto], stamp: now() },
+    });
+    const { hash } = await me.apply({ type: "readBotSkill", botId: ada, name: "tide" });
+    await me.apply({
+      type: "saveBotSkill",
+      ...{ botId: ada, name: "tide", hash, description: original.description, stamp: now() },
+      text: "Ask which day.",
+    });
+    const [listed] = (await list()).shared;
+    expect(listed).toMatchObject({
+      description: original.description,
+      bots: [{ botId: ada, changed: true }, { botId: otto, changed: false }],
+    });
+    expect(await me.apply({ type: "readSharedSkill", skillId })).toMatchObject(original);
+    const shared = await me.apply({ type: "readSkillFiles", of: { skillId, versionId } });
+    expect(shared.hash).toBe(listed!.hash);
+    expect(shared.main).toMatchObject({ ...original, rest: "name: tide", head });
+    const copy = await me.apply({ type: "readSkillFiles", of: { skillId, botId: ada } });
+    expect(copy.main).toMatchObject({
+      description: original.description,
+      rest: "name: tide",
+      text: "Ask which day.\n",
+    });
+  });
+
   it("#4321: what a bot changed for itself is read beside the shared one, made the shared one as it was read, and undone", async () => {
     const { me, ada, otto, add, list, now } = await twoBots();
     await add(ada, "tide", "Ask which harbor.\n");
