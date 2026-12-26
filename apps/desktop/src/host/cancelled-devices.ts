@@ -63,6 +63,10 @@ export async function revokeCancelled(
 
 const hash = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 32);
 
+/** The device hash, optionally followed by the UUID of an interrupted write. */
+const REMOVAL =
+  /^[a-f0-9]{32}(?:\.[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})?$/;
+
 /** One sealed file per cancellation, so another computer's try never rewrites it. */
 export function cancelledDevices(path: string, box: SecretBox | null) {
   // Bound: one per cancelled device that hasn't been sealed yet, with at most one write each.
@@ -123,12 +127,19 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
       if (box) {
-        for (const name of await readdir(dirname(path)).catch(() => []))
-          if (name.startsWith(start) && /^[a-f0-9]{32}$/.test(name.slice(start.length)))
+        const files = await readdir(dirname(path), { withFileTypes: true }).catch(() => []);
+        for (const file of files) {
+          const { name } = file;
+          if (file.isFile() && name.startsWith(start) && REMOVAL.test(name.slice(start.length)))
             names.add(name);
+        }
       }
       for (const name of names) {
         if (signal.aborted) return;
+        // One app owns this data folder. A temporary file outside its live writes may be
+        // complete if the previous run stopped just before rename. Verify it like the final file.
+        const final = name.slice(0, start.length + 32);
+        if (name !== final && writes.has(final)) continue;
         try {
           let entry = held.get(name);
           if (entry) seal(name, entry);
@@ -141,11 +152,14 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
               !PIN_PATTERN.test(entry.key) ||
               typeof entry.token !== "string" ||
               typeof entry.deviceId !== "string" ||
-              file(entry) !== name
+              file(entry) !== final
             )
               continue;
           }
-          if (await revokeCancelled(entry, dial, waitMs, signal, true)) await forget(entry);
+          if (await revokeCancelled(entry, dial, waitMs, signal, true)) {
+            if (name === final) await forget(entry);
+            else await rm(at(name), { force: true });
+          }
         } catch {
           // Keep it for the next connection. This one can still go ahead.
         }

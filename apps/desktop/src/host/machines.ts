@@ -1742,6 +1742,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (quitLimit.signal.aborted) end();
       else check();
     });
+    // A late yes can arrive long before the socket acknowledges the close. Seal it while
+    // the quit still has time, even if the socket takes the rest of that wait.
+    const remember = () => {
+      const made = device();
+      if (!made || !key) return;
+      const entry = { engineId, key, deviceId: made.id, token: made.token };
+      cancelled.remember(entry);
+      return entry;
+    };
+    let entry = remember();
+    const stopSaving = pairing.store.subscribe(() => {
+      entry ??= remember();
+    });
     const over = heard
       .then(async () => {
         const waiting = waitsForYes(pairing);
@@ -1757,20 +1770,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           await Promise.race([closeWait(pairing, socket, revokeWaitMs), quitWaited.promise]);
           pairing.stop();
         }
-        const made = device();
-        if (!made || !key) {
-          if (!waiting) await letGo(pairing, made?.id ?? "", null);
+        if (!entry) {
+          if (!waiting) await letGo(pairing, device()?.id ?? "", null);
           return;
         }
-        const entry = { engineId, key, deviceId: made.id, token: made.token };
-        // Start sealing now. A quit can use up its whole wait on the removal itself.
-        cancelled.remember(entry);
         const removed = waiting
           ? await revokeCancelled(entry, dial, revokeWaitMs, quitLimit.signal).catch(() => false)
-          : await letGo(pairing, made.id, null);
+          : await letGo(pairing, entry.deviceId, null);
         if (removed) cancelled.forget(entry);
       })
-      .finally(() => held.close());
+      .finally(() => {
+        stopSaving();
+        return held.close();
+      });
     endings.set(engineId, over);
     const done = () => {
       if (endings.get(engineId) === over) endings.delete(engineId);

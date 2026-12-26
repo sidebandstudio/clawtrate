@@ -3,7 +3,7 @@
 // over a made-up transport. No `ssh` runs.
 import { createEngineClient, engineLink, type EngineSocket } from "@clawtrate/engine-client";
 import { once } from "node:events";
-import { mkdir, readdir, readFile, rmdir, unlink } from "node:fs/promises";
+import { copyFile, mkdir, readdir, readFile, rename, rmdir, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { type AddressInfo, connect, createServer } from "node:net";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -295,7 +295,7 @@ const waiting = {
 } as const;
 
 /** Give the yes before the app's own close gets there. */
-function crossCancel(yes: () => Promise<void>) {
+function crossCancel(yes: () => Promise<void>, withholdClose = false) {
   const { close } = WebSocket.prototype;
   const says = vi.fn(yes);
   const closes = vi.spyOn(WebSocket.prototype, "close").mockImplementation(function (
@@ -304,6 +304,7 @@ function crossCancel(yes: () => Promise<void>) {
   ) {
     if (this.url !== "ws://engine/ws" || says.mock.calls.length > 0)
       return close.apply(this, given);
+    if (withholdClose) return void says();
     void says().finally(() => close.apply(this, given));
   });
   onTestFinished(() => closes.mockRestore());
@@ -634,4 +635,47 @@ it("#6058: a failed rename leaves no partial removal and the next write seals it
   await rmdir(file);
   await pending.flush();
   expect(await box.decrypt(await readFile(file))).toBe(JSON.stringify(entry));
+});
+
+it("#6058: a late yes is sealed before quit stops waiting for the socket to close", async () => {
+  const store = protectedStore();
+  const { box, runtime, fake, shows } = await pc({ pair: "door" }, { store, boxed: waiting });
+  const tablet = await answering(box.owner, box.engine.port);
+  runtime.add("box");
+  await shows(() => runtime.setup.join !== null);
+  const waits = heldWaits(2_000, 2_500);
+  crossCancel(() => tablet.says(true), true);
+  runtime.setup.cancel();
+  const quit = runtime.close();
+  try {
+    await savedRemoval(store.dir);
+    expect(fake.dials).toHaveLength(1);
+    expect(fake.dials[0]!.destroyed).toBe(false);
+  } finally {
+    waits.pass(2_500);
+    await quit;
+  }
+  expect(fake.dials[0]!.destroyed).toBe(true);
+  const device = (await box.devices()).find(({ name }) => name === "Study PC")!;
+  expect(device).toBeDefined();
+  const later = await pc({}, { remote: box, store });
+  expect(await later.kept()).toBeNull();
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  expect(await readdir(store.dir)).toEqual(["machine"]);
+});
+
+it("#6058: a quit just before rename leaves a sealed removal to finish and no other file is used", async () => {
+  const store = protectedStore();
+  const { box, runtime, device } = await leftBehind(store);
+  await runtime.close();
+  const name = (await readdir(store.dir))[0]!;
+  const file = join(store.dir, name);
+  const other = name + ".backup";
+  await copyFile(file, join(store.dir, other));
+  await rename(file, file + ".1ec14dd6-e8c5-4fc7-a12c-e7942d7bce44");
+  const later = await pc({}, { remote: box, store });
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device.id)).toBe(false);
+  expect((await readdir(store.dir)).sort()).toEqual(["machine", other]);
 });
