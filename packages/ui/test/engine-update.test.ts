@@ -4,6 +4,7 @@
 import {
   createStore,
   initialState,
+  longRestartLine,
   type Bot,
   type BridgeCommand,
   type ClawtrateBridge,
@@ -1041,6 +1042,40 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     expect(stripFor(dropped, "dropped", null, "slow")?.text).toBe(
       "Restarting Clawtrate on Devbox…",
     );
+  });
+
+  it("#5984: a long restart says below its title that it may take a while, on the card and over a chat, still with nothing to press", () => {
+    const own: Partial<ClawtrateState["connection"]> = {
+      computer: "this Mac",
+      scopes: ["owner"],
+    };
+    const long = { phase: "restarting", long: true } as const;
+    for (const [change, card, strip] of [
+      [{}, "Restarting Clawtrate on Devbox…", "Restarting Clawtrate on Devbox…"],
+      [own, "Restarting the engine…", "Engine restarting…"],
+    ] as const) {
+      const lost = { ...change, status: "reconnecting" as const };
+      expect(engineCard(null, at({ phase: "restarting" }, 0, "done", lost))).toEqual({
+        title: card,
+        actions: [],
+        busy: true,
+      });
+      expect(engineCard(null, at(long, 0, "done", lost))).toEqual({
+        title: card,
+        line: longRestartLine(),
+        actions: [],
+        busy: true,
+      });
+      expect(stripFor(at(long, 0, "done", lost), "dropped", null, "slow")).toEqual({
+        tone: "busy",
+        text: strip,
+        more: longRestartLine(),
+        action: null,
+        countdown: false,
+        scene: true,
+        whole: true,
+      });
+    }
   });
 
   it("says that it restarts where the connection is lost, as a calm wait with nothing to press", () => {

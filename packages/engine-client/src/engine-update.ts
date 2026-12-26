@@ -1,22 +1,19 @@
 // The engine's own update from the app (`engine.update`, docs/engine-v2.md), followed across the
 // restart it makes, as `engineUpdate` in the state. The whole flow is here, so the desktop app and
 // the phone only read it and send its three commands.
-import type {
-  ClawtrateState,
-  EngineUpdateFailure,
-  EngineUpdateState,
-  Store,
+import {
+  LONG_RESTART_MS,
+  RESTART_WAIT_MS,
+  type ClawtrateState,
+  type EngineUpdateFailure,
+  type EngineUpdateState,
+  type Store,
 } from "@clawtrate/core";
 import type { Payload } from "@clawtrate/engine/wire";
 import type { EngineClock } from "./clock.ts";
 import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
 import { EngineRefusal } from "./requests.ts";
 
-/**
- * How long a restarting engine has to welcome this client again; then it is said not to run. Past
- * the longest its update waits for a start that changes a long history (`UPDATE_WAITS.start`).
- */
-export const RESTART_WAIT_MS = 25 * 60_000;
 /** How long the engine's update waits for its bots before it restarts all the same (`update.ts`). */
 export const TURNS_WAIT_MS = 10 * 60_000;
 /**
@@ -133,6 +130,7 @@ export function createEngineUpdates(options: {
   let ran: string | null = null;
   let unwatch = (): void => {};
   let cancelTimer = (): void => {};
+  let cancelLong = (): void => {};
   /** The update's call was cut off with the connection: a welcome then says how it went. */
   let dropped = false;
   /** Its wait to be back is over, and said so: one that comes back after all still says how it went. */
@@ -154,9 +152,22 @@ export function createEngineUpdates(options: {
   const nextStep = () => {
     unwatch();
     cancelTimer();
-    unwatch = cancelTimer = () => {};
+    cancelLong();
+    unwatch = cancelTimer = cancelLong = () => {};
     dropped = late = false;
     return ++step;
+  };
+  /**
+   * The restart is next, or goes on. How long it takes counts from the first time this is said, and
+   * here, so that a page opened later and another window say the same.
+   */
+  const restarting = () => {
+    if (phase() === "restarting") return;
+    const mine = step;
+    set({ phase: "restarting" });
+    cancelLong = clock.after(LONG_RESTART_MS, () => {
+      if (mine === step && phase() === "restarting") set({ phase: "restarting", long: true });
+    });
   };
 
   const shown = (answer: unknown): EngineUpdateState => {
@@ -205,7 +216,8 @@ export function createEngineUpdates(options: {
     const mine = nextStep();
     from = store.get().connection.serverVersion ?? "";
     sentTo = startId;
-    set({ phase: hurry ? "restarting" : "updating" });
+    if (hurry) restarting();
+    else set({ phase: "updating" });
     call("engine.update", now ? { now: true } : {}).then(
       (answer) => {
         if (mine !== step) return;
@@ -221,7 +233,7 @@ export function createEngineUpdates(options: {
         // The engine still waited for its bots: the drop may be this device's, with no restart
         // begun. It stays as it was, and has the whole wait to be back as well as the restart.
         const waited = waitsForBots();
-        if (!waited) set({ phase: "restarting" });
+        if (!waited) restarting();
         cancelTimer = clock.after(
           waited ? TURNS_WAIT_MS + RESTART_WAIT_MS : RESTART_WAIT_MS,
           () => {
@@ -304,7 +316,8 @@ export function createEngineUpdates(options: {
       engineWaits = on;
       if (phase() !== "updating" || on === waitsForBots()) return;
       // Its wait ended, or a device asked for now: the restart is next.
-      set(on ? { phase: "updating", waitsForBots: true } : { phase: "restarting" });
+      if (on) set({ phase: "updating", waitsForBots: true });
+      else restarting();
     },
   };
 }

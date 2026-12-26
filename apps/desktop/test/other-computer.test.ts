@@ -13,9 +13,9 @@ import {
   type EngineClient,
   type EngineSocket,
 } from "@clawtrate/engine-client";
-import { GIVE_UP_MS, type ClawtrateState } from "@clawtrate/core";
+import { GIVE_UP_MS, RESTART_WAIT_MS, type ClawtrateState } from "@clawtrate/core";
 import type { SecretBox } from "@clawtrate/core/node";
-import { startEngine } from "@clawtrate/engine";
+import { startEngine, type StartEngineOptions } from "@clawtrate/engine";
 import { readFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -35,6 +35,7 @@ import {
 } from "../src/host/other-computer.ts";
 import { followEngine, MAX_REQUESTS_KEPT, startNotifications } from "../src/main/notifications.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
+import { heldWaits } from "./machines/engine-box.ts";
 
 const SECRET = "owner-secret-6c1f-4a2b-9d0e-7b3a-11ce";
 const agents = (turns: ScriptStep[][] = [[{ type: "say", pieces: ["Hi"] }]]) =>
@@ -98,6 +99,7 @@ async function otherComputer(
   home = join(tempDir("other-"), "home"),
   port?: number,
   turns?: ScriptStep[][],
+  update?: StartEngineOptions["update"],
 ) {
   const engine = await startEngine({
     home,
@@ -106,6 +108,7 @@ async function otherComputer(
     env: {},
     computer: { host: "studio", os: "macOS 26.1", arch: "arm64" },
     ...(port === undefined ? {} : { port }),
+    ...(update === undefined ? {} : { update }),
   });
   onTestFinished(() => engine.close());
   const owner = createEngineClient({
@@ -724,6 +727,42 @@ describe("bots on another computer", () => {
     await otherComputer(other.home, other.engine.port);
     await connectedTo(runtime, "studio");
     expect(runtime.client.state.connection.wait).toBeUndefined();
+  });
+
+  it("#5984: a computer whose engine restarts on its update is not given up on however long that takes, and is once the restart's own wait is over", async () => {
+    const clock = { at: 1_000_000 };
+    const local = await thisMac();
+    // Its update's program never answers: the engine goes under it.
+    const other = await otherComputer(undefined, undefined, undefined, () => new Promise(() => {}));
+    await seedOther(other.owner);
+    const { runtime } = await app(
+      local,
+      sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+      () => clock.at,
+    );
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    await connectedTo(runtime, "studio");
+    const waits = heldWaits(RESTART_WAIT_MS);
+    await session.apply({ type: "updateEngine", now: true });
+    const { store } = runtime.client;
+    await until(store, (state) => state.engineUpdate?.phase === "updating");
+    await other.owner.stop();
+    await other.engine.close();
+    await until(store, (state) => state.engineUpdate?.phase === "restarting");
+    clock.at += GIVE_UP_MS;
+    const tried = runtime.client.state.connection.wait?.failed ?? 0;
+    await until(store, (state) => (state.connection.wait?.failed ?? 0) >= tried + 2);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    expect(runtime.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    waits.pass(RESTART_WAIT_MS);
+    const gaveUp = await until(store, (state) => state.connection.wait?.gaveUp);
+    expect(gaveUp).toEqual({ why: "unreachable" });
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
   });
 
   it("F-150: Try now starts a fresh connection when the client stopped with no address", async () => {

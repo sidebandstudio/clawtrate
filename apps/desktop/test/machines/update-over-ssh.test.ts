@@ -1,7 +1,6 @@
 // An engine's update the app started over SSH, followed to its end: what the command answers and what
 // the engine's connection shows, in every order, each wait ended by the test.
-import type { EngineUpdateState } from "@clawtrate/core";
-import { RESTART_WAIT_MS } from "@clawtrate/engine-client";
+import { LONG_RESTART_MS, RESTART_WAIT_MS, type EngineUpdateState } from "@clawtrate/core";
 import { UPDATE_TIMEOUT_MS } from "@clawtrate/machines";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
@@ -143,7 +142,7 @@ it("#5412: says the engine isn't back after its wait, never that it is updated, 
     const f = follow();
     await f.engine(null);
     await f.pass(RESTART_WAIT_MS - 1);
-    expect(f.update.state).toEqual({ phase: "restarting" });
+    expect(f.update.state).toEqual({ phase: "restarting", long: true });
     await f.pass(1);
     expect(f.update.state).toEqual(NOT_BACK);
     // Its update gave up on both versions: that is said in its place.
@@ -156,6 +155,43 @@ it("#5412: says the engine isn't back after its wait, never that it is updated, 
     await f.pass(STAYS_MS);
     expect(f.update.state).toEqual(end);
   }
+});
+
+it("#5984: a restart that has gone on for five minutes is a long one, said once, until it ends", async () => {
+  const f = follow();
+  await f.engine(null);
+  await f.pass(LONG_RESTART_MS - 1);
+  expect(f.shown).toEqual([{ phase: "restarting" }]);
+  await f.pass(1);
+  expect(f.shown).toEqual([{ phase: "restarting" }, { phase: "restarting", long: true }]);
+  // On the new version, whose update may still go back: the same restart, as long.
+  await f.engine("0.3.0");
+  await f.pass(STAYS_MS - 1);
+  expect(f.update.state).toEqual({ phase: "restarting", long: true });
+  await f.engine(null);
+  await f.pass(RESTART_WAIT_MS);
+  expect(f.update.state).toEqual(NOT_BACK);
+  await f.pass(LONG_RESTART_MS);
+  expect(f.update.state).toEqual(NOT_BACK);
+  await f.answers({ updated: "0.3.0" });
+  await f.engine("0.3.0");
+  expect(f.update.state).toEqual({ phase: "updated", from: "0.2.60", to: "0.3.0" });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("#5984: a restart counts its five minutes from its own beginning, not from an earlier drop", async () => {
+  const f = follow();
+  await f.engine(null);
+  await f.pass(LONG_RESTART_MS - 1);
+  // The connection alone was gone: the engine is there on its version, and goes later.
+  await f.engine("0.2.60");
+  await f.pass(1);
+  expect(f.update.state).toEqual({ phase: "updating" });
+  await f.engine(null);
+  await f.pass(LONG_RESTART_MS - 1);
+  expect(f.update.state).toEqual({ phase: "restarting" });
+  await f.pass(1);
+  expect(f.update.state).toEqual({ phase: "restarting", long: true });
 });
 
 it("#5412: says so at once when its update gave up on both versions", async () => {
@@ -175,7 +211,7 @@ it("#5412: tried again with neither version running, it updates until its comman
   await f.answers({ updated: "0.3.0" });
   expect(f.update.state).toEqual({ phase: "restarting" });
   await f.pass(RESTART_WAIT_MS - 1);
-  expect(f.update.state).toEqual({ phase: "restarting" });
+  expect(f.update.state).toEqual({ phase: "restarting", long: true });
   await f.pass(1);
   expect(f.update.state).toEqual(NOT_BACK);
   await f.engine("0.3.0");
@@ -262,7 +298,7 @@ it("#5484: an engine seen between two looks ends them, also one under way, and i
   await f.engine(null);
   slow.resolve(true);
   await f.pass(RESTART_WAIT_MS - 1);
-  expect(f.update.state).toEqual({ phase: "restarting" });
+  expect(f.update.state).toEqual({ phase: "restarting", long: true });
   expect(f.stopped).toHaveBeenCalledTimes(2);
   await f.pass(1 + LOOK_AGAIN_MS);
   expect(f.stopped).toHaveBeenCalledTimes(4);

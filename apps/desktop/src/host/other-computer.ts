@@ -1341,7 +1341,7 @@ export async function withOtherComputer(
    * connection is a drop, which starts a wait of its own, and each later one a failed try. A try
    * that failed `giveUpMs` or more into the wait is the last by itself: the client then tries only
    * quietly, every `quietRetryMs`, and the card stays until one gets in. So it does at once where
-   * its engine didn't show its key.
+   * its engine didn't show its key. While its engine restarts on its update, that has its own end.
    */
   const waited = (remote: Remote) => {
     const { client, wait, freshTried } = remote;
@@ -1356,8 +1356,14 @@ export async function withOtherComputer(
       remote.wait = next;
       const { keyFound } = remote;
       const otherKey = keyFound === "other" || keyFound === "none";
+      const restarting = client.state.engineUpdate?.phase === "restarting";
       // One macOS holds back waits for the person, who is told where to allow it as soon as a join is.
-      const limitMs = keyFound === "held-back" ? Math.min(giveUpMs, joinWaitMs) : giveUpMs;
+      const limitMs =
+        keyFound === "held-back"
+          ? Math.min(giveUpMs, joinWaitMs)
+          : restarting
+            ? Infinity
+            : giveUpMs;
       if (otherKey || (next.failed > 0 && now() - next.since >= limitMs)) {
         remote.wait = {
           ...next,

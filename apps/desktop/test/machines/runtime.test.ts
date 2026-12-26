@@ -5,6 +5,7 @@ import {
   botMainConversation,
   GIVE_UP_MS,
   initialState,
+  RESTART_WAIT_MS,
   shownKeyOf,
   type ClawtrateState,
   type MachineRun,
@@ -38,7 +39,6 @@ import {
   createEngineClient,
   createEngineSession,
   createStartRecovery,
-  RESTART_WAIT_MS,
   engineLink,
   parseEngineLink,
   START_ELSEWHERE,
@@ -2364,6 +2364,28 @@ describe("#3744 #3772: the machine's engine restarting with the forward up", () 
     // Three times the dial's wait: it never came, and the usual waits take over from the first.
     await pause(1_500);
     expect(away.dials).toBe(from);
+  });
+
+  it("#5984: goes on trying over SSH while the engine restarts on its update, past the time an ordinary wait ends, and gives up once the restart's own wait is over", async () => {
+    const { fake, runtime, session } = await updating({ giveUpMs: 0 });
+    const waits = heldWaits(RESTART_WAIT_MS);
+    await session.apply({ type: "updateEngine", now: true });
+    await until(runtime.client.store, (state) => state.engineUpdate?.phase === "restarting");
+    // SSH goes too: each try over it fails, and an ordinary wait would end at the first.
+    fake.say.down = true;
+    await fake.drop();
+    await until(runtime.client.store, (state) => (state.connection.wait?.failed ?? 0) >= 3);
+    expect(runtime.client.state.connection.wait?.gaveUp).toBeUndefined();
+    expect(runtime.client.state.engineUpdate).toEqual({ phase: "restarting" });
+    waits.pass(RESTART_WAIT_MS);
+    expect(runtime.client.state.engineUpdate).toMatchObject({
+      phase: "failed",
+      reason: "not-running",
+    });
+    await until(
+      runtime.client.store,
+      (state) => state.connection.wait?.gaveUp?.why === "unreachable",
+    );
   });
 
   it("dials again through the forward it holds on the usual waits after an ordinary restart, and is back with no press", async () => {
