@@ -194,7 +194,7 @@ export async function askPerson(
   const { prompt, meant, account } = checked();
   /** A no to a use of an account is in the history of the one the card named, as every refusal is. */
   const refusedThere = (why: string) => {
-    if (account !== undefined) refusedAccess(record, botId, tool.name, input, account);
+    if (account !== undefined) refusedAccess(record, botId, tool.name, input);
     return notAllowed(why);
   };
   const draft = record.view((state) => draftAsked(state, tool.name, input))?.draft;
