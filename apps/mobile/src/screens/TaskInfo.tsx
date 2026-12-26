@@ -2,6 +2,8 @@ import {
   changesUnlisted,
   commandsSince,
   finishedChanges,
+  modelsThere,
+  withModelsOf,
   type Bot,
   type ClawtrateState,
   type GatewayStamp,
@@ -777,13 +779,18 @@ export function TaskInfo({
   const modelTitle = pickingModel === "bot" ? `${redact(bot.name)}'s model` : "Model";
   const canChooseModel =
     task !== undefined && taskModelHere(state, task, opened, state.connection.connectedAt);
-  // On the engine a model goes by its name (desk rule 16).
+  const binding = state.accounts.bindings.find((each) => each.botId === bot.id);
+  const there = modelsThere(state.workMachines, bot.worksOn, binding?.provider);
+  const catalog = withModelsOf(state.accounts, binding?.account, there);
+  // As in the picker, the agent can still name an old choice missing from the bot's list.
+  const names =
+    catalog === state.accounts ? catalog.models : [...catalog.models, ...state.accounts.models];
   const summary = task
     ? taskModelSummary(
         task,
         redact(bot.name),
         redactExcerpt,
-        state.connection.engine === true ? state.accounts.models : undefined,
+        state.connection.engine === true ? names : undefined,
       )
     : "";
   const context = contextValue(task?.context);
