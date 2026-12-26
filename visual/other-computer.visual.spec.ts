@@ -802,6 +802,46 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(screen).not.toContainText("isn't connected yet");
     });
 
+    test("#6053: a locked SSH key on Windows shows the command and Try again in the window and Settings", async ({
+      page,
+    }) => {
+      await open(
+        page,
+        {
+          status: "reconnecting",
+          otherComputer: { name: "studio", host: "studio", current: true, here: "this PC" },
+          wait: { ...wait(2_000, 1), gaveUp: { why: "sign-in-failed", passphrase: true } },
+          machine: {
+            kept: { name: "studio", current: true, revoked: false, removal: null },
+            run: null,
+          },
+        },
+        false,
+      );
+      const steps = async (card: ReturnType<Page["getByTestId"]>) => {
+        await expect(card).toContainText("Your SSH key for studio needs its passphrase.");
+        await expect(card).toContainText("Then run ssh-add in a normal PowerShell window");
+        await expect(card.locator(".command code")).toHaveText(
+          "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+        );
+        await expect(card.getByRole("button", { name: "Copy command" })).toBeVisible();
+        await expect(card.getByRole("button", { name: "Try again" })).toBeVisible();
+      };
+      const screen = page.getByTestId("other-screen");
+      await steps(screen);
+      await picture(page, `other-computer-passphrase-dark-${size.name}.png`);
+      await screen.getByRole("button", { name: /^About Your SSH key/ }).click();
+      await expect(screen.getByRole("note")).toContainText("Windows' SSH agent");
+      await page.keyboard.press("Escape");
+      const settings = await computer(page);
+      await settings.locator('[data-machine="ssh"] .mh-open').click();
+      const card = settings.getByTestId("other-waiting");
+      await steps(card);
+      await picture(page, `other-computer-passphrase-page-dark-${size.name}.png`);
+      await card.getByRole("button", { name: "Try again" }).click();
+      await expect(card.getByRole("button", { name: "Copy command" })).toHaveCount(0);
+    });
+
     test("#5442: over SSH, a computer that shows another key while the app reconnects is a clear stop, and an open chat stays as it was", async ({
       page,
     }) => {

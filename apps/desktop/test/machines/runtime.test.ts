@@ -844,8 +844,9 @@ describe("a machine reached over SSH", () => {
       expect(runtime.client.state.connection.status).not.toBe("connected");
       expect(runtime.checkLink()).toBe(PAGE);
       const opened: string[] = [];
+      const check = runtime.client.state.connection.machine!.check!;
       await answerMachineCommand(
-        { type: "machineVerify" },
+        { type: "machineVerify", homeId: check.id!, key: check.key },
         runtime,
         () => true,
         async (page) => {
@@ -875,8 +876,9 @@ describe("a machine reached over SSH", () => {
       expect(failed.machine?.check?.state).toBe("ended");
       expect(runtime.checkLink()).toBeNull();
       const opened: string[] = [];
+      const check = runtime.client.state.connection.machine!.check!;
       await answerMachineCommand(
-        { type: "machineVerify" },
+        { type: "machineVerify", homeId: check.id!, key: check.key },
         runtime,
         () => true,
         async (page) => {

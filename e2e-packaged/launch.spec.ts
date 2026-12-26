@@ -65,6 +65,9 @@ const RECORD = process.env.CLAWTRATE_PACKAGED_RECORD ?? "";
 const APP_EXIT = process.env.CLAWTRATE_PACKAGED_EXIT ?? "";
 const WINDOWS = process.platform === "win32";
 
+/** How long one press or one typed word in a copy's window may take. */
+const STEP_MS = 15_000;
+
 type Hello = { state: ClawtrateState };
 /** A window's own state, as its page has it from the main process: the run's app's by default. */
 const hello = (on: Page = page) =>
@@ -1296,12 +1299,21 @@ async function withCopy(
   try {
     view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
     const shown = await ownWindow(view, () => exitOf(copy));
+    // A press or a typed word that never lands fails by itself and names its step. Without this
+    // it waits out the whole test, whose report then says only that its time was up.
+    shown.setDefaultTimeout(STEP_MS);
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    await check(shown, copy.pid!);
-    // Windows refuses the close message until the window is shown.
+    // The page is ready a moment before its window is shown. Nobody can press anything in it until
+    // then, so no check does, and Windows refuses the close message below until then too.
     if (WINDOWS)
-      await expect.poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 }).toBe("Clawtrate");
+      await expect
+        .poll(() => mainWindowTitle(copy.pid!), {
+          message: "the copy's window is shown",
+          timeout: 20_000,
+        })
+        .toBe("Clawtrate");
+    await check(shown, copy.pid!);
     const quit = await quitWithin(
       () => {
         if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
