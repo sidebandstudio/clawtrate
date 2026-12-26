@@ -522,12 +522,17 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
       : null;
   const listening = connection.lan?.listening === true;
   const known = knownProblem(connection.lan);
-  // What Try again was answered, while the engine's record is the one it was pressed over.
-  const [answered, setAnswered] = useState<{ over: string | undefined; why: WifiProblem } | null>(
-    null,
-  );
+  // What Try again was answered, null once it worked, until the engine's own reason follows. The
+  // answer comes a moment before it, and the old reason must not be said again meanwhile. One that
+  // stays the same is the one that was tried again.
+  const [answered, setAnswered] = useState<{
+    over: string | undefined;
+    why: WifiProblem | null;
+  } | null>(null);
   const problem =
-    known !== null && answered?.over === connection.lan?.reason ? answered!.why : known;
+    known !== null && answered !== null && answered.over === connection.lan?.reason
+      ? answered.why
+      : known;
   const gone = problem?.kind === "no-key" && !keyUnreadable(problem);
   // Said aloud once a try was answered, and gone while the next one asks, so the same answer is said
   // again; not as the page opens.
@@ -554,16 +559,17 @@ export function ThisMacSharing({ connection }: { connection: ConnectionState }) 
     if (turning) return;
     pressed.current = true;
     setTurning(true);
-    // Listening is in the shell. Why not is too, but as it was when the Wi-Fi last started by itself.
     void bridge
       .invoke({ type: "phoneWifiOn" })
       .then(
         (answer) =>
-          setAnswered(
-            answer.kind === "on" || answer.kind === "no-network"
-              ? null
-              : { over: connection.lan?.reason, why: askedAgain(problem, answer) },
-          ),
+          setAnswered({
+            over: connection.lan?.reason,
+            why:
+              answer.kind === "on" || answer.kind === "no-network"
+                ? null
+                : askedAgain(problem, answer),
+          }),
         () => setAnswered(null),
       )
       .finally(() => {
