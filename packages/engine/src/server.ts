@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
-import { WebSocket, WebSocketServer, type RawData } from "ws";
+import { WebSocket, WebSocketServer } from "ws";
 import { ASK_FIRST_TOOLS, asksHeld, ASKS_HELD, DECLINES } from "@clawtrate/agents";
 import { FOLLOW_LOOK_MS, type AgentWork } from "./agents/setup.ts";
 import {
@@ -31,6 +31,7 @@ import { briefOf } from "./devices/brief.ts";
 import { askedOnce } from "./bots/can-ask.ts";
 import { botChangers, botChanges, isOwnersLine } from "./bots/changes.ts";
 import { deletedBots } from "./bots/deleted.ts";
+import { FILE_HELD, FILE_MAY_BE_HELD } from "./bots/files.ts";
 import type { DiskNames } from "./bots/index.ts";
 import type { OwnSkills } from "./bots/own-skills.ts";
 import { isOwnSkillKey, putSkillBack } from "./bots/skill-changes.ts";
@@ -3521,17 +3522,18 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
   ))
     watchDrop(startedBy);
 
-  const receive = (connection: Connection, data: RawData, isBinary: boolean): void => {
-    if (connection.socket.readyState !== WebSocket.OPEN) return;
-    if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
-      return refuse(connection, "malformed");
-    }
-    let frame: ClientFrame;
+  const receive = (connection: Connection, frame: ClientFrame, retries = 0): void => {
+    if (connection.socket.readyState !== WebSocket.OPEN || connection.gone.signal.aborted) return;
     try {
-      frame = decodeClientFrame(data.toString("utf8"));
-    } catch {
-      return refuse(connection, "malformed");
+      dispatch(connection, frame, retries);
+    } catch (error) {
+      // The record could not answer (it was closed): this socket can do nothing more.
+      lastError = error;
+      connection.socket.close(1011);
     }
+  };
+
+  const dispatch = (connection: Connection, frame: ClientFrame, retries: number): void => {
     const { scopes: most, deviceId } = connection;
     // One that waits for a yes can do nothing meanwhile.
     if (connection.waiting !== undefined) return;
@@ -3697,6 +3699,21 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           };
         };
         const reply = (answer: ServerFrame): void => {
+          // Start the save again so the session, permissions and file are checked anew.
+          // No temporary file or open handle survives the wait.
+          if (
+            retries < 5 &&
+            frame.t === "call" &&
+            (frame.kind === "bot.file.write" ||
+              frame.kind === "bot.memory.item" ||
+              frame.kind === "bot.memory.add") &&
+            answer.t === "answer" &&
+            !answer.ok &&
+            (answer.reason === FILE_HELD || answer.reason === FILE_MAY_BE_HELD)
+          ) {
+            clock.after(100, () => receive(connection, frame, retries + 1));
+            return;
+          }
           const text = JSON.stringify(
             viewed(
               archived(
@@ -3819,13 +3836,16 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     });
     socket.on("message", (data, isBinary) => {
       connection.answered = true;
-      try {
-        receive(connection, data, isBinary);
-      } catch (error) {
-        // The record could not answer (it was closed): this socket can do nothing more.
-        lastError = error;
-        socket.close(1011);
+      if (isBinary || !Buffer.isBuffer(data) || data.length > MAX_CLIENT_FRAME_BYTES) {
+        return refuse(connection, "malformed");
       }
+      let frame: ClientFrame;
+      try {
+        frame = decodeClientFrame(data.toString("utf8"));
+      } catch {
+        return refuse(connection, "malformed");
+      }
+      receive(connection, frame);
     });
     socket.on("close", () => {
       cancelDeadline();
