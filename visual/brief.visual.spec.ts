@@ -1735,12 +1735,15 @@ test.describe("#3534: answering a brief's question from its card", () => {
     await expect(first.getByTestId("brief-quote")).toHaveCount(0);
     await expect(chip).toBeFocused();
     await expect(questionCard(first)).toBeVisible();
-    // A typed answer: Esc clears it first, then closes the answer and leaves focus on Answer.
+    // While there are words, Esc leaves the field and the answer stays open.
     const own = questionCard(first).getByRole("textbox");
     await own.fill("Keep both until Friday");
     await page.keyboard.press("Escape");
-    await expect(own).toHaveValue("");
+    await expect(own).toHaveValue("Keep both until Friday");
+    await expect(own).not.toBeFocused();
+    await page.keyboard.press("Escape");
     await expect(questionCard(first)).toBeVisible();
+    await own.fill("");
     await page.keyboard.press("Escape");
     await expect(asked(first)).toHaveCount(0);
     await expect(answerButton(first)).toBeFocused();

@@ -109,9 +109,10 @@ export function PageNote({
         onKeyDown={(event) => {
           event.stopPropagation();
           if (event.key === "Escape") {
-            // Only the note goes: an expanded page stays open.
+            if (event.nativeEvent.isComposing || event.keyCode === 229) return;
             event.preventDefault();
-            onCancel();
+            if (note.text.trim()) event.currentTarget.blur();
+            else onCancel();
           }
           if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
             event.preventDefault();

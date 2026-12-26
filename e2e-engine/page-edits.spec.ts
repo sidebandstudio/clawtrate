@@ -510,10 +510,29 @@ test("#3866 another pick leaves the note being written, and what is typed next g
   await page.keyboard.type(" it");
   await expect(note).toHaveValue(`${UNSENT} it`);
   await expect(note).toHaveAccessibleName(/The figure/);
-  // Escape closes it, and marking goes on.
+  // An empty note closes, and marking goes on.
+  await note.fill("");
   await note.press("Escape");
   await expect(note).toHaveCount(0);
   await expect(host.getByRole("button", { name: "Done marking" })).toBeVisible();
+});
+
+test("#5912: Escape from the note or the marked frame keeps the words on reopen and the X deletes them", async ({
+  page,
+}) => {
+  await budgetOn(page, "Birchwood");
+  const { host, note, toggle } = sheet(page);
+  await writeOnTitle(page);
+  await note.press("Escape");
+  await expect(note).not.toBeFocused();
+  await expect(note).toHaveValue(UNSENT);
+  await toggle.press("Escape");
+  await expect(host.getByRole("button", { name: "Mark an edit" })).toBeVisible();
+  await host.getByRole("button", { name: "Expand page" }).click();
+  await host.getByRole("button", { name: "Close expanded page" }).click();
+  await expect(note).toHaveValue(UNSENT);
+  await host.getByRole("button", { name: "Cancel edit" }).click();
+  await expect(note).toHaveCount(0);
 });
 
 test("#3866 Done marking leaves a note being written in its field, and closes an empty one", async ({
