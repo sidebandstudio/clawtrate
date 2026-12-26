@@ -312,6 +312,39 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(record.view((state) => state.bot("found-2")?.status)).toBe("creating");
   });
 
+  it("#2112: a newly found bot cannot start a run or add a skill until its check finishes", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "found";
+    createBot(botsRoot, { id: botId, name: "Found", agent: "codex", at: 1 });
+    const start = (id: string) =>
+      record.commit({ id, kind: "task.create", payload: { botId, text: "Plan the day." }, at: 2 });
+    const add = botCallers({ record, botsRoot })["bot.skill.add"]!;
+    const skill = { botId, name: "notes", description: "Take notes", text: "Write a list." };
+    const file = join(botsRoot, botId, "skills", skill.name, "SKILL.md");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count + 1);
+    const refused = start("before");
+    expect(refused.receipt.error).toBe("That bot is not ready.");
+    expect(refused.events).toEqual([]);
+    expect(add(skill)).toEqual({ refused: "No such bot." });
+    expect(existsSync(file)).toBe(false);
+    expect(programs()).toHaveLength(count + 1);
+
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(add(skill)).toEqual({ value: {} });
+    expect(existsSync(file)).toBe(true);
+    expect(programs()).toHaveLength(count + 2);
+    await answer(last(), ["made 0 notes", "made 1 notes", "done"]);
+    const accepted = start("after");
+    expect(accepted.receipt.status).toBe("accepted");
+    expect(record.snapshot(taskIdOf(accepted)).turns).toMatchObject([{ status: "queued" }]);
+  });
+
   it("#2112: a routine due during startup shares its bot's scan and waits for repair", async () => {
     const botsRoot = tempDir("junction-start-");
     const record = testRecord(recordPath(), { botsRoot });
