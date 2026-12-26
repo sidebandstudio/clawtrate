@@ -8,8 +8,11 @@ import {
 } from "@clawtrate/core";
 import { createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { Composer, type Notice } from "../src/Composer.tsx";
+import { readDraftHandTo, writeDraftHandTo } from "../src/hand-to.ts";
 import { forgetWords, readDraft, writeDraft } from "../src/kept-drafts.ts";
 import type { KeptSend } from "../src/kept-sends.ts";
 import { addQuote, quotesAt } from "../src/quotes.ts";
@@ -70,8 +73,10 @@ let engines = 0;
 /** An engine of the test's own, so none sees another's drafts. */
 const engineId = () => `sends-${++engines}`;
 
+const items = [{ id: "m1", messageId: "m1", role: "user", timestamp: 1, blocks: [] }];
+const QUIET = { items, runs: [], outbox: [], questions: [], pendingCards: [] } as object;
 /** The real composer of the chat `t1`, on a bridge that answers with `take`. */
-async function box(engine: string, take: (command: BridgeCommand) => unknown) {
+async function box(engine: string, take: (command: BridgeCommand) => unknown, transcript = QUIET) {
   const sent: BridgeCommand[] = [];
   const said: Omit<Notice, "id">[] = [];
   const may = { status: "connected", engine: true, canAnswer: true, canOperate: true };
@@ -95,8 +100,6 @@ async function box(engine: string, take: (command: BridgeCommand) => unknown) {
     ...{ invoke, send: invoke },
   } as unknown as ClawtrateBridge;
   const value = { engine: true, gatewayId: engine, tasks: [{ key: "t9", title: "Beds" }] };
-  const items = [{ id: "m1", messageId: "m1", role: "user", timestamp: 1, blocks: [] }];
-  const transcript = { items, runs: [], outbox: [], questions: [], pendingCards: [] };
   let tree!: ReturnType<typeof create>;
   await act(
     () =>
@@ -135,9 +138,12 @@ async function box(engine: string, take: (command: BridgeCommand) => unknown) {
     type: (text: string) =>
       act(() => field().onChange({ target: { value: text, selectionStart: text.length } })),
     words: () => readDraft(`engine:${engine}|t1`),
+    goesTo: () => readDraftHandTo(`engine:${engine}|t1`)?.name ?? null,
+    placeholder: () => (field() as unknown as { placeholder: string }).placeholder,
     close: () => act(() => tree.unmount()),
   };
 }
+const JUNIPER = { botId: "juniper", name: "Juniper", insert: "@Juniper" };
 const sends = (sent: BridgeCommand[]) =>
   sent.flatMap((command) => (command.type === "sendMessage" ? [command] : []));
 
@@ -210,7 +216,13 @@ it("#5864: words that are a secret's answer are never kept", async () => {
   expect(sends(at.sent)[0]!.kept).toBeUndefined();
   expect(JSON.stringify([...kept])).not.toContain("hunter2");
   expect(sendings()).toEqual([]);
+  // Nor once it was refused and goes again.
   await at.close();
+  const again = await box(engine, () => Promise.reject(new Error("Not now.")));
+  writeDraft(`engine:${engine}|t1`, "hunter2", true);
+  await again.press();
+  expect(writes.filter((each) => each.includes(SENDING))).toEqual([]);
+  await again.close();
 });
 
 it.each([
@@ -264,13 +276,256 @@ it("#5864: ended before the box was empty, its words are there once", async () =
   await at.close();
 });
 
+it("#5864: what is kept says once its box is empty of it", async () => {
+  const engine = engineId();
+  kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const read = Promise.withResolvers<void>();
+  linking = read.promise;
+  const at = await box(engine, () => new Promise(none));
+  await at.type("Water the beds");
+  await at.press();
+  expect(at.words()).toBe("Water the beds");
+  expect(sendings().map(({ emptied }) => emptied)).toEqual([undefined]);
+  await act(async () => read.resolve());
+  expect(at.words()).toBe("");
+  expect(sendings().map(({ emptied }) => emptied)).toEqual([true]);
+  await at.close();
+});
+
+it.each([
+  ["in its chat, and in its box still", "sent", undefined, "And the ferns", []],
+  [
+    "in its chat, and the same words typed again",
+    "sent",
+    true,
+    "Water the beds\nAnd the ferns",
+    [],
+  ],
+  [
+    "not in its chat, and the same words typed again",
+    "not-sent",
+    true,
+    "Water the beds\nWater the beds\nAnd the ferns",
+    ["This message wasn't sent."],
+  ],
+] as const)("#5864: one that is %s", async (_, found, emptied, words, titles) => {
+  const engine = engineId();
+  left(engine, { ...(emptied && { emptied }), tasks: ["t9"] });
+  kept.set(`clawtrate.draft.engine:${engine}|t1`, "Water the beds\nAnd the ferns");
+  if (!emptied) kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
+  const at = await box(engine, () => ({ found }));
+  expect(at.words()).toBe(words);
+  expect(kept.has(`clawtrate.draft-tasks.engine:${engine}|t1`)).toBe(found === "not-sent");
+  expect(at.said.map(({ title }) => title)).toEqual(titles);
+  expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#5864: one of links alone is back with the bot it goes to", async () => {
+  const engine = engineId();
+  left(engine, { text: "", handTo: JUNIPER, tasks: ["t9"], emptied: true });
+  const at = await box(engine, () => ({ found: "not-sent" }));
+  expect([at.words(), at.goesTo()]).toEqual(["", "Juniper"]);
+  expect(kept.get(`clawtrate.draft-tasks.engine:${engine}|t1`)).toBe('["t9"]');
+  await at.close();
+});
+
+it.each([
+  ["words", (key: string) => writeDraft(key, "And the ferns")],
+  ["a bot chosen for the next", (key: string) => writeDraftHandTo(key, { ...JUNIPER, botId: "x" })],
+  ["a chat", (key: string) => void kept.set(`clawtrate.draft-tasks.${key}`, '["t9"]')],
+])("#5864: one for another bot waits while its box holds %s", async (_, fill) => {
+  const engine = engineId();
+  left(engine, { handTo: JUNIPER, emptied: true });
+  fill(`engine:${engine}|t1`);
+  const asked = vi.fn(() => ({ found: "not-sent" }));
+  const at = await box(engine, asked);
+  const [words, to] = [at.words(), at.goesTo()];
+  const why = {
+    title: "This message wasn't sent.",
+    reason: "Clawtrate closed before it went out. It's back here.",
+  };
+  expect(words).not.toContain("Water the beds");
+  expect(sendings()).toMatchObject([{ text: "Water the beds", handTo: JUNIPER, said: why }]);
+  expect(at.said).toEqual([]);
+  await at.close();
+  // It waits over a restart, and isn't asked for again.
+  const again = await box(engine, asked);
+  expect([again.words(), again.goesTo()]).toEqual([words, to]);
+  expect(asked).toHaveBeenCalledTimes(1);
+  expect(sendings()).toMatchObject([{ said: why }]);
+  await again.close();
+});
+
+it("#5864: one that waits goes in with its bot and its sentence once the box is free", async () => {
+  const engine = engineId();
+  left(engine, { handTo: JUNIPER, emptied: true });
+  writeDraft(`engine:${engine}|t1`, "And the ferns");
+  const at = await box(engine, ({ type }) => (type === "findSent" ? { found: "unsure" } : {}));
+  expect([at.words(), at.goesTo()]).toEqual(["And the ferns", null]);
+  await at.press();
+  expect(sends(at.sent)).toMatchObject([{ text: "And the ferns" }]);
+  expect(sends(at.sent)[0]!.handTo).toBeUndefined();
+  expect([at.words(), at.goesTo()]).toEqual(["Water the beds", "Juniper"]);
+  expect(at.said).toMatchObject([{ title: "Couldn't confirm this message.", back: true }]);
+  expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#5864: one its engine refuses keeps its bot while words for the chat's own are in the box", async () => {
+  const engine = engineId();
+  const answer = Promise.withResolvers<unknown>();
+  writeDraftHandTo(`engine:${engine}|t1`, JUNIPER);
+  const at = await box(engine, () => answer.promise);
+  await at.type("Water the beds");
+  await at.press();
+  await at.type("And the ferns");
+  await act(async () => answer.reject(new Error("Not now.")));
+  expect([at.words(), at.goesTo()]).toEqual(["And the ferns", null]);
+  expect(at.said).toEqual([]);
+  const said = { title: "Couldn't send this message.", reason: "Not now." };
+  expect(sendings()).toMatchObject([{ text: "Water the beds", handTo: JUNIPER, said }]);
+  await at.type("");
+  expect([at.words(), at.goesTo()]).toEqual(["Water the beds", "Juniper"]);
+  expect(at.said).toEqual([{ ...said, back: true }]);
+  await at.close();
+});
+
+it("#5864: one is never put in with a secret", async () => {
+  const engine = engineId();
+  left(engine, { emptied: true });
+  writeDraft(`engine:${engine}|t1`, "hunter2", true);
+  const at = await box(engine, () => ({ found: "not-sent" }));
+  expect(at.words()).toBe("hunter2");
+  expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
+  await at.type("");
+  expect(at.words()).toBe("Water the beds");
+  expect(JSON.stringify([...kept])).not.toContain("hunter2");
+  await at.close();
+});
+
+/** The chat `t1` as its bot asks "Which bed?" there, `secret` or not. */
+const asking = (secret = false) => {
+  const event = (sequence: number, kind: string, payload: object) => ({
+    ...{ sequence, eventId: `e${sequence}`, commandId: `c${sequence}`, taskId: "t1" },
+    ...{ kind, payload, occurredAt: sequence },
+  });
+  const status = { status: "waiting", waitingFor: "question" };
+  const task = { id: "t1", botId: "ada", title: "Garden", ...status };
+  const empty = { messages: [], turns: [], items: [], requests: [] };
+  const at = { t: "task.snapshot", taskId: "t1", sequence: 0, earlier: false, task };
+  const sent = { messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u1" };
+  const asks = { turnId: "u1", requestId: "q1", kind: "question", prompt: "Which bed?" };
+  const record = applyEvents(fromSnapshot({ ...at, ...empty } as never), [
+    event(1, "message.sent", sent),
+    event(2, "turn.began", { turnId: "u1", canSteer: false }),
+    event(3, "request.changed", {
+      ...asks,
+      options: [],
+      status: "open",
+      ...(secret && { secret }),
+    }),
+  ] as never);
+  return transcriptOf("t1", record, 50);
+};
+
+it("#5864: one queued behind a question comes back as that, and not as its answer", async () => {
+  const engine = engineId();
+  const chat = asking();
+  left(engine, { emptied: true, queueFor: chat.questions![0]!.id });
+  const at = await box(engine, () => ({ found: "not-sent" }), chat);
+  expect(at.words()).toBe("Water the beds");
+  expect(at.placeholder()).toBe("Queue a message for Ada");
+  await at.press();
+  expect(at.sent.at(-1)).toMatchObject({ type: "sendMessage", mode: "queue" });
+  await at.close();
+});
+
+it.each([
+  ["a question", false],
+  ["a question for a secret", true],
+])(
+  "#5864: one waits while its box answers %s, and is a message once that is over",
+  async (_, secret) => {
+    const engine = engineId();
+    left(engine, { emptied: true });
+    const at = await box(engine, () => ({ found: "not-sent" }), asking(secret));
+    expect(at.words()).toBe("");
+    expect(sendings()).toMatchObject([{ said: { title: "This message wasn't sent." } }]);
+    await at.close();
+    const later = await box(engine, () => ({}));
+    expect(later.words()).toBe("Water the beds");
+    expect(kept.get(`clawtrate.draft.engine:${engine}|t1`)).toBe("Water the beds");
+    await later.press();
+    expect(later.sent).toMatchObject([{ type: "sendMessage", text: "Water the beds" }]);
+    await later.close();
+  },
+);
+
+it.each(["refused", "asked for"])(
+  "#5864: one that is %s is on the disk as a draft before it is kept no more",
+  async (how) => {
+    const engine = engineId();
+    if (how === "asked for") left(engine, { emptied: true });
+    const at = await box(engine, ({ type }) =>
+      type === "findSent" ? { found: "not-sent" } : Promise.reject(new Error("Not now.")),
+    );
+    if (how === "refused") {
+      await at.type("Water the beds");
+      await at.press();
+    }
+    expect(at.words()).toBe("Water the beds");
+    const removed = writes.findLastIndex((each) => each.startsWith(`remove ${SENDING}`));
+    const draft = writes.lastIndexOf(`set clawtrate.draft.engine:${engine}|t1`);
+    expect(draft).toBeGreaterThan(-1);
+    expect(draft).toBeLessThan(removed);
+    await at.close();
+  },
+);
+
+it("#5864: a storage with no room for the words twice has them as a draft once they are kept no more", async () => {
+  const engine = engineId();
+  const draft = `clawtrate.draft.engine:${engine}|t1`;
+  left(engine, { emptied: true });
+  room = (name) => name !== draft || sendings().length === 0;
+  const at = await box(engine, () => ({ found: "not-sent" }));
+  expect(kept.get(draft)).toBe("Water the beds");
+  expect(sendings()).toEqual([]);
+  await at.close();
+});
+
+it("#5864: one refused after its chat was deleted writes nothing under it", async () => {
+  const engine = engineId();
+  const answer = Promise.withResolvers<unknown>();
+  const at = await box(engine, () => answer.promise);
+  await at.type("Water the beds");
+  await at.press();
+  await at.close();
+  forgetWords(engine, "t1");
+  await act(async () => answer.reject(new Error("This chat was deleted.")));
+  expect([...kept.keys()]).toEqual([]);
+  expect(at.words()).toBe("");
+  expect(at.said).toEqual([]);
+});
+
+it("#5864: where windows can't see each other's locks, only one pressed before this one began is asked for", async () => {
+  const engine = engineId();
+  left(engine, { at: Date.now() + 1000 });
+  left(engine, { id: "send-2", text: "And the ferns" });
+  const at = await box(engine, () => ({ found: "not-sent" }));
+  expect(at.sent).toEqual([{ type: "findSent", key: "t1", sendId: "send-2" }]);
+  expect(at.words()).toBe("And the ferns");
+  expect(sendings()).toMatchObject([{ text: "Water the beds" }]);
+  await at.close();
+});
+
 it("#5864: several come back in the order they were pressed, with one word on them", async () => {
   const engine = engineId();
   left(engine, { id: "send-2", at: 2, text: "Second" });
   left(engine, { id: "send-1", at: 1, text: "First" });
   const at = await box(engine, () => ({ found: "not-sent" }));
   expect(at.words()).toBe("First\nSecond");
-  expect(at.said).toHaveLength(1);
+  expect(new Set(at.said.map(({ title }) => title)).size).toBe(1);
   await at.close();
 });
 

@@ -22,7 +22,8 @@ function stored(key: string): Said | null {
     const kept = JSON.parse(storage().getItem(keptAt(key)) ?? "null") as Partial<Said> | null;
     if (typeof kept?.words !== "string" || !Array.isArray(kept.lines)) return null;
     // Of a message with no words, what else it held says whether it is there still.
-    if (kept.words === "" && !holdsKept(key)) return null;
+    const quoted = () => storage().getItem(`clawtrate.draft-quotes.${key}`) !== null;
+    if (kept.words === "" && !holdsKept(key) && !quoted()) return null;
     return { words: kept.words, lines: kept.lines };
   } catch {
     return null;

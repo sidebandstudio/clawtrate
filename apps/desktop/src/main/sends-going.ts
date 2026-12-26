@@ -1,8 +1,8 @@
 // The person's messages and answers on their way, to a bot on any computer: the composer has let go
 // of the words, and until an engine has them they are only here and, for a message, on this Mac's
 // disk. Counted from the press, so with the reads and uploads that go before the message, until the
-// engine's answer, a refusal, or an answer that will never come (`unansweredSend`), and for as long
-// as a message is tried again by itself: later it holds back nothing.
+// engine's answer, a refusal, or an answer that will never come (`unansweredSend`). One the page
+// keeps on the disk counts for as long as it is tried again by itself: later it holds back nothing.
 import type { BridgeCommand } from "@clawtrate/core";
 import { SENDS_ITSELF_MS } from "@clawtrate/engine-client";
 
@@ -20,16 +20,16 @@ const SENDS: ReadonlySet<BridgeCommand["type"]> = new Set<BridgeCommand["type"]>
 /** `quits`: whether the app is about to end. */
 export function createSendsGoing(quits: () => boolean = () => false) {
   /** When each was pressed. */
-  const going = new Set<{ at: number }>();
+  const going = new Set<{ at: number; kept: boolean }>();
   /** Holds each answer that never comes: Electron answers one that nothing holds with an error. */
   const untold: ((never: never) => void)[] = [];
   return {
-    any: () => [...going].some(({ at }) => Date.now() - at < SENDS_ITSELF_MS),
+    any: () => [...going].some(({ at, kept }) => !kept || Date.now() - at < SENDS_ITSELF_MS),
     /** Follows a window's command to its `answer`, and gives that back. */
     follow<T>(command: Pick<BridgeCommand, "type"> & { kept?: true }, answer: Promise<T>) {
       const { type, kept } = command;
       if (!SENDS.has(type)) return answer;
-      const send = { at: Date.now() };
+      const send = { at: Date.now(), kept: kept === true };
       going.add(send);
       return answer
         .finally(() => going.delete(send))

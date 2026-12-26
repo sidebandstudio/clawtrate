@@ -4,9 +4,11 @@
 // puts those it doesn't have back in their box. Nothing kept here is ever sent by itself.
 import { attachmentInfoOf, type AttachmentInfo, type MenuRow } from "@clawtrate/core";
 import type { HandTo } from "./hand-to.ts";
-import { storage } from "./kept-drafts.ts";
+import { onDropped, storage } from "./kept-drafts.ts";
 import type { HeldQuote } from "./quotes.ts";
 
+/** What became of one: in its chat, not there and never to be, or neither can be said. */
+export type Became = "sent" | "not-sent" | "unsure";
 /** A file of it: with `info` the engine keeps it, else its bytes were in the app that ended. */
 export type KeptSendFile = {
   name: string;
@@ -14,6 +16,7 @@ export type KeptSendFile = {
   bytes: number;
   info: AttachmentInfo | null;
 };
+type Why = { title: string; reason: string | null };
 export type KeptSend = {
   /** The id its command goes under. */
   id: string;
@@ -21,6 +24,12 @@ export type KeptSend = {
   at: number;
   /** Its words make a new chat, which isn't known here: nothing can be asked of it. */
   newTask?: true;
+  /** The box was emptied of it. Until then the box holds it still. */
+  emptied?: true;
+  /** The question it was to wait behind, and not to answer. */
+  queueFor?: string;
+  /** Why it is back, while it waits for the box to be free (`boxTaken`). */
+  said?: Why;
   text: string;
   handTo: HandTo | null;
   chips: Pick<MenuRow, "kind" | "name" | "insert">[];
@@ -33,8 +42,13 @@ export type KeptSend = {
 // Named as a draft's parts are, so it goes with its chat, its bot or its computer (`dropDrafts`).
 const START = "clawtrate.draft-sending.";
 export const isKeptSend = (name: string): boolean => name.startsWith(START);
-/** Those this window sends or asks about now. */
-const here = new Set<string>();
+/** Those this window sends or asks about now, each with its draft, and whether that was dropped. */
+const here = new Map<string, { key: string; dropped?: true }>();
+onDropped((which) => {
+  for (const each of here.values()) if (which(each.key)) each.dropped = true;
+});
+/** What this window finds there from before it wasn't sent by it. */
+const started = Date.now();
 const lockOf = (id: string) => `clawtrate.sending.${id}`;
 /** What every window of the app sees, and what ends with the window that holds it. */
 const locks = (): LockManager | undefined => globalThis.navigator?.locks;
@@ -42,35 +56,56 @@ const locks = (): LockManager | undefined => globalThis.navigator?.locks;
 /** Keeps `send` for the draft `key` until it is `settled`. */
 export function keepSend(key: string, send: KeptSend) {
   const name = `${START}${key}|${send.id}`;
-  const put = () => {
-    try {
-      storage().setItem(name, JSON.stringify(send));
-      return true;
-    } catch {
-      return false;
-    }
-  };
+  const mine: { key: string; dropped?: true } = { key };
   let free = () => {};
   const over = new Promise<void>((resolve) => (free = resolve));
-  here.add(send.id);
+  here.set(send.id, mine);
   locks()
     ?.request(lockOf(send.id), () => over)
     .catch(() => {});
-  let kept = put();
+  let kept = put(name, send);
+  let ended = false;
+  const end = () => {
+    ended = true;
+    here.delete(send.id);
+    free();
+  };
   return {
     /** Whether the storage has it: the app's own end then needn't give its words back here. */
     kept: () => kept,
+    /** Whether its chat was deleted meanwhile: nothing of it is written any more. */
+    dropped: () => mine.dropped === true,
     /** Its words are out of the draft: a storage with no room for them twice has it for them once. */
     emptied() {
-      kept ||= put();
+      const now = { ...send, emptied: true as const };
+      if (put(name, now)) kept = true;
+      else {
+        remove(name);
+        kept = put(name, now) || put(name, send);
+      }
     },
-    /** Its engine answered, or its words go back in the box. */
+    /** Its engine answered, or its words are back in the box. */
     settled() {
+      if (ended) return;
       remove(name);
-      here.delete(send.id);
-      free();
+      end();
+    },
+    /** It is back and stays kept, as the box isn't free. False when the storage has none of it. */
+    waits(said: Why, files: KeptSendFile[]) {
+      if (ended || !kept || !put(name, { ...send, emptied: true, files, said })) return false;
+      end();
+      return true;
     },
   };
+}
+
+function put(name: string, send: KeptSend): boolean {
+  try {
+    storage().setItem(name, JSON.stringify(send));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function remove(name: string): void {
@@ -119,38 +154,41 @@ function keptFor(keys: readonly string[]): { name: string; send: KeptSend }[] {
 }
 
 /**
- * What an app that ended left on its way for the drafts `keys`. `ask` says what became of a message;
- * one it can't say of yet is left for the next time. Each that isn't in its chat, or may not be, goes
- * to `giveBack`, the one pressed last first, so each in front of the ones after it. Answers what to
- * tell the person: "unsure" when any of them may have arrived, null when nothing came back.
+ * What an app that ended left on its way for the drafts `keys`, and what waits there for a free box.
+ * `ask` says what became of a message; one it can't say of yet is left for the next time. Each goes
+ * to `settle` with that, the one pressed last first, so each in front of the ones after it: null once
+ * it is over, else why it is back while it waits on. Then `stored` is told that it is kept no more.
  */
 export async function recoverSends(
   keys: readonly string[],
-  ask: (send: KeptSend) => Promise<"sent" | "not-sent" | "unsure">,
-  giveBack: (send: KeptSend) => void,
-): Promise<"not-sent" | "unsure" | null> {
-  let told: "not-sent" | "unsure" | null = null;
-  const settle = async (name: string, send: KeptSend) => {
-    const became = send.newTask ? "unsure" : await ask(send);
+  ask: (send: KeptSend) => Promise<Became>,
+  settle: (send: KeptSend, became: Became) => Why | null,
+  stored: () => void,
+): Promise<void> {
+  const recover = async (name: string, send: KeptSend) => {
+    const became = send.said || send.newTask ? "unsure" : await ask(send);
     // Gone meanwhile: with its chat, or given back in another window.
     if (read(name) === null) return;
-    // Taken away first: a full store has room for its words once, not twice.
-    remove(name);
-    if (became === "sent") return;
-    giveBack(send);
-    if (told !== "unsure") told = became;
+    const said = settle(send, became);
+    if (said === null) {
+      // Only now: the draft it is in is on the disk first. A full store has room for both after it.
+      remove(name);
+      stored();
+    } else if (!send.said) put(name, { ...send, emptied: true, said });
   };
   for (const { name, send } of keptFor(keys)) {
     if (here.has(send.id)) continue;
-    here.add(send.id);
+    // Where windows can't see each other's locks, another may be sending one pressed since.
+    if (!locks() && !send.said && send.at >= started) continue;
+    here.set(send.id, { key: "" });
     try {
       // Held by the window that sends it, or that asks already: that one gives it back.
       const shared = locks();
       if (shared)
         await shared.request(lockOf(send.id), { ifAvailable: true }, (lock) =>
-          lock ? settle(name, send) : undefined,
+          lock ? recover(name, send) : undefined,
         );
-      else await settle(name, send);
+      else await recover(name, send);
     } catch {
       // Not connected any more: asked again on the next connection.
       break;
@@ -158,5 +196,4 @@ export async function recoverSends(
       here.delete(send.id);
     }
   }
-  return told;
 }

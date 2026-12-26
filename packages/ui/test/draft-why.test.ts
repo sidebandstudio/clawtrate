@@ -63,6 +63,21 @@ it("#5864: a secret's words are never written with the sentence", async () => {
   app.sayWhy(CHAT, LOST);
   expect(app.whyBack(CHAT)).toMatchObject([LOST]);
   expect([...kept]).toEqual([]);
+  // Nor as it comes back a second time.
+  app.endWhy(CHAT);
+  app.writeDraft(CHAT, "");
+  app.writeDraft(CHAT, "hunter2", true);
+  app.sayWhy(CHAT, LOST);
+  app.sayWhy(CHAT, UNSURE);
+  expect(app.whyBack(CHAT)).toMatchObject([LOST, UNSURE]);
+  expect([...kept]).toEqual([]);
+});
+
+it("#5864: of a passage alone it is still said after a restart", async () => {
+  const app = await start();
+  kept.set(`clawtrate.draft-quotes.${CHAT}`, "{}");
+  app.sayWhy(CHAT, LOST);
+  expect((await start()).whyBack(CHAT)).toMatchObject([LOST]);
 });
 
 it("#5864: of a message with no words it is said while its files are there, and it goes with its chat", async () => {

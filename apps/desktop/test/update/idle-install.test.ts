@@ -163,14 +163,21 @@ describe("#4317: the decision", () => {
     }
   });
 
-  it("#5864: a message on its way holds an update back for ten minutes and no longer", () => {
+  it("#5864: a message on its way holds an update back for ten minutes and no longer, and an answer, which nobody keeps, until it ends", async () => {
     vi.useFakeTimers();
     onTestFinished(() => void vi.useRealTimers());
     const sends = createSendsGoing();
-    void sends.follow({ type: "sendMessage" }, new Promise(() => {}));
+    void sends.follow({ type: "sendMessage", kept: true }, new Promise(() => {}));
     vi.advanceTimersByTime(10 * 60_000 - 1);
     expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBe("sending");
     vi.advanceTimersByTime(1);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBeNull();
+    const answer = Promise.withResolvers<void>();
+    const followed = sends.follow({ type: "answerQuestion" }, answer.promise);
+    vi.advanceTimersByTime(60 * 60_000);
+    expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBe("sending");
+    answer.resolve();
+    await followed;
     expect(idleInstallHold({ ...idle(), sending: sends.any() })).toBeNull();
   });
 

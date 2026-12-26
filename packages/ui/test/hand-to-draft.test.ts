@@ -1,7 +1,7 @@
 // The bot a half-written message goes to (#4324), through the real composer on a real engine: chosen
 // in Ada's task, it is still the one the words go to after the person left and came back.
 import { createElement, type ComponentProps } from "react";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { reviewOf, type BridgeCommand, type ClawtrateBridge } from "@clawtrate/core";
 import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
 import { BridgeProvider, useClawtrateState } from "../src/bridge.tsx";
@@ -12,12 +12,20 @@ import {
   bridgeFor,
   create,
   setUpRailWorld,
+  storage,
   textOf,
   waitUntil,
   type Renderer,
 } from "./rail-harness.ts";
 
 setUpRailWorld();
+// Its names can be read one by one, as a browser's can.
+beforeAll(() => {
+  Object.defineProperties(localStorage, {
+    length: { get: () => storage.size },
+    key: { value: (at: number) => [...storage.keys()][at] ?? null },
+  });
+});
 
 const WORDS = "Check the soil numbers for bed 3.";
 type Sent = Extract<BridgeCommand, { type: "sendMessage" }>;
@@ -163,7 +171,7 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await box.leave();
   });
 
-  it("#4324: a send refused while the next message is typed for the task's own bot names the other bot in front", async () => {
+  it("#4324: a send refused while the next message is typed for the task's own bot stays out of it, and is back with its bot once the box is free", async () => {
     let refuse!: (error: Error) => void;
     const box = composerOf(await adaAndBo(), () => new Promise((_, reject) => (refuse = reject)));
     await box.open();
@@ -172,7 +180,15 @@ describe("the bot a half-written message goes to (#4324)", () => {
     await box.press("Enter");
     await box.type("Thanks.");
     await act(async () => refuse(new Error("Not now.")));
-    expect([box.chip(), box.text()]).toEqual([null, `@Bo ${WORDS}\nThanks.`]);
+    expect([box.chip(), box.text()]).toEqual([null, "Thanks."]);
+    // Also when the task was left and opened again meanwhile.
+    await box.leave();
+    await box.open();
+    expect([box.chip(), box.text()]).toEqual([null, "Thanks."]);
+    expect(box.notices).toEqual([]);
+    await box.type("");
+    expect([box.chip(), box.text()]).toEqual(["Bo", WORDS]);
+    expect(box.notices).toMatchObject([{ title: "Couldn't send this message.", back: true }]);
     await box.leave();
   });
 
