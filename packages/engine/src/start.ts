@@ -18,7 +18,7 @@ import {
   type AgentSetUp,
   type AgentWork,
 } from "./agents/setup.ts";
-import { diskNames, linkBotSkills, removeHalfMade } from "./bots/index.ts";
+import { diskNames, linkBotSkills, removeHalfMade, skillLinksEnded } from "./bots/index.ts";
 import { keepBefore, keepChanges, keepCutOff, lookAt, lookOutside } from "./bots/changes.ts";
 import { readSkills } from "./bots/learned.ts";
 import { settingChange } from "./bots/own-settings.ts";
@@ -35,6 +35,7 @@ import {
 import { settingChangeBot } from "./setting-changes.ts";
 import type { TrashPlace } from "./bots/trash.ts";
 import {
+  BOT_WORK_POOLS,
   botCallers,
   botEffectHandlers,
   botReaders,
@@ -1249,7 +1250,8 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
           sweep: () => sweepUnused(held, files),
         }),
         skills: {
-          link: (botId) => linkBotSkills(botsRoot, botId),
+          link: (botId, signal) => linkBotSkills(botsRoot, botId, {}, signal),
+          ended: (botId, signal) => skillLinksEnded(botsRoot, botId, signal),
           read: (botId) => readSkills(botsRoot, botId),
           place: shared.place,
         },
@@ -1298,7 +1300,7 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         },
         now: clock.now,
         wait: (ms) => new Promise((resolve) => clock.after(ms, resolve)),
-        pools: namer.pools,
+        pools: { ...namer.pools, ...BOT_WORK_POOLS },
       });
       // The check-ins that come due from now on.
       const scheduledFrom = clock.now();

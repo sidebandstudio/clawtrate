@@ -193,7 +193,7 @@ export interface BotRow {
   subscription: string;
   createdAt: number;
   status: BotStatus;
-  /** Null once a piece of work succeeds. */
+  /** A missing folder stays missing until a check or a write confirms its return. */
   failure: BotFailure | null;
   missingFolder?: string;
   /** The bot's entry in `.removed` while it is removed; null when it had no folder to move. */
@@ -274,7 +274,8 @@ export function whyNotReady(target: BotRow): string {
 }
 
 export function missingFolderLine(bot: BotRow | undefined): string | undefined {
-  if (bot?.missingFolder === undefined) return undefined;
+  if (bot?.failure !== "missing") return undefined;
+  if (bot.missingFolder === undefined) return "That bot is not ready.";
   const { title, reason } = missingFolderWords(bot.name, bot.missingFolder);
   return `${title} ${reason}`;
 }
@@ -1047,17 +1048,17 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
     return purged(state, { botId, ...went });
   }
   const patch: Payload = { botId, done: 1, failure: failed };
-  // A change finds the folder as it is, and `bot.folder` leaves a row with queued work to it. Gone,
-  // or another bot's, the bot is missing its folder, as a read or a turn would record; written over
-  // the bot's own `bot.json`, a bot that was missing it is ready again. Anything else leaves a
-  // missing bot missing, so Check again works.
+  // A failed removal or a write that finished before the loss cannot confirm a return.
   if (
     (work === "change" || work === "remove") &&
+    failed === "not-found" &&
     (row.status === "ready" || row.failure === "missing")
   ) {
-    if (failed === "not-found") Object.assign(patch, { status: "failed", failure: "missing" });
-    else if (work === "change" && row.failure === "missing")
-      Object.assign(patch, ok && own === true ? { status: "ready" } : { failure: "missing" });
+    Object.assign(patch, { status: "failed", failure: "missing" });
+  } else if (row.failure === "missing") {
+    if (!ok || (work === "change" && (own !== true || command.payload.returned !== true)))
+      patch.failure = "missing";
+    else if (work === "change") patch.status = "ready";
   }
   if (work === "change" && own === false) patch.unverified = true;
   // The command the work was for, so what waits on it knows its own report.
@@ -1897,7 +1898,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     const botId = String(payload.botId);
     const row = state.bot(botId);
     if (row?.status === "ready" && payload.unverified) return settled({ botId, unverified: true });
-    if (row === undefined || state.botWorkWaiting(botId)) return NOTHING;
+    if (row === undefined) return NOTHING;
+    if (state.botWorkWaiting(botId)) {
+      // The queued work settles the row, which stays ready for it. A folder found gone meanwhile is
+      // kept on it, so Check again and that work check a folder put back as a returning one, until
+      // the work writes it or finds it gone.
+      return payload.missing && row.status === "ready" && row.failure !== "missing"
+        ? settled({ botId, failure: "missing" })
+        : NOTHING;
+    }
     if (payload.missing && row.status === "ready") {
       return settled({ botId, status: "failed", failure: "missing" });
     }
@@ -1929,7 +1938,13 @@ export const BOT_DECIDERS: Record<string, Decider> = {
     for (const row of state.bots()) {
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
-      if (state.botWorkWaiting(row.id)) continue;
+      if (state.botWorkWaiting(row.id)) {
+        // As for a read during queued work, keep the row for the write and the loss for turns.
+        if (row.status === "ready" && row.failure !== "missing" && !present.has(row.id)) {
+          events.push({ kind: "bot.settled", payload: { botId: row.id, failure: "missing" } });
+        }
+        continue;
+      }
       if (row.status === "removed") {
         if (bot === undefined) continue;
         const taken = (id: string) => idTaken(state, id) || present.has(id) || reserved.has(id);

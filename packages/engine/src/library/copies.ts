@@ -984,7 +984,7 @@ export function createCopies(options: {
         // At once, as the app's answer waits for it.
         const steps = settling(botId, skillId, { brought: false, late: () => false }, newRoom());
         while (steps.next().done !== true);
-        linkBotSkills(botsRoot, botId);
+        void linkBotSkills(botsRoot, botId).catch(() => {});
       } catch {
         asItIs(botId, skillId, true); // On, and the bot's next run says why it isn't there.
       }

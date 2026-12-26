@@ -80,7 +80,7 @@ export function addSkill(
   if (!addSkillFile(root, id, parts, new TextEncoder().encode(file))) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
-  linkBotSkills(root, id);
+  void linkBotSkills(root, id).catch(() => {});
 }
 
 /**
@@ -125,6 +125,6 @@ export function restoreSkill(root: string, id: string, archived: string): string
   }
   const skills = walk(folder, ["skills"], true)!;
   renameSync(kept.at(-1)!.path, join(skills.at(-1)!.path, name));
-  linkBotSkills(root, id);
+  void linkBotSkills(root, id).catch(() => {});
   return name;
 }

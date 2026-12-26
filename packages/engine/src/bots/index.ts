@@ -70,6 +70,7 @@ import {
   type ReadResult,
 } from "./files.ts";
 import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
+import { JUNCTIONS_END_WAIT_MS, JUNCTIONS_TIMEOUT_MS, junctionsEnded } from "./junctions.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
@@ -393,11 +394,23 @@ function releaseClaim(claim: Claim, calls: FolderCalls): void {
  * claim. Where a folder cannot be renamed onto another (Windows), the claim is removed and the
  * rename made at once. A rename refused while the folder may be held is tried again a few times.
  * Something other than the claim at the name fails as unavailable and stays; any other failure is
- * the rename's own, and the claim is removed while it is still the folder made.
+ * the rename's own, and the claim is removed while it is still the folder made. `before` runs ahead
+ * of each try: when it throws, nothing is renamed, the claim goes the same way, and that is thrown.
  */
-function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
+function renameOntoClaim(
+  from: string,
+  claim: Claim,
+  calls: FolderCalls,
+  before: () => void = () => {},
+): void {
   let ours = true;
   for (let retries = 0; ;) {
+    try {
+      before();
+    } catch (error) {
+      if (ours) releaseClaim(claim, calls);
+      throw error;
+    }
     try {
       calls.rename(from, claim.path);
       return;
@@ -421,23 +434,37 @@ function renameOntoClaim(from: string, claim: Claim, calls: FolderCalls): void {
   }
 }
 
-/** Moves a bot to the folder `to`, which must be free, and gives it that id. */
+/**
+ * Moves a bot to the folder `to`, which must be free, and gives it that id. With `checked`, the ids
+ * of the folder its caller checked, the folder at `from` must be that one before its `bot.json` is
+ * read and before each try at the rename, or nothing is moved: another folder put at its path stays
+ * there as it is. The folder that lands at `to` must be it too, or nothing is written in it. Its
+ * `bot.json` and the repair after are held to those ids at every step: another folder put at `to`
+ * meanwhile gets nothing.
+ */
 export function moveBot(
   root: string,
   from: string,
   to: string,
   given: Partial<FolderCalls> = {},
+  checked?: { dev: bigint; ino: bigint },
 ): Bot {
   return guard(label(from), () => {
     const calls = { ...SYSTEM_CALLS, ...given };
-    const { folder, bot } = openBot(root, from);
-    renameOntoClaim(folder, claimExact(root, to, calls), calls);
+    const changed = () => new BotError("unavailable", "the folder changed while it was moved");
+    const source = () => {
+      if (checked !== undefined && !sameIds(calls.stat(join(root, from)), checked)) throw changed();
+    };
+    source();
+    const { folder, bot } = openBot(root, from, "write", checked);
+    renameOntoClaim(folder, claimExact(root, to, calls), calls, source);
+    if (checked !== undefined && !sameIds(calls.stat(join(root, to)), checked)) throw changed();
     // Adopted under a new id, open to everyone.
     const { closedTo: _closedTo, ...open } = bot;
     const moved = { ...open, id: to };
-    writeFile(walk(join(root, to), [], false) as Folder[], "bot.json", botJson(moved));
+    writeFile(walk(join(root, to), [], false, checked) as Folder[], "bot.json", botJson(moved));
     flushFolder(root);
-    return repairBot(root, to);
+    return repairBot(root, to, checked);
   });
 }
 
@@ -753,15 +780,17 @@ function* creating(
 
 /**
  * The bot's folder and `bot.json`. It writes nothing unless `repair` is set; then the engine's own
- * files are put back as the engine writes them.
+ * files are put back as the engine writes them. With `whole`, the folder's ids as its caller
+ * checked them, all of it is done in that folder or not at all.
  */
 function openBot(
   root: string,
   id: string,
   how: "read" | "write" | "repair" = "write",
+  whole?: { dev: bigint; ino: bigint },
 ): { folder: string; folders: Folder[]; bot: Bot } {
   const repair = how === "repair";
-  const { folder, folders } = botFolder(root, id);
+  const { folder, folders } = botFolder(root, id, whole);
   const read = readFile(folders, "bot.json", BOT_JSON_MAX_BYTES);
   // Read, a bot of any agent this engine knows opens, one a newer build made among them; work that
   // writes in it takes only an agent this engine offers, so such a bot's folder is never changed.
@@ -776,44 +805,88 @@ function openBot(
   return { folder, folders, bot };
 }
 
-/** The bot's folder, by its id, without reading its `bot.json`. */
-function botFolder(root: string, id: string): { folder: string; folders: Folder[] } {
+/**
+ * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
+ * ids, held to them (see `walk`).
+ */
+function botFolder(
+  root: string,
+  id: string,
+  whole?: { dev: bigint; ino: bigint },
+): { folder: string; folders: Folder[] } {
   if (!BOT_FOLDER.test(id) || isDeviceName(id)) throw new BotError("invalid", "not a bot's id");
   const folder = join(root, id);
-  return { folder, folders: walk(folder, [], false) as Folder[] };
+  return { folder, folders: walk(folder, [], false, whole) as Folder[] };
 }
 
 /** The bot's `bot.json`. It writes nothing. */
 export const readBot = (root: string, id: string): Bot =>
   guard(label(id), () => openBot(root, id, "read").bot);
 
-/** As `readBot`, then writes the engine's own files again where they differ from the engine's. */
-export const repairBot = (root: string, id: string): Bot =>
-  guard(label(id), () => openBot(root, id, "repair").bot);
+/**
+ * As `readBot`, then writes the engine's own files again where they differ from the engine's; with
+ * `whole`, only in the folder with those ids (see `openBot`).
+ */
+export const repairBot = (root: string, id: string, whole?: { dev: bigint; ino: bigint }): Bot =>
+  guard(label(id), () => openBot(root, id, "repair", whole).bot);
+
+/** A bot's folder as `findBots` found it: its bot, and the folder's ids as its `bot.json` was read. */
+export interface FoundBot {
+  bot: Bot;
+  seen: { dev: bigint; ino: bigint };
+}
 
 /**
- * Every bot under the root, by folder name. Folders whose names begin with a dot are skipped; a
- * folder that is not a bot or cannot be read is listed in `notBots` and the rest still are. Each
- * bot's own engine files are written again where they differ, as at start.
+ * Every bot under the root, by folder name, as `listBots` finds them, with nothing written. Folders
+ * whose names begin with a dot are skipped; a folder that is not a bot or cannot be read is listed
+ * in `notBots` and the rest still are.
  */
-export function listBots(root: string): BotList {
+export function findBots(root: string): { bots: FoundBot[]; notBots: BotList["notBots"] } {
   return guard("the bots folder", () => {
     checkRoot(root);
-    const list: BotList = { bots: [], notBots: [] };
+    const found: { bots: FoundBot[]; notBots: BotList["notBots"] } = { bots: [], notBots: [] };
     const entries = readdirSync(root, { withFileTypes: true }).sort((a, b) =>
       a.name < b.name ? -1 : 1,
     );
     for (const entry of entries) {
       if (entry.name.startsWith(".") || !(entry.isDirectory() || entry.isSymbolicLink())) continue;
       try {
-        list.bots.push(repairBot(root, entry.name));
+        found.bots.push(guard(label(entry.name), () => findBot(root, entry.name)));
       } catch (error) {
         const reason = error instanceof BotError ? error.code : "unavailable";
-        list.notBots.push({ folder: entry.name, reason });
+        found.notBots.push({ folder: entry.name, reason });
       }
     }
-    return list;
+    return found;
   });
+}
+
+/** The bot in the folder `id`, read as work that writes in it would take it, with nothing written. */
+function findBot(root: string, id: string): FoundBot {
+  const entry = SYSTEM_CALLS.stat(join(root, id));
+  if (entry === undefined) throw new BotError("not-found", "no such bot");
+  const seen = { dev: entry.dev, ino: entry.ino };
+  return { bot: openBot(root, id, "write", seen).bot, seen };
+}
+
+/**
+ * Every bot under the root, by folder name, as `findBots` finds them. Each bot's own engine files
+ * are written again where they differ, as at start, in the folder found; a bot whose folder cannot
+ * be written so is listed in `notBots` instead.
+ */
+export function listBots(root: string): BotList {
+  const { bots, notBots } = findBots(root);
+  const list: BotList = { bots: [], notBots };
+  for (const { bot, seen } of bots) {
+    try {
+      list.bots.push(repairBot(root, bot.id, seen));
+    } catch (error) {
+      const reason = error instanceof BotError ? error.code : "unavailable";
+      list.notBots.push({ folder: bot.id, reason });
+    }
+  }
+  list.notBots.sort((a, b) => (a.folder < b.folder ? -1 : 1));
+  return list;
 }
 
 /**
@@ -827,9 +900,10 @@ export function writeBot(
   id: string,
   bot: Bot,
   ownOnly = false,
+  whole?: FoundBot["seen"],
 ): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
-    const { folder, folders } = botFolder(root, id);
+    const { folder, folders } = botFolder(root, id, whole);
     const next = held(bot, id);
     const own = ownBotJson(folders, next, ownOnly);
     writeFile(folders, "bot.json", botJson(next));
@@ -867,9 +941,10 @@ export function folderIdentity(
   root: string,
   bot: Pick<Bot, "id" | "createdAt">,
   folder: string = bot.id,
+  whole?: FoundBot["seen"],
 ) {
   try {
-    const { folders } = botFolder(root, folder);
+    const { folders } = botFolder(root, folder, whole);
     return guard(label(bot.id), () => ownBotJson(folders, bot)) ? "own" : "unverified";
   } catch (error) {
     return error instanceof BotError && error.code === "unavailable" ? "unverified" : "missing";
@@ -893,9 +968,10 @@ export function setPicture(
   input: PictureInput | null,
   kept: Bot,
   ownOnly = false,
+  whole?: FoundBot["seen"],
 ): { bot: Bot; own: boolean } {
   return guard(label(id), () => {
-    const { folder, folders } = botFolder(root, id);
+    const { folder, folders } = botFolder(root, id, whole);
     const picture = input === null ? undefined : checkPicture(input);
     const next = held({ ...kept, picture: picture?.picture ?? null }, id);
     const own = ownBotJson(folders, next, ownOnly);
@@ -904,6 +980,7 @@ export function setPicture(
     for (const file of PICTURE_FILES) {
       const entry = entryAt(join(folder, file));
       if (file !== next.picture && (entry?.isFile() || entry?.isSymbolicLink())) {
+        if (whole !== undefined) confirmFolders(folders);
         rmSync(join(folder, file));
       }
     }
@@ -940,9 +1017,15 @@ function ownFile(name: string, read = false): string[] {
   return parts;
 }
 
-function readOwn(folder: string, name: string, max: number, cut = false): ReadResult | undefined {
+function readOwn(
+  folder: string,
+  name: string,
+  max: number,
+  cut = false,
+  whole?: FoundBot["seen"],
+): ReadResult | undefined {
   const parts = ownFile(name, true);
-  const folders = walk(folder, parts.slice(0, -1), false);
+  const folders = walk(folder, parts.slice(0, -1), false, whole);
   return folders === undefined ? undefined : readFile(folders, parts.at(-1) as string, max, cut);
 }
 
@@ -953,13 +1036,19 @@ const hashOf = (read: ReadResult | undefined): string | null =>
  * One of the bot's instruction or memory files, by name, such as `SOUL.md` or `memory/notes.md`;
  * with `createdAt`, only from the folder of the bot made then, any other refused as not found.
  */
-export function readBotFile(root: string, id: string, name: string, createdAt?: number): BotFile {
+export function readBotFile(
+  root: string,
+  id: string,
+  name: string,
+  createdAt?: number,
+  whole?: FoundBot["seen"],
+): BotFile {
   return guard(label(id), () => {
-    const { folder, folders, bot } = openBot(root, id, "read");
+    const { folder, folders, bot } = openBot(root, id, "read", whole);
     if (createdAt !== undefined && bot.createdAt !== createdAt) {
       throw new BotError("not-found", "no such bot");
     }
-    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES);
+    const read = readOwn(folder, name, BOT_FILE_MAX_BYTES, false, whole);
     // From the folder whose `bot.json` was read, not one put at its path since.
     confirmFolders(folders);
     return { text: read?.text ?? "", hash: hashOf(read) };
@@ -1188,10 +1277,50 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
 /**
  * Before a session of the bot opens and after each of its turns: the links its skills need where
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
- * and links only. Answers what was left as it was.
+ * and links only. Answers what was left as it was. On Windows it waits for the program that makes
+ * the links, which `signal` stops. It works only in the folder found to be the bot's: the one at
+ * its path, by its ids, before and after its `bot.json` is read.
  */
-export const linkBotSkills = (root: string, id: string, calls?: SkillCalls): LeftSkill[] =>
-  guard(label(id), () => linkSkills(openBot(root, id).folder, calls));
+export async function linkBotSkills(
+  root: string,
+  id: string,
+  calls?: Partial<SkillCalls>,
+  signal?: AbortSignal,
+): Promise<LeftSkill[]> {
+  // A settings or library edit may already be making these links. A turn waits for
+  // its helper before listing the skills, up to the helper's normal time limit.
+  if (process.platform === "win32" && signal !== undefined) {
+    const limit = AbortSignal.timeout(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
+    await junctionsEnded(join(root, id), AbortSignal.any([signal, limit]));
+    if (signal.aborted) return [];
+  }
+  const { folder, seen } = guard(label(id), () => {
+    const before = SYSTEM_CALLS.stat(join(root, id));
+    const { folder } = openBot(root, id);
+    if (before === undefined || !sameIds(SYSTEM_CALLS.stat(folder), before)) {
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
+    return { folder, seen: { dev: before.dev, ino: before.ino } };
+  });
+  try {
+    return await linkSkills(folder, calls, signal, seen);
+  } catch (error) {
+    return guard(label(id), () => {
+      throw error;
+    });
+  }
+}
+
+/**
+ * Resolves true once no program that makes the bot's skill links is left running for its folder
+ * (on Windows a run told to end may outlive its step), or false when `signal` stops the wait first.
+ */
+export const skillLinksEnded = (root: string, id: string, signal?: AbortSignal): Promise<boolean> =>
+  junctionsEnded(join(root, id), signal);
+
+/** Whether `entry` is there with the ids `seen`, compared whole. */
+const sameIds = (entry: BigIntStats | undefined, seen: { dev: bigint; ino: bigint }): boolean =>
+  entry !== undefined && entry.dev === seen.dev && entry.ino === seen.ino;
 
 /** The parts of a path inside a bot's folder, with `/` between them; any other path is refused. */
 export function partsInside(path: string): string[] {
