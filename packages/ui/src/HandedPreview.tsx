@@ -278,6 +278,16 @@ function OpenInPane({
   );
 }
 
+/** The row above names the file. Keep that name in the loading text for screen readers. */
+function LoadingPreview({ name }: { name: string }) {
+  return (
+    <div className="empty">
+      <span className="visually-hidden">{`Loading ${name}…`}</span>
+      <p aria-hidden="true">Loading preview…</p>
+    </div>
+  );
+}
+
 /** A page a bot handed over, drawn under its row in a frame of a fixed height. */
 export function HandedPage({
   onRun,
@@ -329,7 +339,7 @@ export function HandedPage({
           {prepared?.status === "ready" ? (
             <PageFrame srcdoc={prepared.srcdoc} title={`Page: ${file.name}`} />
           ) : read.status !== "shown" ? (
-            <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+            <LoadingPreview name={file.name} />
           ) : null}
         </div>
       ) : notDrawn ? (
@@ -409,7 +419,7 @@ export function HandedCode({
         </>
       ) : waiting ? (
         <div className="handed-code-wait">
-          <span className="visually-hidden">{`Loading ${file.name}…`}</span>
+          <LoadingPreview name={file.name} />
         </div>
       ) : (
         <>
