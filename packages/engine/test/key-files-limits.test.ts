@@ -53,7 +53,12 @@ describe("the key check ends on every file", () => {
       "unreadable",
     ],
     ["an alphabet", "a.json", () => json({ secret: `${LETTERS}0123456789` }), "secret"],
-    ["a long run of one letter", "a.json", () => json({ token: `${"A".repeat(56)}bc1d` }), "secret"],
+    [
+      "a long run of one letter",
+      "a.json",
+      () => json({ token: `${"A".repeat(56)}bc1d` }),
+      "secret",
+    ],
     ["a run of capitals", "a.json", () => json({ secret: LETTERS.repeat(400) }), undefined],
     ["a million letters", "a.json", () => json({ key: "abcdefgh".repeat(MB / 8) }), undefined],
     ["a million empty lines", "a.txt", () => `${"\n".repeat(MB)}x`, undefined],
@@ -78,7 +83,12 @@ describe("the key check ends on every file", () => {
       () => many(10, many(10, text(MB)), "zip"),
       "unreadable",
     ],
-    ["an archive whose files are all the same bytes", "a.zip", () => zipOfOne(5000, 7 * MB), "unreadable"],
+    [
+      "an archive whose files are all the same bytes",
+      "a.zip",
+      () => zipOfOne(5000, 7 * MB),
+      "unreadable",
+    ],
     ["lists in lists", "a.json", () => "[".repeat(500_000) + "]".repeat(500_000), undefined],
   ])("#2112: %s", async (_what, name, make, says) => {
     expect(await kindInTime(name, make())).toBe(says);
@@ -108,28 +118,31 @@ describe("the key check ends on every file", () => {
     expect(turns).toBeGreaterThan(2);
   });
 
-  it.each(["zip", "tar"])("#2112: other work goes on between the files of a %s archive", async (end) => {
-    // Its last file can't be read, so none of them is looked at, only unpacked.
-    const names = Array.from({ length: 100 }, (_, at) => `${at}.txt`);
-    const zip = many(names.length, "Hi\n");
-    zip.writeUInt16LE(1, zip.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 8);
-    const tar = tarOf([...names.map((name) => ({ name })), { name: "a", size: "-1000" }]);
-    // A clock on which each look takes a while.
-    const now = performance.now.bind(performance);
-    let ahead = 0;
-    performance.now = () => now() + (ahead += 20);
-    onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
-    let turns = 0;
-    let done = false;
-    const other = () => {
-      turns += 1;
-      if (!done) setImmediate(other);
-    };
-    setImmediate(other);
-    expect(await kind(`a.${end}`, end === "zip" ? zip : tar)).toBe("unreadable");
-    done = true;
-    expect(turns).toBeGreaterThan(90);
-  });
+  it.each(["zip", "tar"])(
+    "#2112: other work goes on between the files of a %s archive",
+    async (end) => {
+      // Its last file can't be read, so none of them is looked at, only unpacked.
+      const names = Array.from({ length: 100 }, (_, at) => `${at}.txt`);
+      const zip = many(names.length, "Hi\n");
+      zip.writeUInt16LE(1, zip.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 8);
+      const tar = tarOf([...names.map((name) => ({ name })), { name: "a", size: "-1000" }]);
+      // A clock on which each look takes a while.
+      const now = performance.now.bind(performance);
+      let ahead = 0;
+      performance.now = () => now() + (ahead += 20);
+      onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
+      let turns = 0;
+      let done = false;
+      const other = () => {
+        turns += 1;
+        if (!done) setImmediate(other);
+      };
+      setImmediate(other);
+      expect(await kind(`a.${end}`, end === "zip" ? zip : tar)).toBe("unreadable");
+      done = true;
+      expect(turns).toBeGreaterThan(90);
+    },
+  );
 });
 
 describe("what is packed is checked up to a limit", () => {
@@ -213,14 +226,17 @@ describe("a key in a file that is no plain text", () => {
     const big = Buffer.from(little).swap16();
     const marked = [Buffer.concat([Buffer.from([0xff, 0xfe]), little])];
     marked.push(Buffer.concat([Buffer.from([0xfe, 0xff]), big]));
-    for (const bytes of [little, big, ...marked]) expect(await kind("vars.txt", bytes)).toBe("secret");
+    for (const bytes of [little, big, ...marked])
+      expect(await kind("vars.txt", bytes)).toBe("secret");
   });
 
   it("#2112: a program's own file with a sign-in in it is one", async () => {
     const start = Buffer.from([0, 0, 1, 2, 0x12]);
     const state = Buffer.concat([start, Buffer.from(`refresh_token\x12(${madeUp(48)}`), start]);
     expect(await kind("state.bin", state)).toBe("secret");
-    expect(await kind("state.bin", Buffer.concat([start, Buffer.from(madeUp(48))]))).toBeUndefined();
+    expect(
+      await kind("state.bin", Buffer.concat([start, Buffer.from(madeUp(48))])),
+    ).toBeUndefined();
   });
 
   it("#2112: one in a folder of keys is one, and a picture there is not", async () => {

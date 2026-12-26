@@ -128,8 +128,7 @@ async function engine(importFrom: ImportFrom) {
       { timeout: 10_000, interval: 20 },
     );
   const stop = (importId: string) => ask("command", "import.stop", { importId });
-  const bringOver = async (meanwhile: Partial<typeof during> = {}) =>
-    ended(await start(meanwhile));
+  const bringOver = async (meanwhile: Partial<typeof during> = {}) => ended(await start(meanwhile));
   return { home, start, result, ended, stop, bringOver };
 }
 
@@ -328,11 +327,14 @@ describe("a skill's file that can't be checked", () => {
 
   it("#2112: the engine answers while it checks a file, and one it can't finish is named", async () => {
     const e = await withBrew({ "rows.yaml": rows, "zebra.md": "Grind.\n" });
-    // The check's own clock: past its limit once the engine has answered.
+    // The check's own clock: past its limit on that file once the engine has answered.
     const now = performance.now.bind(performance);
     let answered = false;
     let ahead = 0;
-    performance.now = () => now() + (answered ? (ahead += 1000) : 0);
+    performance.now = () => {
+      if (answered && opened.at(-1) === join(e.brew, "rows.yaml")) ahead += 1000;
+      return now() + ahead;
+    };
     onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
     const importId = await e.start();
     await vi.waitFor(() => expect(opened).toContain(join(e.brew, "rows.yaml")), 10_000);

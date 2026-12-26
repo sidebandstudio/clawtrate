@@ -18,7 +18,10 @@ export function madeUp(length: number, seed = 1): string {
 
 /** `length` characters as a sum or a key in hexadecimal has them. */
 export const madeUpHex = (length: number, seed = 1): string =>
-  Buffer.from(madeUp(length, seed)).toString("hex").replace(/(.)(.)/g, "$2").slice(0, length);
+  Buffer.from(madeUp(length, seed))
+    .toString("hex")
+    .replace(/(.)(.)/g, "$2")
+    .slice(0, length);
 
 const DASHES = "-".repeat(5);
 

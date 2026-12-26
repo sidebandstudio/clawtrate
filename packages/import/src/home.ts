@@ -32,7 +32,11 @@ import { readPicture, readWorkspaceFiles } from "./workspace.ts";
 
 const MAX_IDENTITY_BYTES = 4 * 1024 * 1024;
 /** What a bot's chats that weren't read are counted under. */
-const CHATS_LEFT = new Set<LeftReason>(["unreadableChats", "unreadableStores", "storesFromNewer"]);
+const CHATS_LEFT = new Set<LeftReason | GoneReason>([
+  "unreadableChats",
+  "unreadableStores",
+  "storesFromNewer",
+]);
 
 /** `path` as it is on the disk, or as given when it can't be resolved. */
 const realOrSelf = (path: string): string => {
@@ -318,8 +322,7 @@ function readBot(
   // This bot's own: tagged with it below, for the summary.
   const skipped: Skipped[] = [];
   const identityText =
-    workspace &&
-    readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES, workspace.folders);
+    workspace && readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES, workspace.folders);
   const file = identityText ? parseIdentity(identityText) : {};
   const configured = entry.identity;
   const emoji = configured.emoji ?? file.emoji;

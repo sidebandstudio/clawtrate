@@ -126,7 +126,11 @@ const COMES: File[] = [
     "scripts/secrets/rotate.sh",
     '#!/bin/sh\nNEW_PASSWORD="$(openssl rand -base64 32)"\nexport TOKEN="$1"\n',
   ],
-  ["a page of a site", "docs/credentials/setup.html", "<h1>Set up</h1>\n<p>Password: ask Sam</p>\n"],
+  [
+    "a page of a site",
+    "docs/credentials/setup.html",
+    "<h1>Set up</h1>\n<p>Password: ask Sam</p>\n",
+  ],
   ["a picture for sign-ins", "docs/credentials/step1.png", picture],
   ["a document for sign-ins", "references/passwords/policy.pdf", "%PDF-1.7\n%âãÏÓ\n1 0 obj\n"],
   // Keys that open nothing.

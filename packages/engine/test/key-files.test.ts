@@ -81,7 +81,9 @@ describe("a key file, by what is in it", () => {
       madeUp(44, 2),
     ].join("\n");
     expect(await kind("mine.txt", putty)).toBe("private-key");
-    expect(await kind("mine.txt", `AGE-SECRET-KEY-1${madeUp(58).toUpperCase()}\n`)).toBe("private-key");
+    expect(await kind("mine.txt", `AGE-SECRET-KEY-1${madeUp(58).toUpperCase()}\n`)).toBe(
+      "private-key",
+    );
     const wireguard = `[Interface]\nPrivateKey = ${madeUp(43)}=\nAddress = 192.0.2.1/32\n`;
     expect(await kind("wg0.conf", wireguard)).toBe("secret");
     for (const head of [
@@ -147,14 +149,17 @@ describe("a key file, by what is in it", () => {
 
   it("#2112: is a database with a table or a column for sign-ins", async () => {
     expect(await kind("copy.db", databaseOf(AGENT_TABLES))).toBe("sign-ins");
-    expect(await kind("old.dat", databaseOf("CREATE TABLE moz_cookies (id INTEGER, value TEXT);"))).toBe(
-      "sign-ins",
-    );
-    expect(await kind("app.db", databaseOf("CREATE TABLE users (id INTEGER, access_token TEXT);"))).toBe(
-      "sign-ins",
-    );
     expect(
-      await kind("shop.db", databaseOf("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT);")),
+      await kind("old.dat", databaseOf("CREATE TABLE moz_cookies (id INTEGER, value TEXT);")),
+    ).toBe("sign-ins");
+    expect(
+      await kind("app.db", databaseOf("CREATE TABLE users (id INTEGER, access_token TEXT);")),
+    ).toBe("sign-ins");
+    expect(
+      await kind(
+        "shop.db",
+        databaseOf("CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT);"),
+      ),
     ).toBeUndefined();
   });
 
@@ -190,7 +195,9 @@ describe("a key file, by what is in it", () => {
   });
 
   it("#2112: is packed with a key, or packed so that nobody can say", async () => {
-    expect(await kind("home.zip", zipOf({ "home/.env": "A=1\n", "home/a.md": "Hi\n" }))).toBe("sign-ins");
+    expect(await kind("home.zip", zipOf({ "home/.env": "A=1\n", "home/a.md": "Hi\n" }))).toBe(
+      "sign-ins",
+    );
     expect(await kind("site.zip", zipOf({ "a.txt": keyBlock() }))).toBe("private-key");
     expect(await kind("home.tar.gz", tarGzOf({ "home/openclaw.json": "{}" }))).toBe("sign-ins");
     const nested = zipOf({ "in.zip": zipOf({ "in/config.json": json({ password: "hunter2" }) }) });
