@@ -271,8 +271,10 @@ function unreadableWhy(
   kind: Kind,
   named: Kind,
 ): { why: string } | Record<string, never> {
-  if (kind === "word" || named === "word") return { why: DOCX_WORDS.unreadable };
-  if (kind === "sheet" || named === "sheet") return { why: XLSX_WORDS.unreadable };
+  for (const candidate of [kind, named]) {
+    if (candidate === "word") return { why: DOCX_WORDS.unreadable };
+    if (candidate === "sheet") return { why: XLSX_WORDS.unreadable };
+  }
   if (isPreviewedPicture(name, mimeType)) return { why: ARTIFACT_WORDS.pictureNotDrawn };
   return {};
 }

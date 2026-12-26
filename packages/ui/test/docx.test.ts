@@ -30,6 +30,7 @@ import {
 import { DOCX_WORDS } from "../src/work/docx/words.ts";
 import { parseXml, XmlRefused } from "../src/work/docx/xml.ts";
 import { openZip, ZipRefused } from "../src/work/docx/zip.ts";
+import { XLSX_WORDS } from "../src/work/xlsx/words.ts";
 import {
   annotatedDocx,
   docxFiles,
@@ -958,6 +959,20 @@ describe("a Word document in the reader", () => {
     // Any other file with no preview keeps the general sentence.
     const other = contentPhase(file("track.bin"), "application/x-msdownload", notZip);
     expect(other.status === "content" && other.why).toBeFalsy();
+  });
+
+  it("#1558: an unreadable workbook or Word document uses its served type before its name", () => {
+    const notZip = new TextEncoder().encode("not a zip");
+    const sheet = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    const word = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    expect(contentPhase(file("budget.docx"), sheet, notZip)).toMatchObject({
+      body: "none",
+      why: XLSX_WORDS.unreadable,
+    });
+    expect(contentPhase(file("minutes.xlsx"), word, notZip)).toMatchObject({
+      body: "none",
+      why: DOCX_WORDS.unreadable,
+    });
   });
 
   it("F-650: a read answered after the reader moved on is dropped; one that can't be read says so", async () => {
