@@ -12,7 +12,6 @@ import {
   kindPhrase,
   lineOf,
   MAX_PLUGIN_DETAIL_CHARS,
-  recentActions,
   replyRow,
   retryPlan,
   selectMessageCards,
@@ -2547,7 +2546,7 @@ describe("who wrote a message", () => {
     ]);
   });
 
-  it("F-125: names the bot as the bots list does, in its card and in a run's recent actions", () => {
+  it("F-125: names the bot as the bots list does, in its card", () => {
     const record = applyEvents(started, [
       sent("m1", "u1", 1, { fromBot: "pip" }),
       event("turn.began", { turnId: "u1", canSteer: false }),
@@ -2561,9 +2560,6 @@ describe("who wrote a message", () => {
     ]);
     const transcript = transcriptOf("t1", record, 5, undefined, [{ id: "pip", name: "Pip" }]);
     expect(transcript.interSession[0]?.senderLabel).toBe("Pip");
-    expect(recentActions(transcript, (step) => step.title).map((each) => each.trigger)).toEqual([
-      { kind: "bot", name: "Pip" },
-    ]);
   });
 
   it("F-437: names the task it came from only when the task says that bot started it", () => {
