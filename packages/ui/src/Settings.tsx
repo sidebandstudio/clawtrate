@@ -28,7 +28,7 @@ import { focusUnmoved } from "./chat-focus.ts";
 import { useAccountsSection, type SectionView } from "./bots/AccountsSection.tsx";
 import { useProvidersSection } from "./bots/ProvidersSection.tsx";
 import { useUsageSection } from "./usage/UsageSection.tsx";
-import { backgroundFoot, notYetOf } from "./background-engine.ts";
+import { backgroundFoot, backgroundUpdating, notYetOf } from "./background-engine.ts";
 import { OTHER_WORDS, useWait } from "./OtherComputer.tsx";
 import { useUsagePage } from "./settings/UsagePage.tsx";
 import { connectionsListed, useConnectionsSection } from "./connections/Connections.tsx";
@@ -638,6 +638,7 @@ export function Settings({
         {connection.status === "connected"
           ? "Running"
           : (backgroundFoot(connection) ??
+            backgroundUpdating(connection) ??
             (dot === "error" && connection.status !== "error"
               ? OTHER_WORDS.notResponding
               : gatewayWords(connection)))}

@@ -2,6 +2,7 @@
 // window, with the app on its bots and beside an engine of its own, and what each button does.
 import {
   connectionEnded,
+  longRestartLine,
   type BackgroundEngine,
   type BackgroundStartWhy,
   type BackgroundUpdateWhy,
@@ -180,6 +181,31 @@ describe("what shows of this Mac's background engine", () => {
       line: "They run version 1.4.0, which is too old for this Clawtrate.",
       failed: "The new version is installed. To use it, restart this Mac.",
       main: { send: "update", label: "Try again" },
+    });
+  });
+
+  it("#6007: while an update restarts the bots their page says so, with nothing to press, and after a while that it may take longer", () => {
+    // Whatever the last look found: it may be of before the restart.
+    for (const state of ["too-old", "stopped", "starting", "no-answer"] as const) {
+      const restarts = (long: { long?: true }) =>
+        at({
+          state,
+          launcher: true,
+          app: "on",
+          update: { state: "running", restarting: true, ...long },
+        });
+      const row = {
+        ...{ title: "Restarting your bots on this Mac…", main: null, moving: true },
+        line: "This can take a few minutes.",
+      };
+      expect(restarts({})).toMatchObject(row);
+      expect(restarts({ long: true })).toMatchObject({ ...row, line: longRestartLine() });
+    }
+    // Over without the engine: as any that stopped.
+    expect(at({ state: "stopped", launcher: true, app: "on" })).toMatchObject({
+      title: "Your bots on this Mac aren't running",
+      main: { send: "start", label: "Start" },
+      moving: false,
     });
   });
 
@@ -527,6 +553,20 @@ describe("what the foot says of this Mac's background engine", () => {
     expect(foot({ state: "stopped", app: "on" }, { otherComputer: other })).toBeNull();
   });
 
+  it("#6007: while an update restarts the bots the foot says restarting, never that they aren't running", () => {
+    const restarting = {
+      state: "stopped",
+      launcher: true,
+      app: "on",
+      update: { state: "running", restarting: true },
+    } as const;
+    expect(backgroundFoot(connection(restarting))).toBeNull();
+    expect(backgroundUpdating(connection(restarting))).toBe("Restarting…");
+    // Going back keeps its own word.
+    const back = { ...restarting, update: { state: "running", back: true } } as const;
+    expect(backgroundUpdating(connection(back))).toBe("Going back…");
+  });
+
   it("#4124: only a removal ends the connection, and another computer's end isn't this one's", () => {
     const ended = (engine: BackgroundEngine, change?: Partial<ConnectionState>) =>
       connectionEnded(connection(engine, change));
@@ -580,6 +620,31 @@ describe("the strip over a chat of this Mac's background bots", () => {
     expect(
       stripFor(over({ state: "stopped", app: "beside" }), "dropped", null, "unreached")?.action,
     ).toBe("restart");
+  });
+
+  it("#6007: while an update restarts them it says so with nothing to press, however long, and Start is back once that is over", () => {
+    const stopped = { state: "stopped", service: true, launcher: true, app: "on" } as const;
+    const said = {
+      ...{ tone: "busy", text: "Restarting your bots on this Mac…", more: null },
+      ...{ action: null, countdown: false, scene: true },
+    };
+    for (const stage of ["opening", "slow", "unreached"] as const) {
+      const strip = (engine: BackgroundEngine) => stripFor(over(engine), "dropped", null, stage);
+      const update = { state: "running", restarting: true } as const;
+      expect(strip({ ...stopped, update })).toEqual(said);
+      expect(strip({ ...stopped, update: { ...update, long: true } })).toEqual({
+        ...said,
+        more: longRestartLine(),
+        whole: true,
+      });
+      expect(strip(stopped)).toMatchObject({
+        text: "Your bots on this Mac aren't running",
+        action: "start",
+      });
+    }
+    // Begun in this window, before the app's look at this Mac finds that it goes on.
+    const begun = { ...over({ state: "open", app: "on" }), engineUpdate: { phase: "restarting" } };
+    expect(stripFor(begun as ClawtrateState, "dropped", null, "slow")).toEqual(said);
   });
 });
 

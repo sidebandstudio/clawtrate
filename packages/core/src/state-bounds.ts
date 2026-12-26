@@ -1758,6 +1758,8 @@ const connection = object<ConnectionState>()({
     back: NAME,
     update: object<BackgroundEngineUpdate>()({
       back: FLAG,
+      restarting: FLAG,
+      long: FLAG,
       state: ENUM,
       why: ENUM,
       missing: NUMBER,

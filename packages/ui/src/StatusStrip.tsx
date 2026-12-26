@@ -21,7 +21,12 @@ import {
 import { detailText } from "./strip-detail.ts";
 import { restartingSaid } from "./engine-update.ts";
 import { OpenLoginItems, type StartHere } from "./BackgroundEngine.tsx";
-import { BACKGROUND_WORDS, backgroundStopped, onBackground } from "./background-engine.ts";
+import {
+  BACKGROUND_WORDS,
+  backgroundRestarting,
+  backgroundStopped,
+  onBackground,
+} from "./background-engine.ts";
 
 export { DETAIL_SHOWN_CHARS, detailText } from "./strip-detail.ts";
 export { liveFlags, taskInSync, type SyncPhase } from "./live-flags.ts";
@@ -114,6 +119,17 @@ export type Strip = {
   whole?: true;
 };
 
+/** An engine that restarts on its own update: nothing to press, and more to say once it is `long`. */
+const restartStrip = (text: string, long: boolean): Strip => ({
+  tone: "busy",
+  text,
+  more: long ? longRestartLine() : null,
+  action: null,
+  countdown: false,
+  scene: true,
+  ...(long && { whole: true as const }),
+});
+
 /**
  * The one strip for the conversation, from state the shell already has. The
  * footer's dot and words and the composer read the same connection state, so
@@ -154,7 +170,14 @@ export function stripFor(
       ...(otherComputer?.lan && { whole: true as const }),
       ...(unreached.settings && { settings: true as const }),
     };
-  // This Mac's background bots, the app on them: their engine stopped.
+  // This Mac's background bots, the app on them: their engine restarts on its update, whoever began
+  // it, however long that takes.
+  if (backgroundRestarting(connection))
+    return restartStrip(
+      BACKGROUND_WORDS.restarting,
+      connection.backgroundEngine?.update?.long === true,
+    );
+  // Their engine stopped.
   if (backgroundStopped(connection))
     return {
       tone: "danger",
@@ -206,17 +229,15 @@ export function stripFor(
       // press: the client tries again every second until the engine is back.
       if (connection.engine && stage !== null && stage !== "unreached" && stage !== "stopped") {
         const update = state.engineUpdate;
-        const restarting = update?.phase === "restarting";
-        const long = restarting && update.long === true;
-        const name = machineName(connection);
+        if (update?.phase === "restarting")
+          return restartStrip(restartingSaid(connection), update.long === true);
         return {
           tone: "busy",
-          text: restarting ? restartingSaid(connection) : waitLine(stage, name),
-          more: long ? longRestartLine() : null,
-          action: restarting ? null : "retry",
+          text: waitLine(stage, machineName(connection)),
+          more: null,
+          action: "retry",
           countdown: false,
           scene: true,
-          ...(long && { whole: true as const }),
         };
       }
       return {
