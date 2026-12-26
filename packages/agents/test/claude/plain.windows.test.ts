@@ -789,7 +789,7 @@ describe("a bot that asks before changes", () => {
 
   it.each<[string, Partial<OpenSessionInput>]>([
     ["that asks before changes", {}],
-    ["with rules that doesn't ask", { permissionMode: "full", rules: { deny: ["web"] } }],
+    ["with rules that doesn't ask", { permissionMode: "full-access", rules: { deny: ["web"] } }],
   ])(
     "#6034: can't change its settings by the home's name in a command: a bot %s",
     async (_, more) => {
