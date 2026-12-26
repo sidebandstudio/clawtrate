@@ -42,6 +42,32 @@ const about = (bytes: number): string =>
 
 export const MAKE_ROOM = "Make some room, then try again.";
 
+/** What blocks a start during an update, for both the app and `status`. */
+export function startBlocked(detail: string | undefined): string | undefined {
+  switch (detail) {
+    case "note:ENOSPC":
+      return "There isn't enough free space to finish the update. Free some space.";
+    case "note:EBUSY":
+    case "note:EPERM":
+    case "note:EACCES":
+      return "Clawtrate couldn't use a file it needs for the update. Another program may be using it. Close that program.";
+    case "restore:ENOSPC":
+      return "There isn't enough free space to put the records back as they were before the update. Free some space.";
+    case "restore:EACCES":
+    case "restore:EPERM":
+    case "restore:EIO":
+    case "restore:EBUSY":
+      return "Clawtrate couldn't put the records back. Check that it can read the copy it made before the update and that no other program is using the files.";
+    default:
+      if (detail?.startsWith("note:")) {
+        return "Clawtrate couldn't read or write a file it needs for the update. Check the disk.";
+      }
+      return detail?.startsWith("restore:")
+        ? "Clawtrate couldn't put the records back as they were before the update."
+        : undefined;
+  }
+}
+
 /** `missing`: how many bytes more have to be free, where the engine said it. */
 export const updateNoRoom = (on: string, missing: number | undefined): string =>
   `There isn't enough free space ${on} to back up your data before the update. ` +

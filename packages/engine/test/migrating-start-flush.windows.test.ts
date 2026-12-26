@@ -16,7 +16,6 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { latestCopy } from "../src/record-copy.ts";
 import {
   ATTEMPT_FILE,
-  markOpened,
   MAX_FAILED_STARTS,
   OPENED_KEY,
   openedFor,
@@ -237,7 +236,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     for (const now of [1, 2]) {
       const held = openForStart(home, { version: "2.0.0", now });
       try {
-        expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+        expect(held).toMatchObject({
+          mode: "held",
+          why: "no-copy",
+          detail: "note:EIO",
+          schema: BEFORE,
+        });
       } finally {
         held.db.close();
         held.lock.release();
@@ -259,7 +263,7 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     expect(notes()).toEqual([]);
   });
 
-  it("#312: whose migration is not committed, and whose note can't be flushed, lets go of the record, and the next start in this process opens", async () => {
+  it("#5672: a failed note flush on a repeat holds the migration closed until a restart can write it", async () => {
     const { home, record } = oldHome();
     const first = openForStart(home, { version: "2.0.0", now: 1 });
     first.db.close();
@@ -267,7 +271,10 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     const left = readAttempt(home);
     let failing = true;
     recordCalls((name) => (failing && name.startsWith(`${ATTEMPT_FILE}.`) ? "EIO" : undefined));
-    expect(() => openForStart(home, { version: "2.0.0", now: 2 })).toThrow("EIO");
+    const held = openForStart(home, { version: "2.0.0", now: 2 });
+    held.db.close();
+    held.lock.release();
+    expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "note:EIO", failures: 1 });
     // As it was: migrated and not committed, its note and its copy kept.
     expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: BEFORE });
     expect(readAttempt(home)).toEqual(left);
@@ -278,13 +285,8 @@ describe("a start that migrates its record, as the app's engine starts", () => {
     expect(readdirSync(home)).not.toContain(ATTEMPT_FILE);
   });
 
-  it("#312: whose record is open to apps already, and whose old note can't be removed, lets go of the record, and the next start in this process opens", () => {
+  it("#5672: a held note stops neither the commit nor a later start on the marked record", async () => {
     const { home, record } = oldHome();
-    const first = openForStart(home, { version: "2.0.0", now: 1 });
-    // Committed, and ended before it cleared its note.
-    markOpened(first.db, SCHEMA_VERSION);
-    first.db.close();
-    first.lock.release();
     const { rmSync } = fs;
     onTestFinished(() => {
       fs.rmSync = rmSync;
@@ -297,7 +299,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
       rmSync(path, options);
     };
     syncBuiltinESMExports();
-    expect(() => openForStart(home, { version: "2.0.0", now: 2 })).toThrow("EBUSY");
+    await startAndClose(home);
+    expect(readRecord(record)).toEqual({ schema: SCHEMA_VERSION, mark: SCHEMA_VERSION });
+    const left = readAttempt(home);
+    expect(left).toMatchObject({ failures: 1 });
+    await startAndClose(home);
+    expect(readAttempt(home)).toEqual(left);
     fs.rmSync = rmSync;
     syncBuiltinESMExports();
     const next = openForStart(home, { version: "2.0.0", now: 3 });
@@ -323,7 +330,12 @@ describe("a start that migrates its record, as the app's engine starts", () => {
       const held = openForStart(home, { version: "2.0.0", now });
       held.db.close();
       held.lock.release();
-      expect(held).toMatchObject({ mode: "held", why: "no-copy", detail: "EIO", schema: BEFORE });
+      expect(held).toMatchObject({
+        mode: "held",
+        why: "no-copy",
+        detail: "note:EIO",
+        schema: BEFORE,
+      });
       expect(readRecord(record)).toEqual({ schema: BEFORE, mark: BEFORE });
       expect(readAttempt(home)).toEqual(left);
     }

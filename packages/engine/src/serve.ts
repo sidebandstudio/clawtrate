@@ -43,6 +43,7 @@ import { KEY_GONE, KEY_UNREADABLE } from "./key-words.ts";
 import type { ComputerHost } from "./computer.ts";
 import { logTo, startEngine, SYSTEM_CLOCK, type Engine } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
+import { startBlocked } from "./update-words.ts";
 import { lastUpdateJson, lastUpdateLine, type UpdateSaid } from "./update-status.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
@@ -1154,6 +1155,10 @@ export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRA
       : "";
   const back = ` To go back to the version before, run \`${program} update --back\`.`;
   if (said.why === "no-copy") {
+    const blocked = startBlocked(told);
+    if (blocked !== undefined) {
+      return `The engine ${String(version)} is not open to apps. ${blocked}${again}\n`;
+    }
     return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
   }
   if (copyGone === true) {

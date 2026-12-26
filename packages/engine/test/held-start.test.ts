@@ -732,6 +732,159 @@ const copyFiles = (home: string): Record<string, string> =>
       .map((name) => [name, readFileSync(join(home, name)).toString("base64")]),
   );
 
+describe("a start blocked during recovery", () => {
+  function block(home: string, step: "read" | "write" | "remove" | "restore", code: string) {
+    const { readFileSync, renameSync, rmSync, copyFileSync } = fs;
+    const fail = () => {
+      throw Object.assign(new Error("blocked"), { code });
+    };
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (step === "read" && args[0] === join(home, ATTEMPT_FILE)) fail();
+      return readFileSync(...args);
+    }) as typeof readFileSync;
+    fs.renameSync = (from, to) => {
+      if (step === "write" && to === join(home, ATTEMPT_FILE)) fail();
+      renameSync(from, to);
+    };
+    fs.rmSync = (path, options) => {
+      if (step === "remove" && path === join(home, ATTEMPT_FILE)) fail();
+      rmSync(path, options);
+    };
+    fs.copyFileSync = (from, to, mode) => {
+      if (step === "restore" && from === join(home, readAttempt(home)!.copy)) fail();
+      copyFileSync(from, to, mode);
+    };
+    syncBuiltinESMExports();
+    const release = () => {
+      Object.assign(fs, { readFileSync, renameSync, rmSync, copyFileSync });
+      syncBuiltinESMExports();
+    };
+    onTestFinished(release);
+    return release;
+  }
+
+  it("#5672: a locked note keeps an unfinished migration closed until the next start can read it", () => {
+    const { home, record } = oldHome();
+    const made = endedStarts(home, 1);
+    const release = block(home, "read", "EBUSY");
+    expect(readAttempt(home)).toBeUndefined();
+    const held = openForStart(home, { version: "2.0.0", now: 2 });
+    held.db.close();
+    held.lock.release();
+    expect(markAt(record)).toBe(BEFORE);
+    expect(held.mode).toBe("held");
+    expect(held).toMatchObject({ why: "no-copy", detail: "note:EBUSY" });
+    release();
+    expect(readAttempt(home)).toEqual(made);
+    expect(isOwnCopy(home, made.copy)).toBe(true);
+    const next = openForStart(home, { version: "2.0.0", now: 3 });
+    next.db.close();
+    next.lock.release();
+    expect(next).toMatchObject({ mode: "closed", attempt: { ...made, failures: 2 } });
+  });
+
+  for (const [times, code, cause] of [
+    [1, "EBUSY", "another program"],
+    [MAX_FAILED_STARTS, "ENOSPC", "free space"],
+  ] as const) {
+    it(`#5672: can't write the note after ${times} starts, says why and counts no new start`, async () => {
+      const { home, record } = oldHome();
+      const made = endedStarts(home, times);
+      const release = block(home, "write", code);
+      const held = await startEngine(options(home, { clock: manualClock() }));
+      onTestFinished(() => held.close());
+      const { words, json } = await statusSaid(home);
+      expect(words.toLowerCase()).toContain(cause);
+      expect(json.held).toMatchObject({
+        why: "no-copy",
+        detail: `note:${code}`,
+        failures: times,
+      });
+      await held.close();
+      expect(readAttempt(home)).toEqual(made);
+      expect(markAt(record)).toBe(BEFORE);
+      expect(schemaAt(record)).toBe(times === 1 ? SCHEMA_VERSION : BEFORE);
+      release();
+      const next = openForStart(home, { version: "2.0.0", now: 9 });
+      next.db.close();
+      next.lock.release();
+      expect(next.mode).toBe(times === 1 ? "closed" : "held");
+      if (times === 1) expect(readAttempt(home)?.copy).toBe(made.copy);
+      else expect(readAttempt(home)?.held).toBe(true);
+    });
+  }
+
+  for (const [code, cause] of [
+    ["ENOSPC", "free space"],
+    ["EACCES", "read the copy"],
+  ] as const) {
+    it(`#5672: a restore blocked by ${code} says why and tries the same copy again`, async () => {
+      const { home, record, before } = oldHome();
+      const made = endedStarts(home);
+      const release = block(home, "restore", code);
+      const held = await startEngine(options(home, { clock: manualClock() }));
+      onTestFinished(() => held.close());
+      const { words, json } = await statusSaid(home);
+      expect(words).toContain(cause);
+      expect(words).not.toContain("update --back");
+      expect(json.held).toMatchObject({ why: "no-copy", detail: `restore:${code}` });
+      await held.close();
+      expect(readAttempt(home)).toEqual(made);
+      expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+      expect(markAt(record)).toBe(BEFORE);
+      release();
+      const next = openForStart(home, { version: "2.0.0", now: 9 });
+      next.db.close();
+      next.lock.release();
+      expect(next).toMatchObject({ mode: "held", why: "failing" });
+      expect(rowsAt(record)).toEqual(before);
+    });
+  }
+
+  it("#5672: a restore must clear the failed starts before the next update", () => {
+    const { home, record } = oldHome();
+    // This build is the previous version. Another changed the schema but never opened it.
+    const db = openDatabase(record);
+    markOpened(db, SCHEMA_VERSION);
+    db.close();
+    const { name, link } = copyRecord(home, 1);
+    const to = SCHEMA_VERSION + 1;
+    const newer = new DatabaseSync(record);
+    newer.exec(`UPDATE meta SET value = '${to}' WHERE key = 'schema_version'`);
+    newer.close();
+    const made = {
+      version: "2.0.0",
+      from: SCHEMA_VERSION,
+      to,
+      failures: MAX_FAILED_STARTS,
+      copy: name,
+      copyLink: link,
+    };
+    writeAttempt(home, made);
+    const previous = { version: "1.0.0", now: 9 };
+    const unblock = block(home, "restore", "ENOSPC");
+    const held = openForStart(home, previous);
+    held.db.close();
+    held.lock.release();
+    expect(held).toMatchObject({ mode: "held", detail: "restore:ENOSPC", schema: to });
+    expect(readAttempt(home)).toEqual(made);
+    unblock();
+    const release = block(home, "remove", "EBUSY");
+    // First at the restore, then starting on the old, marked record with the note left behind.
+    for (let start = 0; start < 2; start++) {
+      expect(() => openForStart(home, previous)).toThrow("blocked");
+      expect(readAttempt(home)).toEqual(made);
+      expect(schemaAt(record)).toBe(SCHEMA_VERSION);
+    }
+    release();
+    const next = openForStart(home, previous);
+    next.db.close();
+    next.lock.release();
+    expect(next.mode).toBe("open");
+    expect(readAttempt(home)).toBeUndefined();
+  });
+});
+
 describe("three failed starts whose copy is gone", () => {
   const both = (home: string, { copy, copyLink }: Attempt) => {
     for (const name of [copy, copyLink!]) rmSync(join(home, name));

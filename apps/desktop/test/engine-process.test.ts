@@ -700,6 +700,20 @@ describe("what the app says when its engine can't start", () => {
     }
   });
 
+  it("#5672: says what blocks the update and offers a retry without sending someone back to the older version", () => {
+    for (const [reason, cause] of [
+      ["note:EBUSY", "Another program"],
+      ["note:ENOSPC", "free space"],
+      ["restore:ENOSPC", "free space to put the records back"],
+      ["restore:EACCES", "read the copy"],
+    ] as const) {
+      const words = heldDetail({ why: "no-copy", reason });
+      expect(words).toContain(cause);
+      expect(words).toContain("Try again");
+      expect(words).not.toMatch(/reinstall|nothing was changed/i);
+    }
+  });
+
   it("says the engine is held, with Try again, which starts it again, for each reason", async () => {
     quietErrors();
     const reason =
