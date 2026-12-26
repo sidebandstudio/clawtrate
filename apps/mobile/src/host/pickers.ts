@@ -75,7 +75,10 @@ export type Pickers = {
    * files of sessions it no longer has.
    */
   keptFolders(folders: readonly string[]): void;
-  /** Let go of a copy: only the app's own, in its cache or its kept folders, is ever deleted. */
+  /**
+   * Let go of a copy: only the app's own, in its cache, its kept folders or opened in the app, is
+   * ever deleted.
+   */
   remove(uri: string, strict?: boolean): void;
   /** Delete the copies an earlier launch left in the cache: those kept with a draft stay. */
   sweep(): void;
@@ -113,6 +116,15 @@ function nameOf(uri: string, given: string | null | undefined): string {
 /** A copy as chosen, its size read from the copy itself: the bytes that will go. */
 function picked(uri: string, name: string | null | undefined, mimeType: string | undefined) {
   return { uri, name: nameOf(uri, name), mimeType: mimeType || UNTYPED, bytes: new File(uri).size };
+}
+
+/** iOS's copies of files opened in Clawtrate, in a folder of the app's that iOS chooses. */
+const handedOver = new Set<string>();
+
+/** A file opened in Clawtrate from another app: iOS's copy, as if chosen. */
+export function openedFile(uri: string): PickedFile {
+  handedOver.add(uri);
+  return picked(uri, null, undefined);
 }
 
 export function createPickers(device: CameraCheck, paste: NativePaste): Pickers {
@@ -212,7 +224,12 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       }
     },
     remove: (uri, strict) => {
-      if (!uri.startsWith(Paths.cache.uri) && !uri.startsWith(keptRoot().uri)) return;
+      if (
+        !uri.startsWith(Paths.cache.uri) &&
+        !uri.startsWith(keptRoot().uri) &&
+        !handedOver.delete(uri)
+      )
+        return;
       try {
         const copy = new File(uri);
         if (copy.exists) copy.delete();

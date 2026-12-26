@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import { parseBridgeCommand } from "../src/bridge.ts";
+import { MAX_SSH_NAME_CHARS } from "../src/ssh-machines.ts";
 import {
   capId,
   enforce,
@@ -417,4 +418,30 @@ it("#3873: a line of a bot's change to a setting keeps what its Undo needs", () 
   const settingChange = { changeId: "c1", undone: false, replaced: true };
   const kept = enforce(TRANSCRIPT, { items: [{ settingChange }] });
   expect(kept.items[0]?.settingChange).toEqual(settingChange);
+});
+
+it("#5680: the name ssh reaches a computer by is kept whole at its longest, and one longer is refused, never cut", () => {
+  const named = (name: string) => {
+    const check = { state: "ended", name: "mini", key: 1, id: "mini-id", target: name };
+    const list = [{ id: "mini-id", target: name, check }];
+    const run = { name, step: "connect", status: "stopped", results: {} };
+    const { machine } = enforceState({
+      connection: { machine: { kept: null, list, run, check } },
+    } as unknown as ClawtrateState).connection;
+    return [
+      machine?.check?.target,
+      machine?.list?.[0]?.target,
+      machine?.list?.[0]?.check?.target,
+      machine?.run?.name,
+    ];
+  };
+  const longest = "h".repeat(MAX_SSH_NAME_CHARS);
+  expect(named(longest)).toEqual(Array(4).fill(longest));
+  expect(named(`${longest}h`)).toEqual(Array(4).fill(null));
+  // Nor does an Add take what is left of it.
+  for (const name of [null, `${longest}h`])
+    expect(() => parseBridgeCommand({ type: "machineAdd", name })).toThrow();
+  expect(parseBridgeCommand({ type: "machineAdd", name: longest })).toMatchObject({
+    name: longest,
+  });
 });

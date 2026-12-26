@@ -15,6 +15,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
+import { canOperate } from "../access.ts";
 import { Avatar } from "../Avatar.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { SKILL_DRAFT } from "../bots/BotSkills.tsx";
@@ -577,8 +578,10 @@ export function useSkillsSection({
   const leftName = now?.kind === "own" ? W.whose(botsNamed(bots, [now.skill.botId])) : W.theShared;
   const rightName = beside ? W.whose(beside.name) : "";
   const [lookAgain, setLookAgain] = useState(0);
+  /** The engine gives a skill's files to a device that may open a bot's files, and to no other. */
+  const opensFiles = canOperate(connection);
   useEffect(() => {
-    if (!shown || !now || comparing === null || besideId === undefined) return;
+    if (!opensFiles || !shown || !now || comparing === null || besideId === undefined) return;
     let open = true;
     const filesOf = (of: SkillPlace) => bridge.invoke({ type: "readSkillFiles", of });
     const { skill } = now;
@@ -612,7 +615,18 @@ export function useSkillsSection({
     return () => {
       open = false;
     };
-  }, [shown, now, comparing, besideId, changedIt, bridge, lookAgain, leftName, rightName]);
+  }, [
+    opensFiles,
+    shown,
+    now,
+    comparing,
+    besideId,
+    changedIt,
+    bridge,
+    lookAgain,
+    leftName,
+    rightName,
+  ]);
   // Over a text with nothing typed yet the fields have what it says now.
   const edit: Edit | null =
     typed && read && !EDIT_DRAFT.typed(typed) ? { base: read, ...pick(read) } : typed;
@@ -1201,7 +1215,7 @@ export function useSkillsSection({
   }
 
   if (row && beside) {
-    const seen = compared?.of === comparing ? compared : null;
+    const seen = opensFiles && compared?.of === comparing ? compared : null;
     /** The skill that bot changed, or null where it has another of the name. */
     const its = changedIt && row.kind === "shared" ? row : null;
     /** Listed anew since it was read: what is on the screen may not be what would be taken. */
@@ -1284,23 +1298,27 @@ export function useSkillsSection({
       ),
       foot,
       body: frame(
-        <>
-          {seen && <SkillDiffView diff={seen.diff} sides={seen.sides} />}
-          {!seen && uncompared?.of !== comparing && <p role="status">{W.comparing}</p>}
-          {uncompared?.of === comparing && (
-            <p className="b-field-error" role="alert">
-              {uncompared.text}{" "}
-              <button
-                type="button"
-                className="button"
-                data-size="sm"
-                onClick={() => setLookAgain((n) => n + 1)}
-              >
-                {W.again}
-              </button>
-            </p>
-          )}
-        </>,
+        !opensFiles ? (
+          <p>{W.cantOpen}</p>
+        ) : (
+          <>
+            {seen && <SkillDiffView diff={seen.diff} sides={seen.sides} />}
+            {!seen && uncompared?.of !== comparing && <p role="status">{W.comparing}</p>}
+            {uncompared?.of === comparing && (
+              <p className="b-field-error" role="alert">
+                {uncompared.text}{" "}
+                <button
+                  type="button"
+                  className="button"
+                  data-size="sm"
+                  onClick={() => setLookAgain((n) => n + 1)}
+                >
+                  {W.again}
+                </button>
+              </p>
+            )}
+          </>
+        ),
       ),
     };
   }

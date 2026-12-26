@@ -86,7 +86,7 @@
     - button "Back to settings"
     - heading "Rules" [level=3]
     - paragraph: Clawtrate stops Otto from doing these, whatever its instructions say. A blocked call shows in the chat.
-    - paragraph: Instructions only ask. Rules are enforced.
+    - paragraph: Instructions only ask. Each rule says how well it holds.
     - heading "Add a rule" [level=4]
     - 'button "Rule to add: Choose…"': Choose…
     - button "Add" [disabled]

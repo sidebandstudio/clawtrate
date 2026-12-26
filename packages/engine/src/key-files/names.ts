@@ -9,10 +9,9 @@ export type KeyKind = "private-key" | "sign-ins" | "secret" | "unreadable";
 
 /**
  * A kind when the name alone says it. `hint`: the name speaks of one, so anything in the file that
- * reads as a key counts. `guide`: the same for a guide, a script or a picture among sign-ins, and a
- * password in its text counts as one in settings does. `plain`: only what is plainly a key does.
+ * reads as a key counts. `plain`: only what is plainly a key does.
  */
-export type NameSays = KeyKind | "hint" | "guide" | "plain";
+export type NameSays = KeyKind | "hint" | "plain";
 
 /** What a copy, a backup or a wrapping adds behind a name. */
 const COPY_END =
@@ -101,28 +100,17 @@ const TEMPLATE = new Set(
   ),
 );
 
-/** Programs: in a folder named for sign-ins, one may be the code that handles them. */
-const CODE_ENDS = new Set(
+/** What a person or a program reads, not a list of values: its name says what it is about. */
+const READ_ENDS = new Set(
+  // Programs.
   (
     "py pyi js mjs cjs jsx ts mts cts tsx rb go rs java kt kts swift c cc cpp h hpp m cs pl lua r jl " +
-    "scala css scss vue svelte dart ex exs clj hs map"
-  ).split(" "),
-);
-
-/** Guides, a shell's scripts, pictures and sound: in such a folder, one may be about sign-ins. */
-const GUIDE_ENDS = new Set(
-  (
+    "scala css scss vue svelte dart ex exs clj hs map php sql sass less ipynb graphql proto " +
+    // Guides, a shell's scripts, pictures and sound.
     "md mdx markdown rst adoc tex html htm pdf sh bash zsh fish ps1 psm1 bat cmd png jpg jpeg gif svg " +
     "webp ico bmp mp3 mp4 wav mov webm woff woff2 ttf otf"
   ).split(" "),
 );
-
-/** What a person or a program reads, not a list of values: its name says what it is about. */
-const READ_ENDS = new Set([
-  ...CODE_ENDS,
-  ...GUIDE_ENDS,
-  ..."php sql sass less ipynb graphql proto".split(" "),
-]);
 
 /** The words of a name, `clientSecret` and `CLIENT_SECRET` alike. */
 export const wordsOf = (name: string): string[] =>
@@ -201,8 +189,9 @@ export function fileNameSays(name: string): NameSays {
 }
 
 /**
- * What a folder's name says of every file in it. `.ssh` or `.aws` is a program's own; the same name
- * without its dot is as often a folder of notes about it.
+ * What a folder's name says of every file in it, whatever the file is: all of a folder for sign-ins
+ * is one. `.ssh` or `.aws` is a program's own; the same name without its dot is as often a folder of
+ * notes about it.
  */
 export function folderNameSays(name: string): NameSays {
   if (/^\.(?:ssh|aws|gnupg|kube|docker|azure)$/.test(ownName(name))) return "sign-ins";
@@ -216,16 +205,7 @@ export function folderNameSays(name: string): NameSays {
 
 /** What the names on the way to a file say of it, the strongest of them; `parts` ends with its own. */
 export function nameSays(parts: readonly string[]): NameSays {
-  const end = endOf(parts.at(-1) ?? "");
-  const among = CODE_ENDS.has(end) ? "hint" : GUIDE_ENDS.has(end) ? "guide" : "sign-ins";
-  const says = [
-    ...parts.slice(-1).map(fileNameSays),
-    ...parts
-      .slice(0, -1)
-      .map(folderNameSays)
-      .map((each) => (each === "sign-ins" ? among : each)),
-  ];
-  const weak = ["guide", "hint", "plain"] as const;
-  const kind = says.find((each) => !weak.some((one) => one === each));
-  return kind ?? weak.find((one) => says.includes(one)) ?? "plain";
+  const says = [...parts.slice(-1).map(fileNameSays), ...parts.slice(0, -1).map(folderNameSays)];
+  const kind = says.find((each) => each !== "hint" && each !== "plain");
+  return kind ?? (says.includes("hint") ? "hint" : "plain");
 }

@@ -190,19 +190,26 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
       beforeTool: async () => ({}),
       stderr: () => {},
     };
-    const start = (askFirst: string[]) =>
+    const start = (askFirst: string[], skillCommands = false) =>
       queryOptions(
         { cwd: "/tmp/bot", instructions: "", env: {}, askFirst },
         "/bin/claude",
         callbacks,
+        undefined,
+        skillCommands,
       );
     const both = start(["shell", "mcp__mail__send", "web"]);
     expect(both.settings).toEqual({
       fastMode: false,
       disableAllHooks: true,
+      // No card can be put where a skill loads: a version whose hook isn't called there runs none.
+      disableSkillShellExecution: true,
       permissions: { ask: ["Bash", "PowerShell", "Monitor", "mcp__mail__send"] },
     });
     expect(both.hooks?.PreToolUse?.[0]?.hooks).toEqual([callbacks.beforeTool]);
+    const later = start(["shell"], true);
+    expect(later.settings).not.toHaveProperty("disableSkillShellExecution");
+    expect(later.hooks?.PreSkillShellCommand?.[0]?.hooks).toEqual([callbacks.beforeTool]);
     const web = start(["web"]);
     expect(web.settings).toEqual({
       fastMode: false,

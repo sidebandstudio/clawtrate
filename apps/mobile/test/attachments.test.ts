@@ -26,6 +26,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import {
   createPickers,
+  openedFile,
   type NativePaste,
   type Pasted,
   type Picked,
@@ -745,14 +746,24 @@ describe("the system's pickers (host/pickers.ts)", () => {
     native.exists = new Set([
       "file:///cache/DocumentPicker/D4.pdf",
       "file:///elsewhere/lease.pdf",
+      "file:///app/tmp/notes.json",
+      "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
       "file:///cache/ImagePicker",
       "file:///cache/DocumentPicker",
     ]);
     pickers.remove("file:///elsewhere/lease.pdf");
+    pickers.remove("file:///app/tmp/notes.json");
     pickers.remove("file:///cache/DocumentPicker/D4.pdf");
-    expect(native.asked).toEqual([["delete", "file:///cache/DocumentPicker/D4.pdf"]]);
+    // iOS's copy of a file opened in Clawtrate, where iOS put it (#6036).
+    pickers.remove(
+      openedFile("file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json").uri,
+    );
+    expect(native.asked).toEqual([
+      ["delete", "file:///cache/DocumentPicker/D4.pdf"],
+      ["delete", "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json"],
+    ]);
     pickers.sweep();
-    expect(native.asked.slice(1)).toEqual([
+    expect(native.asked.slice(2)).toEqual([
       ["delete", "file:///cache/ImagePicker"],
       ["delete", "file:///cache/DocumentPicker"],
     ]);

@@ -90,6 +90,40 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`compare-lines-unwrapped-dark-${size.name}.png`);
     });
 
+    test("#1583: closing Compare with Find open keeps the reading place until Next", async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: size.width, height: 560 });
+      await openNotes(page);
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      const count = reader(page).locator(".find-count");
+      await field.fill("yourselves");
+      await expect(count).toHaveText("1 of 1");
+      const pane = page.locator(".work-sections");
+      await pane.evaluate((element) => (element.scrollTop = element.scrollHeight));
+      await settle(page);
+      const read = await pane.evaluate((element) => element.scrollTop);
+      expect(read).toBeGreaterThan(300);
+
+      await compareWith(page);
+      await choice(page, 1).click();
+      await expect(count).toHaveText("1 of 2");
+      await reader(page).getByTestId("compare-close").click();
+      await expect(count).toHaveText("1 of 1");
+      await settle(page);
+      expect(
+        Math.abs((await pane.evaluate((element) => element.scrollTop)) - read),
+      ).toBeLessThanOrEqual(1);
+      const match = reader(page).getByText(/Start before 6:30/);
+      await expect(match).not.toBeInViewport();
+      await expect(pane).toHaveScreenshot(`compare-return-dark-${size.name}.png`);
+
+      // Next still brings the only match back into view.
+      await field.press("Enter");
+      await expect(match).toBeInViewport();
+    });
+
     test("F-638: two files that are the same, and two too long to compare, say so and match their baselines", async ({
       page,
     }) => {
@@ -117,6 +151,45 @@ for (const size of [WIDE, PHONE]) {
 
 test.describe("reader compare behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
+
+  test("#1583: changing the view, wrap or query after Compare brings the match into view", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: WIDE.width, height: 560 });
+    await openNotes(page);
+    await page.keyboard.press("ControlOrMeta+f");
+    const file = reader(page);
+    const field = file.getByRole("textbox", { name: /^Find/ });
+    const count = file.locator(".find-count");
+    const times = file.locator(".code-line", { hasText: "## Times" });
+    await field.fill("## Times");
+    await expect(count).toHaveText("No matches");
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(file.getByTestId("compare")).toBeVisible();
+    await file.getByTestId("compare-close").click();
+    await expect(count).toHaveText("No matches");
+
+    // Only Source has the heading's Markdown.
+    await file.getByRole("tab", { name: "Source" }).click();
+    await expect(count).toHaveText("1 of 1");
+    await expect(times).toBeInViewport();
+
+    const returnToTop = async () => {
+      await page.locator(".work-sections").evaluate((pane) => (pane.scrollTop = 0));
+      await compareWith(page);
+      await expect(count).toHaveText("No matches");
+      await file.getByTestId("compare-close").click();
+      await expect(count).toHaveText("1 of 1");
+      await expect(times).not.toBeInViewport();
+    };
+    await returnToTop();
+    await file.getByRole("button", { name: "Wrap lines" }).click();
+    await expect(times).toBeInViewport();
+    await returnToTop();
+    await field.fill("Allow an hour");
+    await expect(file.locator(".code-line", { hasText: "Allow an hour" })).toBeInViewport();
+  });
 
   test("F-638: a file of the same name compared shows its changed line and words marked, Find finds in it, and Close goes back to the place read", async ({
     page,
@@ -266,6 +339,20 @@ test.describe("reader compare behaviour", () => {
     await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "false");
   });
 
+  test("#1608: Compare and Source keep separate Wrap lines choices", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("clawtrate.wrapLines.code", "on");
+      localStorage.setItem("clawtrate.wrapLines.compare", "off");
+    });
+    await openNotes(page);
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "false");
+    await reader(page).getByTestId("compare-close").click();
+    await reader(page).getByRole("tab", { name: "Source" }).click();
+    await expect(reader(page).locator(".code-view")).toHaveAttribute("data-wrap", "true");
+  });
+
   test("F-638: the longest line a comparison takes, wrapped, draws with no long task", async ({
     page,
   }) => {
@@ -353,6 +440,45 @@ test.describe("reader compare behaviour", () => {
 for (const size of [WIDE, PHONE])
   test.describe(`reader compare pinned ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1608: Find brings the next match out from under the pinned number and sign", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await compareWith(page);
+      await choice(page, 1).click();
+      await reader(page).getByTestId("compare-wrap").click();
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      await field.fill("lane");
+      await expect(reader(page).locator(".find-count")).toHaveText("1 of 2");
+
+      // Both lines have "lane" in the same column. Scroll it behind the pinned gutter.
+      const lines = reader(page).getByTestId("compare-lines");
+      const position = () =>
+        lines.evaluate((list) => {
+          const matches = CSS.highlights.get("clawtrate-reader-find-current")!;
+          const match = matches.values().next().value as Range;
+          const row = match.startContainer.parentElement!.closest(".diff-line")!;
+          const at = match.getBoundingClientRect();
+          const box = list.getBoundingClientRect();
+          return {
+            offset: at.left - box.left,
+            clear: at.left >= row.querySelector(".sign")!.getBoundingClientRect().right,
+            inside: at.right <= box.right,
+          };
+        });
+      const shift = (await position()).offset - 8;
+      await lines.evaluate((list, dx) => (list.scrollLeft += dx), shift);
+      expect((await position()).clear).toBe(false);
+      await field.press("Enter");
+      await expect(reader(page).locator(".find-count")).toHaveText("2 of 2");
+      expect(await position()).toMatchObject({ clear: true, inside: true });
+      await page.mouse.move(0, 0);
+      await settle(page);
+      const pane = page.locator(".work-sections");
+      await expect(pane).toHaveScreenshot(`compare-find-next-dark-${size.name}.png`);
+    });
 
     test("F-638: unwrapped and scrolled fully right, a short row keeps its number and sign in view", async ({
       page,
