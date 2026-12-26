@@ -5,7 +5,15 @@
 // width, and the middle in light; then the behaviour on the same scene
 // (apps/desktop/src/fixture/bot-files.ts, all of it made up).
 import { test, type Page } from "@playwright/test";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pressFileRow,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -101,6 +109,43 @@ const history = (page: Page, change: string, name?: string) =>
 for (const size of [WIDE, PHONE]) {
   test.describe(`reader steps ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1501: Next and Previous follow both formats on the report card before the rota", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-document&${OTTO_DISK}&panel=closed`, "dark");
+      // The rota arrived between the two formats of the report.
+      await page.evaluate((task) => {
+        (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+          const transcript = state.transcripts[task]!;
+          const items = [...transcript.items];
+          const word = items.findIndex((item) => item.files?.[0]?.name === "trail-report.docx");
+          if (word < 0 || items[word + 1]?.files?.[0]?.name !== "crew-rota.docx")
+            throw new Error("Expected the Word report followed by the rota.");
+          [items[word], items[word + 1]] = [items[word + 1]!, items[word]!];
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [task]: { ...transcript, items } },
+          };
+        });
+      }, TASK);
+      await pressFileRow(
+        page,
+        page.getByRole("button", { name: "Preview trail-report.pdf from chat" }),
+      );
+      await next(page).click();
+      await expect(heading(page)).toHaveText("trail-report.docx");
+      await expect(place(page)).toHaveText("File 8 of 9");
+      await expect(reader(page)).toHaveAttribute("data-state", "content");
+      await rest(page);
+      await expect(reader(page).locator(".files-head")).toHaveScreenshot(
+        `reader-steps-formats-dark-${size.name}.png`,
+      );
+      await next(page).click();
+      await expect(heading(page)).toHaveText("crew-rota.docx");
+      await previous(page).click();
+      await expect(heading(page)).toHaveText("trail-report.docx");
+    });
 
     for (const [where, name, words] of [
       ["middle", "disk-report.md", "File 5 of 8"],

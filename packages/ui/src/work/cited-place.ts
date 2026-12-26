@@ -394,6 +394,7 @@ const MAX_GONE = 200;
 const listeners = new Set<() => void>();
 /** The task's list gives a file's id and not its message: the same file, loaded later, is still gone. */
 const keyOf = (file: ChatFile) => `${file.artifactId ?? `\0${file.messageId ?? ""}`}\0${file.name}`;
+export const isGone = (file: ChatFile) => gone.has(keyOf(file));
 
 /** The engine answered that the file's content is no longer kept: it is never offered again. */
 export function markGone(file: ChatFile): void {
@@ -411,8 +412,8 @@ export function useKept(files: readonly Handed[]): Handed[] {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    () => files.filter((each) => gone.has(keyOf(each.file))).length,
+    () => files.filter((each) => isGone(each.file)).length,
     () => 0,
   );
-  return files.filter((each) => !gone.has(keyOf(each.file)));
+  return files.filter((each) => !isGone(each.file));
 }
