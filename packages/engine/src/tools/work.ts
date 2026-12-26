@@ -117,7 +117,7 @@ export async function allowedAccounts(
     );
   /** In the history of the account the card names, whatever that one's address is by now. */
   const refuse = (error: ToolRefusal): never => {
-    refusedAccess(record, botId, tool.name, input, id);
+    refusedAccess(record, botId, tool.name, input);
     throw error;
   };
   const stillOpen = () => heldToOpenChat(tool, input, context, turnId);
