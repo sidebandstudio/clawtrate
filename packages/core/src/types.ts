@@ -1128,6 +1128,8 @@ export type TranscriptItem = {
   pictures?: ChatPicture[];
   /** The other files the bot's messages of this item hand over, in their order. Absent when none. */
   files?: ChatFile[];
+  /** The engine's message ordinal for a file or picture, also listed as `HandedFileEntry.seq`. */
+  handedOrdinal?: number;
   /** The files a person's message carried, in the order sent. Absent when none. */
   attachments?: SentAttachment[];
   /**

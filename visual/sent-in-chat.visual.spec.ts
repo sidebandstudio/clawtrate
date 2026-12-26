@@ -86,6 +86,45 @@ for (const size of [WIDE, PHONE]) {
       await expect(page).toHaveScreenshot(`sent-in-chat-dark-${size.name}.png`);
     });
 
+    test("#1540: sent files stay searchable when the other task files fail to load", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=artifact-kinds&${OTTO_DISK}&panel=open&tab=files&files=error`,
+        "dark",
+      );
+      const failed = page.getByTestId("files-failed");
+      await expect(failed).toBeVisible();
+      const search = page.getByRole("searchbox", { name: "Search file names and folders" });
+      await expect(search).toBeVisible();
+      await search.fill("loop-map");
+      await expect(group(page).locator(".file-name")).toHaveText(["loop-map.svg"]);
+      await rest(page);
+      const library = page.getByRole("tabpanel", { name: "Library" });
+      await expect(library).toHaveScreenshot(`sent-in-chat-search-dark-${size.name}.png`);
+      await search.fill("no such file");
+      await expect(group(page)).toHaveCount(0);
+      await page.evaluate(() => {
+        (globalThis as { fileListsHeld?: boolean }).fileListsHeld = true;
+      });
+      await failed.getByRole("button", { name: "Try again" }).click();
+      const loading = library.getByLabel("Loading files");
+      await expect(loading).toBeVisible();
+      await expect(search).toHaveValue("no such file");
+      await search.fill("loop-map");
+      await expect(row(page, "loop-map.svg")).toBeVisible();
+      await page.evaluate(() => {
+        (globalThis as { fileListsHeld?: boolean }).fileListsHeld = false;
+      });
+      await expect(loading).toHaveCount(0);
+      await expect(failed).toHaveCount(0);
+      await expect(search).toBeFocused();
+      await expect(search).toHaveValue("loop-map");
+      await search.clear();
+      await expect(row(page, "plan.json")).toBeVisible();
+    });
+
     test("F-635: the group's rows with a picture, a document and files that can't be opened match their baseline", async ({
       page,
     }) => {
@@ -176,6 +215,57 @@ test.describe("sent in chat behaviour", () => {
       "aria-disabled",
       "true",
     );
+  });
+
+  test("#1540: loading an older file's message keeps the reader steps and Back focus", async ({
+    page,
+  }) => {
+    await open(page);
+    await listOld(page);
+    await page.getByRole("button", { name: /^\d+ earlier files?$/ }).click();
+    const old = page
+      .getByTestId("sent-earlier")
+      .locator(".file-row")
+      .filter({ hasText: "old-survey.md" });
+    await old.click();
+    const previous = reader(page).getByRole("button", { name: "Previous file" });
+    await expect(previous).toBeVisible();
+    await page.evaluate((task) => {
+      (window as unknown as Fixture).clawtrateFixture.setState((state) => {
+        const transcripts = state.transcripts as Record<string, { items: unknown[] }>;
+        const current = transcripts[task]!;
+        const message = {
+          id: "old-message",
+          role: "assistant",
+          timestamp: 1,
+          blocks: [],
+          model: null,
+          files: [
+            {
+              artifactId: "artifact_managed_media_old-survey",
+              name: "old-survey.md",
+              mimeType: "text/markdown",
+              sizeBytes: 900,
+              messageId: "old-message",
+            },
+          ],
+        };
+        return {
+          ...state,
+          transcripts: {
+            ...transcripts,
+            [task]: { ...current, items: [message, ...current.items], hasMore: false },
+          },
+        };
+      });
+    }, TASK);
+    await settle(page);
+    await expect(previous).toBeVisible();
+    await previous.click();
+    await reader(page).getByRole("button", { name: "Next file" }).click();
+    await expect(reader(page).getByRole("heading", { name: "old-survey.md" })).toBeVisible();
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await expect(old).toBeFocused();
   });
 
   test("#4560: a file that isn't in the chat is said so each time it's asked for, however late the page is drawn", async ({

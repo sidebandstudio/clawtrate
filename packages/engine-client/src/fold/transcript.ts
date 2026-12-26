@@ -106,9 +106,11 @@ function documentOf(file: { document?: unknown }): { document?: ChatDocument } {
  * The file a bot's message hands over, as a gateway's bot gives one: a picture, or a file to open
  * or save. Its id is the one `readChatPicture` and `readChatFile` read it by.
  */
-function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files"> {
+function handedOf(message: Message): Pick<TranscriptItem, "pictures" | "files" | "handedOrdinal"> {
   const file = message.role === "bot" ? message.file : null;
-  return file === null ? {} : handedFile(file, message.createdAt, message.id);
+  return file === null
+    ? {}
+    : { ...handedFile(file, message.createdAt, message.id), handedOrdinal: message.ordinal };
 }
 
 /** One file a bot handed over: a picture, or a file to open or save. */

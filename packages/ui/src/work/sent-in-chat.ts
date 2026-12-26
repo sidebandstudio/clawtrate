@@ -14,7 +14,7 @@ import {
 } from "@clawtrate/core";
 import { isKind, type LibraryFilter } from "./library.ts";
 import { isDocument, sentEntries, type SentDocumentOf } from "./sent-documents.ts";
-import { opens, pictureFile, type Handed } from "./reader-steps.ts";
+import { opens, pictureFile, placeIn, type Handed } from "./reader-steps.ts";
 
 /** One row of the group: the file as its row opens it, and whether it can be opened. */
 export type SentRow = Handed & { opens: boolean };
@@ -39,7 +39,15 @@ export function sentList(
 ): SentList {
   if (!transcript) return { rows: [], total: 0 };
   const held: SentRow[] = [];
+  const newest = listed?.files[0]?.seq;
+  let added: number | undefined;
   for (const item of [...transcript.items].reverse()) {
+    // Send now can put a newer delivery below an older one in the conversation. Each
+    // file message has one ordinal, the same one the engine lists as seq.
+    if (newest !== undefined && item.handedOrdinal !== undefined) {
+      added ??= 0;
+      if (item.handedOrdinal > newest) added += 1;
+    }
     for (const file of item.files ?? []) held.push(row(file, item.timestamp));
     for (const picture of item.pictures ?? []) {
       if (picture.lookedAt) continue;
@@ -47,10 +55,9 @@ export function sentList(
     }
   }
   const older: SentRow[] = [];
-  let olderTotal = 0;
+  let total = 0;
   if (listed && transcript.hasMore) {
     const ids = new Set(held.map((each) => each.file.artifactId));
-    const known = listed.files.filter((entry) => ids.has(entry.artifactId)).length;
     for (const entry of listed.files)
       if (!ids.has(entry.artifactId))
         older.push(
@@ -65,15 +72,34 @@ export function sentList(
             null,
           ),
         );
-    olderTotal = Math.max(older.length, listed.total - known);
+    // Keep the overlap count for transcripts without engine ordinals.
+    if (added === undefined) {
+      const listedIds = new Set(listed.files.map((entry) => entry.artifactId));
+      const first = held.findIndex(
+        ({ file }) => file.artifactId !== null && listedIds.has(file.artifactId),
+      );
+      added = first < 0 ? held.length : first;
+    }
+    total = listed.total + added;
   }
   const all = [...held, ...older];
-  return { rows: all.slice(0, MAX_HANDED_FILES), total: held.length + olderTotal };
+  return { rows: all.slice(0, MAX_HANDED_FILES), total: Math.max(total, all.length) };
 }
 
-/** The key of a file's row in the group, for Back to come back to it. */
+/** Back follows the file's id even when loading older messages adds its message id. */
 export const sentRowKey = (file: ChatFile) =>
-  `sent:${file.messageId ?? ""}:${file.artifactId ?? `name:${file.name}`}`;
+  file.artifactId === null
+    ? `sent:${file.messageId ?? ""}:name:${file.name}`
+    : `sent:id:${file.artifactId}`;
+
+/** A file opened before its message loaded now has that message's row in the list. */
+export function sentPlace(rows: SentRow[], file: ChatFile) {
+  const current =
+    file.messageId === undefined && file.artifactId !== null
+      ? rows.find((row) => row.file.artifactId === file.artifactId)?.file
+      : undefined;
+  return placeIn(rows, current ?? file);
+}
 
 /** The line under a group that shows only part of the task's files. */
 export const sentCut = (list: SentList): string | null =>
