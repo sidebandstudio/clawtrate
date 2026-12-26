@@ -912,9 +912,16 @@ for (const theme of ["dark", "light"] as const) {
         await expect(away).toContainText(
           "Bots here work while Clawtrate is open and this Mac is awake.",
         );
-        await expect(away.locator("small")).toHaveText(
-          "main, Juniper, Marlow, Otto, Pip, Quartermaster of the Family Calendar and Errands",
-        );
+        await expect(
+          detail.getByRole("list", { name: "Bots" }).locator(".settings-card-title"),
+        ).toHaveText([
+          "main",
+          "Juniper",
+          "Marlow",
+          "Otto",
+          "Pip",
+          "Quartermaster of the Family Calendar and Errands",
+        ]);
         await expect(away.getByTestId("machine-state")).toHaveText("Connected");
         await expect(detail.getByRole("button")).toHaveText(["Switch"]);
         await picture(page, name("here-away"));

@@ -4,6 +4,14 @@
   - heading "homelab Your bots" [level=3]
   - text: Connected · over SSH
   - button "Bring your bots over None found on homelab yet"
+  - heading "Bots" [level=4]
+  - list "Bots":
+    - listitem: main dev-1
+    - listitem: Juniper dev-1
+    - listitem: Marlow dev-1
+    - listitem: Otto dev-1
+    - listitem: Pip
+    - listitem: Quartermaster of the Family Calendar and Errands dev-1
   - text: This Mac Yours
   - button "Not mine"
   - heading "Phones and other computers" [level=4]

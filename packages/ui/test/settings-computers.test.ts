@@ -3,10 +3,12 @@
 import {
   initialState,
   type Bot,
+  type BotBinding,
   type BotHome,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type GatewayAccount,
   type HostInfo,
   type PairedDevicesRead,
 } from "@clawtrate/core";
@@ -16,7 +18,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
-import { AddComputer, botsLine, botsOf, ComputersList } from "../src/settings/ComputersPage.tsx";
+import {
+  AddComputer,
+  botsLine,
+  botsOf,
+  ComputerBots,
+  ComputersList,
+} from "../src/settings/ComputersPage.tsx";
 import { computersWords as W } from "../src/settings/computers-words.ts";
 import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
 
@@ -250,6 +258,58 @@ describe("#4657: Settings › Computers' list", () => {
   });
 });
 
+function computerBots(state: ClawtrateState, homeId: string) {
+  const machine = machinesOf(state.connection, [], undefined, state.botHomes).find(
+    (each) => each.homeId === homeId,
+  )!;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: bridgeOf(state),
+      children: createElement(ComputerBots, { machine }),
+    }),
+  ).replaceAll("\u00a0", " ");
+}
+
+it("#5505: the same bot id on two computers keeps each name and model, and the subscription stays on its own computer", () => {
+  const state = stateOf([
+    HOMES[0]!,
+    home("box", { kind: "ssh", bots: [{ ...PIP, name: "Finch", model: "sample/blue" }] }),
+  ]);
+  state.bots = [{ ...PIP, model: "green" }];
+  state.accounts = {
+    ...state.accounts,
+    readOn: state.discovery.botsRead!,
+    bindings: [{ botId: "pip", account: "codex:work", provider: "codex" } as BotBinding],
+    accounts: [{ id: "codex:work", provider: "codex", label: "Work" } as GatewayAccount],
+  };
+  const here = computerBots(state, "here");
+  expect(here).toContain(">Pip</span>");
+  expect(here).toContain("Codex · Work · green");
+  const away = computerBots(state, "box");
+  expect(away).toContain(">Finch</span>");
+  expect(away).toContain(">blue</small>");
+  expect(away).not.toMatch(/Codex|Work|green|Pip|sample/);
+
+  // The bot still lives here when another computer runs it on its own sign-in.
+  state.bots = [{ ...PIP, model: "green", worksOn: "office" }];
+  expect(computerBots(state, "here")).toContain(">Codex · green</small>");
+  state.bots = [{ ...PIP, needsSubscription: true }];
+  expect(computerBots(state, "here")).toContain(">Needs a subscription</small>");
+
+  state.bots = [{ ...PIP, model: "green" }];
+  state.accounts.readOn = { ...state.discovery.botsRead!, gatewayId: "previous" };
+  expect(computerBots(state, "here")).toContain(">green</small>");
+});
+
+it("#5505: the computer page lists every bot and says none only after a list arrives", () => {
+  const state = stateOf();
+  expect(computerBots(stateOf(HOMES, false), "here")).toBe("");
+  expect(computerBots(state, "studio")).toBe("");
+  expect(computerBots({ ...state, bots: [] }, "here")).toContain(W.noBots);
+  state.bots = Array.from({ length: 8 }, (_, i) => bot(String(i), `Bot ${i}`));
+  expect(computerBots(state, "here").match(/role="listitem"/g)).toHaveLength(8);
+});
+
 /** This Mac's bots live on `homelab`: this Mac isn't in use, `here` changing its own record. */
 const away = (here: Partial<BotHome> = {}): BotHome[] => [
   home("box", { kind: "ssh", name: "homelab", current: true, bots: [OTTO] }),
@@ -319,7 +379,9 @@ describe("#4657: Switch is on each computer's own page", () => {
       backgroundEngine: { state: "open", app: "on" } as never,
     });
     expect(page.html).toContain(">Bots here work while this Mac is awake.<");
-    expect(page.html).toContain("<small>Pip, June</small>");
+    expect(page.html.match(/role="listitem"/g)).toHaveLength(2);
+    expect(page.html).toContain(">Pip</span>");
+    expect(page.html).toContain(">June</span>");
     expect(page.html).toContain(">Connected<");
     // Switch is all there is to press: no agents, bringing bots over, phones, details or Remove.
     expect(page.buttons().map(({ props }) => props["aria-label"])).toEqual(["Switch to this Mac"]);

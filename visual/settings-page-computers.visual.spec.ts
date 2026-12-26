@@ -109,6 +109,50 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("list"));
       });
 
+      test("#5505: a computer lists each bot with its own program, subscription and model when known", async ({
+        page,
+      }) => {
+        const settings = await computers(page, theme);
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+          };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) => ({
+              ...bot,
+              model: bot.id === "otto" ? "gpt-5.5" : null,
+            })),
+            accounts: {
+              ...state.accounts,
+              readOn: state.discovery.botsRead!,
+              accounts: [
+                {
+                  ...state.accounts.accounts[0]!,
+                  id: "codex:work",
+                  provider: "codex",
+                  label: "Work",
+                },
+              ],
+              bindings: [
+                {
+                  ...state.accounts.bindings[0]!,
+                  botId: "otto",
+                  provider: "codex",
+                  account: "codex:work",
+                },
+              ],
+            },
+          }));
+        });
+        await settings.locator('[data-machine="here"] .mh-open').click();
+        const rows = settings.getByRole("list", { name: "Bots" }).getByRole("listitem");
+        await expect(rows).toHaveCount(6);
+        await expect(rows.filter({ hasText: "Otto" })).toContainText("Codex · Work · gpt-5.5");
+        await expect(rows.filter({ hasText: "Pip" })).toHaveText("Pip");
+        await picture(page, name("bots"));
+      });
+
       test("#4657: what is paired opens this Mac's page, where each is listed, and makes no code", async ({
         page,
       }) => {
