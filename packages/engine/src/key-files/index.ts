@@ -82,7 +82,15 @@ function* kindOf(parts: readonly string[], bytes: Buffer, depth: number, room: R
   const text = textOf(bytes);
   if (text !== undefined) return yield* kindOfText(name, text, says, isTest(parts));
   // Not text: what can be read in it, its letters two bytes wide or one.
-  const seen = bytes.toString("latin1").replaceAll("\0", "");
+  let seen = "";
+  for (let at = 0; at < bytes.length; at += PIECE_CHARS) {
+    yield;
+    // Put together here: `replaceAll` leaves that for later, and then does it all at once.
+    seen += bytes
+      .toString("latin1", at, at + PIECE_CHARS)
+      .split("\0")
+      .join("");
+  }
   if (seen.startsWith("SQLite format 3") && (yield* keepsSignIns(seen))) return "sign-ins";
   const key = yield* kindOfKeyText(seen);
   if (key !== undefined) return key;
@@ -113,6 +121,11 @@ function* linesOf(text: string): Generator<string> {
     yield text.slice(at, text[next - 1] === "\r" && next > at ? next - 1 : next);
     at = next + 1;
   }
+}
+
+/** The lines of a text, one that is longer than a stretch in stretches of its own. */
+function* stretchesOf(text: string): Generator<string> {
+  for (const line of linesOf(text)) yield* piecesOf(line);
 }
 
 /** A test or its data, where made-up secrets are usual: only a long run of a real key counts there. */
@@ -414,14 +427,14 @@ function* holdsSecret(end: string, text: string, says: NameSays, test: boolean):
     // A file named for a key with nothing but one value in it, whatever its form.
     const only = text.slice(0, MAX_VALUE_CHARS).trim();
     if (!/\s/.test(only) && isRandom(only)) return true;
-    for (const line of linesOf(text)) {
+    for (const line of stretchesOf(text)) {
       yield;
       if (line.split(/\s+/).some((each) => isRandom(each) && !isSum(each))) return true;
     }
   }
   if (guide) {
     // One value on its own; an address or a sum is what a guide shows.
-    for (const line of linesOf(text)) {
+    for (const line of stretchesOf(text)) {
       yield;
       if (valuesOf(line).some((each) => isRandom(each) && !each.split(/[/:]+/).some(isSum)))
         return true;
@@ -480,7 +493,7 @@ function* dataHoldsSecret(data: unknown, bar: Bar, inText: Bar): Steps<boolean> 
     } else if (typeof value === "number") {
       if (/pass(?:word|code)|pwd/i.test(name) && namesSecret(name) && value >= 100_000) return true;
     } else if (Array.isArray(value)) {
-      if (optionsHoldSecret(value, bar)) return true;
+      if (yield* optionsHoldSecret(value, bar)) return true;
       for (const each of value) waiting.push({ name, value: each, under });
     } else if (value !== null && typeof value === "object") {
       const fields = value as Record<string, unknown>;
@@ -494,13 +507,16 @@ function* dataHoldsSecret(data: unknown, bar: Bar, inText: Bar): Steps<boolean> 
 }
 
 /** A program's options, one after another: `"--api-key", "..."` and `"--api-key=..."`. */
-const optionsHoldSecret = (list: unknown[], bar: Bar): boolean =>
-  list.some((each, at) => {
+function* optionsHoldSecret(list: unknown[], bar: Bar): Steps<boolean> {
+  for (const [at, each] of list.entries()) {
+    if (at % 100 === 99) yield;
     const [, name = "", joined] =
       (typeof each === "string" && /^--?([A-Za-z][\w-]{0,60})(?:=(.{1,8000}))?$/s.exec(each)) || [];
     const value = joined ?? list[at + 1];
-    return name !== "" && typeof value === "string" && isSecretPair(name, value, bar);
-  });
+    if (name !== "" && typeof value === "string" && isSecretPair(name, value, bar)) return true;
+  }
+  return false;
+}
 
 /** One record that is a sign-in as a whole: a cookie, a kept profile, a named value, a raw key. */
 function isSignIn(fields: Record<string, unknown>, name: string, bar: Bar): boolean {
@@ -617,10 +633,13 @@ function* nestedHoldSecret(text: string, bar: Bar): Steps<boolean> {
       if (TELLS.has(name)) continue;
     } else if (namesSecret(parent) && bar.counts(value)) return true;
     if (under && isRandom(value) && !isSum(value)) return true;
-    for (const [, name = "", each = ""] of rest.matchAll(
-      /[{,]\s*["']?([\w.-]{1,80})["']?\s*:\s*["']?([^,"'{}\]]{6,400})/g,
-    ))
-      if (isSecretPair(name, each.trim(), bar)) return true;
+    for (const piece of piecesOf(rest)) {
+      yield;
+      for (const [, name = "", each = ""] of piece.matchAll(
+        /[{,]\s*["']?([\w.-]{1,80})["']?\s*:\s*["']?([^,"'{}\]]{6,400})/g,
+      ))
+        if (isSecretPair(name, each.trim(), bar)) return true;
+    }
   }
   return false;
 }
@@ -657,21 +676,35 @@ function xmlHoldsSecret(text: string, bar: Bar): boolean {
   );
 }
 
-/** A table with a column of secrets, such as a password program's export. */
+/** What ends a table's cell, or its row. */
+const CELL_END = /[,;\t\n]/g;
+
+/**
+ * A table with a column of secrets, such as a password program's export. It is read cell by cell,
+ * as all of it may be one row.
+ */
 function* tableHoldsSecret(text: string, bar: Bar): Steps<boolean> {
-  const cells = (line: string) =>
-    line.split(/[,;\t]/).map((cell) => cell.replaceAll('"', "").trim());
-  let secret: Set<number> | undefined;
-  for (const line of linesOf(text)) {
-    yield;
-    const row = cells(line);
-    if (secret === undefined) {
-      secret = new Set(row.flatMap((name, index) => (namesSecret(name) ? [index] : [])));
-      if (secret.size === 0) return false;
-    } else {
-      const own = secret;
-      if (row.some((cell, index) => own.has(index) && bar.counts(cell))) return true;
+  const secret = new Set<number>();
+  let header = true;
+  let column = 0;
+  let at = 0;
+  for (let read = 1; at < text.length; read += 1) {
+    if (read % 100 === 0) yield;
+    CELL_END.lastIndex = at;
+    const end = CELL_END.exec(text);
+    const to = end?.index ?? text.length;
+    if (header || secret.has(column)) {
+      const cell = text.slice(at, to).replaceAll('"', "").trim();
+      if (header && namesSecret(cell)) secret.add(column);
+      if (!header && bar.counts(cell)) return true;
     }
+    column += 1;
+    if (end?.[0] === "\n") {
+      if (secret.size === 0) return false;
+      header = false;
+      column = 0;
+    }
+    at = to + 1;
   }
   return false;
 }

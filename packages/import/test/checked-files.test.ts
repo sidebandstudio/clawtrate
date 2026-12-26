@@ -78,6 +78,23 @@ it("#2112: a link at a file's path is said to be one, also when the file it lead
   expect(whyNotThatFile(file, opened)).toBeUndefined();
 });
 
+it("#2112: a bot takes no name or picture from another folder in its own one's place", () => {
+  const made = makeHome();
+  const { researchWorkspace: workspace } = made;
+  const read = () => readOpenClawHome(made.dir, { home: made.root });
+  const before = read();
+  expect(before.bots[1]?.name).toBe("Scout");
+  const act = () => {
+    renameSync(workspace, `${workspace}-before`);
+    write(join(workspace, "IDENTITY.md"), `- **Name:** ${DECOY}\n- **Emoji:** 🌵\n`);
+  };
+  during.open = { path: join(workspace, "IDENTITY.md"), when: "before", act };
+  const after = read();
+  expect(during.open).toBeUndefined();
+  expect(after.bots).toHaveLength(before.bots.length);
+  expect(JSON.stringify(after.bots)).not.toMatch(new RegExp(`${DECOY}|🌵`));
+});
+
 describe.each(["OpenClaw", "Hermes"] as const)("a file in %s's home as it is read", (product) => {
   it("#2112: a skill's folder and a bot's file say which they are, and another in their place is another", () => {
     const { brew, soul, read } = homes[product]();

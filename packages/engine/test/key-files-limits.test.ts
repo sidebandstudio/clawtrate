@@ -118,6 +118,49 @@ describe("the key check ends on every file", () => {
     expect(turns).toBeGreaterThan(2);
   });
 
+  const oneLine = (of: string, bytes: number) => Buffer.alloc(bytes, of);
+  it.each<[what: string, name: string, make: () => Buffer]>([
+    ["a table", "a.csv", () => oneLine("a,", 2 * MB)],
+    ["a packed table", "a.csv.gz", () => gzipSync(oneLine("a,", 4 * MB))],
+    ["a table with tabs", "a.tsv", () => oneLine("a\t", 2 * MB)],
+    ["a table with a quote that never closes", "a.csv", () => oneLine('"a;', 3 * MB)],
+    [
+      "a table's one long row",
+      "a.csv",
+      () => Buffer.concat([Buffer.from("password,x\n"), oneLine("a,", 16 * MB)]),
+    ],
+    ["YAML", "a.yaml", () => oneLine("{a: bcdefg, ", 8 * MB)],
+    ["packed YAML", "a.yaml.gz", () => gzipSync(oneLine("{a: bcdefg, ", 8 * MB))],
+    [
+      "a list of a program's options",
+      "a.json",
+      () => Buffer.from(json(Array(95_000).fill("--api-key=abcdefgh"))),
+    ],
+    ["a file that is no text", "a.bin.gz", () => gzipSync(oneLine("ab\0", 24 * MB))],
+    ["a guide among sign-ins", "secrets/a.md", () => oneLine("a, b `c` ", 4 * MB)],
+  ])(
+    "#2112: other work goes on while %s is checked, all of it one line",
+    async (_what, name, make) => {
+      const bytes = make();
+      let longest = 0;
+      let last = performance.now();
+      let done = false;
+      const other = () => {
+        const now = performance.now();
+        longest = Math.max(longest, now - last);
+        last = now;
+        if (!done) setImmediate(other);
+      };
+      const from = last;
+      setImmediate(other);
+      expect(await kind(name, bytes)).toBeUndefined();
+      done = true;
+      const end = performance.now();
+      // A share of the time it takes, so it says the same on a slow machine.
+      expect(Math.max(longest, end - last) / (end - from)).toBeLessThan(0.5);
+    },
+  );
+
   it.each(["zip", "tar"])(
     "#2112: other work goes on between the files of a %s archive",
     async (end) => {
@@ -228,6 +271,13 @@ describe("a key in a file that is no plain text", () => {
     marked.push(Buffer.concat([Buffer.from([0xfe, 0xff]), big]));
     for (const bytes of [little, big, ...marked])
       expect(await kind("vars.txt", bytes)).toBe("secret");
+    // Letters with no empty byte: only the mark says which end is first.
+    const greek = Buffer.from(
+      `\ufeff${"\u03b1\u03b2\u03b3".repeat(40)}\npassword=hunter22\n`,
+      "utf16le",
+    );
+    for (const bytes of [greek, Buffer.from(greek).swap16()])
+      expect(await kind("app.ini", bytes)).toBe("secret");
   });
 
   it("#2112: a program's own file with a sign-in in it is one", async () => {

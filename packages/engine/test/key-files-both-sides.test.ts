@@ -93,6 +93,8 @@ const STAYS: File[] = [
   ["a call with a password in it", "config.py", 'PASSWORD = env("PASSWORD", "hunter22")\n'],
   ["a password with a bracket", "vars.txt", "HOST=db\nPASSWORD=Tr0ub4dor(3x\n"],
   ["a password that ends in brackets", "app.ini", "host=db\npassword=Welcome(1)\n"],
+  ["the same in plain text", "vars.txt", "host=db\npassword=Welcome(1)\n"],
+  ["the same in a list in Markdown", "vars.md", "host=db\npassword=Welcome(1)\n"],
   ["a sign behind its brackets", "vars.txt", "HOST=db\nPASSWORD=Summer(2024)!\n"],
   ["a word in its brackets", "vars.txt", "HOST=db\nPASSWORD=Horse(battery)9\n"],
   ["the same in YAML", "app.yaml", "host: db\npassword: Summer(2024)!\n"],
