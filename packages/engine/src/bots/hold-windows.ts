@@ -54,9 +54,9 @@ function Check([string[]]$words) {
     # SYNCHRONIZE and FILE_READ_ATTRIBUTES, with FILE_TRAVERSE on a folder,
     # FILE_READ_DATA on a file to read. FILE_OPEN_REPARSE_POINT on every open.
     $access = 0x100080
-    # Share writes on directories so ordinary changes to their contents can proceed.
-    $share = 1
-    if ($folder) { $access += 32; $share = 3 }
+    # Share reads and writes, never deletion. A preview checks the open file again after reading.
+    $share = 3
+    if ($folder) { $access += 32 }
     elseif ($words[0] -eq 'file') { $access += 1 }
     $handle = $zero
     $text = $M::StringToHGlobalUni($name)
@@ -180,9 +180,13 @@ let engines = 0;
 const closing = new Set<Promise<void>>();
 const WAIT_MS = 5_000;
 
-/** A synchronous file read must not queue behind an outstanding folder request. */
-export function folderReadPending(): boolean {
-  return held !== 0;
+// The pipe answers in order. Wait for its last outstanding reply without blocking the engine.
+// A held directory alone doesn't occupy the pipe, and a file read needn't wait for its release.
+let pending: Promise<unknown> | undefined;
+export async function afterFolderRequests<T>(read: () => T): Promise<T> {
+  if (process.platform === "win32" && !pipe) await warm();
+  while (pending) await pending;
+  return read();
 }
 
 function stop(worker: Worker): void {
@@ -238,22 +242,28 @@ function rest(worker: Worker): void {
   idle = setTimeout(() => stop(worker), 10_000).unref();
 }
 
+/** Wait for startup off the engine thread, also on the first read after an idle stop. */
+async function warm(): Promise<void> {
+  if (pipe) return;
+  const worker = (pipe = start());
+  if (!worker) return;
+  worker.ref();
+  const timer = setTimeout(() => unavailable(worker), WAIT_MS);
+  const ready = new Promise<void>((resolve) => {
+    worker.once("message", () => resolve());
+    worker.once("exit", () => resolve());
+  });
+  pending = ready;
+  await ready;
+  if (pending === ready) pending = undefined;
+  clearTimeout(timer);
+  rest(worker);
+}
+
 /** Warm the shared helper on startup. The last engine waits for its child on shutdown. */
 export async function prepareFolderReads(): Promise<() => Promise<void>> {
   engines++;
-  if (!pipe) {
-    const worker = (pipe = start());
-    if (worker) {
-      worker.ref();
-      const timer = setTimeout(() => unavailable(worker), WAIT_MS);
-      await new Promise<void>((resolve) => {
-        worker.once("message", () => resolve());
-        worker.once("exit", () => resolve());
-      });
-      clearTimeout(timer);
-      rest(worker);
-    }
-  }
+  await warm();
   return async () => {
     if (--engines !== 0) return;
     // A cancelled search may still be waiting for a late answer. Closing the last
@@ -292,18 +302,19 @@ function ask({ worker, id, line }: Request): boolean {
   return answered(worker, slot);
 }
 
-type Seen = Pick<Folder, "dev" | "ino">;
+type Seen = NonNullable<Folder["whole"]>;
 
 function request(
   operation: "folder" | "file" | "check",
-  top: Folder,
+  path: string,
+  top: Seen,
   names: readonly string[],
   entries: readonly (Seen | undefined)[],
 ): Request | undefined {
-  if (names.length !== entries.length || !top.path.isWellFormed()) return undefined;
+  if (names.length !== entries.length || !path.isWellFormed()) return undefined;
   const word = (s: string) => Buffer.from(s, "utf16le").toString("base64");
   const id = ++serial;
-  const fields = [operation, id, top.dev, top.ino, word(top.path)];
+  const fields = [operation, id, top.dev, top.ino, word(path)];
   for (const [at, part] of names.entries()) {
     if (!part.isWellFormed() || !part || part === "." || part === ".." || /[\\/\0:]/.test(part)) {
       return undefined;
@@ -321,14 +332,14 @@ function request(
  * first missing name once per batch, only for consecutive walks that still find it
  * absent directly under the same root. Never reuse facts about an existing entry.
  */
-export function verifyPaths(top: Folder) {
+export function verifyPaths(path: string, top: Seen) {
   if (process.platform !== "win32") return undefined;
   let missing: string | undefined;
   return (names: readonly string[], entries: readonly (Seen | undefined)[]): boolean => {
     const absent = names.length === 1 && entries[0] === undefined ? names[0] : undefined;
     if (absent !== undefined && absent === missing) return true;
     missing = undefined;
-    const check = request("check", top, names, entries);
+    const check = request("check", path, top, names, entries);
     if (!check || !ask(check)) return false;
     missing = absent;
     return true;
@@ -340,13 +351,18 @@ function pathRequest(
   file?: { name: string; entry: Seen },
 ): Request | undefined {
   const top = folders[0] as Folder;
-  const entries: Seen[] = folders.slice(1);
+  if (!top.whole) return undefined;
+  const entries: Seen[] = [];
+  for (const folder of folders.slice(1)) {
+    if (!folder.whole) return undefined;
+    entries.push(folder.whole);
+  }
   const names = folders.slice(1).map(({ path }) => basename(path));
   if (file) {
     entries.push(file.entry);
     names.push(file.name);
   }
-  return request(file ? "file" : "folder", top, names, entries);
+  return request(file ? "file" : "folder", top.path, top.whole, names, entries);
 }
 
 /** Release in finally. A lost holder invalidates the whole read. */
@@ -376,8 +392,14 @@ export async function holdFolder(
   const wait = async (message: string) => {
     if (worker !== pipe) return false;
     const slot = send(worker, id, message);
-    await Atomics.waitAsync(slot, 0, 0, WAIT_MS).value;
-    return answered(worker, slot);
+    const reply = Promise.resolve(Atomics.waitAsync(slot, 0, 0, WAIT_MS).value);
+    pending = reply;
+    try {
+      await reply;
+      return answered(worker, slot);
+    } finally {
+      if (pending === reply) pending = undefined;
+    }
   };
   // Count the pending request too. A synchronous read can finish while we wait.
   worker.ref();

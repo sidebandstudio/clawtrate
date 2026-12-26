@@ -17,6 +17,7 @@ import {
 import type { ChangedPart } from "../wire/frames.ts";
 import {
   entryAt,
+  folderSeen,
   hashText,
   idAt,
   isUnfinishedName,
@@ -147,11 +148,10 @@ export function ownFiles(root: string, botId: string): OwnFiles {
           takes(names.length, 0);
           return void unseen.push(path);
         }
-        const inside = [...at, { path: file, dev: entry.dev, ino: entry.ino }];
+        const inside = [...at, folderSeen(file, entry)];
         for (const each of names) look(inside, each, path);
         return;
       }
-      state = `${entry.size}:${entry.mtimeMs}`;
       if (entry.isSymbolicLink()) state = `link:${readlinkSync(file)}`;
       else if (part && entry.isFile() && entry.size <= READ_MAX_BYTES) {
         if (!takes(0, Number(entry.size))) return void unseen.push(path);
@@ -161,6 +161,10 @@ export function ownFiles(root: string, botId: string): OwnFiles {
         if (part.what === "allowed" && (runText += bytes.length) <= RUN_TEXT_MAX)
           for (const word of wordsRun(Buffer.from(bytes).toString()))
             if (run.add(word).size > RUN_WORDS_MAX) break;
+      } else if (part) {
+        // The saved state uses a fractional millisecond. BigIntStats.mtimeMs truncates it.
+        const stats = entryAt(file);
+        if (stats) state = `${stats.size}:${stats.mtimeMs}`;
       }
     } catch {
       // It can't be read, or is being written now.
@@ -289,7 +293,7 @@ function foldersTo(top: readonly Folder[], names: readonly string[]): Folder[] |
     const path = join(folders.at(-1)?.path ?? "", name);
     const entry = idAt(path);
     if (!entry?.isDirectory()) return undefined;
-    folders.push({ path, dev: entry.dev, ino: entry.ino });
+    folders.push(folderSeen(path, entry));
   }
   return folders;
 }

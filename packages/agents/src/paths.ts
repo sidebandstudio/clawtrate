@@ -89,8 +89,7 @@ function walkPast(
  * nothing is looked at. Throws when a part cannot be looked at for any reason but being absent,
  * unless a folder on the way changed. With `seen`, `folder` is looked at before the walk and
  * again first once it ends: when it is not that real folder, a link in its place included, or
- * cannot be looked at, the walk is `unsure` and nothing past it is looked at. A folder that is put
- * in another's place and back between two looks is not seen.
+ * cannot be looked at, the walk is `unsure` and nothing past it is looked at.
  */
 function walkTo(
   folder: string,
@@ -153,9 +152,7 @@ function factsOf(entry: ReturnType<typeof walkTo>): PathFacts {
 
 /**
  * As `pathFacts`, and a plain file's size is told only while the entry at its path, looked at once
- * more after the folders on the way are, is the very one the walk reached: `unsure` otherwise. A
- * file reached through a folder put in another's place and back between two looks is then not told,
- * unless that folder is put in its place again for the last look.
+ * more after the folders on the way are, is the very one the walk reached: `unsure` otherwise.
  */
 export function steadyPathFacts(
   folder: string,

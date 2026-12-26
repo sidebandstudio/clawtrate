@@ -5,6 +5,9 @@ import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import { walk } from "../../src/bots/files.ts";
+import { ownFiles } from "../../src/bots/own-files.ts";
+import { readSkillFiles, sumOf } from "../../src/bots/skill-files.ts";
 import { BotError, createBot } from "../../src/bots/index.ts";
 
 /**
@@ -27,6 +30,26 @@ vi.mock("node:fs", async (importOriginal) => {
 });
 
 describe("a copy of a bot", () => {
+  it("#2111: a nested skill keeps its file hashes and the full time of a large file", () => {
+    const root = tempDir("bots-");
+    const { id } = createBot(root, { name: "Notes", job: "", agent: "codex" });
+    const skill = join(root, id, "skills", "plan");
+    mkdirSync(join(skill, "notes"), { recursive: true });
+    writeFileSync(join(skill, "SKILL.md"), "Plan.");
+    const text = Buffer.from("Draft");
+    const file = join(skill, "notes", "draft.md");
+    writeFileSync(file, text);
+    const expected = sumOf(text, fs.statSync(file).mode);
+    const { whole } = readSkillFiles(walk(skill, [], false)!);
+    expect(typeof whole === "object" && whole.files.get("notes/draft.md")?.sum).toBe(expected);
+    const path = "skills/plan/notes/draft.md";
+    expect(ownFiles(root, id).files.get(path)?.state).toBe(expected);
+    fs.truncateSync(file, 1024 * 1024 + 1);
+    fs.utimesSync(file, 1700000000, 1700000000.123456);
+    const { size, mtimeMs } = fs.statSync(file);
+    expect(ownFiles(root, id).files.get(path)?.state).toBe(`${size}:${mtimeMs}`);
+  });
+
   it("fails, leaving no folder, when a file changes while it is read", () => {
     const root = tempDir("bots-");
     createBot(root, { name: "Notes", job: "Keeps notes.", agent: "codex", id: "notes" });

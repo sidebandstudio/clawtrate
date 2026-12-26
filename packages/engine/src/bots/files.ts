@@ -126,12 +126,20 @@ export function idAt(path: string): BigIntStats | undefined {
 /** A folder as first seen; later checks compare the folder then at `path` with it. */
 export interface Folder {
   path: string;
-  dev: bigint;
-  ino: bigint;
+  dev: number;
+  ino: number;
+  /** Its ids whole, when its caller checked them: later checks compare these, not the numbers. */
+  whole?: { dev: bigint; ino: bigint };
 }
 
 const same = (seen: { dev: bigint; ino: bigint }, entry: BigIntStats | undefined): boolean =>
   entry !== undefined && entry.dev === seen.dev && entry.ino === seen.ino;
+
+/** Whether the real folder at `path` has the ids `whole`, compared whole, as bigints. */
+function hasIds(path: string, whole: { dev: bigint; ino: bigint }): boolean {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return entry?.isDirectory() === true && entry.dev === whole.dev && entry.ino === whole.ino;
+}
 
 const lastOf = (folders: readonly Folder[]): Folder => folders[folders.length - 1] as Folder;
 
@@ -140,14 +148,23 @@ export function seeFolder(path: string): Folder | undefined {
   const entry = idAt(path);
   if (entry === undefined) return undefined;
   if (!entry.isDirectory()) throw new BotError("invalid", "a folder in the way is not a folder");
-  return { path, dev: entry.dev, ino: entry.ino };
+  return folderSeen(path, entry);
+}
+
+/** Keep the exact IDs from the walk alongside the numbers older callers use. */
+export function folderSeen(path: string, { dev, ino }: NonNullable<Folder["whole"]>): Folder {
+  return { path, dev: Number(dev), ino: Number(ino), whole: { dev, ino } };
 }
 
 /** Throws unless every folder is still the real folder first seen at its path. */
 function confirm(folders: readonly Folder[]): void {
   for (const folder of folders) {
-    const entry = idAt(folder.path);
-    if (!entry?.isDirectory() || !same(folder, entry)) {
+    if (folder.whole !== undefined) {
+      if (hasIds(folder.path, folder.whole)) continue;
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
+    const entry = entryAt(folder.path);
+    if (!entry?.isDirectory() || entry.dev !== folder.dev || entry.ino !== folder.ino) {
       throw new BotError("invalid", "a folder changed while it was in use");
     }
   }
@@ -204,18 +221,20 @@ export function flushFolder(path: string): void {
 /**
  * The folders from `base` down through `names`, each a real folder. A missing one is made when
  * `make` is set (under a random name, checked, then renamed into place); otherwise the walk stops
- * and returns undefined. With `whole`, the ids as first seen, `base` must still be that folder.
+ * and returns undefined. With `whole`, the ids its caller checked, `base` must be that folder, and
+ * every check after holds it to them, compared whole: work given these folders is done in that
+ * folder or not at all.
  */
 export function walk(
   base: string,
   names: readonly string[],
   make: boolean,
-  whole?: Pick<Folder, "dev" | "ino">,
+  whole?: { dev: bigint; ino: bigint },
 ): Folder[] | undefined {
-  const top = whole ? { path: base, dev: whole.dev, ino: whole.ino } : seeFolder(base);
+  const top = whole === undefined ? seeFolder(base) : folderSeen(base, whole);
   if (top === undefined) throw new BotError("not-found", "no such bot");
   const folders = [top];
-  if (whole) confirm(folders);
+  if (whole !== undefined) confirm(folders);
   for (const name of names) {
     const path = join(lastOf(folders).path, name);
     let folder = seeFolder(path);
@@ -311,7 +330,13 @@ function openPlainFile<T>(
     if (held && !same(held, opened)) throw new BotError("invalid", "the file changed");
     confirm(folders);
     if (!same(opened, idAt(path))) throw new BotError("invalid", "the file changed");
-    return use(fd, opened);
+    const result = use(fd, opened);
+    if (held) {
+      const after = fstatSync(fd, { bigint: true });
+      if (after.nlink !== 1n || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs)
+        throw new BotError("invalid", "the file changed");
+    }
+    return result;
   } finally {
     closeSync(fd);
   }
@@ -340,7 +365,7 @@ function heldFolder(
 ): { at: string; letGo(): void } | undefined {
   const open: number[] = [];
   const letGo = () => open.splice(0).forEach((fd) => closeSync(fd));
-  const hold = (path: string, folder: Folder): string => {
+  const hold = (path: string, folder: NonNullable<Folder["whole"]>): string => {
     if (process.platform !== "linux") return `/.vol/${folder.dev}/${folder.ino}`;
     const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
     open.push(fd);
@@ -351,12 +376,12 @@ function heldFolder(
   };
   if (process.platform !== "linux" && process.platform !== "darwin") return undefined;
   try {
-    let at = hold(folders[0]!.path, folders[0]!);
+    let at = hold(folders[0]!.path, folders[0]!.whole!);
     // Followed: on Linux it is a link to the open folder.
-    if (!same(folders[0]!, statSync(at, { bigint: true, throwIfNoEntry: false })))
+    if (!same(folders[0]!.whole!, statSync(at, { bigint: true, throwIfNoEntry: false })))
       return (letGo(), undefined);
     for (const [index, name] of names.entries()) {
-      const folder = folders[index + 1]!;
+      const folder = folders[index + 1]!.whole!;
       const path = join(at, name);
       const entry = idAt(path);
       if (!entry?.isDirectory() || !same(folder, entry)) {

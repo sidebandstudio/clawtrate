@@ -1,22 +1,10 @@
-import {
-  afterLooks,
-  changed,
-  command,
-  engine,
-  files,
-  holdsPath,
-  looking,
-  newBot,
-  newTask,
-  NOTES,
-  read,
-  readAll,
-  shownWhen,
-  turn,
-  until,
-} from "./task-files-helpers.ts";
+import type * as Fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
+  closeSync,
+  constants,
+  openSync,
+  readFileSync,
   linkSync,
   lstatSync,
   mkdirSync,
@@ -28,13 +16,184 @@ import {
 } from "node:fs";
 import { basename, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ScriptStep, WorkItemStatus } from "@clawtrate/agents";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type ChangedFile,
+  type ScriptStep,
+  type WorkItemStatus,
+} from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { FILE_GONE } from "../src/index.ts";
+import { FILE_GONE, startEngine } from "../src/index.ts";
 import { changeNamer } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
-import type { Frame } from "./socket.ts";
+import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+
+const looking = vi.hoisted(() => ({
+  then: new Map<string, () => void>(),
+  before: new Map<string, () => void>(),
+  paths: undefined as string[] | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof Fs>();
+  const look = original.lstatSync as (path: Fs.PathLike, ...rest: never[]) => unknown;
+  const lstatSync = ((path: Fs.PathLike, ...rest: never[]) => {
+    const at = String(path);
+    const before = looking.before.get(at);
+    looking.before.delete(at);
+    before?.();
+    looking.paths?.push(at);
+    const entry = look(path, ...rest);
+    const then = looking.then.get(at);
+    looking.then.delete(at);
+    then?.();
+    return entry;
+  }) as typeof original.lstatSync;
+  return { ...original, lstatSync, default: { ...original, lstatSync } };
+});
+
+/** Runs `then` once, just after the entry at `path` is looked at the `times`th time from now. */
+const afterLooks = (path: string, times: number, then: () => void): void =>
+  void looking.then.set(path, times === 1 ? then : () => afterLooks(path, times - 1, then));
+
+const SAY: ScriptStep[] = [{ type: "say", pieces: ["Done"] }];
+const NOTES = "# Notes\n";
+const WINDOWS = process.platform === "win32";
+
+/**
+ * Whether `text` holds `path`: as it is, or written in a JSON string; on Windows also with either
+ * separator and in any case, as Windows reads a path.
+ */
+function holdsPath(text: string, path: string): boolean {
+  if (!WINDOWS) return text.includes(path);
+  const plain = (of: string) => of.replaceAll("\\\\", "\\").replaceAll("/", "\\").toLowerCase();
+  return plain(text).includes(plain(path));
+}
+
+/** A completed work item that changed these files, as an agent reports it. */
+const changed = (id: string, changes: ChangedFile[], status = "completed"): ScriptStep => ({
+  type: "work",
+  id,
+  kind: "file_change",
+  title: changes[0]?.path ?? "Edit",
+  status: status as "completed",
+  changes,
+});
+
+/**
+ * An engine in a new home in `parent` whose agent plays, in each session it opens, the scripts
+ * `plan` gives for the bot's folder; and the owner connected to it.
+ */
+async function engine(parent = tempDir("engine-task-files-")) {
+  const home = join(parent, "home");
+  let plan: (folder: string) => ScriptStep[][] = () => [SAY];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    openSession: (input) => new ScriptedAgent({ turns: plan(input.cwd) }).openSession(input),
+  };
+  const started = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([["codex", adapter]]),
+    env: {},
+    clock: manualClock(),
+  });
+  onTestFinished(() => started.close());
+  const peer = await owner(started.port);
+  return {
+    home,
+    started,
+    peer,
+    plan: (next: (folder: string) => ScriptStep[][]) => void (plan = next),
+  };
+}
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  return until(peer, (frame) => frame.t === "result" && frame.id === id);
+}
+
+/** A read's answer: its value, or why it was refused. */
+async function read(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `r-${++ids}`;
+  peer.send({ t: "read", id, kind, payload });
+  const answer = await until(peer, (frame) => frame.t === "answer" && frame.id === id);
+  return answer.ok === true ? (answer.value as Frame) : { refused: answer.reason };
+}
+
+async function shell(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  peer.send({ t: "follow", stream: "shell" });
+  const frame = await until(peer, (each) => each.t === "shell" && match(each));
+  peer.send({ t: "unfollow", stream: "shell" });
+  return frame;
+}
+
+/** A ready bot made over the socket: its id and its folder. */
+async function newBot(e: Awaited<ReturnType<typeof engine>>, name = "Ada") {
+  const made = await command(e.peer, "bot.create", { name, job: "Helps.", agent: "codex" });
+  const botId = (made.made as string[])[0] as string;
+  await shell(e.peer, (frame) =>
+    (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  return { botId, folder: join(e.home, "bots", botId) };
+}
+
+async function newTask(peer: Peer, botId: string): Promise<string> {
+  const task = await command(peer, "task.create", { botId, title: "Plan" });
+  return (task.made as string[])[0] as string;
+}
+
+/** Sends a message to the task and waits for its turns, all `count` of them, to end; their ids. */
+async function turn(peer: Peer, taskId: string, count: number): Promise<string[]> {
+  await command(peer, "message.send", { taskId, text: "Go" });
+  for (;;) {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    const turns = shown.turns as Frame[];
+    if (turns.length === count && turns.every((each) => each.status === "finished")) {
+      return turns.map((each) => String(each.id));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+const files = async (peer: Peer, taskId: string) =>
+  (await read(peer, "task.files", { taskId })).files as Frame[];
+
+/** The task as it is shown, once `done` holds of it. */
+async function shownWhen(peer: Peer, taskId: string, done: (shown: Frame) => boolean) {
+  for (;;) {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    if (done(shown)) return shown;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** All of a listed file's bytes, read `length` at a time. */
+async function readAll(peer: Peer, taskId: string, path: string, length: number) {
+  const pieces: Buffer[] = [];
+  for (let offset = 0; ;) {
+    const piece = await read(peer, "task.files.file", { taskId, path, offset, length });
+    if (piece.refused !== undefined) return piece;
+    pieces.push(Buffer.from(String(piece.bytes), "base64"));
+    offset += pieces.at(-1)!.byteLength;
+    if (piece.done === true) return { ...piece, bytes: Buffer.concat(pieces).toString(), pieces };
+  }
+}
 
 describe.runIf(process.platform === "win32")("a task's files and a bot's folder on Windows", () => {
   it("#2111 F-152: refuses repeated folder replacements while reading and recording files", async () => {
@@ -94,7 +253,9 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
       reset();
     }
     repeat("note.md");
-    expect.soft((await files(e.peer, taskId))[0]?.size).toBeNull();
+    expect.soft(await read(e.peer, "task.files", { taskId })).toEqual({
+      refused: "Couldn't check the task's files. Try again.",
+    });
     reset();
     for (const [kind, payload] of [
       ["bot.workspace", { botId, path: "out" }],
@@ -284,6 +445,62 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
       expect(await read(e.peer, "task.files.file", { taskId, path })).toEqual(notListed);
     }
     await writesNoPath(e, logged, [`${otherDrive}:\\elsewhere`, "\\\\server.invalid\\share"]);
+  });
+
+  it("#2111: a bot's own files are recognised however Windows spells the folder", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const short = shortOf(folder);
+    expect(short, "this disk makes no short names").not.toBe(folder);
+    const path = "plan.md";
+    writeFileSync(join(folder, path), NOTES);
+    e.plan(() => [[changed("first", [{ path: join(short, path), kind: "changed" }])]]);
+    await turn(e.peer, taskId, 1);
+    const writer = openSync(join(folder, path), "a");
+    try {
+      expect(await files(e.peer, taskId)).toMatchObject([
+        { path, outside: false, present: true, size: NOTES.length },
+      ]);
+      expect((await readAll(e.peer, taskId, path, 1024)).bytes).toBe(NOTES);
+      expect(await read(e.peer, "bot.workspace.file", { botId, path })).toMatchObject({
+        bytes: Buffer.from(NOTES).toString("base64"),
+      });
+    } finally {
+      closeSync(writer);
+    }
+  });
+
+  it("#2111: a failed change doesn't show the folder's full path", async () => {
+    const e = await engine();
+    const { botId } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    e.plan((cwd) => {
+      const path = join(cwd, "plan.md");
+      const spellings = [
+        path,
+        path.replaceAll("\\", "/"),
+        otherCase(path[0]!) + path.slice(1),
+        path.replaceAll("\\", "\\\\"),
+      ];
+      return [
+        spellings.map((spelling, i): ScriptStep => ({
+          type: "work",
+          id: `change-${i}`,
+          kind: "file_change",
+          title: path,
+          status: "failed",
+          changes: [{ path, kind: "changed", applied: false }],
+          detail: `Could not write ${spelling}: it is open elsewhere`,
+        })),
+      ];
+    });
+    await turn(e.peer, taskId, 1);
+    const shown = await shownWhen(e.peer, taskId, () => true);
+    const items = (shown.items as Frame[]).filter((item) => item.kind === "file_change");
+    expect(items.map(({ title, detail }) => [title, detail])).toEqual(
+      Array(4).fill(["plan.md", "Could not write plan.md: it is open elsewhere"]),
+    );
   });
 
   it("#2111: names a path that gives the bot's folder by its short (8.3) or long names by its path there", async () => {
@@ -1052,6 +1269,18 @@ describe.runIf(process.platform === "win32")("a task's files and a bot's folder 
         task: notPlain,
         folder: notPlain,
       });
+    }
+    const held = openSync(join(away, "secret.txt"), constants.O_RDONLY | 0x10000000);
+    try {
+      expect(() => readFileSync(join(folder, "hard.txt"))).toThrow(
+        expect.objectContaining({ code: "EBUSY" }),
+      );
+      expect(await answers("bot.workspace.file", { path: "hard.txt" })).toEqual({
+        task: notPlain,
+        folder: notPlain,
+      });
+    } finally {
+      closeSync(held);
     }
     for (const path of ["file-link.txt", "junction"]) {
       expect(await answers("bot.workspace.file", { path })).toEqual({

@@ -486,13 +486,13 @@ export function changeNamer(folder: string, others: readonly string[]): ChangeNa
     if (!checks(change)) return undefined;
     sureNow.clear();
     stillNow = new Map();
-    const place = placeOf(change.path, item, seen && verifyPaths({ path: folder, ...seen }));
+    const place = placeOf(change.path, item, seen && verifyPaths(folder, seen));
     return place && changeAt(change, place);
   };
   const report = (changes: readonly ReportedChange[], item: string): NamedReport => {
     sureNow.clear();
     const now = (stillNow = new Map());
-    const verify = seen && verifyPaths({ path: folder, ...seen });
+    const verify = seen && verifyPaths(folder, seen);
     const met = linksMet;
     const looked = new Map<string, ReturnType<typeof placeOf>>();
     for (const change of changes) {

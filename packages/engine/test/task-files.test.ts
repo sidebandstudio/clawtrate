@@ -1,36 +1,11 @@
-import {
-  afterLooks,
-  changed,
-  command,
-  engine,
-  files,
-  holdsPath,
-  looking,
-  newBot,
-  newTask,
-  NOTES,
-  read,
-  readAll,
-  readTogether,
-  SAY,
-  scopes,
-  shell,
-  shownWhen,
-  timeHeld,
-  turn,
-  until,
-  WINDOWS,
-} from "./task-files-helpers.ts";
+import type * as Fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import {
   chmodSync,
-  closeSync,
-  constants,
   copyFileSync,
   linkSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readdirSync,
   readFileSync,
   realpathSync,
@@ -46,6 +21,8 @@ import { createServer } from "node:net";
 import { basename, dirname, join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
+  ScriptedAgent,
+  type AgentAdapter,
   pathFacts,
   type ChangedFile,
   type ScriptStep,
@@ -56,6 +33,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { readBytes, readPiece, walk, type Folder } from "../src/bots/files.ts";
 import { botPathFacts } from "../src/bots/index.ts";
 import {
+  startEngine,
   createBot,
   ENGINE_PROTOCOL,
   FILE_GONE,
@@ -79,8 +57,255 @@ import {
   LINKED_PATH_CHARS,
 } from "../src/turns/changes.ts";
 import { DETAIL_PATH_LINE } from "../src/turns/runner.ts";
-import { connect, owner, SECRET, type Frame } from "./socket.ts";
+import type * as Scopes from "../src/wire/scopes.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
+// A caller given only some scopes, for the tests that need one.
+const scopes = vi.hoisted(() => ({ only: null as string[] | null }));
+vi.mock("../src/wire/scopes.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof Scopes>();
+  return {
+    ...original,
+    credentialScopes(credential: string, ownerSecret: string) {
+      const given = original.credentialScopes(credential, ownerSecret);
+      const { only } = scopes;
+      return only === null ? given : given?.filter((scope) => only.includes(scope));
+    },
+  };
+});
+
+// A change a test makes once, just after the entry at a path it names is looked at, or just before;
+// paths a test has another entry looked at for; the inode a test has given for the entry at a path,
+// looked at (`ino`) or open (`openIno`); and each path looked at, or opened, while a test keeps
+// them.
+const looking = vi.hoisted(() => ({
+  then: new Map<string, () => void>(),
+  before: new Map<string, () => void>(),
+  instead: new Map<string, string>(),
+  ino: new Map<string, bigint>(),
+  openIno: new Map<string, bigint>(),
+  paths: undefined as string[] | undefined,
+  opened: undefined as string[] | undefined,
+}));
+vi.mock("node:fs", async (importOriginal) => {
+  const original = await importOriginal<typeof Fs>();
+  /** `entry` with the inode `ino`, exact or as a number, as the call asked: a number may round it. */
+  const withIno = (entry: unknown, ino: bigint | undefined): unknown => {
+    if (ino === undefined || entry === undefined) return entry;
+    const stats = entry as Fs.Stats | Fs.BigIntStats;
+    const given = typeof stats.ino === "bigint" ? ino : Number(ino);
+    return Object.assign(Object.create(Object.getPrototypeOf(stats) as object), stats, {
+      ino: given,
+    });
+  };
+  // The path each open file was opened by.
+  const openedAt = new Map<number, string>();
+  const open = original.openSync as (path: Fs.PathLike, ...rest: never[]) => number;
+  const openSync = ((path: Fs.PathLike, ...rest: never[]) => {
+    looking.opened?.push(String(path));
+    const fd = open(path, ...rest);
+    openedAt.set(fd, String(path));
+    return fd;
+  }) as typeof original.openSync;
+  const fileStat = original.fstatSync as (fd: number, ...rest: never[]) => unknown;
+  const fstatSync = ((fd: number, ...rest: never[]) =>
+    withIno(
+      fileStat(fd, ...rest),
+      looking.openIno.get(openedAt.get(fd) ?? ""),
+    )) as typeof original.fstatSync;
+  const look = original.lstatSync as (path: Fs.PathLike, ...rest: never[]) => unknown;
+  const lstatSync = ((path: Fs.PathLike, ...rest: never[]) => {
+    const at = String(path);
+    const before = looking.before.get(at);
+    looking.before.delete(at);
+    before?.();
+    looking.paths?.push(at);
+    const entry = withIno(look(looking.instead.get(at) ?? path, ...rest), looking.ino.get(at));
+    const then = looking.then.get(at);
+    looking.then.delete(at);
+    then?.();
+    return entry;
+  }) as typeof original.lstatSync;
+  const calls = { lstatSync, fstatSync, openSync };
+  return { ...original, ...calls, default: { ...original, ...calls } };
+});
+
+/** Runs `then` once, just after the entry at `path` is looked at the `times`th time from now. */
+const afterLooks = (path: string, times: number, then: () => void): void =>
+  void looking.then.set(path, times === 1 ? then : () => afterLooks(path, times - 1, then));
+
+const SAY: ScriptStep[] = [{ type: "say", pieces: ["Done"] }];
+const NOTES = "# Notes\n";
+const WINDOWS = process.platform === "win32";
+
+/**
+ * Whether `text` holds `path`: as it is, or written in a JSON string; on Windows also with either
+ * separator and in any case, as Windows reads a path.
+ */
+function holdsPath(text: string, path: string): boolean {
+  if (!WINDOWS) return text.includes(path);
+  const plain = (of: string) => of.replaceAll("\\\\", "\\").replaceAll("/", "\\").toLowerCase();
+  return plain(text).includes(plain(path));
+}
+
+/** A completed work item that changed these files, as an agent reports it. */
+const changed = (id: string, changes: ChangedFile[], status = "completed"): ScriptStep => ({
+  type: "work",
+  id,
+  kind: "file_change",
+  title: changes[0]?.path ?? "Edit",
+  status: status as "completed",
+  changes,
+});
+
+/**
+ * An engine in a new home in `parent` whose agent plays, in each session it opens, the scripts
+ * `plan` gives for the bot's folder; and the owner connected to it.
+ */
+async function engine(parent = tempDir("engine-task-files-")) {
+  const home = join(parent, "home");
+  let plan: (folder: string) => ScriptStep[][] = () => [SAY];
+  const adapter: AgentAdapter = {
+    kind: "scripted",
+    capabilities: () => new ScriptedAgent({ turns: [] }).capabilities(),
+    openSession: (input) => new ScriptedAgent({ turns: plan(input.cwd) }).openSession(input),
+  };
+  const started = await startEngine({
+    home,
+    ownerSecret: SECRET,
+    agents: new Map([["codex", adapter]]),
+    env: {},
+    clock: manualClock(),
+  });
+  onTestFinished(() => started.close());
+  const peer = await owner(started.port);
+  return {
+    home,
+    started,
+    peer,
+    plan: (next: (folder: string) => ScriptStep[][]) => void (plan = next),
+  };
+}
+
+async function until(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  for (;;) {
+    const frame = await peer.next();
+    if (match(frame)) return frame;
+  }
+}
+
+let ids = 0;
+async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `c-${++ids}`;
+  peer.send({ t: "command", id, kind, payload });
+  return until(peer, (frame) => frame.t === "result" && frame.id === id);
+}
+
+/** A read's answer: its value, or why it was refused. */
+async function read(peer: Peer, kind: string, payload: Frame): Promise<Frame> {
+  const id = `r-${++ids}`;
+  peer.send({ t: "read", id, kind, payload });
+  const answer = await until(peer, (frame) => frame.t === "answer" && frame.id === id);
+  return answer.ok === true ? (answer.value as Frame) : { refused: answer.reason };
+}
+
+async function shell(peer: Peer, match: (frame: Frame) => boolean): Promise<Frame> {
+  peer.send({ t: "follow", stream: "shell" });
+  const frame = await until(peer, (each) => each.t === "shell" && match(each));
+  peer.send({ t: "unfollow", stream: "shell" });
+  return frame;
+}
+
+/** A ready bot made over the socket: its id and its folder. */
+async function newBot(e: Awaited<ReturnType<typeof engine>>, name = "Ada") {
+  const made = await command(e.peer, "bot.create", { name, job: "Helps.", agent: "codex" });
+  const botId = (made.made as string[])[0] as string;
+  await shell(e.peer, (frame) =>
+    (frame.bots as Frame[]).some((bot) => bot.id === botId && bot.status === "ready"),
+  );
+  return { botId, folder: join(e.home, "bots", botId) };
+}
+
+async function newTask(peer: Peer, botId: string): Promise<string> {
+  const task = await command(peer, "task.create", { botId, title: "Plan" });
+  return (task.made as string[])[0] as string;
+}
+
+/** Sends a message to the task and waits for its turns, all `count` of them, to end; their ids. */
+async function turn(peer: Peer, taskId: string, count: number): Promise<string[]> {
+  await command(peer, "message.send", { taskId, text: "Go" });
+  for (;;) {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    const turns = shown.turns as Frame[];
+    if (turns.length === count && turns.every((each) => each.status === "finished")) {
+      return turns.map((each) => String(each.id));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/** Reads sent together on one connection, their answers taken by id whatever their order. */
+async function readTogether(peer: Peer, asked: [string, Frame][]): Promise<Frame[]> {
+  const sent = asked.map(([kind, payload]) => {
+    const id = `r-${++ids}`;
+    peer.send({ t: "read", id, kind, payload });
+    return id;
+  });
+  const answers = new Map<string, Frame>();
+  while (answers.size < sent.length) {
+    const frame = await peer.next();
+    if (frame.t === "answer" && sent.includes(String(frame.id)))
+      answers.set(String(frame.id), frame);
+  }
+  return sent.map((id) => {
+    const answer = answers.get(id) as Frame;
+    return answer.ok === true ? (answer.value as Frame) : { refused: answer.reason };
+  });
+}
+
+const files = async (peer: Peer, taskId: string) =>
+  (await read(peer, "task.files", { taskId })).files as Frame[];
+
+/** The task as it is shown, once `done` holds of it. */
+async function shownWhen(peer: Peer, taskId: string, done: (shown: Frame) => boolean) {
+  for (;;) {
+    peer.send({ t: "follow", stream: "task", taskId });
+    const shown = await until(peer, (each) => each.t === "task.snapshot" && each.taskId === taskId);
+    peer.send({ t: "unfollow", stream: "task", taskId });
+    if (done(shown)) return shown;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+}
+
+/**
+ * What `run` gives with the time `Date.now` says held where it is, so a read's own time limit is
+ * not what a busy computer meets first; the clock is put back however `run` ends.
+ */
+async function timeHeld<T>(run: () => Promise<T>): Promise<T> {
+  const at = Date.now();
+  const now = vi.spyOn(Date, "now").mockReturnValue(at);
+  try {
+    return await run();
+  } finally {
+    now.mockRestore();
+  }
+}
+
+/** All of a listed file's bytes, read `length` at a time. */
+async function readAll(peer: Peer, taskId: string, path: string, length: number) {
+  const pieces: Buffer[] = [];
+  for (let offset = 0; ;) {
+    const piece = await read(peer, "task.files.file", { taskId, path, offset, length });
+    if (piece.refused !== undefined) return piece;
+    pieces.push(Buffer.from(String(piece.bytes), "base64"));
+    offset += pieces.at(-1)!.byteLength;
+    if (piece.done === true) return { ...piece, bytes: Buffer.concat(pieces).toString(), pieces };
+  }
+}
+
+const retry = { refused: "Couldn't check the task's files. Try again." };
 const PICTURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
 /**
  * Characters a file's name can hold that are shown as U+FFFD, in order: control characters, or on
@@ -132,6 +357,27 @@ function swappable(given?: string) {
 }
 
 describe("a task's files", () => {
+  it("#2111: a failed file check asks for a retry and a missing file still shows as gone", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const path = "plan.md";
+    const file = join(folder, path);
+    writeFileSync(file, NOTES);
+    e.plan(() => [[changed("first", [{ path, kind: "changed" }])]]);
+    await turn(e.peer, taskId, 1);
+    onTestFinished(() => looking.then.clear());
+    afterLooks(file, 2, () => {
+      throw new Error("Unavailable");
+    });
+    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
+    expect(await files(e.peer, taskId)).toMatchObject([
+      { path, present: true, size: NOTES.length },
+    ]);
+    unlinkSync(file);
+    expect(await files(e.peer, taskId)).toMatchObject([{ path, present: false, size: null }]);
+  });
+
   it("#2111 F-152: uses the final size and link count even when the file ID stays the same", () => {
     const root = tempDir("engine-task-files-");
     const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
@@ -534,20 +780,14 @@ describe("a task's files", () => {
       throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
     });
     looking.paths = [];
-    const whileChanged = await listed();
+    const whileChanged = await read(e.peer, "task.files", { taskId });
     const tops = [at("out"), at("moved"), at("kept"), at("denied"), at("plain.md")];
     const looked = looking.paths.filter((path) =>
       tops.some((top) => path === top || path.startsWith(`${top}${sep}`)),
     );
     looking.paths = undefined;
     expect(looking.then.size).toBe(0);
-    expect(whileChanged).toEqual([
-      ["plain.md", false, true, NOTES.length],
-      ["note.md", true, false, null],
-      ["note.md", true, false, null],
-      ["moved/note.md", false, false, null],
-      ["note.md", true, false, null],
-    ]);
+    expect(whileChanged).toEqual(retry);
     // Each folder on the way is looked at again from the top, and nothing past one that changed. A
     // file whose size is told is looked at once more after.
     expect(looked).toEqual([
@@ -839,7 +1079,7 @@ describe("a task's files", () => {
     // The list: just after the walk looks at `out`, until just after it looks past it. The walk's
     // last look at `out` finds it back, so only the file's own second look tells.
     looking.then.set(at("out"), swapUntil(looking.then, at("out", "note.md")));
-    expect(await listed()).toEqual([["out/note.md", null]]);
+    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
     done();
     expect(await listed()).toEqual(ours);
     // A file's read, by the task and by the bot's folder: just after its file is first looked at,
@@ -1005,7 +1245,7 @@ describe("a task's files", () => {
       looking.ino.clear();
     }
     swapTop();
-    expect(await listed()).toEqual(present.map(([path]) => [path, false, false]));
+    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
     expect(looking.then.size).toBe(0);
     looking.ino.clear();
     // A search goes into no folder of it.
@@ -1044,7 +1284,7 @@ describe("a task's files", () => {
       looking.ino.clear();
     }
     swapOut();
-    expect(await listed()).toEqual([present[0], ["out/note.md", false, false]]);
+    expect(await read(e.peer, "task.files", { taskId })).toEqual(retry);
     looking.ino.clear();
     // A file opened with one, then another at its path with the other: no bytes of it.
     looking.openIno.set(at("note.md"), first);
@@ -1236,7 +1476,7 @@ describe("a task's files", () => {
     expect(report("i6", join(folder, "plain.md"))).toEqual([outside("plain.md")]);
   });
 
-  it("#2111: refuses a hard link as no plain file before it opens it, on each read, while its other name is held open too", () => {
+  it("#2111: refuses a hard link as no plain file before it opens it, on each read", () => {
     const folder = realpathSync.native(tempDir("engine-task-files-"));
     const away = tempDir("engine-task-files-away-");
     const secret = join(away, "secret.txt");
@@ -1266,19 +1506,6 @@ describe("a task's files", () => {
         reads("plain.txt").forEach((read) => expect(new TextDecoder().decode(read())).toBe(NOTES)),
       ),
     ).toEqual([join(folder, "plain.txt"), join(folder, "plain.txt")]);
-    if (!WINDOWS) return;
-    // On Windows a handle that shares nothing on the other name keeps the hard link from opening.
-    const held = openSync(secret, constants.O_RDONLY | 0x10000000);
-    try {
-      expect(() => readFileSync(join(folder, "hard.txt"))).toThrow(
-        expect.objectContaining({ code: "EBUSY" }),
-      );
-      expect(
-        opened(() => reads("hard.txt").forEach((read) => expect(read).toThrow(notPlain))),
-      ).toEqual([]);
-    } finally {
-      closeSync(held);
-    }
   });
 
   it("#2111: names a change outside in its title, detail and list when another folder takes the bot's folder's place as its program starts there", async () => {
@@ -1825,6 +2052,8 @@ describe("a task's files", () => {
         // A separator in a hunk's count is no path's; a path of digits alone still is one.
         failed("c9", join(cwd, "e.md"), `Hunk 1/2 failed: ${join(cwd, "e.md")}`),
         failed("c10", join(cwd, "f.md"), `Hunk 2/2 failed, kept at ${join("/", "20", "26")}`),
+        failed("c11", join(cwd, "g.md"), "I/O error"),
+        failed("c12", join(cwd, "h.md"), "I/O error in other/folder"),
       ],
     ]);
     await turn(e.peer, taskId, 1);
@@ -1843,6 +2072,8 @@ describe("a task's files", () => {
       ["Jane", "Not read: Jane. Tried once."],
       ["e.md", "Hunk 1/2 failed: e.md"],
       ["f.md", DETAIL_PATH_LINE],
+      ["g.md", "I/O error"],
+      ["h.md", DETAIL_PATH_LINE],
     ]);
     await e.started.close();
     const db = new DatabaseSync(join(e.home, "record.sqlite"));

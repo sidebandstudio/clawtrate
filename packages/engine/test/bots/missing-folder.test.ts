@@ -149,6 +149,47 @@ describe("a bot missing its folder", () => {
     expect(record.view((state) => state.bot(BOT_ID))).toMatchObject(row);
   });
 
+  it("#2112: due routines share a pending folder check and none fires after shutdown", async () => {
+    const { botsRoot, record } = missingBot((ready) => {
+      for (const name of ["First", "Second"]) {
+        const schedule = { kind: "once", at: T0 + HOUR };
+        const payload = { botId: BOT_ID, name, text: "Plan the day.", schedule };
+        expect(commit(ready, "checkin.create", payload, name).receipt.error).toBeNull();
+      }
+    });
+    putBack(botsRoot, true);
+    const checks: AbortSignal[] = [];
+    const waiting = Promise.withResolvers<void>();
+    const scheduler = createCheckInScheduler({
+      record,
+      clock: { now: () => T0 + HOUR, after: () => () => {} },
+      recheckBot: async (botId, signal) => {
+        checks.push(signal);
+        await waiting.promise;
+        if (!signal.aborted) await recheckFolder(record, botsRoot, botId, signal);
+      },
+    });
+    expect(scheduler.tick()).toBe(0);
+    expect(scheduler.tick()).toBe(0);
+    expect(checks).toHaveLength(1);
+    expect(record.view((state) => state.bot(BOT_ID)?.failure)).toBe("missing");
+    // Another reader finds the folder before the scheduler's check finishes.
+    await recheckFolder(record, botsRoot, BOT_ID);
+    expect(record.view((state) => state.bot(BOT_ID)?.status)).toBe("ready");
+    scheduler.stop();
+    expect(checks[0]?.aborted).toBe(true);
+    waiting.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const due = () => record.readers()["checkins.due"]?.({ now: T0 + HOUR });
+    expect(due()).toMatchObject({ value: [{ botId: BOT_ID }, { botId: BOT_ID }] });
+    scheduler.start();
+    expect(scheduler.tick()).toBe(0);
+    await vi.waitFor(() => expect(due()).toMatchObject({ value: [] }), { timeout: 10_000 });
+    expect(checks).toHaveLength(2);
+    expect(scheduler.lastError).toBeUndefined();
+    scheduler.stop();
+  });
+
   it.each([
     ["change", "bot.update", { model: "m-2" }],
     ["picture", "bot.picture", { picture: null }],

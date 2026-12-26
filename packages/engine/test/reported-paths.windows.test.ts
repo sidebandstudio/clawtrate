@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import type * as Fs from "node:fs";
+import type * as Promises from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type * as Threads from "node:worker_threads";
@@ -24,12 +25,14 @@ import { createTask, recordPath, taskIdOf, testRecord } from "./helpers.ts";
 const asked = vi.hoisted(() => ({
   paths: undefined as string[] | undefined,
   instead: new Map<string, string>(),
+  reading: undefined as ((at: string, opening?: boolean) => void) | undefined,
 }));
 vi.mock("node:fs", async (importOriginal) => {
   const original = await importOriginal<typeof Fs>();
   const kept = <T extends (path: Fs.PathLike, ...rest: never[]) => unknown>(call: T): T =>
     ((path: Fs.PathLike, ...rest: never[]) => {
       asked.paths?.push(String(path));
+      asked.reading?.(String(path));
       return call(path, ...rest);
     }) as T;
   const look = original.lstatSync as (path: Fs.PathLike, ...rest: never[]) => unknown;
@@ -42,6 +45,15 @@ vi.mock("node:fs", async (importOriginal) => {
     }),
   };
   return { ...original, ...calls, default: { ...original, ...calls } };
+});
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const original = await importOriginal<typeof Promises>();
+  const opendir: typeof original.opendir = (path, options) => {
+    asked.reading?.(String(path), true);
+    return original.opendir(path, options);
+  };
+  return { ...original, opendir, default: { ...original, opendir } };
 });
 
 /** The paths the file system was asked about while `run` ran. */
@@ -133,6 +145,86 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
     expect(await Promise.all([first, second])).toEqual([found, found]);
   });
 
+  it("#2111: listing and searching keep the folder open through the last file lookup", async () => {
+    const helper = await import("../src/bots/hold-windows.ts");
+    const { createBot, listBotFolder, searchBotFolder } = await import("../src/bots/index.ts");
+    const root = tempDir("engine-list-");
+    const { id } = createBot(root, { name: "Ada", job: "", agent: "codex" });
+    const folder = join(root, id, "notes");
+    const file = join(folder, "plan.md");
+    mkdirSync(folder);
+    writeFileSync(file, "plan");
+    const close = await helper.prepareFolderReads();
+    const { holdFolder } = helper;
+    const calls: string[] = [];
+    const hold = vi.spyOn(helper, "holdFolder").mockImplementation(async (folders) => {
+      const end = await holdFolder(folders);
+      if (!end || folders.at(-1)?.path !== folder) return end;
+      calls.push("held");
+      return async () => {
+        calls.push("end");
+        return end();
+      };
+    });
+    asked.reading = (at, opening) => {
+      if (at === folder && opening) calls.push("folder");
+      if (at === file) calls.push("file");
+    };
+    try {
+      expect(await listBotFolder(root, id, "notes", null, 10)).toMatchObject({
+        entries: [{ name: "plan.md", size: 4 }],
+      });
+      expect(calls).toEqual(["held", "folder", "folder", "file", "file", "end"]);
+      calls.length = 0;
+      expect(await searchBotFolder(root, id, "plan", 10)).toMatchObject({
+        hits: [{ path: "notes/plan.md" }],
+      });
+      expect(calls).toEqual(["held", "folder", "file", "end"]);
+    } finally {
+      asked.reading = undefined;
+      hold.mockRestore();
+      await close();
+    }
+  });
+
+  it("#2111: the first preview after an idle stop waits for a slow startup off the engine thread", async () => {
+    const root = realpathSync.native(tempDir("engine-idle-"));
+    const resume = join(root, "resume");
+    writeFileSync(resume, "");
+    useFolderHelper(`
+      while (![IO.File]::Exists('${resume.replaceAll("'", "''")}')) { [Threading.Thread]::Sleep(10) }
+      [Console]::Out.WriteLine('ready')
+      while ($null -ne ($line = [Console]::In.ReadLine())) {
+        $key = $line.Split(' ')[1]
+        [Console]::Out.WriteLine("$key 1")
+      }
+    `);
+    const { prepareFolderReads } = await import("../src/bots/hold-windows.ts");
+    const { createBot } = await import("../src/bots/index.ts");
+    const { botReaders } = await import("../src/bots/work.ts");
+    const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
+    const path = "report.txt";
+    writeFileSync(join(root, botId, path), "one");
+    const readers = botReaders({ record: testRecord(recordPath()), botsRoot: root });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const close = await prepareFolderReads();
+    vi.advanceTimersByTime(10_001);
+    vi.useRealTimers();
+    unlinkSync(resume);
+    const wait = vi.spyOn(Atomics, "wait");
+    try {
+      const preview = readers["bot.workspace.file"]!({ botId, path }, new AbortController().signal);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(wait).not.toHaveBeenCalled();
+      writeFileSync(resume, "");
+      expect(await preview).toMatchObject({ value: { bytes: "b25l" } });
+    } finally {
+      wait.mockRestore();
+      writeFileSync(resume, "");
+      await close();
+    }
+  });
+
   for (const [when, request] of [
     ["disconnect during the first hold", 1],
     ["a late nested hold", 3],
@@ -165,7 +257,7 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
       const helper = await import("../src/bots/hold-windows.ts");
       const { holdFolder, prepareFolderReads } = helper;
       const { createBot } = await import("../src/bots/index.ts");
-      const { botReaders, taskFileReaders, STILL_READING } = await import("../src/bots/work.ts");
+      const { botReaders, taskFileReaders } = await import("../src/bots/work.ts");
       const { id: botId } = createBot(root, { id: "bot-1", name: "Bot", agent: "codex" });
       const path = "report.txt";
       writeFileSync(join(root, botId, path), "one");
@@ -207,13 +299,13 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
           connection.signal,
         );
         await vi.waitFor(() => expect(readFileSync(join(root, "waiting"), "utf8")).toBe("waiting"));
-        if (request === 1) {
-          const busy = { refused: STILL_READING };
-          expect.soft(await readers["bot.workspace.file"]!({ botId, path }, other)).toEqual(busy);
-          expect.soft(tasks["task.files.file"]!({ taskId, path })).toEqual(busy);
-          expect.soft(tasks["task.files"]!({ taskId })).toEqual(busy);
-          connection.abort();
-        }
+        // A second connection can queue its reads without blocking this one or needing a retry.
+        const otherReads = Promise.all([
+          readers["bot.workspace.file"]!({ botId, path }, other),
+          tasks["task.files.file"]!({ taskId, path }, other),
+          tasks["task.files"]!({ taskId }, other),
+        ]);
+        if (request === 1) connection.abort();
         let answer: Awaited<typeof search> | undefined;
         void Promise.resolve(search).then((result) => (answer = result));
         const hits = request === 1 ? [] : [{ name: path, path }];
@@ -226,15 +318,22 @@ describe.runIf(process.platform === "win32")("the Windows folder helper", () => 
         const timeout = setTimeout(() => released.reject(new Error("No folder release")), 5_000);
         expect(await released.promise.finally(() => clearTimeout(timeout))).toBe(true);
         expect(readFileSync(held)).toHaveLength(0);
-        expect(tasks["task.files"]!({ taskId })).toMatchObject({
-          value: { files: [{ size: 3 }] },
-        });
-        expect(tasks["task.files.file"]!({ taskId, path })).toMatchObject({
-          value: { bytes: "b25l" },
-        });
-        expect(await readers["bot.workspace.file"]!({ botId, path }, other)).toMatchObject({
-          value: { bytes: "b25l" },
-        });
+        expect(await otherReads).toMatchObject([
+          { value: { bytes: "b25l" } },
+          { value: { bytes: "b25l" } },
+          { value: { files: [{ size: 3 }] } },
+        ]);
+        const check = vi.spyOn(helper, "verifyPaths").mockReturnValueOnce(() => false);
+        try {
+          expect(await tasks["task.files"]!({ taskId }, other)).toEqual({
+            refused: "Couldn't check the task's files. Try again.",
+          });
+          expect(await tasks["task.files"]!({ taskId }, other)).toMatchObject({
+            value: { files: [{ size: 3 }] },
+          });
+        } finally {
+          check.mockRestore();
+        }
       } finally {
         hold.mockRestore();
         wait.mockRestore();
