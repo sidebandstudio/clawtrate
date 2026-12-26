@@ -490,7 +490,7 @@ test.describe("markdown outline behaviour", () => {
     await expect(row).toBeFocused();
   });
 
-  for (const focus of ["original Library row", "composer"]) {
+  for (const focus of ["original Library row", "pinned Library row", "composer"]) {
     test(`#1601: after Back in reopened Work, task files arrive without moving focus from the ${focus}`, async ({
       page,
     }) => {
@@ -499,9 +499,13 @@ test.describe("markdown outline behaviour", () => {
         `scene=artifact-outline&${OTTO_DISK}&panel=open&tab=files&files=loaded`,
         "dark",
       );
-      const row = page
-        .getByTestId("sent-in-chat")
-        .getByRole("button", { name: /^garden-plan\.md,/ });
+      const pinned = focus === "pinned Library row";
+      if (pinned) {
+        await page.getByRole("button", { name: "Pin garden-plan.md", exact: true }).click();
+        await page.getByRole("button", { name: "Pin media-box.md", exact: true }).click();
+      }
+      const group = page.getByTestId(pinned ? "library-pinned" : "sent-in-chat");
+      const row = group.getByRole("button", { name: /^garden-plan\.md,/ });
       await row.click();
       await reader(page).getByRole("button", { name: "Next file" }).click();
       const next = reader(page).getByRole("heading", { name: "route.csv" });
@@ -518,10 +522,13 @@ test.describe("markdown outline behaviour", () => {
       await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
       await expect(page.getByLabel("Loading files")).toBeVisible();
       await expect(row).toBeFocused();
+      if (pinned) await expect(group.locator(".file-name")).toHaveText(["garden-plan.md"]);
       const composer = page.getByTestId("composer-input");
       if (focus === "composer") await composer.focus();
       await hold(false);
       await expect(page.getByRole("heading", { name: "Changed in this task" })).toBeVisible();
+      if (pinned)
+        await expect(group.locator(".file-name")).toHaveText(["media-box.md", "garden-plan.md"]);
       await still(page);
       await expect(focus === "composer" ? composer : row).toBeFocused();
     });

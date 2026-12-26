@@ -74,7 +74,7 @@ import {
   type SentList,
   type SentRow,
 } from "./sent-in-chat.ts";
-import { sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
+import { entryKey, sameDay, SentEntryRow, SentInChat } from "./SentInChat.tsx";
 import { useSentInChat } from "./useSentInChat.ts";
 import { useTaskFiles, useWorkspaceFolder, type ListState } from "./useFiles.ts";
 import { narrowing, NO_FILTER, shownFiles, type LibraryFilter } from "./library.ts";
@@ -1030,15 +1030,23 @@ function TaskLevel({
       listRef.current?.querySelector<HTMLElement>(".work-empty button");
     target?.focus();
   });
+  // Number only repeats of the same row. A task pin arriving ahead of a sent file
+  // must leave that file mounted so it keeps focus.
+  const occurrences = new Map<string, number>();
+  const pinnedRowKey = (key: string) => {
+    const count = occurrences.get(key) ?? 0;
+    occurrences.set(key, count + 1);
+    return `${count}:${key}`;
+  };
   // Pinned files first, then what the bot handed over in this task (F-635).
   const pinnedGroup = pinned.length > 0 && (
     <>
       <h3>Pinned</h3>
       <ul className="file-list" aria-label="Pinned" data-testid="library-pinned">
-        {pinned.map((each, index) =>
+        {pinned.map((each) =>
           each.sent ? (
             <SentEntryRow
-              key={`${each.key}:${index}`}
+              key={pinnedRowKey(entryKey(each.sent))}
               entry={each.sent}
               now={now}
               hostReads={hostReads}
@@ -1048,7 +1056,7 @@ function TaskLevel({
             />
           ) : (
             <TaskFileRow
-              key={`${each.key}:${index}`}
+              key={pinnedRowKey(taskFileKey(each.file))}
               file={each.file}
               marks={marks}
               bot={bot}
