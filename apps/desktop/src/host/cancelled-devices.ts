@@ -140,8 +140,14 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     },
     forget,
     async flush() {
-      // Storage may have returned since the first attempt.
-      for (const [name, { entry }] of held) if (entry) seal(name, entry);
+      // Writes for devices already removed can still occupy every place. Give each
+      // device held at the start one turn, even if it has to wait for those writes.
+      for (const name of [...held.keys()]) {
+        if (writes.has(name)) continue;
+        if (writes.size >= MAX_PENDING) await Promise.race(writes.values());
+        const entry = held.get(name)?.entry;
+        if (entry) seal(name, entry);
+      }
       await Promise.all(writes.values());
     },
 

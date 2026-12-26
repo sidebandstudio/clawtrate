@@ -521,6 +521,9 @@ type Watching = {
   end(): void;
 };
 
+/** Until the machine or endMade takes over, the try owns the slot and forward together. */
+type PairingAttempt = { pending?: { slot: RemovalSlot; held: Held } };
+
 /** Such a link, whose code a connect uses; `sent`: once the code went. */
 type GivenLink = { link: EngineLink; sent?: true };
 /** How long before its end a code made there isn't sent any more: it was made a while before it came. */
@@ -1883,10 +1886,18 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (closed) throw new Error("Closed.");
     // A pasted link's try only connects by that link.
     const watching = watch(machine, key, signal, why === "add" && given === undefined);
+    const attempt: PairingAttempt = {};
     try {
-      return await connectWatched(machine, signal, why, watching, given);
+      return await connectWatched(machine, signal, why, watching, attempt, given);
     } finally {
-      watching.end();
+      try {
+        watching.end();
+      } finally {
+        if (attempt.pending) {
+          attempt.pending.slot.release();
+          await attempt.pending.held.close();
+        }
+      }
     }
   };
   const connectWatched = async (
@@ -1894,6 +1905,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     signal: AbortSignal,
     why: "add" | "again" | "auto" | "remove",
     watching: Watching,
+    attempt: PairingAttempt,
     given?: GivenLink,
   ): Promise<MachineResult | null> => {
     const { name } = machine;
@@ -2025,7 +2037,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         }
       }
     }
-    let slot: RemovalSlot | undefined;
     if (pairs) {
       // The existing sign-in and this engine's pending removals have had their turn. Only
       // sending a new code needs room for a device whose yes might cross Cancel.
@@ -2049,13 +2060,9 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         const full = { state: "removals-full", waiting: room.waiting };
         return full;
       }
-      slot = room;
+      attempt.pending = { slot: room, held };
       let keyed = given && held.dial(given.link);
-      if (keyed === null) {
-        slot.release();
-        await held.close();
-        return CONNECT_FAILED;
-      }
+      if (keyed === null) return CONNECT_FAILED;
       let paired: PairedDevice | null = null;
       let socket: EngineSocket | null = null;
       /** Whether the code went out on the connection it has now. */
@@ -2106,20 +2113,21 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         over = true;
         // Still on its way there, as after a Cancel while `ssh` signs in: the code never goes.
         if (!sent) pairing.pause();
-        endMade(slot, pairing, () => paired, held, engineId, itsKey, removeDial, socket);
+        endMade(room, pairing, () => paired, held, engineId, itsKey, removeDial, socket);
+        delete attempt.pending;
         refresh();
         return outcome in NOT_LET_IN ? NOT_LET_IN[outcome as keyof typeof NOT_LET_IN] : refused();
       } else {
         if (outcome === "mismatch") machine.mismatch = pairing.state.connection.error;
         pairing.stop();
-        slot.release();
       }
     }
     watching.end();
     if (next === null || device === null || signal.aborted || closed || machine.dropped) {
-      if (slot && next !== null)
-        endMade(slot, next, () => device, held, engineId, itsKey, removeDial);
-      else {
+      if (attempt.pending && next !== null) {
+        endMade(attempt.pending.slot, next, () => device, held, engineId, itsKey, removeDial);
+        delete attempt.pending;
+      } else if (!attempt.pending) {
         if (next !== null) leave(next);
         await held.close();
       }
@@ -2171,11 +2179,19 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       if (!written) {
         if (before.kept?.device.id === device.id) {
           next.stop();
-          await held.close();
-        } else if (!(await letGo(next, device.id, held)) && itsKey) {
-          slot?.remember({ engineId, key: itsKey, deviceId: device.id, token: device.token });
-        }
-        slot?.release();
+          if (!attempt.pending) await held.close();
+        } else if (attempt.pending) {
+          // A quit can take the rest of the revoke's wait. Start saving before asking,
+          // and take the removal out as soon as it is confirmed, even if close fails.
+          const entry = itsKey && {
+            engineId,
+            key: itsKey,
+            deviceId: device.id,
+            token: device.token,
+          };
+          if (entry) attempt.pending.slot.remember(entry);
+          if ((await letGo(next, device.id, null)) && entry) cancelled.forget(entry);
+        } else await letGo(next, device.id, held);
         refresh();
         return CONNECT_FAILED;
       }
@@ -2193,7 +2209,6 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
       };
       if (!machines.includes(machine)) machines.push(machine);
     }
-    slot?.release();
     // The same machine again: what its last client read stays shown until this one reads it.
     // Never from another engine, such as one installed there afresh.
     const last = before.client?.state;
@@ -2213,6 +2228,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     if (machine.revoked) before.client?.replacedBy(next.holds);
     machine.client = next;
     machine.forward = held;
+    attempt.pending?.slot.release();
+    delete attempt.pending;
     // Listened to only now it is the machine's: one that dropped while that was written is said here.
     void ended.then(dropped, dropped);
     machine.revoked = false;

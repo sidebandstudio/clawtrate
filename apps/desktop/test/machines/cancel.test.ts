@@ -11,6 +11,7 @@ import { WebSocket, WebSocketServer } from "ws";
 
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { cancelledDevices } from "../../src/host/cancelled-devices.ts";
+import * as sockets from "../../src/host/machine-socket.ts";
 import { answering, chat, engineBox, heldWaits, until } from "./engine-box.ts";
 import { added, pc } from "./stream-pc.ts";
 
@@ -560,7 +561,7 @@ it("#6058: a second Add can stop while the first removal is pending and a quit s
 });
 
 /** Drop just the removal, leaving the next connection alone. */
-function dropRemoval(onWelcome?: () => void) {
+function dropRemoval(onWelcome?: () => void, keepOpen = false) {
   const lost = vi.fn();
   const { send } = WebSocket.prototype;
   const sends = vi.spyOn(WebSocket.prototype, "send").mockImplementation(function (
@@ -572,7 +573,8 @@ function dropRemoval(onWelcome?: () => void) {
       if (frame.t === "follow") onWelcome?.();
       if (frame.kind === "device.revoke") {
         lost();
-        return this.close();
+        if (!keepOpen) this.close();
+        return;
       }
     }
     return send.apply(this, given);
@@ -789,4 +791,113 @@ it("#6058: a full list names a waiting computer and leaves a pasted SSH code unu
   expect(fake.dials).toEqual([]);
   expect(await box.devices()).toEqual([]);
   expect(await takes(made, code)).toBe(true);
+});
+
+it("#6058: a pasted link whose dial throws gives back the last slot and closes the forward", async () => {
+  const store = await unsaved(99);
+  const made = await pc({ stopped: true }, { store });
+  const { runtime, run, fake, box } = made;
+  expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+  delete fake.say.stopped;
+  const { code } = (await box.owner.call("device.code.create", { host: null })) as { code: string };
+  const address = new URL(box.owner.state.connection.gatewayUrl!).host;
+  const link = engineLink(address, code, undefined, box.owner.engineKey!);
+  // Fail during socket construction, before a client can hear a close.
+  const dial = vi.spyOn(sockets, "throughStream").mockImplementationOnce(() => {
+    throw new Error("Cannot open stream");
+  });
+  onTestFinished(() => dial.mockRestore());
+  expect(await runtime.connect(link, "window-one")).toEqual({ kind: "not-reached" });
+  expect(dial).toHaveBeenCalledOnce();
+  expect(store.cancelled.full).toBe(false);
+  expect(fake.calls.filter((call) => call === "close")).toHaveLength(1);
+  expect(await runtime.connect(link, "window-one")).toEqual({ kind: "connected" });
+});
+
+it.each(["confirmed", "lost"])(
+  "#6058: after the list write fails and the forward rejects close, a %s removal decides what stays",
+  async (outcome) => {
+    const store = await unsaved(99);
+    const { runtime, run, fake, box } = await pc({}, { store });
+    store.box.available = async () => true;
+    vi.spyOn(store.box, "encrypt").mockRejectedValueOnce(new Error("Cannot save the list"));
+    const forward = fake.transport.forward;
+    const close = vi.fn(async () => {
+      throw new Error("Close failed");
+    });
+    vi.spyOn(fake.transport, "forward").mockImplementationOnce(async (...args) => {
+      const result = await forward(...args);
+      if (result.state !== "forwarded") throw new Error("No forward");
+      return {
+        ...result,
+        close: async () => {
+          await result.close();
+          await close();
+        },
+      };
+    });
+    const dropped = outcome === "lost" ? dropRemoval() : null;
+    expect((await run(() => runtime.add("box"))).status).toBe("stopped");
+    expect(close).toHaveBeenCalledOnce();
+    if (dropped) expect(dropped.lost).toHaveBeenCalledOnce();
+    store.box.available = async () => false;
+    await store.cancelled.flush();
+    expect(store.cancelled.full).toBe(false);
+    expect(await readdir(store.dir)).toHaveLength(dropped ? 1 : 0);
+    expect(await box.devices()).toHaveLength(dropped ? 1 : 0);
+  },
+);
+
+it("#6058: a failed list write saves the device before a revoke can take the rest of quit", async () => {
+  const store = protectedStore();
+  const { runtime, box } = await pc({}, { store });
+  vi.spyOn(store.box, "encrypt").mockRejectedValueOnce(new Error("Cannot save the list"));
+  const waits = heldWaits(2_000, 2_500);
+  const removing = dropRemoval(undefined, true);
+  runtime.add("box");
+  await vi.waitFor(() => expect(removing.lost).toHaveBeenCalledOnce());
+  const quit = runtime.close();
+  try {
+    await savedRemoval(store.dir);
+  } finally {
+    waits.pass(2_500);
+    await quit;
+    removing.restore();
+  }
+  const [device] = await box.devices();
+  expect(device).toBeDefined();
+  const later = await pc({}, { remote: box, store });
+  expect((await later.run(() => later.runtime.add("box"))).status).toBe("done");
+  expect((await box.devices()).some(({ id }) => id === device!.id)).toBe(false);
+  expect(await readdir(store.dir)).toEqual(["machine"]);
+});
+
+it("#6058: quit saves the next removal as soon as one of 100 older writes finishes", async () => {
+  const store = protectedStore();
+  const pending = cancelledDevices(store.path, store.box);
+  const gate = Promise.withResolvers<boolean>();
+  const slow = Promise.withResolvers<boolean>();
+  store.box.available = () => slow.promise;
+  vi.spyOn(store.box, "available").mockImplementationOnce(() => gate.promise);
+  const entry = { engineId: "engine", key: "key", deviceId: "last", token: "stand-in" };
+  for (let i = 0; i < 100; i++) {
+    const old = { ...entry, deviceId: String(i) };
+    reserve(pending).remember(old);
+    pending.forget(old);
+  }
+  store.box.available = async () => true;
+  reserve(pending).remember(entry);
+  const flushed = pending.flush();
+  gate.resolve(true);
+  try {
+    await savedRemoval(store.dir);
+  } finally {
+    slow.resolve(true);
+    await flushed;
+  }
+  const files = await readdir(store.dir);
+  expect(files).toHaveLength(1);
+  expect(await store.box.decrypt(await readFile(join(store.dir, files[0]!)))).toBe(
+    JSON.stringify(entry),
+  );
 });
