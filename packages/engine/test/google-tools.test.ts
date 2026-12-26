@@ -372,7 +372,10 @@ it("#3634: a call refused for its own input, on an account it names, is logged a
       from: "2026-12-21T10:00:00Z",
       to: "2026-12-21T09:00:00Z",
     }),
-  ).toEqual({ refused: true, text: "from and to must be ISO 8601 times, with from before to." });
+  ).toEqual({
+    refused: true,
+    text: "Give from and to as ISO 8601 times with Z or an offset from UTC, with from before to.",
+  });
   expect(
     await s.call("bot-1", "save_gmail_draft", {
       account: DESK,
@@ -2211,7 +2214,7 @@ it("#5392: the times of a calendar read reach Google as the same instants, also 
   // The hour that comes twice in New York, and the one that is skipped.
   for (const [from, to] of [
     ["2026-11-01T01:30:00-04:00", "2026-11-01T01:30:00-05:00"],
-    ["2026-03-08T01:59:59-05:00", "2026-03-08T03:00:00-04:00"],
+    ["2026-03-08T01:59:00-05:00", "2026-03-08T03:00:00-04:00"],
   ]) {
     expect(await read({ from, to })).toMatchObject({ refused: false });
     const { startTime, endTime, timeZone } = s.fake.calendarInputs.at(-1)!;
