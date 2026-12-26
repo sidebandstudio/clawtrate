@@ -63,9 +63,17 @@ const connection = {
 };
 
 /** `element` as drawn, with bots of these names on the machine, and its text alone. */
-function drawn(element: React.ReactElement, names: string[], machines: WorkMachine[] = BOTH) {
+function drawn(
+  element: React.ReactElement,
+  names: string[],
+  machines: WorkMachine[] = BOTH,
+  platform?: string,
+) {
   const bridge = {
-    info: { kind: "desktop", version: "1.0.0" } as HostInfo,
+    info: {
+      ...{ kind: "desktop", version: "1.0.0" },
+      ...(platform !== undefined && { setup: { platform } }),
+    } as HostInfo,
     getState: () => ({
       ...initialState,
       connection,
@@ -104,6 +112,19 @@ describe("a computer two have connected as", () => {
       );
       expect(text).not.toMatch(/\|Connected|Not connected|Last seen/);
     }
+  });
+
+  it("#5661: its page says a Mac was copied in the app on a Mac, and a PC in the app on Windows", () => {
+    const line = (platform?: string) => {
+      const page = createElement(WorkPage, {
+        ...{ machine: BOTH[0]!, home: "this Mac", onRemove() {}, onClose() {} },
+      });
+      return /That can happen after [^.]*\./.exec(drawn(page, [], BOTH, platform).text)?.[0];
+    };
+    expect(line("darwin")).toBe("That can happen after a Mac is copied to a new one.");
+    expect(line("win32")).toBe("That can happen after a PC is copied to a new one.");
+    // A host that doesn't say its system, such as the web preview.
+    expect(line()).toBe("That can happen after a Mac is copied to a new one.");
   });
 
   it("#2531: Remove's question says the working folders are on both computers, for one bot and for several", () => {
