@@ -327,7 +327,18 @@ beforeEach(() => {
   native.sent = [];
   vi.stubGlobal("requestAnimationFrame", (run: () => void) => setTimeout(run, 0));
 });
-afterEach(() => vi.unstubAllGlobals());
+/**
+ * Each chat a test opened, closed when the test ends, as leaving it closes it in the app. One left
+ * open still draws when its timers fire (a quick step's words fade a second later), and every chat
+ * counts what it draws in the one `native.drew`, so a later test would count its rows.
+ */
+const mounted: ReactTestRenderer[] = [];
+afterEach(async () => {
+  await act(async () => {
+    for (const renderer of mounted.splice(0)) renderer.unmount();
+  });
+  vi.unstubAllGlobals();
+});
 
 const createNodeMock = (element: ReactElement) =>
   element.type === "ScrollView" ? { scrollTo: () => {}, scrollToEnd: () => {} } : null;
@@ -394,6 +405,7 @@ async function opened(history: Earlier = HISTORY, first: Screen = {}, engine = f
   await act(async () => {
     renderer = create(tree(first), { createNodeMock });
   });
+  mounted.push(renderer);
   for (const line of all(renderer, "run-line"))
     if (line.props.accessibilityState?.expanded === false) await press(line);
   /** The chat drawn again, with this bot and state. */

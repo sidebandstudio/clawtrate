@@ -167,6 +167,7 @@ import {
   waitGone,
   whereAre,
   withSetupCode,
+  type LayoutBox,
   type LayoutMap,
   type ReportLine,
   type Selector,
@@ -1524,6 +1525,42 @@ describe("the iOS app", () => {
       const opened = tapsTaken(openViewer, opening, "the picture viewer", "opened");
       await annotate(opened.message, opened.type);
       await shootPostures("picture-viewer");
+      // #5878: a double tap zooms the picture in past the screen's edges, a drag pans it, and
+      // another double tap fits it again. A pinch can't be driven here; iOS zooms it the same way.
+      const viewed = { id: "picture-viewer-picture" };
+      let shown: LayoutBox | null = null;
+      const viewedAt = (fits: (box: LayoutBox) => boolean) => async () => {
+        shown = (await layout()).get(viewed.id)?.[0] ?? null;
+        return shown && fits(shown) ? shown : null;
+      };
+      const wide = (box: LayoutBox) => box.x2 - box.x1;
+      const at = () => (shown ? `${shown.x1},${shown.y1} to ${shown.x2},${shown.y2}` : "nothing");
+      const fitted = await until(
+        "the picture in the viewer",
+        viewedAt(() => true),
+        20_000,
+      );
+      await steps("picture-zoomed", [{ doubleTapOn: viewed }]);
+      const zoomed = await until(
+        () => `the picture over twice as wide; last seen ${at()}`,
+        viewedAt((box) => wide(box) > wide(fitted) * 2),
+        20_000,
+      );
+      await shoot("picture-viewer-zoomed");
+      await steps("picture-panned", [
+        { swipe: { start: "70%,50%", end: "30%,50%", duration: 600 } },
+      ]);
+      await until(
+        () => `the picture moved left; last seen ${at()}`,
+        viewedAt((box) => box.x1 < zoomed.x1 - 40),
+        20_000,
+      );
+      await steps("picture-fitted", [{ doubleTapOn: viewed }]);
+      await until(
+        () => `the picture fitted again; last seen ${at()}`,
+        viewedAt((box) => Math.abs(wide(box) - wide(fitted)) <= 2),
+        20_000,
+      );
       await steps("picture-larger-closed", [
         tap({ id: "picture-viewer-close" }),
         waitGone({ id: "picture-viewer-close" }, 20_000),
