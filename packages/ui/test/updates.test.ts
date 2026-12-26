@@ -579,6 +579,18 @@ const failure = {
   durationMs: 84,
   system: "macOS 27.2.1",
 } as const;
+it("#1903: Updates reports the download and the unfinished check when inspection fails", () => {
+  for (const details of [{ failure }, {}]) {
+    const { html } = render(verified, {
+      install: { kind: "unavailable-in-this-build", reason: "inspection-failed", ...details },
+    });
+    expect(firstRow(html)).toContain("Clawtrate 1.1.0 was downloaded.");
+    expect(html).toContain(
+      `role="status">Clawtrate 1.1.0 was downloaded. Couldn't finish checking the downloaded update.`,
+    );
+    expect(html).not.toContain("downloaded and checked");
+  }
+});
 it("F-231: a failed inspection says where it stopped, under the message it explains", () => {
   const install = {
     kind: "unavailable-in-this-build",
