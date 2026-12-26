@@ -37,19 +37,20 @@ export async function notesHome(withArchive = false) {
   }
   record.close();
 
-  const start = async () => {
+  const start = async (clock = manualClock()) => {
     const engine = await startEngine({
       home,
       ownerSecret: SECRET,
       agents: new Map([["codex", new ScriptedAgent({ turns: [] })]]),
       env: {},
-      clock: manualClock(),
+      clock,
     });
     onTestFinished(() => engine.close());
     expect(engine.held).toBeUndefined();
     return engine;
   };
-  let engine = await start();
+  const clock = manualClock();
+  let engine = await start(clock);
   const peer = await owner(engine.port);
   const folder = join(botsRoot, botId);
   const tasks = join(folder, "memory", "tasks");
@@ -58,6 +59,8 @@ export async function notesHome(withArchive = false) {
   writeFileSync(notes, ORIGINAL);
   return {
     botId,
+    taskId,
+    clock,
     peer,
     folder,
     notes,

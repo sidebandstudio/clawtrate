@@ -1,11 +1,12 @@
 import { spawn } from "node:child_process";
-import { readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
 import { FILE_HELD, FILE_MAY_BE_HELD, hashText } from "../../src/bots/files.ts";
 import { startEngine } from "../../src/index.ts";
+import { notesHome, ORIGINAL } from "../memory-home.ts";
 import { manualClock, owner, SECRET, type Frame } from "../socket.ts";
 
 const before = "Keep this.\n";
@@ -106,6 +107,36 @@ async function heldOpen(path: string, share: "None" | "ReadWrite") {
 }
 
 describe.runIf(process.platform === "win32")("saving a file held open on Windows", () => {
+  it("#6130: a blocked rename cannot save notes after the chat was deleted on Windows", async () => {
+    const e = await notesHome();
+    const held = await heldOpen(e.notes, "ReadWrite");
+    e.peer.send({
+      t: "call",
+      id: "save",
+      kind: "bot.file.write",
+      payload: {
+        botId: e.botId,
+        name: `memory/tasks/${e.taskId}.md`,
+        text,
+        hash: hashText(ORIGINAL),
+      },
+    });
+    e.peer.send({ t: "ping" });
+    expect(await e.peer.next()).toEqual({ t: "pong" });
+    await e.deleteTask();
+    expect(readFileSync(e.notes, "utf8")).toBe(ORIGINAL);
+    await held.release();
+    e.clock.advance(100);
+    expect(await e.peer.next()).toMatchObject({
+      id: "save",
+      ok: false,
+      reason: "This chat was deleted. Your changes weren't saved.",
+    });
+    expect(readFileSync(e.notes, "utf8")).toBe(ORIGINAL);
+    await e.restart();
+    expect(existsSync(e.notes)).toBe(false);
+  }, 60_000);
+
   it.each(["ReadWrite", "None"] as const)(
     "#6117: a save finishes after a program sharing %s closes its handle",
     async (share) => {

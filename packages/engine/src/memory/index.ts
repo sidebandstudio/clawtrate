@@ -50,6 +50,7 @@ import {
   type MemorySource,
   type MemoryUnread,
   type ReferenceOrigin,
+  type Task,
 } from "../wire/frames.ts";
 
 /** The folder of the engine's home that holds the person's profile. */
@@ -76,6 +77,7 @@ export interface MemoryPlace {
 /** An app save can wait for a file. Only its synchronous call sees this check. */
 export interface SaveCheck {
   bot(place: MemoryPlace, botId: string): boolean;
+  notes(task: Pick<Task, "id" | "createdAt"> | undefined): void;
   candidates(keys: string[], archive?: string): Set<string>;
   reserve(key: string, archive?: string): void;
 }
@@ -1668,11 +1670,14 @@ export function writtenByPerson<T>(
   write: () => T,
 ): T {
   const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
-  appSave(place, botId)?.reserve(file ? keyOf(botId, file) : `bot/${botId}/${path}`);
+  const save = appSave(place, botId);
+  const taskId = file?.taskId;
+  const task = taskId === undefined ? undefined : place.record.view((state) => state.task(taskId));
+  const chat = task?.botId === botId ? task : undefined;
+  save?.notes(chat);
+  save?.reserve(file ? keyOf(botId, file) : `bot/${botId}/${path}`);
   if (file === undefined) return write();
-  const { taskId } = file;
-  const ownFile =
-    taskId !== undefined && place.record.view((state) => state.task(taskId)?.botId) !== botId;
+  const ownFile = taskId !== undefined && !chat;
   if (!ownFile) {
     heldNotes(place, file);
     try {
