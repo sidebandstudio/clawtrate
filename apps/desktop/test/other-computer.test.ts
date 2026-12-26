@@ -1522,6 +1522,80 @@ it("#6091: the other computer's engine hears which of its chats somebody is at, 
   expect(said).toEqual([key, null]);
 });
 
+it("#6129: a reply in a chat a window only previews is left unread after the computer in use is added again, and one in the chat it shows is read", async () => {
+  const other = await otherComputer(undefined, undefined, [
+    [{ type: "say", pieces: ["Done"] }],
+    [{ type: "say", pieces: ["Done"] }],
+    [{ type: "say", pieces: ["Done"] }],
+  ]);
+  await seedOther(other.owner);
+  const { runtime } = await app(
+    await thisMac(),
+    sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+  );
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  const rows = (state: ClawtrateState) => Object.values(state.tasksByBot).flat();
+  const chat = await until(
+    runtime.client.store,
+    (state) => rows(state).find((task) => task.title === "Water the roses")?.key,
+  );
+  const botId = runtime.client.state.bots[0]!.id;
+  const { key: task } = await window.apply({ type: "newTask", botId, label: "Seed order" });
+  await window.apply({ type: "closeSession", key: task });
+  await window.apply({ type: "openSession", key: chat });
+  await window.apply({ type: "openSession", key: task, preview: true });
+
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  await expect.poll(() => [...window.openTasks()].sort()).toEqual([chat, task].sort());
+  await until(runtime.client.store, (state) =>
+    [chat, task].every((key) => state.transcripts[key]?.status === "ready"),
+  );
+  for (const key of [chat, task])
+    await window.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+  const done = await until(runtime.client.store, (state) => {
+    const each = [chat, task].map((key) => rows(state).find((row) => row.key === key));
+    return each.every((row) => row?.status === "done") && each;
+  });
+  expect(done.map((row) => row?.unread)).toEqual([false, true]);
+});
+
+it("#6129: a chat that was open, closed and is then only previewed is left unread after the computer in use is added again", async () => {
+  const other = await otherComputer(undefined, undefined, [
+    [{ type: "say", pieces: ["Done"] }],
+    [{ type: "say", pieces: ["Done"] }],
+  ]);
+  await seedOther(other.owner);
+  const { runtime } = await app(
+    await thisMac(),
+    sealedComputerStore(join(tempDir("kept-"), "other"), fakeBox()),
+  );
+  const window = runtime.session({});
+  onTestFinished(() => window.dispose());
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  const rows = (state: ClawtrateState) => Object.values(state.tasksByBot).flat();
+  const key = await until(
+    runtime.client.store,
+    (state) => rows(state).find((task) => task.title === "Water the roses")?.key,
+  );
+  await window.apply({ type: "openSession", key });
+  await window.apply({ type: "closeSession", key });
+  await window.apply({ type: "openSession", key, preview: true });
+
+  expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+  await expect.poll(() => [...window.openTasks()]).toEqual([key]);
+  await until(runtime.client.store, (state) => state.transcripts[key]?.status === "ready");
+  const before = runtime.client.state.transcripts[key]!.runs.length;
+  await window.apply({ type: "sendMessage", key, text: "Hi", mode: "auto", attachmentIds: [] });
+  const done = await until(runtime.client.store, (state) => {
+    const runs = state.transcripts[key]?.runs ?? [];
+    const row = rows(state).find((each) => each.key === key);
+    return runs.length > before && row?.status === "done" && row;
+  });
+  expect(done.unread).toBe(true);
+});
+
 /**
  * This Mac with the garden computer in use, its chat open in a window. `silence` makes the
  * connection it uses now one that is gone and not yet shown so: it reads open, and what is sent on
