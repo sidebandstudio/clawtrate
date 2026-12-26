@@ -3,13 +3,17 @@
 import type { DatabaseSync } from "node:sqlite";
 import { memoryItems } from "./items.ts";
 import { hashText } from "../bots/files.ts";
-import { transaction } from "../schema.ts";
+import { readMeta, transaction, writeMeta } from "../schema.ts";
 import type { MemorySource } from "../wire/frames.ts";
 
 export interface KeptItem {
   source: MemorySource;
   updatedAt: number;
 }
+
+/** What is left to remove after a confirmed task deletion. */
+export type NotesRemoval = { identity: string; hash: string | null } | "archive";
+const removalKey = (file: string) => `remove-notes:${file}`;
 
 export interface MemoryRows {
   /**
@@ -22,6 +26,7 @@ export interface MemoryRows {
     content: string,
     fileTime: number,
     by?: { source: MemorySource; at: number },
+    notesIdentity?: string,
   ): void;
   /** `file`'s item `text`, as last looked at, is `source`'s now, saved at `at`. */
   label(file: string, text: string, source: MemorySource, at: number): void;
@@ -29,19 +34,33 @@ export interface MemoryRows {
   kept(file: string): Map<string, KeptItem>;
   /** The key of every file looked at. */
   files(): string[];
-  /** Keeps a file key for the next start even if the engine never saw its contents. */
-  keepForRemoval(file: string): void;
-  /** Forgets every file whose key starts with `prefix`. */
-  forget(prefix: string): void;
+  /** A failed removal or the matching deletion event, never just a file with no task. */
+  removal(file: string, botId: string, taskId: string): NotesRemoval | undefined;
+  /** Keeps the remaining step even after the event expires. */
+  keepForRemoval(file: string, botId: string, step: NotesRemoval | undefined): void;
+  /** A file written in place of deleted notes no longer belongs to the deleted chat. */
+  replacedNotes(file: string): void;
+  /** Forgets one file, or a whole bot's files for a key ending in a slash. */
+  forget(key: string): void;
 }
 
 const EARLIER: MemorySource = { by: "earlier" };
 
 export function memoryRows(db: DatabaseSync): MemoryRows {
+  // A bot id can be reused. The sequence of its creation stays put even if the clock moves.
+  const botSequence = (botId: string) =>
+    db.prepare("SELECT bot_sequence FROM bots WHERE id = ?").get(botId)?.bot_sequence;
+  // A plain content hash left by an older build identifies no particular file.
+  const lastNotes = (file: string): NotesRemoval => {
+    const row = db.prepare("SELECT hash FROM memory_files WHERE file = ?").get(file);
+    const [identity, hash] = String(row?.hash).split(":");
+    return identity && hash ? { identity, hash } : "archive";
+  };
   return {
-    seen(file, content, fileTime, by) {
+    seen(file, content, fileTime, by, notesIdentity) {
       transaction(db, () => {
-        const hash = hashText(content);
+        const digest = hashText(content);
+        const hash = notesIdentity === undefined ? digest : `${notesIdentity}:${digest}`;
         const last = db.prepare("SELECT hash FROM memory_files WHERE file = ?").get(file);
         if (last?.hash === hash) return;
         const texts = new Set(memoryItems(content).map((item) => item.text));
@@ -90,16 +109,53 @@ export function memoryRows(db: DatabaseSync): MemoryRows {
         .all()
         .map((row) => String(row.file));
     },
-    keepForRemoval(file) {
-      db.prepare("INSERT OR IGNORE INTO memory_files (file, hash) VALUES (?, ?)").run(
-        file,
-        hashText(""),
-      );
+    removal(file, botId, taskId) {
+      const sequence = botSequence(botId);
+      if (typeof sequence !== "number") return undefined;
+      const step = readMeta(db, removalKey(file));
+      if (step !== undefined) {
+        const [owner, kind, identity, hash] = step.split(":");
+        if (owner !== String(sequence)) return undefined;
+        return kind === "notes" && identity && hash !== undefined
+          ? { identity, hash: hash || null }
+          : "archive";
+      }
+      // After a stop between the deletion and its notification we need both the event
+      // for this bot and the identity recorded while the chat still existed.
+      const deleted = db
+        .prepare(
+          `SELECT 1 FROM events WHERE task_id = ? AND kind = 'task.deleted'
+           AND json_extract(payload_json, '$.botId') = ? AND sequence > ?`,
+        )
+        .get(taskId, botId, sequence);
+      return deleted === undefined ? undefined : lastNotes(file);
     },
-    forget(prefix) {
+    keepForRemoval(file, botId, step) {
       transaction(db, () => {
+        const sequence = botSequence(botId);
+        if (typeof sequence !== "number") return;
+        // If the folder itself was inaccessible, only a prior sighting can identify the file.
+        const left = step ?? lastNotes(file);
+        db.prepare("INSERT OR IGNORE INTO memory_files (file, hash) VALUES (?, ?)").run(
+          file,
+          hashText(""),
+        );
+        const pending =
+          left === "archive" ? "archive" : `notes:${left.identity}:${left.hash ?? ""}`;
+        writeMeta(db, removalKey(file), `${sequence}:${pending}`);
+      });
+    },
+    replacedNotes(file) {
+      const [owner, kind] = readMeta(db, removalKey(file))?.split(":") ?? [];
+      if (kind === "notes") writeMeta(db, removalKey(file), `${owner}:archive`);
+    },
+    forget(key) {
+      transaction(db, () => {
+        const match = (column: string) =>
+          key.endsWith("/") ? `substr(${column}, 1, length(?1)) = ?1` : `${column} = ?1`;
+        db.prepare(`DELETE FROM meta WHERE ${match("key")}`).run(removalKey(key));
         for (const table of ["memory_items", "memory_files"]) {
-          db.prepare(`DELETE FROM ${table} WHERE substr(file, 1, length(?1)) = ?1`).run(prefix);
+          db.prepare(`DELETE FROM ${table} WHERE ${match("file")}`).run(key);
         }
       });
     },

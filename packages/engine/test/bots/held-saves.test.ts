@@ -7,8 +7,8 @@ import { tempDir } from "../../../../test/temp-dir.ts";
 import { hashText } from "../../src/bots/files.ts";
 import { createBot } from "../../src/bots/index.ts";
 import { botCallers, botReaders } from "../../src/bots/work.ts";
-import { listMemory, listProfile } from "../../src/memory/index.ts";
-import { recordPath, testRecord } from "../helpers.ts";
+import { listMemory, listProfile, watchMemory } from "../../src/memory/index.ts";
+import { createTask, recordPath, testRecord } from "../helpers.ts";
 import { manualClock, owner, serve } from "../socket.ts";
 
 const disk = vi.hoisted(() => ({
@@ -22,6 +22,10 @@ vi.mock("node:fs", async (load) => {
     openSync(...args: Parameters<typeof fs.openSync>) {
       if (args[0] === disk.held) throw Object.assign(new Error("held"), { code: "EBUSY" });
       return fs.openSync(...args);
+    },
+    rmSync(...args: Parameters<typeof fs.rmSync>) {
+      if (args[0] === disk.held) throw Object.assign(new Error("held"), { code: "EBUSY" });
+      fs.rmSync(...args);
     },
     renameSync(from: Fs.PathLike, to: Fs.PathLike) {
       disk.replacing?.(String(to));
@@ -92,12 +96,56 @@ async function setUp(name: string, ...failures: string[]) {
     path,
     peer,
     profile,
+    record,
     ping,
     read,
     save,
     server,
   };
 }
+
+it.each(["free", "held", "saved again"])(
+  "#6130: a late notes save after chat deletion is refused when the file is %s",
+  async (state) => {
+    const e = await setUp("memory/tasks/id-1.md", "EBUSY");
+    const place = { record: e.record, botsRoot: e.botsRoot };
+    const [taskId] = createTask(e.record).receipt.made;
+    expect(taskId).toBe("id-1");
+    const stop = watchMemory(place, e.clock.now);
+    const saved = e.save();
+    await e.ping();
+    expect(e.attempts).toEqual([0]);
+    if (state !== "free") disk.held = e.path;
+    e.record.commit({ id: "delete", kind: "task.delete", payload: { taskId }, at: 2000 });
+    disk.held = undefined;
+    // A new chat with the same title does not take over the old save.
+    expect(createTask(e.record, "again", 3000).receipt.made[0]).not.toBe(taskId);
+    if (state === "free") expect(e.files()).toEqual([]);
+    else expect(e.read()).toBe(before);
+    e.clock.advance(100);
+    expect(await saved).toMatchObject({
+      ok: false,
+      reason: "This chat was deleted. Your changes weren't saved.",
+    });
+    expect(e.attempts).toEqual([0]);
+    if (state === "saved again") expect(await e.answered(e.save())).toMatchObject({ ok: true });
+    stop();
+    watchMemory({ ...place, record: testRecord(e.db) }, e.clock.now)();
+    if (state === "saved again") expect(e.read()).toBe(text);
+    else expect(e.files()).toEqual([]);
+  },
+);
+
+it("#6130: a waiting notes save finishes while the same chat exists", async () => {
+  const e = await setUp("memory/tasks/id-1.md", "EBUSY");
+  expect(createTask(e.record).receipt.made[0]).toBe("id-1");
+  const saved = e.save();
+  await e.ping();
+  expect(e.attempts).toEqual([0]);
+  e.clock.advance(100);
+  expect(await saved).toMatchObject({ ok: true });
+  expect(e.read()).toBe(text);
+});
 
 it.each(["MEMORY.md", "AGENTS.md", "skills/notes/SKILL.md"])(
   "#6117: saving %s waits for another program to let go while the engine still answers",
