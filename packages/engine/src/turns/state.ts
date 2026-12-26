@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -424,6 +424,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "waitingBehind"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -798,6 +799,35 @@ export function turnView(db: DatabaseSync): TurnView {
           .all(taskId, taskId)
           .map((row) => String(row.id)),
       ),
+    waitingBehind({ id, taskId, worksOn }) {
+      // Cancelling a message frees its ordinal for reuse. The pending effects retain acceptance
+      // order, including a Send now that superseded the message's original start.
+      return db
+        .prepare(
+          `WITH steers AS (
+             SELECT id AS message, NULL AS turn, rowid AS sent FROM messages
+             WHERE task_id = ? AND turn_id = ? AND status = 'steered' AND handed_at IS NULL
+           ), waiting AS (
+             SELECT * FROM steers
+             UNION ALL
+             SELECT message_id, id, rowid FROM turns
+             WHERE task_id = ? AND works_on = ? AND status = 'queued' AND EXISTS (SELECT 1 FROM steers)
+           )
+           SELECT w.message, w.turn, json_extract(e.payload_json, '$.given') AS given
+           FROM waiting w LEFT JOIN effects e ON e.status IN ('pending', 'running') AND
+             ((w.turn IS NULL AND e.kind = 'turn.steer' AND json_extract(e.payload_json, '$.messageId') = w.message)
+              OR (e.kind = 'turn.start' AND json_extract(e.payload_json, '$.turnId') = w.turn))
+           LEFT JOIN receipts r ON r.command_id = e.command_id
+           ORDER BY CASE WHEN e.kind = 'turn.steer' AND r.kind = 'queued.send-now' THEN 0 ELSE 1 END,
+             e.rowid, w.sent`,
+        )
+        .all(taskId, id, taskId, worksOn ?? null)
+        .map((row) => ({
+          messageId: String(row.message),
+          turnId: orNull(row.turn, String),
+          given: row.given === 1,
+        }));
+    },
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -979,6 +1009,14 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       ).run(forwardedAnswer, Number(ordinal), messageId);
     }
     queueTurn(db, event, value(event, "turnId"), messageId);
+    // A delayed steer must never reach a later attempt of the same remote turn.
+    if (event.payload.worksOn !== undefined) {
+      db.prepare(
+        `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?, updated_at = ?
+         WHERE kind = 'turn.steer' AND status IN ('pending', 'running')
+           AND json_extract(payload_json, '$.messageId') = ?`,
+      ).run(event.occurredAt, event.occurredAt, messageId);
+    }
     // Given before (a steer sent now clears the mark until it is tried, `message.steered`): it
     // stays given in its own turn.
     if (event.payload.handed === true) {
@@ -1209,13 +1247,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "turn.moved-first"(db, event) {
     for (const turnId of event.payload.behind as string[]) {
-      const row = db.prepare("SELECT * FROM turns WHERE id = ?").get(turnId);
-      if (row === undefined) continue;
-      const columns = Object.keys(row);
-      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
-      db.prepare(
-        `INSERT INTO turns (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-      ).run(...(Object.values(row) as SQLInputValue[]));
+      // Deleting a turn to move it would also delete its attempts and let it reuse a begin receipt.
+      db.prepare("UPDATE turns SET rowid = (SELECT MAX(rowid) + 1 FROM turns) WHERE id = ?").run(
+        turnId,
+      );
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'

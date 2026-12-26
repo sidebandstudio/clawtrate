@@ -584,6 +584,8 @@ export interface StateView
    * said it took them, which gives them a run of their own when it doesn't.
    */
   waitingMessages(taskId: string): Set<string>;
+  /** Messages waiting behind a remote turn, with no turn of their own yet for unhanded steers. */
+  waitingBehind(turn: Turn): { messageId: string; turnId: string | null; given: boolean }[];
   /** Whether the turn's `turn.start` is waiting, or was taken by a process that ended. */
   turnStart(turnId: string): "pending" | "running" | undefined;
   canUseMac(botId: string, taskId: string): boolean;

@@ -1643,7 +1643,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turnId: turn.id,
     })?.events.some((event) => event.kind === "turn.requeued");
     if (requeued !== true) {
-      if (turn.stopRequested) return finish(turn, "stopped");
+      // The link can go before the worker delivers the Stop.
+      if (turn.stopRequested || record.view((state) => state.turn(turn.id)?.stopRequested))
+        return finish(turn, "stopped");
       return finish(turn, "failed", { kind: "other" }, line);
     }
     turn.ended = true;
@@ -3034,12 +3036,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const fresh = record.view((state) => ({
         task: state.task(task.id),
         same: settingsOf(state, task.id, botId) === before,
+        // Send now may have queued a replacement start behind another turn while we waited.
+        first:
+          machine === undefined ||
+          state.activeTurns(task.id).find((each) => each.worksOn === machine)?.id === turn.id,
       }));
       // The engine's own resolver's setup, held to the record's settings now as well: one that
       // answered settings the record doesn't hold is never run on.
       const now = resolveBot.current?.(botId);
       if (resolveBot.current !== undefined) fresh.same &&= sameSettings(resolved, now);
-      if (fresh.task === undefined) return;
+      if (fresh.task === undefined || !fresh.first) return;
       task = fresh.task;
       if (fresh.same) break;
       if (tries >= RESOLVE_TRIES) {
@@ -3237,6 +3243,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     let { bot } = begun;
     const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
+    const stopping = () =>
+      turn.stopRequested ||
+      (machine !== undefined && record.view((state) => state.turn(turn.id)?.stopRequested));
     try {
       const settings = () => record.view((state) => settingsOf(state, task.id, task.botId));
       const before = settings();
@@ -3276,7 +3285,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         updates,
       ));
       const work = record.view((state) => state.workOf(message.id));
-      if (turn.stopRequested || work?.holds === false) return finish(turn, "stopped");
+      if (stopping() || work?.holds === false) return finish(turn, "stopped");
       // Its machine went as the session opened, before this turn held it, or linked again.
       if (machines?.dropped(held.session) === true || machines?.cut(held.session) === true) {
         return waitsAgain(turn);
@@ -3284,7 +3293,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       // Before the checks below, which hold for what is so once the files are there.
       const carried = held.machine === undefined ? undefined : await carry(turn, held, message);
       if (turn.ended) return;
-      if (turn.stopRequested) return finish(turn, "stopped");
+      if (stopping()) return finish(turn, "stopped");
       // A restart's attempt is held to its limits again before its input goes: past its time limit
       // it stops as the limit stops a turn; its task archived meanwhile, it stops.
       if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
@@ -3512,7 +3521,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (error instanceof MachineGoneError && !turn.sending) return waitsAgain(turn);
       // Its session was still opening when a Stop or the engine closing ended that.
       const cut = turn.session === undefined && turn.opening.signal.aborted;
-      if (cut && turn.stopRequested) return finish(turn, "stopped");
+      if ((cut || (machine !== undefined && !turn.sending)) && stopping())
+        return finish(turn, "stopped");
       if (!cut && !(error instanceof EngineClosingError)) return failed(turn, error, bot.agent);
       // The engine closing is not a Stop: a turn whose input never went is left as it is, its
       // start put back, and the next start runs it (`turns/recovery.ts`).
@@ -3587,8 +3597,23 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       const givenBefore = effect.payload.given === true;
       const turn = runningFor(effect.payload);
       if (turn !== undefined) {
-        await turn.whenStarted;
+        // A fresh session replaces the start promise before releasing the old one's waiters.
+        let start: Promise<void>;
+        do {
+          start = turn.whenStarted;
+          await start;
+        } while (effect.diesWithAgent && start !== turn.whenStarted);
         const held = turn.session;
+        // Leave the steer pending for the remote turn's end to restore in order.
+        if (
+          held?.machine !== undefined &&
+          (turn.stopRequested ||
+            turn.delegated ||
+            record.view((state) => state.turn(turn.id)?.stopRequested))
+        ) {
+          await turn.whenEnded;
+          return undefined;
+        }
         const stirred = turn.stirred;
         try {
           if (!turn.ended && !turn.delegated && held !== undefined) {
