@@ -105,7 +105,7 @@ export type HereEngine =
   | { state: "open"; engineId: string; port: number; version: string; sharing: boolean }
   /** Starting, or settling after an update: it opens by itself. */
   | { state: "starting"; version: string | null }
-  /** Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first. */
+  /** Held after an update. With `copy-gone` the previous version can't read the record. */
   | { state: "held"; version: string | null; why: "failing" | "no-copy" | "copy-gone" | null }
   /**
    * The app joined one before, and nothing listens now: installed, but stopped. `service`: whether
