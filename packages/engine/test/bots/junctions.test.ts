@@ -5,7 +5,15 @@
 import type * as childProcess from "node:child_process";
 import type { EventEmitter } from "node:events";
 import type * as fs from "node:fs";
-import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { PassThrough } from "node:stream";
 import { ScriptedAgent } from "@clawtrate/agents";
@@ -438,6 +446,113 @@ describe("the program that makes a bot's skill junctions", () => {
     await checked;
     expect(existsSync(file)).toBe(false);
     expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+  });
+
+  it.each(["finish", "stop"])(
+    "#2112: after two startup writes fail, later checks %s and release all five folders",
+    async (action) => {
+      const botsRoot = tempDir("junction-start-");
+      const record = testRecord(recordPath(), { botsRoot });
+      const ids = ["a", "b", "c", "d", "e"];
+      for (const id of ids) createBot(botsRoot, { id, name: id, agent: "codex", at: 1 });
+      const full = new Error("Disk full");
+      const commit = record.commit.bind(record);
+      const writes: string[] = [];
+      const spy = vi.spyOn(record, "commit").mockImplementation((command) => {
+        if (command.kind === "bot.check" && typeof command.payload.checked === "string") {
+          writes.push(command.payload.checked);
+          if (writes.length <= 2) throw full;
+        }
+        return commit(command);
+      });
+      onTestFinished(() => void spy.mockRestore());
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const count = programs().length;
+      const stop = new AbortController();
+      const checked = Promise.resolve(checkBots({ record, botsRoot, signal: stop.signal })).catch(
+        (error: unknown) => error,
+      );
+      const waiting = Promise.all(ids.map((id) => recheckFolder(record, botsRoot, id)));
+      expect(programs()).toHaveLength(count + 2);
+      const finish = async (index: number) => {
+        await answer(programs()[count + index]!, ["place 0 none", "place 1 none", "done"]);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      };
+      await finish(0);
+      await finish(1);
+      expect(writes).toEqual(["a", "b"]);
+      expect(programs()).toHaveLength(count + 4);
+      expect(await settled(checked)).toBe(false);
+      expect(await settled(waiting)).toBe(false);
+      if (action === "stop") {
+        stop.abort();
+        expect(
+          programs()
+            .slice(count + 2)
+            .map((child) => child.told),
+        ).toEqual([1, 1]);
+      }
+      await finish(2);
+      await finish(3);
+      if (action === "finish") await finish(4);
+      expect(await checked).toBe(full);
+      expect(await settled(waiting)).toBe(true);
+      expect(record.view((state) => state.folderChecks.size)).toBe(0);
+      expect(programs()).toHaveLength(count + (action === "stop" ? 4 : 5));
+      expect(writes).toEqual(action === "stop" ? ["a", "b"] : ids);
+      const adopted = record.view((state) => ids.filter((id) => state.bot(id)?.status === "ready"));
+      expect(adopted).toEqual(action === "stop" ? [] : ["c", "d", "e"]);
+    },
+  );
+
+  it("#2112: a returned bot recovers when startup first adopts a bot on its messages-from list", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "back";
+    const worker = record.startWorker({ handlers: botEffectHandlers(record, botsRoot) });
+    const bot = { name: "Back", agent: "codex", job: "" };
+    expect(
+      record.commit({ id: "create", kind: "bot.create", payload: bot, at: 1 }).receipt.error,
+    ).toBeNull();
+    await worker.drain();
+    const payload = { botId, closedTo: ["found"] };
+    expect(
+      record.commit({ id: "list", kind: "bot.update", payload, at: 2 }).receipt.error,
+    ).toBeNull();
+    await worker.drain();
+    await worker.stop();
+    const folder = join(botsRoot, botId);
+    const away = join(botsRoot, ".away");
+    renameSync(folder, away);
+    await recheckFolder(record, botsRoot, botId);
+    const row = () => record.view((state) => state.bot(botId));
+    expect(row()).toMatchObject({ failure: "missing", closedTo: ["found"] });
+    const sequence = row()?.botSequence;
+    expect(sequence).toBeGreaterThan(0);
+    renameSync(away, folder);
+    createBot(botsRoot, { id: "found", name: "Found", agent: "codex", at: 3 });
+    const file = join(botsRoot, botId, "CLAUDE.md");
+    rmSync(file);
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count + 2);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(record.view((state) => state.bot("found")?.status)).toBe("ready");
+    expect(row()).toMatchObject({ failure: "missing", closedTo: null, botSequence: sequence });
+    expect(existsSync(file)).toBe(false);
+    await answer(programs()[count]!, ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(row()).toMatchObject({
+      status: "ready",
+      failure: null,
+      closedTo: null,
+      botSequence: sequence,
+    });
+    expect(existsSync(file)).toBe(true);
   });
 
   it("#2112: startup adopts a checked folder while another waits and stops that scan on shutdown", async () => {

@@ -463,10 +463,20 @@ export function checkBots(options: {
   if (!deferred.size) return;
   // Bound the number of Windows processes, even on a first start with many folders.
   const checks = deferred.values();
+  // A failed write must not strand the folders behind it. Report once both workers finish.
+  let failure: { error: unknown } | undefined;
   const next = async () => {
-    for (const check of checks) await check();
+    for (const check of checks) {
+      try {
+        await check();
+      } catch (error) {
+        failure ??= { error };
+      }
+    }
   };
-  return Promise.all([next(), next()]).then(() => {});
+  return Promise.all([next(), next()]).then(() => {
+    if (failure) throw failure.error;
+  });
 }
 
 /**
