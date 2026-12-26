@@ -567,22 +567,29 @@ it("#5864: those that come back live stand as they were pressed, whichever came 
 });
 
 it.each([
-  [
-    { found: "taken-back", reason: "If it already went out, it's in the chat." },
-    "Message taken back.",
-  ],
-  [{ found: "not-sent", reason: "Not now." }, "Couldn't send this message."],
+  [{ found: "taken-back", reason: "" }, "Message taken back.", null],
+  [{ found: "not-sent", reason: "Not now." }, "Couldn't send this message.", "Not now."],
 ] as const)(
   "#5864: a page loaded again says why its message came back, as the one before would",
-  async (became, title) => {
+  async (became, title, reason) => {
     const engine = engineId();
     left(engine, { emptied: true });
     const at = await box(engine, () => became);
     expect(at.words()).toBe("Water the beds");
-    expect(at.said).toEqual([{ title, reason: became.reason, back: true }]);
+    expect(at.said).toEqual([{ title, reason, back: true }]);
     await at.close();
   },
 );
+
+it("#5864: one taken back is in its box again, and nothing more is said than that", async () => {
+  const taken = Object.assign(new Error(""), { kind: "send-taken-back" });
+  const at = await box(engineId(), () => Promise.reject(taken));
+  await at.type("Water the beds");
+  await at.press();
+  expect(at.words()).toBe("Water the beds");
+  expect(at.said).toEqual([{ title: "Message taken back.", reason: null, back: true }]);
+  await at.close();
+});
 
 it.each([
   ["kept is asked for once its host is back, and not given back before", true],
