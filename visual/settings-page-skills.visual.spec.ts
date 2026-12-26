@@ -208,6 +208,12 @@ for (const size of SIZES.filter((each) => each.phone).concat(WIDE)) {
           .click();
         await expect(heading(page)).toHaveText("trip-costs");
         await expect(heading(page)).toBeFocused();
+        await expect(skills.getByRole("switch", { name: "Juniper" })).toHaveAccessibleDescription(
+          "research",
+        );
+        await expect(skills.getByRole("switch", { name: "Marlow" })).toHaveAccessibleDescription(
+          "Follows its own changes.",
+        );
         await expect(page.getByTestId("skill-says")).toContainText("scripts/convert.py");
         await picture(page, name("skill"));
         await skills.getByRole("button", { name: "Edit trip-costs" }).click();
