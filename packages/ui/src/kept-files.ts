@@ -92,17 +92,17 @@ export const keepsFilesAway = (scope: string | null | undefined): boolean =>
 
 /** What the browser keeps of a draft's files, under a name each: the engine's, and the disk's. */
 const HELD = "clawtrate.draft-held-files.";
-const LASTING = [
+const LASTING: readonly {
+  start: string;
+  lasts(file: Attached): boolean;
+  as: Pick<Attached, "onEngine" | "onDisk">;
+}[] = [
   {
     start: "clawtrate.draft-engine-files.",
-    lasts: (file: Attached) => file.onEngine === true,
-    as: { onEngine: true as const },
+    lasts: (file) => file.onEngine === true,
+    as: { onEngine: true },
   },
-  {
-    start: HELD,
-    lasts: (file: Attached) => file.onDisk === true && isHere(file),
-    as: { onDisk: true as const },
-  },
+  { start: HELD, lasts: (file) => file.onDisk === true && isHere(file), as: { onDisk: true } },
 ];
 
 /** The files kept in the browser under `name`; none it can't read as such. */

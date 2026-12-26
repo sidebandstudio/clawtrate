@@ -2162,7 +2162,7 @@ export function Composer({
         ...{ name: file.name, mimeType: file.mimeType, bytes: file.bytes },
         info: file.onEngine && !file.missing ? file.info : null,
         ...(isHere(file) && file.info && { held: file.info }),
-        ...(file.besideSecret && { besideSecret: true }),
+        ...(file.besideSecret && { besideSecret: true as const }),
         ...(file.missing && { missing: file.missing }),
       });
       const keptSend =
@@ -3099,7 +3099,7 @@ export function Composer({
       preview: null,
       drawing: drawable(file) ? file : null,
       picture: drawable(file) ? file : null,
-      ...(beside && { besideSecret: true }),
+      ...(beside && { besideSecret: true as const }),
     }));
     // Added again, a file takes the place of one nothing was left of: of two with its name the other
     // still waits.
