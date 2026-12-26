@@ -31,8 +31,13 @@ function senderStub() {
 /** A phone whose Keychain and settings outlast each launch of the app. */
 function phone() {
   const items = new Map<string, string>();
+  // The Keychain refuses a read while the phone is locked.
+  const lock = { on: false };
   const keychain: KeyValueStore = {
-    get: async (key) => items.get(key) ?? null,
+    get: async (key) => {
+      if (lock.on) throw new Error("The keychain is locked.");
+      return items.get(key) ?? null;
+    },
     set: async (key, value) => void items.set(key, value),
     delete: async (key) => void items.delete(key),
   };
@@ -72,7 +77,7 @@ function phone() {
       return { push, taken, away };
     };
   };
-  return { items, settings, launch };
+  return { items, settings, launch, lock };
 }
 
 describe("#5925: the push address an iPhone keeps", () => {
@@ -96,6 +101,28 @@ describe("#5925: the push address an iPhone keeps", () => {
     // In the Keychain, never in the settings a backup takes.
     expect([...items.values()]).toEqual(["address-1"]);
     expect(JSON.stringify([...settings])).not.toContain("address-1");
+  });
+
+  it("#5925: a launch with the phone locked registers nothing, and gives the kept address back once it is unlocked", async () => {
+    const sender = senderStub();
+    const { lock, launch } = phone();
+    const first = launch()("engine-office");
+    first.push.connected();
+    await vi.waitFor(() => expect(first.taken).toEqual([{ address: "address-1" }]));
+
+    lock.on = true;
+    const office = launch()("engine-office");
+    office.push.connected();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    office.push.connected();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(sender.given).toEqual([undefined]);
+    expect(office.taken).toEqual([]);
+
+    lock.on = false;
+    office.push.foreground(true);
+    await vi.waitFor(() => expect(office.taken).toEqual([{ address: "address-1" }]));
+    expect(sender.given).toEqual([undefined, "address-1"]);
   });
 
   it("#5925: one the sender doesn't know is replaced by the one it answers, for every computer", async () => {

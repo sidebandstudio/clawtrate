@@ -16,7 +16,8 @@
 // address, and hears "Show what bots say". The phone keeps the address and gives it back at each
 // launch, so the sender keeps it, and a computer it can't reach then still holds a live one. A
 // computer removed without hearing it would keep sending to it, so the phone then moves to a new
-// address, which the computers left are given.
+// address, which the computers left are given. The Keychain refuses the address while the phone is
+// locked: nothing registers then, and the app coming to the front tries again.
 
 import { createStore, QUIET_HOURS_DEFAULT, type QuietHours, type Store } from "@clawtrate/core";
 import { EngineRefusal, type EngineClient } from "@clawtrate/engine-client";
@@ -165,11 +166,16 @@ export function createPush(
   const quietly = (work: Promise<unknown>) => void work.catch(() => {});
   let retry: ReturnType<typeof setTimeout> | undefined;
   let tells = 0;
+  // The last tell failed, so the app coming to the front tells again.
+  let missed = false;
   const told = (answer: Permission, wait = PUSH_RETRY_MS): Promise<void> => {
     clearTimeout(retry);
+    missed = false;
     const mine = ++tells;
     return tell(answer).catch((error: unknown) => {
-      if (mine === tells && error instanceof EngineRefusal) {
+      if (mine !== tells) throw error;
+      missed = true;
+      if (error instanceof EngineRefusal) {
         const next = Math.min(wait * 2, PUSH_RETRY_MAX_MS);
         retry = setTimeout(() => quietly(told(permission.get() ?? answer, next)), wait);
       }
@@ -249,7 +255,9 @@ export function createPush(
       const moved = zoneSent !== null && zoneSent !== viewerZone();
       quietly(
         now().then((answer) =>
-          open && before !== null && (answer !== before || moved) ? told(answer) : undefined,
+          open && before !== null && (answer !== before || moved || missed)
+            ? told(answer)
+            : undefined,
         ),
       );
     },
