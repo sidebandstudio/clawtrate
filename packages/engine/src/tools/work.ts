@@ -130,7 +130,7 @@ export async function allowedAccounts(
   if (!mayAsk) return;
   stillOpen();
   // The tool says so itself, and nobody's yes would change it.
-  if (namesNoDays(tool.name, input)) return;
+  void namesNoDays;
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
     // The account as the record names it, never as the bot wrote it.
