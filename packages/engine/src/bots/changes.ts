@@ -13,7 +13,18 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { hashText } from "./files.ts";
-import { BELOW, keyOf, LOOKED_AT, ownFiles, partOf, UNREAD, type OwnFiles } from "./own-files.ts";
+import {
+  BELOW,
+  keyOf,
+  LOOKED_AT,
+  ownFiles,
+  partOf,
+  sameUnread,
+  stateOf,
+  UNREAD,
+  type OwnFile,
+  type OwnFiles,
+} from "./own-files.ts";
 import type { EngineRecord } from "../record.ts";
 import type { LibraryRows } from "../library/rows.ts";
 import type { KeptBotTeam } from "./teams.ts";
@@ -51,10 +62,15 @@ function changedIn(before: OwnFiles, after: OwnFiles): Change[] {
   const parts = new Set<string>();
   for (const path of new Set([...before.files.keys(), ...after.files.keys()])) {
     const [was, now] = [before.files.get(path), after.files.get(path)];
-    if (was?.state !== now?.state && !isUnseen(path)) parts.add((now ?? was)!.part);
+    if (stateOf(was) === stateOf(now) || isUnseen(path)) continue;
+    if (was === undefined || now === undefined || !sameUnread(was, now))
+      parts.add((now ?? was)!.part);
   }
   const states = new Map([...parts].map((part) => [part, [] as string[]]));
-  for (const [path, { part, state }] of after.files) states.get(part)?.push(`${path}:${state}`);
+  for (const [path, file] of after.files) {
+    const state = stateOf(file);
+    if (state !== undefined) states.get(file.part)?.push(`${path}:${state}`);
+  }
   const changes = [...parts].map((part): Change => {
     const now = states.get(part)!;
     return { ...partOf(part), state: now.length === 0 ? null : hashText(now.join("\n")) };
@@ -63,6 +79,18 @@ function changedIn(before: OwnFiles, after: OwnFiles): Change[] {
   if (cut && !wasCut && !parts.has(keyOf({ what: "instructions" })))
     changes.push({ what: "instructions", state: "cut" });
   return changes;
+}
+
+/**
+ * The look `now`, where a file that couldn't be read this time and is as it was in `before` keeps
+ * what was read of it then. So what it holds is still compared once it can be read again.
+ */
+function withRead<Look extends OwnFiles>(before: OwnFiles, now: Look): Look {
+  const files = [...now.files].map(([path, file]): [string, OwnFile] => {
+    const was = before.files.get(path);
+    return [path, file.unread && was && sameUnread(was, file) ? was : file];
+  });
+  return { ...now, files: new Map(files) };
 }
 
 /** Looks at a bot's files, with a team; undefined without one, or when they can't be read now. */
@@ -134,12 +162,15 @@ export function lookOutside(
   botId: string | undefined,
   at = Date.now(),
 ): ReturnType<typeof lookAt> {
-  const look = lookAt(record, root, botId);
-  if (look === undefined || record.runsWithLook(look.botId)) return look;
+  const found = lookAt(record, root, botId);
+  if (found === undefined || record.runsWithLook(found.botId)) return found;
+  let look = found;
   const last = JSON.parse(record.lastLook(look.botId) ?? "{}");
   const here = record.view((state) => state.bot(look.botId)?.worksOn) === null;
-  if (here && last.of === LOOKED_AT && look.files.files.size > 0) {
+  const any = [...look.files.files.values()].some((file) => stateOf(file) !== undefined);
+  if (here && last.of === LOOKED_AT && any) {
     const before = { files: new Map(last.files), unseen: last.unseen } as OwnFiles;
+    look = { ...look, files: withRead(before, look.files) };
     // Only what was seen is said.
     const changes = changedIn(before, forOutside(look.files)).filter(
       ({ state }) => state !== "cut",
@@ -185,7 +216,8 @@ export function keepChanges(
 ): void {
   if (before === undefined) return;
   const { botId } = before;
-  const now = lookAt(record, root, botId);
+  const found = lookAt(record, root, botId);
+  const now = found && { ...found, files: withRead(before.files, found.files) };
   keepLast(record, now);
   const changes = now === undefined ? [] : changedIn(before.files, now.files);
   const unseen =
