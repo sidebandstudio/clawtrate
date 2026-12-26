@@ -574,7 +574,7 @@ for (const size of [WIDE, PHONE])
       const row = settings.getByTestId("device-notifications");
       const toggle = row.getByRole("switch", { name: "Notifications on this PC" });
       const message =
-        "Windows couldn't show this notification. Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.";
+        "Windows couldn't show the last notification. If none show, look in Settings › System › Notifications › Clawtrate. Turns off system notifications here without changing your bots, tasks or quiet hours. Unread marks stay. Kept on this device.";
       await expect(row.getByTestId("system-notify-off")).toBeVisible();
       await expect(toggle).toBeChecked();
       await expect(toggle).toHaveAccessibleDescription(message);

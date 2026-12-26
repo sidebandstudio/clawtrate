@@ -115,9 +115,10 @@ describe("a bot's Notifications row", () => {
 
   it("#5949: Settings reports the one notification Windows couldn't show and leaves the switch on", () => {
     const failed = { ...ON, platform: "win32", system: "failed" } as const;
-    expect(notificationsNote(failed, DEVICE_NOTIFY_NOTE)).toBe(
-      `Windows couldn't show this notification. ${DEVICE_NOTIFY_NOTE}`,
-    );
+    const warning =
+      "Windows couldn't show the last notification. If none show, look in Settings › System › Notifications › Clawtrate.";
+    expect(notificationsNote(failed)).toBe(`${warning} Kept on this device.`);
+    expect(notificationsNote(failed, DEVICE_NOTIFY_NOTE)).toBe(`${warning} ${DEVICE_NOTIFY_NOTE}`);
     const html = row(failed);
     expect(html).toContain('data-testid="system-notify-off"');
     expect(html).toContain('aria-checked="true"');
