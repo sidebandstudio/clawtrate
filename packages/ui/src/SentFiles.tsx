@@ -1,7 +1,7 @@
 // On a person's message, every file comes before their words, in the order sent.
 // A picture shows from this app's own copy while it holds one; otherwise the host
 // reads it back from the gateway (`readSentPicture`, #469), once the picture is
-// on screen. While it loads, a quiet placeholder keeps its place. A line shows
+// on screen. A caption keeps its place while it loads. A file row shows
 // only when it truly can't be shown: this connection can't load it back, the
 // gateway no longer keeps it, or the read failed, with Try again. A picture
 // over 5 MB is drawn from a copy this device makes (`drawPieces`). Any other
@@ -82,8 +82,11 @@ export function SentPictureView({
         data-testid="sent-picture"
         data-state="loading"
         aria-busy="true"
+        aria-label={`Loading your picture: ${file.fileName}`}
       >
-        <span className="visually-hidden">{`Loading ${sentPictureAlt(file)}`}</span>
+        <figcaption className="picture-note" aria-hidden="true">
+          Loading the picture…
+        </figcaption>
       </figure>
     );
   // Named as a picture, but its bytes aren't one, or it's larger than drawn: a file, by its name and size.
