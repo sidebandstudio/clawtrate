@@ -93,6 +93,41 @@ function shapeOf(doc: DocxDocument) {
 }
 
 describe("a Word document read into plain kinds", () => {
+  it("#1517: a Word preview uses the internal main document or the usual part when only an external reference exists", async () => {
+    const type =
+      "http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument";
+    const document = (text: string) =>
+      `<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${para(run(text))}</w:body></w:document>`;
+    const read = async (internal: string) =>
+      readDocx(
+        zip([
+          {
+            name: "_rels/.rels",
+            data: `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="r1" Type="${type}" Target="draft.xml" TargetMode="External"/>
+              ${internal}
+            </Relationships>`,
+          },
+          { name: "draft.xml", data: document("Draft") },
+          { name: "word/report.xml", data: document("Report") },
+          { name: "word/document.xml", data: document("Notes") },
+        ]),
+      );
+
+    const named = await read(`<Relationship Id="r2" Type="${type}" Target="word/report.xml"/>`);
+    expect(textOf(named.blocks)).toBe("Report");
+    expect(textOf((await read("")).blocks)).toBe("Notes");
+  });
+
+  it("#1517: an unfinished field in one Word footnote leaves the next note readable", async () => {
+    const body = para('<w:r><w:footnoteReference w:id="1"/><w:footnoteReference w:id="2"/></w:r>');
+    const footnotes = `
+      <w:footnote w:id="1">${para(run("North") + '<w:r><w:fldChar w:fldCharType="begin"/></w:r>')}</w:footnote>
+      <w:footnote w:id="2">${para(run("South"))}</w:footnote>`;
+    const doc = await readDocx(zip(docxFiles({ body, footnotes })));
+    expect(doc.notes.map((note) => textOf(note.blocks))).toEqual(["North", "South"]);
+  });
+
   it("F-650: a report gives each kind: headings, marks, lists with their numbers and levels, a table, a picture, a link, a page break, a note", async () => {
     const doc = await readDocx(reportDocx(PNG, deflate));
     const [title, intro, found, bullets] = doc.blocks;
