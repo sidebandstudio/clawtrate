@@ -10,6 +10,7 @@ import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
 import { Note } from "../bots/parts.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { BackIcon, ChevronIcon, PlusIcon } from "../icons.tsx";
 import { useKeyedRead } from "./read.ts";
@@ -118,10 +119,11 @@ function SpanSwitch({
     if (!step) return;
     event.preventDefault();
     event.stopPropagation();
+    const unmoved = focusUnmoved();
     onDays(SPANS[(at + step + SPANS.length) % SPANS.length]![0]);
-    requestAnimationFrame(() =>
-      ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(),
-    );
+    requestAnimationFrame(() => {
+      if (unmoved()) ref.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    });
   };
   return (
     <div className="r-seg" role="radiogroup" aria-label="Show" ref={ref} onKeyDown={onKey}>

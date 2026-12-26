@@ -17,6 +17,7 @@ import {
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Avatar } from "../Avatar.tsx";
 import { useBridge } from "../bridge.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
 import { haptic } from "../haptics.ts";
 import { ChevronIcon, ClockIcon, CloseIcon } from "../icons.tsx";
 import { Dialog } from "../bots/Dialog.tsx";
@@ -269,6 +270,13 @@ export function Editor({
         : null;
   const set = (change: Partial<Draft>) => setDraft((each) => ({ ...each, ...change }));
 
+  const focusField = (field: keyof Problems) => {
+    const unmoved = focusUnmoved();
+    requestAnimationFrame(() => {
+      if (unmoved())
+        bodyRef.current?.querySelector<HTMLElement>(`[data-field="${field}"]`)?.focus();
+    });
+  };
   const focusError = (found: Problems) => {
     const first = (["name", "text", "when", "cron"] as const).find((each) => found[each]);
     if (!first) return;
@@ -276,9 +284,7 @@ export function Editor({
       bodyRef.current
         ?.querySelector<HTMLDetailsElement>("details.r-more")
         ?.setAttribute("open", "");
-    requestAnimationFrame(() =>
-      bodyRef.current?.querySelector<HTMLElement>(`[data-field="${first}"]`)?.focus(),
-    );
+    focusField(first);
   };
 
   const submit = (against = accepted, asNew = mode.mode === "new") => {
@@ -645,9 +651,7 @@ export function Editor({
               data-size="sm"
               onClick={() => {
                 set({ cron: "" });
-                requestAnimationFrame(() =>
-                  bodyRef.current?.querySelector<HTMLElement>("#e-when")?.focus(),
-                );
+                focusField("when");
               }}
             >
               Use schedule picker
