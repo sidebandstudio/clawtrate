@@ -53,6 +53,8 @@ const recorded = vi.hoisted(() => ({
   computer: undefined as ComputerHost | undefined,
   /** The data folders a refused start under the test runner chose. */
   userData: [] as string[],
+  /** Clawtrate ran here before: its engine has a record, and so there are chats to get ready. */
+  ranBefore: false,
   /** What the app listens for, the IPC it answers, and the windows it made. */
   events: new Map<string, Listener[]>(),
   handlers: new Map<string, Listener>(),
@@ -267,7 +269,12 @@ vi.mock("electron", () => {
     getVersion: () => "1.0.0",
     getSystemLocale: () => "en-US",
     getPath: () => dataDir,
-    setPath: (_name: string, path: string) => recorded.userData.push(path),
+    setPath(_name: string, path: string) {
+      recorded.userData.push(path);
+      if (!recorded.ranBefore) return;
+      mkdirSync(join(path, "engine"));
+      writeFileSync(join(path, "engine", "record.sqlite"), "");
+    },
     whenReady: () => recorded.ready,
     on(name: string, listener: Listener) {
       recorded.events.set(name, [...(recorded.events.get(name) ?? []), listener]);
@@ -503,6 +510,7 @@ beforeEach(() => {
   recorded.loads.length = 0;
   recorded.engineStop = null;
   recorded.quits = 0;
+  recorded.ranBefore = false;
   recorded.ask.mockReset().mockReturnValue(0);
   recorded.tasks = {};
   recorded.store = null;
@@ -1546,14 +1554,8 @@ it("#6091: on Windows somebody is at a chat only in a window that can be seen, o
   }
 });
 
-/** Clawtrate ran here before: its engine has a record, and so there are chats to get ready. */
-function ranBefore() {
-  mkdirSync(join(dataDir, "engine"));
-  writeFileSync(join(dataDir, "engine", "record.sqlite"), "");
-}
-
 it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
-  ranBefore();
+  recorded.ranBefore = true;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   let engineReady!: () => void;
@@ -1591,7 +1593,7 @@ it("#5901: the very first start shows no small window, however long it takes", a
 
 /** The app's page asks for its first state, and the engine isn't there until `engineReady`. */
 async function pageWaits(before = true) {
-  if (before) ranBefore();
+  recorded.ranBefore = before;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   onTestFinished(() => void vi.useRealTimers());
   let engineReady!: () => void;
