@@ -208,6 +208,8 @@ export function ShareSheet({
           id="share-bot"
           bodyID="share-bot-body"
           title={redact(`Share ${bot.name}`)}
+          // The name is whole in the first row: at large text sizes the title gives the body room.
+          titleLines={2}
           cancel={{ testID: "share-bot-cancel", label: "Cancel", onPress: onClose }}
           action={{
             testID: "share-bot-send",
