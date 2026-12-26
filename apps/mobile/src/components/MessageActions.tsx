@@ -533,7 +533,8 @@ export function useMessageActions({
           quotes: quotesAt(place).length,
           replying: replying?.draft === draft,
         }),
-      onAdd: add,
+      onAdd: (passage: Passage, comment: string) =>
+        drafts.secret(draft) ? SECRET_IN_BOX : add(passage, comment) ? null : QUOTE_WORDS.full,
       // A quote left unsent waits in the box, or over an answer typed for a secret, with the words
       // set aside for that question, to come back with them (#5864, #5923).
       keep: (passage: Passage, comment: string) => {
