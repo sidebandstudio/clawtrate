@@ -141,14 +141,12 @@ async function downloaded(
   const { state, install } = at;
   if (act !== "download" || state.kind !== "offered" || downloadBlocked(install)) return found;
   const run = updates.download(state.offerId).then(({ outcome }) => outcome);
-  // Give an immediate refusal time to arrive, then check what actually started.
+  // A refusal comes at once. An accepted download may still be clearing an older file.
   const refused = await Promise.race([
     run,
     new Promise<undefined>((resolve) => setImmediate(() => resolve(undefined))),
   ]);
   if (refused !== undefined && refused !== "accepted") return { state: "busy" };
-  const after = updates.get();
-  if (after.state.kind !== "downloading") return standing(after) ?? { state: "busy" };
   const byItself = at.installsByItself && { byItself: true as const };
   return { ...found, state: "downloading", started: true, ...byItself };
 }

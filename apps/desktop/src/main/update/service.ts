@@ -763,7 +763,20 @@ export class DesktopUpdateService {
     this.snapshot = on ? { ...rest, backgroundDownload: true } : rest;
     this.republish();
     const { state } = this.snapshot;
-    if (on && state.kind === "offered" && this.installs) void this.download(state.offerId, true);
+    if (on && state.kind === "offered") {
+      const start = () => {
+        if (
+          this.snapshot.state === state &&
+          this.snapshot.backgroundDownload &&
+          this.installs &&
+          !this.windowsPress
+        )
+          void this.download(state.offerId, true);
+      };
+      // A manual check can show an offer before Windows answers. The switch stays usable meanwhile.
+      if (this.windowsRead) void this.windowsRead.then(start);
+      else start();
+    }
     return this.reply("accepted");
   }
 

@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
 import { DesktopUpdateService, QUIET_CHECK_EVERY_MS } from "../../src/main/update/service.ts";
+import { updateSettings } from "../../src/main/update/update-settings.ts";
 import { bytes, feedFor, feedServer, json, payload, tempDir, type FeedServer } from "./harness.ts";
 
 /**
@@ -388,14 +389,65 @@ it("#5946: a manual check returns the offer while a person's Download waits for 
   const offer = snapshot.state as Offered;
   expect(offer.kind).toBe("offered");
   expect(read).toHaveBeenCalledOnce();
+  await service.setBackgroundDownload(true);
   const press = service.download(offer.offerId);
   expect(requests()).toEqual(["/stable"]);
   held.resolve("absent");
   expect((await press).outcome).toBe("accepted");
+  expect(snapshots.some((s) => s.state.kind === "downloading" && s.state.background)).toBe(false);
   expect(read).toHaveBeenCalledOnce();
   expect(requests()).toEqual(["/stable", "/files/setup.exe"]);
   expect(service.get().install.kind).toBe("restart-available");
 });
+
+it("#5946: turning on background downloads during a manual Windows check downloads the eligible offer once", async () => {
+  const held = Promise.withResolvers<"absent">();
+  const service = await startWindows({
+    installer: { ...installer },
+    windowsRegistration: () => held.promise,
+  });
+  await service.check("stable", service.get().revision);
+  const offer = state(service) as Offered;
+  expect(offer.kind).toBe("offered");
+  expect((await service.setBackgroundDownload(true)).snapshot.backgroundDownload).toBe(true);
+  expect(requests()).toEqual(["/stable"]);
+  held.resolve("absent");
+  await vi.waitFor(() => expect(service.checkingWindowsInstallation).toBe(false), settled);
+  expect(snapshots.some((s) => s.state.kind === "downloading" && s.state.background)).toBe(true);
+  await vi.waitFor(
+    () => expect(state(service)).toMatchObject({ kind: "verified", offerId: offer.offerId }),
+    settled,
+  );
+  await service.checkQuietly();
+  expect(requests()).toEqual(["/stable", "/files/setup.exe", "/stable"]);
+});
+
+it.each([
+  ["the switch goes off", "absent"],
+  ["a different offer replaces it", "absent"],
+  ["the installation is shared", "all"],
+  ["the lookup fails", null],
+] as const)(
+  "#5946: Windows leaves a pending background download alone when %s",
+  async (reason, answer) => {
+    const held = Promise.withResolvers<"absent" | "all" | null>();
+    const service = await startWindows({
+      installer: { ...installer },
+      windowsRegistration: () => held.promise,
+    });
+    await service.check("stable", service.get().revision);
+    await service.setBackgroundDownload(true);
+    if (reason === "the switch goes off") await service.setBackgroundDownload(false);
+    if (reason === "a different offer replaces it") {
+      server.route("/stable", windowsFeed("1.2.0"));
+      await service.check("stable", service.get().revision);
+    }
+    held.resolve(answer);
+    await vi.waitFor(() => expect(service.checkingWindowsInstallation).toBe(false), settled);
+    expect(snapshots.some((s) => s.state.kind === "downloading")).toBe(false);
+    expect(requests()).not.toContain("/files/setup.exe");
+  },
+);
 
 it("#5946: a failed Windows check leaves the saved file alone and a retry downloads without restarting", async () => {
   mkdirSync(updates());
@@ -452,6 +504,20 @@ it("#5946: a deferred Windows download waits for the same offer after registrati
   expect(requests()).toEqual(["/stable", "/stable", "/stable", "/files/setup.exe"]);
   expect(service.get().install.kind).toBe("restart-available");
   expect(read).toHaveBeenCalledTimes(2);
+});
+
+it("#5946: a Mac reports a bot's accepted download while it clears an older file", async () => {
+  const service = await start({ installer });
+  const hold = holdNextClear();
+  const quiet = service.checkQuietly();
+  await hold.entered;
+  const answer = await updateSettings(service).update("download");
+  expect(requests()).toEqual(["/stable"]);
+  hold.release();
+  await quiet;
+  await vi.waitFor(() => expect(state(service).kind).toBe("verified"), settled);
+  expect(requests()).toEqual(["/stable", "/files/app.zip"]);
+  expect(answer).toEqual({ update: { state: "downloading", version: "1.1.0", started: true } });
 });
 
 it("#312: a Download pressed as the launch check's offer shows waits for older downloads to clear, then downloads it", async () => {
