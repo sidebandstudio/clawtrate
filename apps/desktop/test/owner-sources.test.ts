@@ -392,6 +392,8 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
     "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>reading":
+    "one per active startup or retry read, dropped on completion, confirmation or a matching save",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>notices":
     "one per sealed or held removal, dropped on confirmation or a matching saved sign-in",
   "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":

@@ -621,6 +621,8 @@ export type OtherComputerOptions = {
     follow(told: () => void): void;
     /** The background engine made this code for the app itself, without tying it to a port. */
     madeForHere?(code: string): boolean;
+    /** Whether this Mac retries a removal tied to this exact address. */
+    retriesHere?(via: string): boolean;
     /** Joins it by a link it made, for an app that runs on it (`ThisMac.enter`). */
     enter?(link: EngineLink, waits: Waits, isPast: () => boolean): Promise<OtherComputerAnswer>;
   };
@@ -2362,7 +2364,12 @@ export async function withOtherComputer(
       return clients;
     },
     removalHome(engineId, key, via) {
-      if (local.joined?.engineId === engineId && localClient.engineKey === key) return localId;
+      if (
+        local.joined?.engineId === engineId &&
+        localClient.engineKey === key &&
+        (via === undefined || background?.retriesHere?.(via))
+      )
+        return localId;
       for (const { id, kept, client } of remotes.values()) {
         if (kept.engineId !== engineId || (kept.lan?.pin ?? kept.key ?? client.engineKey) !== key)
           continue;

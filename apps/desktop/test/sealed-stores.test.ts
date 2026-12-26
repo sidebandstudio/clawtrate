@@ -245,6 +245,46 @@ describe("checking the list before removing a device", () => {
     expect(queue.pending(page)).toEqual([]);
   });
 
+  it("#6058: after a locked start a failed matching retry shows the removal until confirmed", async () => {
+    const path = join(tempDir("kept-"), "store");
+    await pending(path);
+    let available = false;
+    const { box: sealer, whenAsked } = box(async () => available);
+    const queue = sealedComputerStore(path, sealer).cancelled!;
+    let changes = 0;
+    const stop = queue.follow(() => changes++);
+    try {
+      await whenAsked;
+      available = true;
+      const retry = (key: string) =>
+        queue.retry(
+          kept.engineId,
+          () => {
+            throw new Error("Offline");
+          },
+          1000,
+          AbortSignal.timeout(5000),
+          key,
+        );
+      await retry("B".repeat(43));
+      expect(changes).toBe(0);
+      const key = "A".repeat(43);
+      await retry(key);
+      expect(queue.pending(() => undefined)).toEqual([{}]);
+      expect(changes).toBe(1);
+      await queue.forget({
+        engineId: kept.engineId,
+        key,
+        deviceId: kept.device.id,
+        token: kept.device.token,
+      });
+      expect(changes).toBe(2);
+      expect(queue.pending(() => undefined)).toEqual([]);
+    } finally {
+      stop();
+    }
+  });
+
   it("#6058: confirmation during a delayed startup read cannot bring back the removal notice", async () => {
     const path = join(tempDir("kept-"), "machine");
     await pending(path);
@@ -298,6 +338,43 @@ describe("checking the list before removing a device", () => {
     }
   });
 
+  it("#6058: a slow retry cannot restore a notice after another connection confirmed removal", async () => {
+    const path = join(tempDir("kept-"), "store");
+    await pending(path);
+    const { box: sealer } = box();
+    const reading = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const queue = sealedComputerStore(path, {
+      ...sealer,
+      async decrypt(bytes) {
+        reading.resolve();
+        await release.promise;
+        return sealer.decrypt(bytes);
+      },
+    }).cancelled!;
+    let dials = 0;
+    const retry = queue.retry(
+      kept.engineId,
+      () => {
+        dials++;
+        throw new Error("Offline");
+      },
+      1000,
+      AbortSignal.timeout(5000),
+    );
+    await reading.promise;
+    await queue.forget({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: kept.device.id,
+      token: kept.device.token,
+    });
+    release.resolve();
+    await retry;
+    expect(dials).toBe(0);
+    expect(queue.pending(() => undefined)).toEqual([]);
+  });
+
   it("#6058: a locked launch protects the device a later write restores from a copy", async () => {
     const dir = tempDir("kept-");
     const path = join(dir, "store");
@@ -324,6 +401,7 @@ describe("checking the list before removing a device", () => {
     expect(await store.load()).toEqual({ ...kept, current: false });
     await retry();
     expect(dials).toBe(0);
+    expect(store.cancelled!.pending(() => undefined)).toEqual([]);
     expect(readdirSync(dir)).toEqual(["store"]);
   });
 

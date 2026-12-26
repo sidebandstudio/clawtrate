@@ -135,14 +135,16 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   // without retaining the sign-in or showing anything during the first removal attempt.
   const notices = new Map<string, Omit<Cancelled, "token"> & { trying: boolean }>();
   let changed: (() => void) | undefined;
-  let reading: string | undefined;
+  // A confirmation or a saved sign-in wins over every outstanding read of that removal.
+  type Read = { name: string; device?: Pick<Cancelled, "engineId" | "deviceId"> };
+  const reading = new Set<Read>();
   const note = ({ token: _, ...entry }: Pending, trying: boolean) => {
     const notice = { ...entry, trying };
     notices.set(file(entry), notice);
     return notice;
   };
   const clear = (name: string) => {
-    if (reading === name) reading = undefined;
+    for (const read of reading) if (read.name === name) reading.delete(read);
     const notice = notices.get(name);
     if (notices.delete(name) && !notice?.trying) changed?.();
   };
@@ -167,22 +169,31 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       if (signal.aborted) return;
       const final = finalName(name);
       if (notices.has(final) || writes.has(final)) continue;
-      reading = final;
+      const read: Read = { name: final };
+      reading.add(read);
       try {
         const entry = await unseal(name, final, signal);
         if (!entry || signal.aborted) continue;
+        read.device = { engineId: entry.engineId, deviceId: entry.deviceId };
         const saved = await savedBeforeRemoval(
           signal,
           entry.origin === "ssh" && entry.via === undefined,
         );
         // A retry may have finished while secure storage was opening this file.
-        if (signal.aborted || reading !== final || !saved || kept(saved, entry)) continue;
+        if (
+          signal.aborted ||
+          !reading.has(read) ||
+          !saved ||
+          kept(saved, entry) ||
+          notices.has(final)
+        )
+          continue;
         note(entry, false);
         changed?.();
       } catch {
         // An unreadable file says nothing about a particular device.
       } finally {
-        reading = undefined;
+        reading.delete(read);
       }
     }
   };
@@ -253,6 +264,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       protectedList = read;
     },
     saved(list: Saved[]) {
+      for (const read of reading) if (read.device && kept(list, read.device)) reading.delete(read);
       for (const { entry } of held.values()) if (entry && kept(list, entry)) forget(entry);
       for (const [name, notice] of notices) if (kept(list, notice)) clear(name);
     },
@@ -323,6 +335,8 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
         // complete if the previous run stopped just before rename. Verify it like the final file.
         const final = finalName(name);
         if (name !== final && writes.has(final)) continue;
+        const read: Read = { name: final };
+        reading.add(read);
         try {
           let entry = held.get(name)?.entry;
           if (entry) seal(name, entry);
@@ -333,24 +347,33 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
           // A different listener can refuse a live session as an unknown credential.
           const { via } = entry;
           if (!routes.includes(via) || (key !== undefined && entry.key !== key)) continue;
+          read.device = { engineId, deviceId: entry.deviceId };
           const list = await savedBeforeRemoval(
             signal,
             entry.origin === "ssh" && via === undefined,
           );
           if (signal.aborted) return;
-          if (list === null) continue;
+          if (list === null || !reading.has(read)) continue;
           if (
             kept(list, entry) ||
-            (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true))
+            (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true).catch(
+              () => false,
+            ))
           ) {
             if (name === final) await forget(entry);
             else {
               clear(final);
               await rm(at(name), { force: true });
             }
+          } else if (reading.has(read) && !notices.has(final)) {
+            // This connection may be the first to open the file after a locked launch.
+            note(entry, false);
+            changed?.();
           }
         } catch {
           // Keep it for the next connection. This one can still go ahead.
+        } finally {
+          reading.delete(read);
         }
       }
     },

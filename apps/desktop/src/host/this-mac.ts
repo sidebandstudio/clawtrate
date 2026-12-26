@@ -610,6 +610,7 @@ export type ThisMacPress = {
 export type ThisMac = {
   status(): HereStatus;
   madeForHere(code: string): boolean;
+  retriesHere(via: string): boolean;
   /** What the windows are told of it (`ConnectionState.backgroundEngine`): none while there is none. */
   shown(): BackgroundEngine | undefined;
   /** Its id, once this start knows it: the computer listed with it is This Mac. */
@@ -1114,20 +1115,26 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     tell();
     return { found, known };
   };
+  const localRoutes = (port: number) =>
+    [
+      engineUrl(`127.0.0.1:${port}`),
+      engineUrl(`localhost:${port}`),
+      engineUrl(`[::1]:${port}`),
+    ] as const;
   const retryHere = ({ engineId: id, port }: Open) => {
     // A supplied code can bind the session to the exact Host. Only the control socket's
     // current port is safe to dial. The app's own codes work at any port of this engine.
-    const local = engineUrl(`127.0.0.1:${port}`);
+    const routes = localRoutes(port);
     return withinRemovalWait(
       REVOKE_WAIT_MS,
       (signal) =>
         removals.retry(
           id,
-          (key, via) => open(via ?? local, { engineId: id }, key),
+          (key, via) => open(via ?? routes[0], { engineId: id }, key),
           REVOKE_WAIT_MS,
           signal,
           undefined,
-          [undefined, local, engineUrl(`localhost:${port}`), engineUrl(`[::1]:${port}`)],
+          [undefined, ...routes],
         ),
       quit.signal,
     );
@@ -1826,6 +1833,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     return {
       status: () => ({ ...status }),
       madeForHere: (code) => code === adding,
+      retriesHere: (via) =>
+        status.engine.state === "open" && localRoutes(status.engine.port).includes(via),
       shown: () => {
         const now = shownOf(status, on, has, waitOn, update);
         // As `goOn` decides at Connect.
