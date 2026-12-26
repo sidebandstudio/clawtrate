@@ -1962,6 +1962,9 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const own = bot !== undefined && bot.createdAt === row.createdAt;
       if ((row.status === "creating" || row.status === "failed") && own) {
         patch = { status: "ready", bot, failure: null, ...pictured(row, bot) };
+      } else if (row.status === "ready" && row.failure === "missing" && own) {
+        // The queued change already set the bot's settings. Only its folder was missing.
+        patch = { failure: null };
       } else if (row.status === "creating") {
         patch = { status: "failed", failure: "interrupted" };
       } else if (row.status === "ready" && !own) {
