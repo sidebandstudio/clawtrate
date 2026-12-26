@@ -190,6 +190,22 @@ type Refused =
 /** `not-done`: the person allowed it, and it didn't work. No answer in time is `declined` too. */
 export type AskedEnd = "done" | "declined" | "not-done";
 
+/**
+ * What the words call the computer of the person's app where the engine has no name for it: it isn't
+ * told that app's system. The bots' computer runs the engine, so "app" tells the two apart. Never
+ * "the computer you're using": the person may write from an iPhone.
+ */
+export const APPS_COMPUTER = "the computer with the Clawtrate app";
+/**
+ * That app itself: on the computer the engine calls `mac`, where it has a name for it. `whose`:
+ * "their" in a sentence that tells a bot what the person does, where "your" would be the bot's.
+ */
+export const clawtrateOn = (mac: string | undefined, whose: "your" | "their" = "your"): string =>
+  mac === undefined ? `the Clawtrate app on ${whose} computer` : `Clawtrate on ${mac}`;
+/** The same, at the start of a sentence. */
+export const startClawtrateOn: typeof clawtrateOn = (mac, whose) =>
+  clawtrateOn(mac, whose).replace(/^the/, "The");
+
 /** How a request ended, for the tool to word. `mac` names the computer of the app asked, if known. */
 export type ComputerOutcome =
   /** No owner's app that carries requests is connected; `older`, one that can't is. */

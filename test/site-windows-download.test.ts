@@ -74,6 +74,20 @@ describe("the Windows download page", () => {
 });
 
 describe("the ways to the Windows page", () => {
+  it("#5950: both guides explain what survives uninstalling only when a Windows installer is available", () => {
+    for (const template of [read("docs/index.html"), TEMPLATE]) {
+      const available = words(fillWindowsPage(template, BETA));
+      expect(available).toContain("leaves your local bots and chats on this PC");
+      expect(available).toContain("reappear when you reinstall");
+      expect(available).toContain("each bot's memory and files");
+      expect(available).toContain("open %APPDATA%\\Clawtrate in File Explorer after uninstalling");
+      expect(available).toContain("delete only the engine folder");
+      expect(words(fillWindowsPage(template, null))).not.toMatch(
+        /Uninstalling Clawtrate on Windows|%APPDATA%|delete only the engine folder/,
+      );
+    }
+  });
+
   it("#4005: the install guide offers the Windows beta only when the download page has an installer", () => {
     const guide = read("docs/index.html");
     const link = 'href="../download/windows/"';

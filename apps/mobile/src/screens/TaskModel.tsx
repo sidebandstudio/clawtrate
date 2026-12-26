@@ -292,6 +292,7 @@ export function TaskModel({
           ? { reason: failure.reason, retry: () => void choose(failure.patch) }
           : null
       }
+      held={bot.google?.choice}
       onChoose={(model) =>
         void choose(
           // On the engine the model alone; its bot's is the bot's choice again.
@@ -420,6 +421,7 @@ export function BotModel({
       busy={saving || shown === null}
       saving={saving ? "Saving…" : null}
       failure={failure && { reason: failure.reason, retry: () => void choose(failure.model) }}
+      held={bot.google?.choice}
       onChoose={(model) => void choose(model)}
       footer={BOT_MODEL_NOTE}
     />
@@ -429,7 +431,8 @@ export function BotModel({
 /**
  * A model list, a chat's or a bot's: a filter once it is long, what a choice is doing or why it
  * failed, the chosen model first where the list doesn't have it, then a row a model. `footer` is a
- * grey note under the rows, and `children` go under that.
+ * grey note under the rows, and `children` go under that. `held`: why the bot can't have a model
+ * marked `noGoogle` (`Bot.google.choice`), which is held with that line, as on the Mac.
  */
 function ModelChoices({
   models,
@@ -439,6 +442,7 @@ function ModelChoices({
   busy,
   saving,
   failure,
+  held,
   onChoose,
   footer,
   children,
@@ -450,6 +454,7 @@ function ModelChoices({
   busy: boolean;
   saving: string | null;
   failure: { reason: string; retry: () => void } | null;
+  held?: string | undefined;
   onChoose: (model: CatalogModel) => void;
   footer?: string;
   children?: ReactNode;
@@ -540,14 +545,14 @@ function ModelChoices({
           >
             {models.map((model) => {
               // What the agent's default runs today, and what to read before choosing it (#5406).
-              const note = engine ? modelNote(model) : undefined;
+              const note = engine ? modelNote(model, held) : undefined;
               return (
                 <ChoiceRow
                   key={model.id}
                   label={redact(engine ? (model.name ?? model.id) : model.id)}
                   detail={note && redact(note)}
                   selected={model === current}
-                  disabled={busy || !model.available}
+                  disabled={busy || !model.available || (held !== undefined && !!model.noGoogle)}
                   unavailable={!model.available}
                   testID="task-model-choice"
                   onPress={() => onChoose(model)}

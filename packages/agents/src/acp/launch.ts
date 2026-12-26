@@ -188,6 +188,12 @@ export interface AcpAgent {
     readonly read: (stdout: string) => boolean | undefined;
   };
   /**
+   * The file its maker's installer puts the program in on Windows, from the session's environment;
+   * undefined when that doesn't say. Looked at only when the PATH has none: an engine that was
+   * running before the install doesn't get the PATH it changed. Not given: only the PATH is looked at.
+   */
+  readonly windowsInstall?: (env: Readonly<Record<string, string>>) => string | undefined;
+  /**
    * The arguments of its own sign-in that opens its page in the browser of this computer and ends
    * by itself, with nothing asked in a terminal. Not given: it has none such.
    */
@@ -344,7 +350,10 @@ export interface FreeLimit {
   readonly until?: number;
 }
 
-/** The agent's program: `programPath`, or the first on the session's PATH; undefined when none. */
+/**
+ * The agent's program: `programPath` alone when it is given, or the first on the session's PATH,
+ * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none.
+ */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
@@ -353,7 +362,9 @@ export async function findAcpProgram(
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    return host.exists(resolved) ? resolved : undefined;
+    if (host.exists(resolved)) return resolved;
+    const installed = programPath === undefined ? agent.windowsInstall?.(env) : undefined;
+    return installed !== undefined && host.exists(installed) ? installed : undefined;
   }
   if (programPath !== undefined) return (await isProgram(programPath)) ? programPath : undefined;
   return programOnPath(agent.program, env);

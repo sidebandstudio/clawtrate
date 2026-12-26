@@ -657,20 +657,84 @@ describe("drafts (F-073)", () => {
     expect(storage.data.has(DRAFTS_KEY)).toBe(false);
   });
 
-  it("written before the kept ones are read win over them, an emptied one too", async () => {
+  it("#5919: words typed before the kept ones are read go after them; only Delete takes a kept one away", async () => {
     const storage = memoryStorage({
-      [DRAFTS_KEY]: JSON.stringify({ drafts: { [A]: "kept", other: "also kept" } }),
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "kept", other: "also kept", sent: "kept too", gone: "deleted" },
+      }),
     });
     const drafts = createDrafts(storage);
-    drafts.set(A, "");
+    drafts.set(A, "typed");
+    drafts.set("other", "typed, then cleared");
+    drafts.set("other", "");
+    drafts.set("sent", "sent before the read");
+    drafts.hold("sent", "sent before the read");
+    void drafts.drop("gone");
     drafts.set("third", "new");
     await drafts.ready;
     await sleep(0);
-    expect(drafts.get(A)).toBe("");
+    expect(drafts.get(A)).toBe("kept\ntyped");
     expect(drafts.get("other")).toBe("also kept");
-    expect(stored(storage)!.drafts).toEqual({ other: "also kept", third: "new" });
+    expect(drafts.get("sent")).toBe("kept too");
+    expect(drafts.get("gone")).toBe("");
+    expect(stored(storage)!.drafts).toEqual({
+      [A]: "kept\ntyped",
+      other: "also kept",
+      sent: "kept too",
+      third: "new",
+    });
     // Newest last, so the oldest gives way first.
-    expect(Object.keys(stored(storage)!.drafts)).toEqual(["other", "third"]);
+    expect(Object.keys(stored(storage)!.drafts)).toEqual([A, "other", "sent", "third"]);
+  });
+
+  it("#5919: a Keychain that couldn't be read at launch is read again at the next write, and drafts are saved from then on", async () => {
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify({ drafts: { other: "kept" } }) });
+    let refused = 0;
+    const drafts = createDrafts({
+      ...storage,
+      get: (key) => (refused++ === 0 ? Promise.reject(new Error("locked")) : storage.get(key)),
+    });
+    await drafts.ready;
+    expect(drafts.get("other")).toBe("");
+    drafts.set(A, "Typed after");
+    await sleep(0);
+    expect(drafts.get("other")).toBe("kept");
+    expect(stored(storage)!.drafts).toEqual({ other: "kept", [A]: "Typed after" });
+  });
+
+  it("#5919: reload reads a Keychain that failed at launch, and writes again a change the Keychain refused", async () => {
+    const storage = memoryStorage({ [DRAFTS_KEY]: JSON.stringify({ drafts: { other: "kept" } }) });
+    let locked = true;
+    const drafts = createDrafts({
+      get: (key) => (locked ? Promise.reject(new Error("locked")) : storage.get(key)),
+      set: (key, value) => (locked ? Promise.reject(new Error("locked")) : storage.set(key, value)),
+      delete: storage.delete,
+    });
+    await drafts.ready;
+    locked = false;
+    await drafts.reload();
+    expect(drafts.get("other")).toBe("kept");
+    locked = true;
+    drafts.set(A, "Last words");
+    await sleep(0);
+    expect(stored(storage)!.drafts).toEqual({ other: "kept" });
+    locked = false;
+    await drafts.reload();
+    await sleep(0);
+    expect(stored(storage)!.drafts).toEqual({ other: "kept", [A]: "Last words" });
+  });
+
+  it("#5919: answer bars closed with no words don't count among the fifty drafts, so they never push one out", async () => {
+    const drafts = createDrafts(memoryStorage());
+    await drafts.ready;
+    drafts.set(A, "A real draft");
+    const closed = (i: number) => draftKey({ gatewayId: "gw-1", target: 1 }, `closed-${i}`);
+    for (let i = 0; i <= MAX_DRAFTS; i += 1)
+      drafts.set(closed(i), "", undefined, undefined, { separateFor: `question-${i}` });
+    expect(drafts.get(A)).toBe("A real draft");
+    // They give way among themselves, so they never pile up.
+    expect(drafts.separateFor(closed(0))).toBeNull();
+    expect(drafts.separateFor(closed(MAX_DRAFTS))).toBe(`question-${MAX_DRAFTS}`);
   });
 
   it("are written one at a time, the latest last, so an earlier write never wins", async () => {

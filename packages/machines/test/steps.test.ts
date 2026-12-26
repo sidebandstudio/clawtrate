@@ -447,6 +447,23 @@ describe("connect", () => {
     }
   });
 
+  it("#5907: an engine that doesn't answer while its update goes on is not said to have stopped", async () => {
+    const no = { running: false, home: "/srv/sam/.clawtrate-engine" };
+    const update = { from: "0.2.60", to: "1.4.0" };
+    for (const [lastUpdate, says] of [
+      [{ ...update, result: "running" }, false],
+      [{ result: "running" }, false],
+      [{ ...update, result: "updated" }, true],
+      // One that was killed: `status` says "running" only of a run that lives.
+      [{ ...update, result: "unfinished" }, true],
+      [{ ...update, result: "cut-off" }, true],
+      [null, true],
+    ] as const) {
+      const transport = fakeTransport(connectTable(json({ ...no, lastUpdate }, { code: 1 })));
+      expect(await saysStopped(transport, "box"), JSON.stringify(lastUpdate)).toBe(says);
+    }
+  });
+
   it("says not-installed on a box with no engine at all, and does nothing more", async () => {
     const transport = fakeTransport(connectTable({ code: 127, stderr: "sh: not found" }));
     expect(await connect(transport, "box")).toEqual({ state: "not-installed" });
@@ -814,8 +831,8 @@ describe("update", () => {
     });
     expect(runs(transport)).toEqual([UPDATE_NOW]);
     // Longer than its own waits together, the way back included.
-    const { feed, download, unpack, codesign, version, up, settle } = UPDATE_WAITS;
-    const own = 2 * feed + download + unpack + codesign + version + 2 * (up + settle);
+    const { feed, download, unpack, codesign, version, up, start, settle } = UPDATE_WAITS;
+    const own = 2 * feed + download + unpack + codesign + version + 2 * (up + start + settle);
     expect(UPDATE_TIMEOUT_MS).toBeGreaterThan(own);
     expect(transport.calls[0]?.args[2]).toMatchObject({ timeoutMs: UPDATE_TIMEOUT_MS });
   });
