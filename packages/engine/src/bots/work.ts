@@ -36,7 +36,7 @@ import {
   type EffectHandler,
   type EffectReport,
 } from "../worker.ts";
-import type { Bot, NewBot } from "./index.ts";
+import type { Bot, FoundBot, NewBot } from "./index.ts";
 import {
   clearUnfinishedCreate,
   copyBot,
@@ -112,7 +112,7 @@ import {
   writtenByPerson,
 } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
-import { carriesLinksOut, carriesLinksOutSync, folderSeen, isSkillName } from "./skills.ts";
+import { carriesLinksOut, folderSeen, isSkillName } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
 
@@ -369,11 +369,15 @@ export function botEffectHandlers(
  * Compares the bots root with the record, before the worker starts: a valid bot folder with no
  * row is adopted, a ready bot whose folder is gone is failed, and a bot a crash left `creating`
  * is finished or failed. Nothing is deleted. The folders are read first, with nothing written;
- * only a bot's folder that is not held back (`heldBack`) has its engine files written again where
- * they differ, in the folder read, and one that cannot be is not adopted.
+ * a folder Windows must check first stays out of use until its own scan finishes.
  */
-export function checkBots(options: { record: EngineRecord; botsRoot: string; at?: number }): void {
-  const { record, botsRoot, at = Date.now() } = options;
+export function checkBots(options: {
+  record: EngineRecord;
+  botsRoot: string;
+  at?: number;
+  signal?: AbortSignal;
+}): void | Promise<void> {
+  const { record, botsRoot, at = Date.now(), signal } = options;
   record.recoverRemovals(botsRoot, at);
   const { bots, notBots } = findBots(botsRoot);
   const present = bots.map(({ bot }) => bot.id);
@@ -385,48 +389,70 @@ export function checkBots(options: { record: EngineRecord; botsRoot: string; at?
     }
     present.push(folder);
   }
-  const found: Bot[] = [];
-  for (const { bot, seen } of bots) {
-    if (heldBack(record, botsRoot, bot, seen)) continue;
+  const settle = (found: Bot[], scope: Payload) => {
+    record.commit({
+      id: `bots-check:${randomUUID()}`,
+      kind: "bot.check",
+      payload: { found, present, ...scope },
+      at,
+    });
+  };
+  const repair = ({ bot, seen }: FoundBot): Bot[] => {
     try {
-      found.push(repairBot(botsRoot, bot.id, seen));
+      return [repairBot(botsRoot, bot.id, seen)];
     } catch {
-      // Still among the folders present, so no new bot takes its id; the next start tries again.
+      // Its id stays taken. The next start tries again.
+      return [];
     }
+  };
+  const found: Bot[] = [];
+  const deferred = new Map<string, () => Promise<void>>();
+  for (const entry of bots) {
+    const { bot, seen } = entry;
+    const { id } = bot;
+    const row = record.view((state) => state.bot(id));
+    if (row?.status === "ready" && row.failure === "missing") {
+      if (row.createdAt !== bot.createdAt || record.view((state) => state.botWorkWaiting(id)))
+        continue;
+    }
+    if (process.platform !== "win32" || (row?.status === "ready" && row.failure !== "missing")) {
+      found.push(...repair(entry));
+      continue;
+    }
+    // A removed bot's id means a move. Its absolute junctions would point at the old folder.
+    deferred.set(id, async () => {
+      const unsafe = await carriesLinksOut(
+        join(botsRoot, id),
+        row?.status === "removed",
+        seen,
+        signal,
+      );
+      if (signal?.aborted) return;
+      const current = record.view((state) => state.bot(id));
+      if (
+        current?.botSequence !== row?.botSequence ||
+        current?.createdAt !== row?.createdAt ||
+        current?.status !== row?.status ||
+        current?.failure !== row?.failure ||
+        record.view((state) => state.botWorkWaiting(id))
+      )
+        return;
+      // A replacement folder or a new bot.json invalidates the scan, even under the same name.
+      const own = !unsafe && folderIdentity(botsRoot, bot, id, seen) === "own";
+      settle(own ? repair(entry) : [], { checked: id });
+    });
   }
-  record.commit({
-    id: `bots-check:${randomUUID()}`,
-    kind: "bot.check",
-    payload: { found, present },
-    at,
-  });
-}
-
-/**
- * Leave a missing folder to any queued write. Once that work ends, only its own folder can return.
- * On Windows, leave a folder untouched if its skill links could lead outside it after adoption
- * (`carriesLinksOut`). A folder with no row,
- * or with the row of a bot being made or failed, is adopted at its own path; one with a removed
- * bot's id is moved to a new id. A link to a skill is a junction there, which holds its target's
- * whole path, so a folder that moves takes along links to where it was, and a bot put back there
- * later would have its skills reached through them. It is still among the folders present, so no
- * new bot takes its id; each start decides it again. The folder checked must be the one `seen`.
- */
-function heldBack(
-  record: EngineRecord,
-  botsRoot: string,
-  bot: Bot,
-  seen: { dev: bigint; ino: bigint },
-): boolean {
-  const { id } = bot;
-  const row = record.view((state) => state.bot(id));
-  if (row?.status === "ready") {
-    if (row.failure !== "missing") return false;
-    if (row.createdAt !== bot.createdAt || record.view((state) => state.botWorkWaiting(id)))
-      return true;
-  }
-  if (process.platform !== "win32") return false;
-  return carriesLinksOutSync(join(botsRoot, id), row?.status === "removed", seen);
+  settle(found, deferred.size ? { deferred: [...deferred.keys()] } : {});
+  if (!deferred.size) return;
+  // Bound the number of Windows processes, even on a first start with many folders.
+  const checks = deferred.values();
+  const next = async () => {
+    for (const check of checks) {
+      if (signal?.aborted) return;
+      await check();
+    }
+  };
+  return Promise.all([next(), next()]).then(() => {});
 }
 
 /**
@@ -469,8 +495,7 @@ function folderChanged(
 
 /**
  * Marks a ready bot whose folder is gone missing, and a bot that was missing its folder ready again
- * once its own folder is back at its path. The scheduler supplies a signal so the scan can run
- * asynchronously and stop reporting on shutdown. A machine move needs the result before it reads.
+ * once its own folder is back at its path. Only that bot waits for its Windows scan.
  */
 export function recheckFolder(
   record: EngineRecord,
@@ -491,16 +516,13 @@ export function recheckFolder(
       return;
     }
     if (seen === undefined) return;
-    if (signal !== undefined) {
-      return carriesLinksOut(folder, false, seen).then((unsafe) => {
-        if (unsafe || signal.aborted) return;
-        const current = record.view((state) => state.bot(botId));
-        if (current?.failure !== "missing" || current.createdAt !== row.createdAt) return;
-        if (folderIdentity(botsRoot, current, botId, seen) === "own")
-          folderChanged(record, botId, "own");
-      });
-    }
-    if (carriesLinksOutSync(folder, false, seen)) return;
+    return carriesLinksOut(folder, false, seen, signal).then((unsafe) => {
+      if (unsafe || signal?.aborted) return;
+      const current = record.view((state) => state.bot(botId));
+      if (current?.failure !== "missing" || current.createdAt !== row.createdAt) return;
+      if (folderIdentity(botsRoot, current, botId, seen) === "own")
+        folderChanged(record, botId, "own");
+    });
   }
   const identity = folderIdentity(botsRoot, row, botId, seen);
   if (identity === (row.failure === "missing" ? "own" : "missing"))

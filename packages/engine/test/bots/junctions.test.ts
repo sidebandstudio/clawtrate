@@ -18,6 +18,7 @@ import {
   type Lacking,
   makeJunctions,
 } from "../../src/bots/junctions.ts";
+import { leavingFor, ownBots } from "../../src/move.ts";
 import { SCAN_TIMEOUT_MS, scanPlaces } from "../../src/bots/scan.ts";
 import {
   addSkillFile,
@@ -79,10 +80,9 @@ vi.mock("node:child_process", async (importOriginal) => {
     }
     return program;
   };
-  const spawnSync = () =>
-    started.failure === "refused"
-      ? { error: new Error("Access denied"), status: null }
-      : { signal: "SIGTERM", status: null };
+  const spawnSync = () => {
+    throw new Error("A folder scan held up the engine.");
+  };
   return { ...original, spawn, spawnSync, default: { ...original, spawn, spawnSync } };
 });
 
@@ -240,7 +240,7 @@ describe("the program that makes a bot's skill junctions", () => {
         });
       const before = tree();
       failPowerShell(failure);
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       expect(row()).toMatchObject({ failure: "missing" });
       const count = programs().length;
       expect(await check()).toEqual(missing);
@@ -259,6 +259,83 @@ describe("the program that makes a bot's skill junctions", () => {
       expect(row()).toMatchObject({ status: "ready", failure: null });
     });
   }
+
+  it("#2112: startup checks a found folder while settling other bots and ignores a later claim", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const bot = { id: "found", name: "Found", agent: "codex", at: 1 } as const;
+    createBot(botsRoot, bot);
+    const file = join(botsRoot, bot.id, "CLAUDE.md");
+    rmSync(file);
+    const count = programs().length;
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checked = checkBots({ record, botsRoot });
+    expect(programs()).toHaveLength(count + 1);
+    expect(record.view((state) => state.bot("bot-1")?.failure)).toBe("missing");
+    expect(record.view((state) => state.bot(bot.id))).toBeUndefined();
+    expect(existsSync(file)).toBe(false);
+    const payload = { name: "Found", job: "", agent: "codex" };
+    const created = record.commit({ id: "claim", kind: "bot.create", payload, at: 2 });
+    expect(created.receipt.error).toBeNull();
+    expect(record.view((state) => state.bot(bot.id)?.createdAt)).toBe(2);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(existsSync(file)).toBe(false);
+    expect(record.view((state) => state.bot(bot.id)?.status)).toBe("creating");
+  });
+
+  it("#2112: startup adopts a checked folder while another waits and stops that scan on shutdown", async () => {
+    const botsRoot = tempDir("junction-start-");
+    const record = testRecord(recordPath(), { botsRoot });
+    for (const id of ["first", "second"]) {
+      createBot(botsRoot, { id, name: id, agent: "codex", at: 1 });
+      rmSync(join(botsRoot, id, "CLAUDE.md"));
+    }
+    const count = programs().length;
+    const stop = new AbortController();
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const checked = checkBots({ record, botsRoot, signal: stop.signal });
+    expect(programs()).toHaveLength(count + 2);
+    const waiting = programs()[count]!;
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    // Let the completed scan settle its row while the other process is still running.
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const adopted = () =>
+      ["first", "second"].filter((id) => record.view((state) => state.bot(id)?.status === "ready"));
+    const repaired = () =>
+      ["first", "second"].filter((id) => existsSync(join(botsRoot, id, "CLAUDE.md")));
+    expect(adopted()).toHaveLength(1);
+    expect(repaired()).toEqual(adopted());
+    stop.abort();
+    expect(waiting.told).toBe(1);
+    await answer(waiting, ["place 0 none", "place 1 none", "done"]);
+    await checked;
+    expect(adopted()).toHaveLength(1);
+    expect(repaired()).toEqual(adopted());
+  });
+
+  it("#2112: a machine move checks a returned folder before reading the bot", async () => {
+    const botsRoot = tempDir("junction-move-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    const own = ownBots({ record, botsRoot, closeBot: async () => {} });
+    const read = vi.spyOn(own, "read");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const count = programs().length;
+    const moving = leavingFor(own, tempDir("move-"), "home/join", botId);
+    expect(programs()).toHaveLength(count + 1);
+    expect(read).not.toHaveBeenCalled();
+    expect(record.view((state) => state.bot(botId)?.failure)).toBe("missing");
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    expect(await moving).toMatchObject({ folder: join(botsRoot, botId) });
+    expect(read).toHaveBeenCalledOnce();
+    expect(record.view((state) => state.bot(botId)?.failure)).toBeNull();
+  });
 
   it("#2112: passes a name with spaces and Unicode as one word and checks the reply", async () => {
     const name = "Caf\u00e9 orders (new)";

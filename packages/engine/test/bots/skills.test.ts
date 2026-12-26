@@ -137,7 +137,7 @@ const ALLOWED_IMPORTS: Record<string, string[]> = {
   "node:path": ["isAbsolute", "join", "resolve"],
   "./files.ts": ["BotError", "codeOf", "isOwnName"],
   "./junctions.ts": ["makeJunctions", "type Lacking", "type LinkFrom", "type Made", "type SeenId"],
-  "./scan.ts": ["scanPlaces", "scanPlacesSync", "type LinkRead", "type PlaceRead"],
+  "./scan.ts": ["scanPlaces", "type LinkRead", "type PlaceRead"],
 };
 
 /**
@@ -309,9 +309,9 @@ function scanHelperSource(source: string): string[] {
 
 const SCAN = readFileSync(new URL("../../src/bots/scan.ts", import.meta.url), "utf8");
 
-/** What the places script's code may import: two ways to start a program, a real path, a join. */
+/** What the places script's code may import: one way to start a program, a real path, a join. */
 const SCAN_IMPORTS: Record<string, string[]> = {
-  "node:child_process": ["spawn", "spawnSync"],
+  "node:child_process": ["spawn"],
   "node:fs": ["realpathSync"],
   "node:path": ["join"],
   "./junctions.ts": ["type SeenId"],
@@ -345,7 +345,7 @@ function scanPlacesSource(source: string): string[] {
     args.replace(/\s+/g, " "),
   );
   const start = "path, ARGS, { env: { SystemRoot: root, CLAWTRATE_SKILL_BOT: bot },";
-  if (starts.length !== 2 || !starts.every((args) => args.startsWith(start))) {
+  if (starts.length !== 1 || !starts.every((args) => args.startsWith(start))) {
     problems.push(`starts: ${starts.join(" | ")}`);
   }
   if (!flat.includes('join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")')) {

@@ -2066,7 +2066,7 @@ export function startWork(options: WorkOptions): Work {
       const { own, parent, key, takes } = movingTo();
       for (const botId of botIds) {
         try {
-          leavingFor(own, parent, key, botId, ...takes);
+          await leavingFor(own, parent, key, botId, ...takes);
         } catch (error) {
           if (error instanceof MoveRefused) return { botId, reason: error.message };
           throw error;

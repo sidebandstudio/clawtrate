@@ -357,7 +357,7 @@ export interface OwnBots {
    * Puts back a bot's folder that an earlier try moved into `parent`, where `work` runs the home's
    * bots, without dropping the bot: a bot is only ever dropped by the try that sent all of it.
    */
-  bringBack(botId: string, parent: string): void;
+  bringBack(botId: string, parent: string): void | Promise<void>;
   /**
    * The bot as it goes, or why it can't. `names`: which names of files the home it goes to holds;
    * without it only plain ones, and none that differ only in capitals.
@@ -652,7 +652,7 @@ export function ownBots(options: {
   const look = (botId: string, home: DiskNames | null = PLAIN_NAMES): Leaving | string => {
     const row = record.view((state) => state.bot(botId));
     const dropped = row?.status === "removed" && row.arrivalUnconfirmed;
-    if (row?.status === "failed" && row.failure === "missing") return FOLDER_GONE;
+    if (row?.failure === "missing") return FOLDER_GONE;
     if (row === undefined || !(row.status === "ready" || dropped) || !isOffered(row.agent)) {
       return NOT_OURS;
     }
@@ -830,7 +830,7 @@ export function ownBots(options: {
           return;
         }
       }
-      recheckFolder(record, botsRoot, botId);
+      return recheckFolder(record, botsRoot, botId);
     },
 
     read: look,
@@ -917,7 +917,7 @@ export function ownBots(options: {
 export type Ask = (body: Payload) => Promise<unknown>;
 
 /** One bot as it goes to its home, told as in `moveOut`; refused before anything of it goes. */
-export function leavingFor(
+export async function leavingFor(
   own: OwnBots,
   parent: string,
   joinKey: string,
@@ -926,8 +926,8 @@ export function leavingFor(
   askFirst = false,
   limits: readonly unknown[] = [],
   names?: DiskNames,
-): Leaving {
-  own.bringBack(from, parent);
+): Promise<Leaving> {
+  await own.bringBack(from, parent);
   const leaving = own.read(from, names);
   if (typeof leaving === "string") throw new MoveRefused(leaving);
   // Only the engine it was dropped for holds what came of it: another would take it as removed.
@@ -977,7 +977,16 @@ export async function moveOut(
     compareVersions(homeVersion, "0.2.190") < 0;
   const moved: Moved[] = [];
   for (const from of botIds) {
-    const leaving = leavingFor(own, parent, joinKey, from, weekLimits, askFirst, limits, names);
+    const leaving = await leavingFor(
+      own,
+      parent,
+      joinKey,
+      from,
+      weekLimits,
+      askFirst,
+      limits,
+      names,
+    );
     const key = { from, born: leaving.born };
     const { bot, tasks, dropped } = leaving;
     // Earlier builds kept no join. Ask for the landing by source without giving this home the bot's settings.

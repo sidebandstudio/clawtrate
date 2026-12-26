@@ -40,7 +40,7 @@ import {
 import { isAbsolute, join, resolve } from "node:path";
 import { BotError, codeOf, isOwnName } from "./files.ts";
 import { makeJunctions, type Lacking, type LinkFrom, type Made, type SeenId } from "./junctions.ts";
-import { scanPlaces, scanPlacesSync, type LinkRead, type PlaceRead } from "./scan.ts";
+import { scanPlaces, type LinkRead, type PlaceRead } from "./scan.ts";
 
 /** The two places, inside a bot's folder, where the agents' programs look for its skills. */
 export const SKILL_PLACES = [
@@ -620,29 +620,24 @@ export const isSkillPlace = (parts: readonly string[]): boolean =>
  * where another bot can come to be. A place that cannot be read whole counts, and so does a folder
  * that is not the one `seen`. The places are read through open folders, each held while they are
  * read, with no link followed and nothing written (`scanPlaces`, scan.ts), so no folder put in the
- * place of one, or of a folder above it, can turn the read to another. The engine waits for it.
+ * place of one, or of a folder above it, can turn the read to another.
  */
-export function carriesLinksOutSync(folder: string, moving: boolean, seen?: SeenId): boolean {
-  const home = resolve(folder);
-  const top = topAt(home);
-  if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
-    return true;
-  }
-  return judged(home, moving, scanPlacesSync(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1));
-}
-
-/** As `carriesLinksOutSync`, but the engine goes on with its other work while the places are read. */
 export async function carriesLinksOut(
   folder: string,
   moving: boolean,
   seen?: SeenId,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const home = resolve(folder);
   const top = topAt(home);
   if (top === undefined || (seen !== undefined && (top.dev !== seen.dev || top.ino !== seen.ino))) {
     return true;
   }
-  return judged(home, moving, await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1));
+  return judged(
+    home,
+    moving,
+    await scanPlaces(home, top, SKILL_PLACES, PLACE_ENTRIES_MAX + 1, signal),
+  );
 }
 
 /** Whether the places of the folder `home`, as they were read, carry a link out of it. */

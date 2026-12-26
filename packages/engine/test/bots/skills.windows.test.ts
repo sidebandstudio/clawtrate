@@ -951,7 +951,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     ]);
   });
 
-  it("at start writes nothing in a found folder it holds back for a link out of it, though it lacks the engine's files", () => {
+  it("at start writes nothing in a found folder it holds back for a link out of it, though it lacks the engine's files", async () => {
     const { root, id, folder, outside } = setUp(["alpha"]);
     // A junction out of the folder where the agent's program looks, no CLAUDE.md, and its bot.json
     // as a person saved it: a repair would write both.
@@ -968,7 +968,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     const was = [contentsOf(folder), entryOf(join(folder, "bot.json"))];
     const record = testRecord();
     for (let start = 0; start < 2; start++) {
-      checkBots({ record, botsRoot: root });
+      await checkBots({ record, botsRoot: root });
       expect(record.shell().bots.map((bot) => bot.id)).not.toContain(id);
       expect([contentsOf(folder), entryOf(join(folder, "bot.json"))]).toEqual(was);
       expect(readFileSync(join(folder, "bot.json")).equals(bytes)).toBe(true);
@@ -979,7 +979,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
   // by its path, the place, or the folder above it, is swapped for a junction to a folder with no
   // links in it, whose listing would hide the link out.
   for (const swapped of [".claude/skills", ".claude"] as const) {
-    it(`at start holds back a folder with a link out of it, though ${swapped} is swapped for a junction as its place is read`, () => {
+    it(`at start holds back a folder with a link out of it, though ${swapped} is swapped for a junction as its place is read`, async () => {
       const { root, id, folder, outside } = setUp(["alpha"]);
       const place = join(folder, ".claude", "skills");
       mkdirSync(place, { recursive: true });
@@ -999,7 +999,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
         if (at === place && !existsSync(`${path}-away`)) swapForJunction(path, clean);
       };
       const record = testRecord();
-      checkBots({ record, botsRoot: root });
+      await checkBots({ record, botsRoot: root });
       hooks.opendir = null;
       const adopted = record.shell().bots.some((bot) => bot.id === id);
       if (existsSync(`${path}-away`)) {
@@ -1089,7 +1089,7 @@ describe.runIf(process.platform === "win32")("a bot's skills on Windows, links r
     writeFileSync(join(folder, ".claude", "skills", "made", "SKILL.md"), "the agent's");
     const before = contentsOf(folder);
     const record = testRecord();
-    checkBots({ record, botsRoot: root });
+    await checkBots({ record, botsRoot: root });
     expect(record.shell().bots.map((bot) => bot.id)).toContain(id);
     expect(contentsOf(folder)).toEqual(before);
   });

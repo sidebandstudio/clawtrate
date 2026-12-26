@@ -31,7 +31,7 @@ import {
   type Shell,
 } from "../../src/index.ts";
 import * as scan from "../../src/bots/scan.ts";
-import { carriesLinksOutSync } from "../../src/bots/skills.ts";
+import { carriesLinksOut } from "../../src/bots/skills.ts";
 import { recordPath, testRecord } from "../helpers.ts";
 import { owner, serve, type Frame } from "../socket.ts";
 
@@ -164,7 +164,7 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
     mkdirSync(dirname(link), { recursive: true });
     symlinkSync(tempDir("elsewhere-"), link, "junction");
     const before = everyEntry(folder);
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle(botId)).toMatchObject({ failure: "missing" });
     expect(await check()).toMatchObject({ ok: false, reason: missing.reason });
     expect(await e.settle(botId)).toMatchObject({ failure: "missing" });
@@ -228,7 +228,7 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
     const before = everyEntry(folder);
     const kept = row();
     // A restart before the queued writes must not repair this folder first.
-    checkBots({ record, botsRoot });
+    await checkBots({ record, botsRoot });
     const edit = botCallers({ record, botsRoot })["bot.file.write"]!;
     expect(edit({ botId, name: "USER.md", text: "New", hash: null })).toEqual({
       refused: "No such bot.",
@@ -260,13 +260,13 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
     writeFileSync(join(copy, "skills", "alpha", "SKILL.md"), "# the copy's alpha\n");
     // Held at each start while it carries them.
     for (let start = 0; start < 2; start++) {
-      checkBots({ record: e.record, botsRoot: e.root });
+      await checkBots({ record: e.record, botsRoot: e.root });
       expect(await e.settle("notes-2")).toBeUndefined();
     }
     for (const place of [".claude", ".agents"]) {
       rmdirSync(join(copy, place, "skills", "alpha"));
     }
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("notes-2")).toMatchObject({ status: "ready" });
     await e.command("bot.restore", { botId: "notes" });
     expect(await e.settle("notes")).toMatchObject({ status: "ready" });
@@ -335,17 +335,17 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
       kinds: ["dir", "dir"],
     };
     const read = vi
-      .spyOn(scan, "scanPlacesSync")
-      .mockReturnValueOnce([{ state: "read", links: [relativeLink] }, { state: "none" }]);
+      .spyOn(scan, "scanPlaces")
+      .mockResolvedValueOnce([{ state: "read", links: [relativeLink] }, { state: "none" }]);
     try {
-      expect(carriesLinksOutSync(copy, true)).toBe(true);
+      expect(await carriesLinksOut(copy, true)).toBe(true);
       expect(read).toHaveBeenCalledOnce();
     } finally {
       read.mockRestore();
     }
     const asWas = (path: string) => [readlinkSync(path), lstatSync(path, { bigint: true }).ino];
     const was = asWas(link);
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     // Moved to a new id, the link would lead into the first bot's skills once it is back.
     expect(await e.settle("notes-2")).toBeUndefined();
     expect(asWas(link)).toEqual(was);
@@ -379,7 +379,7 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
     const entries = () =>
       ["via", ".claude/skills/alpha"].map((path) => readlinkSync(join(folder, path)));
     const was = entries();
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("found")).toBeUndefined();
     expect(entries()).toEqual(was);
     expect(readdirSync(elsewhere)).toEqual(["skills"]);
@@ -388,7 +388,7 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
     );
     // Its person takes the junction on the way out: then it is taken in, as it is.
     rmdirSync(join(folder, "via"));
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("found")).toMatchObject({ status: "ready" });
   });
 
@@ -421,7 +421,7 @@ describe.runIf(process.platform === "win32")("a bot's skill links when its folde
       writeFileSync(join(copy, "skills", "alpha", "SKILL.md"), "# the replacement's alpha\n");
       was = asWas(link);
     };
-    checkBots({ record: e.record, botsRoot: e.root });
+    await checkBots({ record: e.record, botsRoot: e.root });
     expect(await e.settle("notes-2")).toMatchObject({ status: "failed" });
     // Neither folder was moved or written.
     expect(asWas(link)).toEqual(was);

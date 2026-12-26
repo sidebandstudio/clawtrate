@@ -98,11 +98,11 @@ describe("a bot missing its folder", () => {
       const file = join(folder, "CLAUDE.md");
       putBack(botsRoot, true);
       unlinkSync(file);
-      const scan = vi.spyOn(skills, "carriesLinksOutSync").mockReturnValue(true);
+      const scan = vi.spyOn(skills, "carriesLinksOut").mockResolvedValue(true);
       onTestFinished(() => void scan.mockRestore());
       vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
       onTestFinished(() => void vi.unstubAllGlobals());
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       expect(row()).toMatchObject({ ...missing, pending: 1 });
       expect(existsSync(file)).toBe(false);
       expect(scan).not.toHaveBeenCalled();
@@ -116,19 +116,19 @@ describe("a bot missing its folder", () => {
       renameSync(folder, aside);
       putBack(botsRoot, false);
       unlinkSync(file);
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       expect(row()?.failure).toBe("missing");
       expect(existsSync(file)).toBe(false);
       renameSync(folder, join(botsRoot, ".other"));
       renameSync(aside, folder);
       if (platform === "win32") {
-        checkBots({ record, botsRoot });
+        await checkBots({ record, botsRoot });
         expect(row()).toMatchObject(missing);
         expect(existsSync(file)).toBe(false);
         expect(scan).toHaveBeenCalledOnce();
-        scan.mockReturnValue(false);
+        scan.mockResolvedValue(false);
       }
-      checkBots({ record, botsRoot });
+      await checkBots({ record, botsRoot });
       expect(row()).toMatchObject({ status: "ready", failure: null, model: "newer" });
       expect(existsSync(file)).toBe(true);
       expect(scan).toHaveBeenCalledTimes(platform === "win32" ? 2 : 0);

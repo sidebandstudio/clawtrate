@@ -1931,11 +1931,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.check"(state, command, newId) {
     const found = command.payload.found as Bot[];
     const present = new Set(command.payload.present as string[]);
+    // Windows checks some folders later. Their answers must never settle another bot's row.
+    const deferred = new Set(command.payload.deferred as string[] | undefined);
+    const checked = command.payload.checked;
     const unknown = new Map(found.map((bot) => [bot.id, bot]));
     const reserved = new Set<string>();
     const events: NewEvent[] = [];
     const effects: NewEffect[] = [];
     for (const row of state.bots()) {
+      if (deferred.has(row.id) || (checked !== undefined && row.id !== checked)) continue;
       const bot = unknown.get(row.id);
       unknown.delete(row.id);
       if (state.botWorkWaiting(row.id)) {
