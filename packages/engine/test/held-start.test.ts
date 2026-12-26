@@ -908,7 +908,7 @@ describe("three failed starts whose copy is gone", () => {
       });
       const { words, json } = await statusSaid(home);
       expect(words).toBe(
-        "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for 2.0.0, and the version before can't read it. The last failure: it ended before it said why. To try again once the cause is fixed, run `clawtrate-engine service install`. If it still can't start, install a newer version once there is one.\n",
+        "The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for 2.0.0, and the version before can't read it. The last failure: it ended before it said why. To try again once the cause is fixed, run `clawtrate-engine service install`.\n",
       );
       expect(json.held).toMatchObject({ why: "failing", copyGone: true });
       await held.close();
@@ -929,6 +929,41 @@ describe("three failed starts whose copy is gone", () => {
       expect(readAttempt(home)).toBeUndefined();
     });
   }
+
+  it("#5673: a start outside the service can still suggest a newer version when the copy is gone", async () => {
+    const { home } = oldHome();
+    both(home, endedStarts(home));
+    const held = await startEngine(options(home, { clock: manualClock() }));
+    onTestFinished(() => held.close());
+    const { words } = await statusSaid(home);
+    expect(words).toContain("install a newer version once there is one");
+    expect(words).not.toMatch(/service install|update --back/);
+  });
+
+  it("#5673: another version keeps the way back when only the copy's visible name was removed", () => {
+    const { home, record, before } = oldHome();
+    const made = endedStarts(home);
+    rmSync(join(home, made.copy));
+    const later = openForStart(home, { version: "2.0.1", now: 8 });
+    later.db.close();
+    later.lock.release();
+    expect(later.mode).toBe("closed");
+    expect(readAttempt(home)).toEqual({ ...made, version: "2.0.1", failures: 1 });
+    expect(markAt(record)).toBe(BEFORE);
+    expect(lstatSync(join(home, made.copy)).ino).toBe(lstatSync(join(home, made.copyLink!)).ino);
+    expect(backAt(home, { version: "1.0.0", reads: BEFORE, now: 9 })).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+  });
+
+  it("#5673: the previous version restores the record with only the copy's private name left", () => {
+    const { home, record, before } = oldHome();
+    const made = endedStarts(home);
+    writeSwitch({ from: "1.0.0", to: "2.0.0", kept: undefined, home, schema: BEFORE });
+    rmSync(join(home, made.copy));
+    expect(backAt(home, { version: "1.0.0", reads: BEFORE, now: 8 })).toBe("restored");
+    expect(rowsAt(record)).toEqual(before);
+    expect(readSwitch(home)).toBeUndefined();
+  });
 
   it("#5640: puts the record back from a copy only whose own name was removed", async () => {
     const { home, record, before } = oldHome();

@@ -342,10 +342,10 @@ export function isCopyOf(home: string, name: string, link: string): boolean {
  * Gives the copy `name` its own name again when only that is gone, as when somebody removed it: the
  * file made is still there by its private second name `link`, untouched. Never over another file.
  */
-function nameAgain(home: string, name: string, link: string): void {
+export function nameAgain(home: string, name: string, link: string): void {
+  if (!ofForm(name, "copy") || exists(join(home, name))) return;
   const list = readWritten(home);
-  if (!paired(list, name, link) || !ofForm(name, "copy")) return;
-  if (!listedMade(home, link, "link", list)) return;
+  if (!paired(list, name, link) || !listedMade(home, link, "link", list)) return;
   try {
     linkSync(join(home, link), join(home, name));
   } catch {

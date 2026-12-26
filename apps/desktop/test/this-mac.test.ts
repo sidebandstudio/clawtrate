@@ -2794,6 +2794,16 @@ describe("starting and updating this Mac's background engine", () => {
     expect(ran()).toEqual([]);
   });
 
+  it("#5673: when the copy is gone, the Mac offers no way back and never says the data was restored", async () => {
+    const { here, now, ran } = await heldClosed(mac());
+    const shown = drawn(here);
+    Object.assign(now.said, { copyGone: true });
+    expect(await here.press.back(shown, "1.9.0")).toEqual({ kind: "changed" });
+    expect(here.shown()).toEqual({ state: "held", version: "2.0.0", app: "on" });
+    expect(await here.press.back(drawn(here), null)).toMatchObject({ kind: "refused" });
+    expect(ran()).toEqual([]);
+  });
+
   it("#4124: with no version kept that can be named, the page names none, and Go back still asks", async () => {
     const at = mac();
     const { here, program, ran } = await heldClosed(at, { kept: null });

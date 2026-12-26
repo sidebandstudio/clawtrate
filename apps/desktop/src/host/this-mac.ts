@@ -106,7 +106,7 @@ export type HereEngine =
   /** Starting, or settling after an update: it opens by itself. */
   | { state: "starting"; version: string | null }
   /** Closed to apps after an update that failed; `no-copy`: it couldn't copy its record first. */
-  | { state: "held"; version: string | null; why: "failing" | "no-copy" | null }
+  | { state: "held"; version: string | null; why: "failing" | "no-copy" | "copy-gone" | null }
   /**
    * The app joined one before, and nothing listens now: installed, but stopped. `service`: whether
    * this Mac has the service that starts it at login. `launcher`: whether Start can work, with the
@@ -437,7 +437,9 @@ function shownOf(
   if (engine.state === "none") return undefined;
   const shown: BackgroundEngine = { state: engine.state, app: on ? "on" : "beside" };
   if ("version" in engine && engine.version !== null) shown.version = engine.version;
-  if (engine.state === "held" && engine.why !== null) shown.why = engine.why;
+  // "failing" says the data was restored. Without the copy, show only the restart instructions.
+  if (engine.state === "held" && engine.why !== null && engine.why !== "copy-gone")
+    shown.why = engine.why;
   if (engine.state === "open") shown.sharing = engine.sharing;
   if (engine.state === "stopped") {
     shown.service = engine.service;
@@ -465,6 +467,7 @@ function closedAs(answer: ControlAnswer): Look {
     case "settling":
       return { state: "starting", version };
     case "held": {
+      if (answer.copyGone === true) return { state: "held", version, why: "copy-gone" };
       const { why } = answer;
       return { state: "held", version, why: why === "failing" || why === "no-copy" ? why : null };
     }
@@ -1056,7 +1059,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
     const found = await lookAt(home, platform, lookMs);
     const launcher = program.there();
     const service = program.service();
-    const updates = launcher && service === "own";
+    const installed = launcher && service === "own";
+    const updates = installed && !(found.state === "held" && found.why === "copy-gone");
     has = { updates, kept: updates && found.state === "held" ? program.kept() : null };
     const known = engineId ?? notes.latest()?.engineId ?? null;
     if (found.state === "none")
@@ -1088,7 +1092,7 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       if (failed && !NOT_LATER.has(failed.why!)) update = failed;
     }
     // One begun by an earlier start of Clawtrate, or by hand.
-    if (has.updates && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
+    if (installed && !updating() && UPDATES_OVER.has(status.engine.state) && program.updating())
       follow(null);
     tell();
     return { found, known };

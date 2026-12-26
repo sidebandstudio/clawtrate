@@ -39,6 +39,7 @@ import {
   copyWith,
   isCopyOf,
   isOwnCopy,
+  nameAgain,
   RECORD,
   isFull,
   type Needed,
@@ -542,11 +543,12 @@ export function openForStart(home: string, options: StartOpen): Opened {
   }
 }
 
-/** Whether the copy `attempt` names is still the very file it made. */
-const ownCopy = (home: string, attempt: Attempt): boolean =>
-  isOwnCopy(home, attempt.copy) &&
-  attempt.copyLink !== undefined &&
-  isCopyOf(home, attempt.copy, attempt.copyLink);
+/** Recover a lost name before deciding whether this start can still use the original copy. */
+function ownCopy(home: string, { copy, copyLink }: Attempt): boolean {
+  if (copyLink === undefined) return false;
+  nameAgain(home, copy, copyLink);
+  return isOwnCopy(home, copy) && isCopyOf(home, copy, copyLink);
+}
 
 function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
