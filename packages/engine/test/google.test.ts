@@ -13,6 +13,7 @@ import {
   EARLY_GOOGLE_FILE,
   earlyGoogle,
   googleConfiguration,
+  hasLoginKeychain,
   macKeychain,
 } from "../src/connections/mac.ts";
 import { googleAccounts, offeredGroups, type GoogleOptions } from "../src/connections/accounts.ts";
@@ -912,20 +913,24 @@ it("#3633: cancelling while the handover question is open releases the listener 
 it("#3633: the Mac store uses one entry per connection and clears its transfer buffers", async () => {
   const entries = new Map<string, Buffer>();
   const transfers: Buffer[] = [];
-  const store = macKeychain(() => ({
-    item(action, id, data) {
-      if (action === 1 && data) {
-        transfers.push(data);
-        entries.set(id, Buffer.from(data));
-      } else if (action === 2) entries.delete(id);
-      else if (entries.has(id)) {
-        const copy = Buffer.from(entries.get(id)!);
-        transfers.push(copy);
-        return copy;
-      }
-      return undefined;
-    },
-  }));
+  let searched = true;
+  const store = macKeychain(
+    () => ({
+      item(action, id, data) {
+        if (action === 1 && data) {
+          transfers.push(data);
+          entries.set(id, Buffer.from(data));
+        } else if (action === 2) entries.delete(id);
+        else if (entries.has(id)) {
+          const copy = Buffer.from(entries.get(id)!);
+          transfers.push(copy);
+          return copy;
+        }
+        return undefined;
+      },
+    }),
+    async () => searched,
+  );
   const s = await setup();
   await s.sign();
   const id = s.current().id;
@@ -937,6 +942,24 @@ it("#3633: the Mac store uses one entry per connection and clears its transfer b
   expect(transfers.every((data) => data.every((byte) => byte === 0))).toBe(true);
   await store.delete(id);
   expect(entries.size).toBe(0);
+  // Where the login keychain isn't searched, one that isn't found may be there all the same.
+  searched = false;
+  await expect(store.get(id)).rejects.toThrow();
+});
+
+const SYSTEM_KEYCHAIN = "/Library/Keychains/System.keychain";
+it.each([
+  [true, ["/Volumes/Homes/someone/Library/Keychains/login.keychain-db", SYSTEM_KEYCHAIN]],
+  [true, ["/Volumes/Homes/someone/Library/Keychains/login.keychain"]],
+  [false, [SYSTEM_KEYCHAIN]],
+  // A copy kept elsewhere, an older one, and another person's.
+  [false, ["/Volumes/Archive/login.keychain-db"]],
+  [false, ["/Volumes/Homes/someone/Library/Keychains/login.keychain-old"]],
+  [false, ["/Volumes/Homes/another/Library/Keychains/login.keychain-db"]],
+  [false, []],
+])("#5940: whether the person's login keychain is searched is %s for %j", (has, paths) => {
+  const list = paths.map((path) => `    "${path}"\n`).join("");
+  expect(hasLoginKeychain(list, "/Volumes/Homes/someone")).toBe(has);
 });
 
 /** The welcome `peer` gets for a hello with `credential`. */
@@ -2540,6 +2563,28 @@ it("#4249: a sign-in from another client id that the keychain couldn't read at t
   expect(s.current().state).toBe("connected");
   await expect(accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
   expect(s.current().state).toBe("needs-reconnect");
+  expect(s.fake.paths).toHaveLength(asked);
+});
+
+it("#5940: an account whose sign-in is gone at a start needs signing in again, and one the keychain can't read stays", async () => {
+  const s = await setup();
+  await s.sign();
+  expect(s.grant("read")).toBe("accepted");
+  const before = s.current();
+  const { id, scopes } = before;
+  const asked = s.fake.paths.length;
+  const get = vi.spyOn(s.keychain, "get").mockRejectedValueOnce(new Error("locked"));
+  const locked = await startedWith(s, s.google);
+  await vi.waitFor(() => expect(get).toHaveBeenCalledOnce());
+  await locked.accounts.close();
+  expect(s.current()).toEqual(before);
+
+  await s.keychain.delete(id);
+  const accounts = googleAccounts(s.record, s.google);
+  onTestFinished(accounts.close);
+  await vi.waitFor(() => expect(s.current().state).toBe("needs-reconnect"));
+  expect(s.current()).toMatchObject({ id, scopes, grants: [] });
+  await expect(accounts.use!.access(id, new AbortController().signal)).rejects.toThrow();
   expect(s.fake.paths).toHaveLength(asked);
 });
 
