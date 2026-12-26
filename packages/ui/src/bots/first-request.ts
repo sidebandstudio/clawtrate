@@ -237,8 +237,25 @@ export const isSuggested = (kept: unknown): boolean =>
   (kept as { draft?: { suggested?: unknown } } | null)?.draft?.suggested !== undefined;
 
 /** New bot is opened from a bot's suggestion, filled in; a draft of the person's own is put by. */
-export function openSuggested({ name, job, proposal, on }: SuggestedBot): void {
-  takeUp({ draft: { name, job, suggested: { proposal, on } }, step: "look" });
+export function openSuggested(suggested: SuggestedBot): void {
+  const { name, job } = suggested;
+  const key = suggestedKey(suggested);
+  const words = recall<TypedBot>(key);
+  remember(key, null);
+  takeUp({ draft: { name, job, ...words, suggested }, step: "look" });
+}
+
+const suggestedKey = ({ on, proposal }: SuggestedBot) =>
+  JSON.stringify(["suggested-bot", on, proposal.messageId, proposal.proposalId]);
+
+/** A forced close puts just the words with the card, leaving New bot free for its own draft. */
+export function leaveSuggestion(card: SuggestedBot): void {
+  const kept = recall<{ draft: TypedBot & { suggested?: SuggestedBot } }>(DRAFT);
+  if (kept?.draft.suggested !== card) return;
+  const { name, job, request = "" } = kept.draft;
+  if (name !== card.name || job !== card.job || request !== "")
+    remember(suggestedKey(card), { name, job, request });
+  remember(DRAFT, null);
 }
 
 /** New bot's draft as it opens on the engine `on`, the computer `homeId`, with those `bots`. */

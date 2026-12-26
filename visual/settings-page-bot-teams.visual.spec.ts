@@ -167,6 +167,7 @@ for (const [size, theme] of [
       await expect(sheet.getByRole("textbox")).toHaveValue(/^Find listings/);
       await shot(page, "describe");
       await sheet.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "Discard", exact: true }).click();
       await expect(sheet).toHaveCount(0);
       await expect(settings.getByTestId("describe-team")).toBeFocused();
     });
@@ -248,6 +249,47 @@ test.describe("bot teams, one size", () => {
       ),
     ).toBeVisible();
     await picture(page, "settings-bot-teams-apart-dark-1440.png");
+  });
+
+  test("#5912: cancelling discard keeps a team's goal and roles on the same step in New and Edit", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    const sheet = page.getByTestId("bot-team-sheet");
+    for (const kind of ["new-team", "edit-team"]) {
+      await settings.getByTestId(kind).click();
+      if (kind === "new-team") {
+        await sheet.getByLabel("Team name").fill("Garden");
+        for (const name of ["Otto", "Pip"]) await sheet.getByRole("checkbox", { name }).check();
+      }
+      await sheet.getByLabel("Shared goal").fill("Plan the garden");
+      await sheet.getByRole("button", { name: "Set roles" }).click();
+      const role = sheet.getByRole("textbox", { name: "Otto" });
+      await role.fill("Choose plants");
+      await page.keyboard.press("Escape");
+      await page.getByRole("button", { name: "Keep editing" }).click();
+      await expect(role).toHaveValue("Choose plants");
+      await sheet.getByRole("button", { name: "Back" }).click();
+      await expect(sheet.getByLabel("Shared goal")).toHaveValue("Plan the garden");
+      await sheet.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "Discard", exact: true }).click();
+      await expect(sheet).toHaveCount(0);
+    }
+  });
+
+  test("#5912: closing Describe a team asks before dropping the description", async ({ page }) => {
+    const settings = await open(page, "dark", "one");
+    await settings.getByTestId("describe-team").click();
+    const sheet = page.getByTestId("describe-team-sheet");
+    const goal = sheet.getByLabel("What should they do together?");
+    await goal.fill("Find a flat");
+    await sheet.getByRole("button", { name: "Close" }).click();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(goal).toHaveValue("Find a flat");
+    await sheet.getByRole("button", { name: "Cancel" }).click();
+    await page.getByRole("button", { name: "Discard", exact: true }).click();
+    await settings.getByTestId("describe-team").click();
+    await expect(goal).toHaveValue("");
   });
 
   test("#4322: a lead that asks first is said on the page and where the lead is chosen", async ({
