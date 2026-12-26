@@ -17,13 +17,14 @@ import { createAttached } from "../src/attached.ts";
 import { NavBarScreen, type NavBarScreenValue } from "../src/components/NavBar.tsx";
 import { FirstBot } from "../src/screens/FirstBot.tsx";
 import { StarterCard } from "../src/components/StarterCard.tsx";
-import { createDrafts } from "../src/drafts.ts";
+import { createDrafts, draftKey } from "../src/drafts.ts";
 import { useFirstBot } from "../src/presentation/first-bot.ts";
 import { randomLook } from "../src/presentation/new-bot.ts";
 import { createSetupAsks } from "../src/setup-asks.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
 import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
+import { memoryStorage } from "./fixtures/waits.ts";
 
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
@@ -103,15 +104,13 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
       })),
     },
   };
-  const drafts = createDrafts({
-    get: async () => null,
-    set: async () => {},
-    delete: async () => {},
-  });
+  const read = () => state;
+  const storage = memoryStorage();
+  // As the app's: following the client's state, so a message that went is no longer kept.
+  const drafts = createDrafts(storage, { get: read, subscribe: () => () => {} });
   await drafts.ready;
   const key = drafts.place(state.connection, "first-bot").key;
 
-  const read = () => state;
   const failed = new Set<string>();
   const bot = (id: string) => {
     const listed = state.bots.find((each) => each.id === id);
@@ -202,7 +201,17 @@ async function phone(providers = ["codex"], gatewayId = "garden", bar?: NavBarSc
     submit: () => press("send"),
     words: () => drafts.get(key),
     ask: () => asks.forTask(botMainConversation("juniper", undefined), state),
+    drafts,
+    storage,
   };
+}
+
+/** iOS ends the app: the next launch's drafts, over a copy of what `storage` kept by then. */
+async function relaunch(storage: ReturnType<typeof memoryStorage>) {
+  const kept = memoryStorage(Object.fromEntries(storage.data));
+  const drafts = createDrafts(kept);
+  await drafts.ready;
+  return { drafts, kept };
 }
 
 it("F-005: only a current empty engine roster with manage access offers a first bot", async () => {
@@ -418,6 +427,51 @@ it("F-005: one Send makes the bot once, then a refusal leaves the person's messa
   expect(p.send.mock.calls.slice(1).map(([c]) => c)).toEqual(
     [1, 2].map(() => expect.objectContaining({ type: "sendSetupMessage", text })),
   );
+});
+
+it("#5927: a first message not in its chat yet when iOS ends the app comes back once to the bot's main chat box", async () => {
+  const p = await phone();
+  await p.submit();
+  expect(p.words()).toBe("");
+  expect(p.ask()).toMatchObject({ state: "send", firstMessage: text });
+  const box = draftKey(p.read().connection, botMainConversation("juniper", undefined).key);
+  // iOS ends the app before the main chat has loaded and sent it.
+  const back = await relaunch(p.storage);
+  expect(back.drafts.get(box)).toBe(text);
+  expect(back.drafts.returned(box)).toBe(true);
+  // Once: the launch after that has it as the box's draft, not twice.
+  expect((await relaunch(back.kept)).drafts.get(box)).toBe(text);
+
+  // Refused, it is offered again in the chat, and still kept.
+  p.send.mockRejectedValueOnce(new Error("Refused"));
+  await p.ask()!.ask();
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe(text);
+  // In the chat, nothing of it comes back.
+  await p.ask()!.ask();
+  expect(p.ask()).toBeNull();
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe("");
+});
+
+it("#5927: words typed in the bot's main chat before its first message is offered there stay in its box, after it", async () => {
+  const p = await phone();
+  const { connection, discovery } = p.read();
+  p.send.mockRejectedValueOnce(new OutcomeUnknownError(undefined, ["juniper"]));
+  await p.submit();
+  await p.revise({
+    connection: { ...connection, status: "disconnected" },
+    bots: [plainBot("juniper", "Juniper")],
+  });
+  await p.revise({ connection: { ...connection, connectedAt: 4 } });
+  // Listed before this connection's bot list is read: its main chat can be written in meanwhile.
+  const box = draftKey(connection, botMainConversation("juniper", undefined).key);
+  p.drafts.set(box, "And the logs.");
+  await p.revise({
+    discovery: { ...discovery, botsRead: { ...discovery.botsRead!, connectedAt: 4 } },
+  });
+  expect(p.ask()).toMatchObject({ state: "unasked", firstMessage: text });
+  expect(p.drafts.get(box)).toBe("And the logs.");
+  expect((await relaunch(p.storage)).drafts.get(box)).toBe(`${text}\nAnd the logs.`);
 });
 
 it("F-714: starters begin unticked, run in order on the first subscription, and retry only the failed row", async () => {

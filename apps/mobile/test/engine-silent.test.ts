@@ -1,12 +1,14 @@
 // The iPhone's own client (`engine.ts`) on a real engine whose connection goes dead but stays open,
 // as after a network change (#5864): it is let go 45 s after the engine's last frame and dialled
 // again, and a message pressed meanwhile goes once more, under its own id, on the next connection.
+// A new task pressed meanwhile is refused then, so New task gives its words back.
 // In the background the app lets go of the socket itself (`away` in runtime.ts): nothing is asked
 // or dialled then, and back in front it dials once. Every name is made up.
 import { randomUUID } from "node:crypto";
-import { AttachmentStore } from "@clawtrate/core";
+import { AttachmentStore, unansweredSend } from "@clawtrate/core";
 import type * as EngineClient from "@clawtrate/engine-client";
 import {
+  NOT_CONNECTED,
   PING_AFTER_MS,
   RETRY_FIRST_MS,
   RETRY_MAX_MS,
@@ -46,7 +48,8 @@ async function phoneOn(turns: Parameters<typeof engine>[0]) {
   const started = await engine(turns);
   const clock = manualClock();
   time.clock = clock;
-  const line = { dead: false };
+  /** `deaf`: what the phone sends still reaches the engine, and nothing comes back. */
+  const line = { dead: false, deaf: false };
   /** What the client sent on each socket it opened. */
   const sockets: Frame[][] = [];
   const open = (url: string): EngineSocket => {
@@ -69,7 +72,7 @@ async function phoneOn(turns: Parameters<typeof engine>[0]) {
     };
     socket.onopen = (event) => shown.onopen?.(event as never);
     socket.onmessage = (event) => {
-      if (!line.dead) shown.onmessage?.(event as never);
+      if (!line.dead && !line.deaf) shown.onmessage?.(event as never);
     };
     socket.onclose = (event) => shown.onclose?.(event as never);
     socket.onerror = (event) => shown.onerror?.(event as never);
@@ -96,6 +99,21 @@ async function pass(phone: Phone, total: number) {
   }
 }
 
+/** Ada, a bot on the phone's engine. */
+const ada = async (phone: Phone) =>
+  (
+    await phone.session.apply({
+      type: "createBot",
+      name: "Ada",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: stamp(phone.engine),
+    })
+  ).botId;
 const status = (phone: Phone) => phone.engine.state.connection.status;
 const connected = (phone: Phone) =>
   until(phone.engine, (state) => state.connection.status === "connected");
@@ -109,17 +127,7 @@ const sends = (phone: Phone, text: string) =>
 describe("the iPhone on a connection that goes dead but stays open", () => {
   it("#5864: lets it go 45 s after the engine's last frame, dials again, and a message pressed meanwhile goes once more", async () => {
     const phone = await phoneOn([[{ type: "say", pieces: ["Hello."] }], []]);
-    const { botId } = await phone.session.apply({
-      type: "createBot",
-      name: "Ada",
-      avatar: null,
-      account: null,
-      provider: "codex",
-      model: "",
-      effort: null,
-      job: "Helps with the garden.",
-      stamp: stamp(phone.engine),
-    });
+    const botId = await ada(phone);
     const { key } = await phone.session.apply({
       type: "createTask",
       botId,
@@ -156,6 +164,39 @@ describe("the iPhone on a connection that goes dead but stays open", () => {
     const [first, again] = sends(phone, "Next");
     expect(again).toEqual(first);
   });
+
+  // New task gives a refused Send's words back to its box (composer.test.ts). One that went and
+  // whose answer never came it gives nothing back for, and opens no task: the screen stays blank.
+  it.each([
+    ["it never reaches the engine", "dead"],
+    ["the engine makes it and its answer is lost", "deaf"],
+  ] as const)(
+    "#5864: a new task pressed on it, when %s, is refused once the line is let go, so its words go back to New task's box",
+    async (_, cut) => {
+      const phone = await phoneOn([]);
+      const botId = await ada(phone);
+      phone.line[cut] = true;
+      const ended = phone.session
+        .apply({ type: "createTask", botId, text: "Plan the beds", label: null })
+        .then(
+          () => null,
+          (error: unknown) => error,
+        );
+      const creates = () => phone.sockets.flat().filter((frame) => frame.kind === "task.create");
+      await expect.poll(() => creates().length, { interval: 5 }).toBe(1);
+      await pass(phone, SILENT_MS);
+      expect(status(phone)).toBe("reconnecting");
+      const error = await ended;
+      expect(error).toEqual(new Error(NOT_CONNECTED));
+      expect(unansweredSend(error)).toBe(false);
+
+      phone.line[cut] = false;
+      phone.clock.advance(RETRY_FIRST_MS);
+      await connected(phone);
+      // The words never went: given back, they aren't sent twice.
+      expect(phone.sockets.flat().filter((frame) => frame.kind === "message.send")).toEqual([]);
+    },
+  );
 
   it.each([
     ["on a connection still held", 2 * PING_AFTER_MS],
