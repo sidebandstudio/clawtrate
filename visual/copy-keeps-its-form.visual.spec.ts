@@ -200,11 +200,11 @@ test.describe("copy keeps its form", () => {
     const message = page.locator(".msg-unit .md").filter({ hasText: "Like this:" });
     const picture = message.locator(".md-diagram img");
     await expect(picture).toBeVisible();
-    const { partial, whole } = await picture.evaluate((image) => {
+    const { partial, button, whole } = await picture.evaluate((image) => {
       const md = image.closest("[data-markdown]")!;
-      const copyThrough = (end: Element) => {
+      const copyThrough = (end: Element, start = md) => {
         const range = document.createRange();
-        range.setStart(md, 0);
+        range.setStart(start, 0);
         range.setEndAfter(end);
         const selection = window.getSelection()!;
         selection.removeAllRanges();
@@ -215,14 +215,57 @@ test.describe("copy keeps its form", () => {
         );
         return { plain: data.getData("text/plain"), form: data.getData("text/html") };
       };
-      return { partial: copyThrough(image), whole: copyThrough(md.lastElementChild!) };
+      return {
+        partial: copyThrough(image),
+        button: copyThrough(image, image.closest("figure")!),
+        whole: copyThrough(md.lastElementChild!),
+      };
     });
     const label = "Sequence diagram between Person, App and Gateway";
     expect(partial.plain.trim()).toBe(`Like this:\n\n${label}`);
     expect(partial.form).toBe(`<p>Like this:</p><p>${label}</p>`);
+    expect(button.plain.trim()).toBe(label);
+    expect(button.form).toBe(`<p>${label}</p>`);
     expect(whole.plain).toBe(`Like this:\n\n${label}\nAnd the report:`);
     expect(whole.form).toContain("<pre><code>sequenceDiagram");
     expect(whole.form).not.toContain(label);
+  });
+
+  test("#1633: dragging across just a diagram copies its label and keeps the drag direction", async ({
+    page,
+  }) => {
+    await openFile(page, "artifact-diagram", "deploy-report.md", "markdown");
+    const label = "Pie chart: Disk use";
+    const picture = reader(page).getByRole("img", { name: label, exact: true });
+    await expect(picture).toBeVisible();
+    await picture.evaluate((img) => img.scrollIntoView({ block: "center" }));
+    await settle(page);
+    const { x, y, width, height } = (await picture.boundingBox())!;
+    // Drag backwards from the space on the right into the left half of the picture.
+    await page.mouse.move(x + width + 12, y + height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + width / 4, y + height / 4, { steps: 4 });
+    await page.mouse.up();
+    const copied = await picture.evaluate((img) => {
+      const selection = window.getSelection()!;
+      const backwards = () =>
+        selection.anchorNode === img.parentNode &&
+        selection.anchorOffset === 1 &&
+        selection.focusNode === img.parentNode &&
+        selection.focusOffset === 0;
+      const before = backwards();
+      const data = new DataTransfer();
+      img.dispatchEvent(
+        new ClipboardEvent("copy", { clipboardData: data, bubbles: true, cancelable: true }),
+      );
+      return {
+        before,
+        after: backwards(),
+        plain: data.getData("text/plain"),
+        form: data.getData("text/html"),
+      };
+    });
+    expect(copied).toEqual({ before: true, after: true, plain: label, form: label });
   });
 
   test("F-641: what isn't a plain kind never reaches the clean form: a script, a style, a handler, pictures, a frame, a bad address, a nested table, a direction control", async ({
