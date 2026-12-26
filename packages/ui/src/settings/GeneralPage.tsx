@@ -1,10 +1,10 @@
-// Settings › General: what the bots remember about the person, and how long a reply may run before
-// Clawtrate stops it.
+// Settings › General: what the bots remember about the person, how long a reply may run before
+// Clawtrate stops it, and on Windows whether closing the window keeps Clawtrate running.
 
 import type { MemoryItems } from "@clawtrate/core";
-import { useState } from "react";
-import { useClawtrateState, useCommand } from "../bridge.tsx";
-import { TimerIcon } from "../icons.tsx";
+import { useEffect, useState } from "react";
+import { useBridge, useClawtrateState, useCommand } from "../bridge.tsx";
+import { ScreenIcon, TimerIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { machineName } from "../format.ts";
 import { ABOUT_YOU } from "../memory/memory-groups.ts";
@@ -17,6 +17,7 @@ import {
   SettingsOpenRow,
   SettingsPage,
   SettingsRow,
+  SettingsSwitchRow,
 } from "./parts.tsx";
 import "./GeneralPage.css";
 
@@ -53,7 +54,78 @@ export function GeneralPage({
           <TurnLimitRow announce={announce} />
         </SettingsCard>
       </SettingsGroup>
+      <WindowCloseGroup announce={announce} />
     </SettingsPage>
+  );
+}
+
+export const KEEP_RUNNING = "Keep running when the window closes";
+
+/**
+ * On Windows, whether closing the window puts it away with Clawtrate still running in the
+ * notification area, or quits it (#5498). No group until the host has said which.
+ */
+function WindowCloseGroup({ announce }: { announce: (text: string) => void }) {
+  const closing = useBridge().windowClose;
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    // A read that fails leaves the group out, as for a host with no choice.
+    closing
+      ?.keepsRunning()
+      .then((now) => {
+        if (live) setOn(now);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [closing]);
+  if (!closing || on === null) return null;
+  // A press while the last one is being kept waits for it: the switch keeps the keyboard.
+  const toggle = () => {
+    if (busy) return;
+    setBusy(true);
+    setFailed(false);
+    const asked = !on;
+    void closing
+      .setKeepsRunning(asked)
+      .then((now) => {
+        setOn(now);
+        if (now !== asked) setFailed(true);
+        else
+          announce(
+            now
+              ? "Closing the window keeps Clawtrate running"
+              : "Closing the window quits Clawtrate",
+          );
+      })
+      .catch(() => setFailed(true))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <SettingsGroup heading="Window">
+      <SettingsCard>
+        <SettingsSwitchRow
+          icon={<ScreenIcon />}
+          title={KEEP_RUNNING}
+          line="Clawtrate stays in the notification area, and its notifications still arrive."
+          testId="keep-running"
+          on={on}
+          busy={busy}
+          onToggle={toggle}
+        />
+      </SettingsCard>
+      {failed && (
+        <div className="form-error" role="alert">
+          {on
+            ? "Couldn't save this. Closing the window still keeps Clawtrate running."
+            : "Couldn't save this. Closing the window still quits Clawtrate."}
+        </div>
+      )}
+    </SettingsGroup>
   );
 }
 

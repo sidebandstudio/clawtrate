@@ -837,8 +837,9 @@ export function startNotifications(options: {
   /**
    * One about the app itself, no bot or task: under this device's own switch and quiet hours, and
    * only while no window has the keyboard. What it returns takes it away; null for none shown.
+   * `seen` runs once the system says it showed it: Windows builds a toast later, and may refuse it.
    */
-  const showOwn = (body: string, chosen: () => void): (() => void) | null => {
+  const showOwn = (body: string, chosen: () => void, seen?: () => void): (() => void) | null => {
     if (stopped || !loaded || silent() || options.focused()) return null;
     const id = mac ? `${OWN_ID}${randomUUID()}` : undefined;
     let handle: { close(): void } | null = null;
@@ -864,7 +865,10 @@ export function startNotifications(options: {
         shown: () => {
           made = true;
           if (over) close({ handle, id });
-          else setSystem("on");
+          else {
+            setSystem("on");
+            seen?.();
+          }
         },
         failed: () => {
           done();

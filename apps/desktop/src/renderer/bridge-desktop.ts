@@ -185,5 +185,12 @@ export async function createDesktopBridge(
         open: api.macPermissions.open,
       },
     }),
+    // Kept on until the person turns it off: an answer that isn't false is on.
+    ...(api.windowClose && {
+      windowClose: {
+        keepsRunning: async () => (await api.windowClose!.keepsRunning()) !== false,
+        setKeepsRunning: async (on) => (await api.windowClose!.setKeepsRunning(on)) !== false,
+      },
+    }),
   };
 }

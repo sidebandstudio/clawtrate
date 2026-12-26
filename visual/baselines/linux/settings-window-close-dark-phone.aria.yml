@@ -1,0 +1,20 @@
+- banner
+- status
+- region "General":
+  - button "Back to settings": Settings
+  - heading "General" [level=3]
+  - group "Personalization":
+    - heading "Personalization" [level=4]
+    - button "About you 2 facts": About you What your bots remember across chats. 2 facts
+  - group "Conversation":
+    - heading "Conversation" [level=4]
+    - text: Stop a reply that runs longer than
+    - button "About stopping a long reply"
+    - text: For every bot, whichever device started the reply.
+    - spinbutton "Stop a reply that runs longer than minutes": "50"
+  - group "Window":
+    - heading "Window" [level=4]
+    - text: Keep running when the window closes Clawtrate stays in the notification area, and its notifications still arrive.
+    - switch "Keep running when the window closes" [checked]
+  - status
+- status

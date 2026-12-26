@@ -112,6 +112,8 @@ import { typedOnDisk } from "./typed-on-disk.ts";
 import { idleInstallHold, idleInstallQuit, restartHeld } from "./update/idle-install.ts";
 import { asksForPassword } from "./mac-install.ts";
 import { rememberWindowBounds, windowBounds } from "./window-bounds.ts";
+import { STILL_RUNNING, windowCloseFile, type WindowClose } from "./window-close.ts";
+import { showWindowsTray } from "./windows-tray.ts";
 import {
   readWindowBackground,
   windowBackgroundOf,
@@ -330,9 +332,24 @@ let openAsked = false;
 let quitting = false;
 /**
  * On a Mac the window the person closed is only put away, its page kept as it was (#4760): the
- * same chat and the words not yet sent come back with it. Away, it counts as no window open.
+ * same chat and the words not yet sent come back with it. Away, it counts as no window open. On
+ * Windows too, while Clawtrate keeps running in the notification area (#5498).
  */
 let putAway = false;
+/** Windows takes the taskbar's dot with the window as it hides: this sets it again as it is shown. */
+let overlayAgain: ((win: BrowserWindow) => void) | undefined;
+/** A window's new button may not be on the taskbar yet as it shows, and Windows then drops the dot. */
+const TASKBAR_BUTTON_MS = 1_000;
+/** What closing the window does on Windows, and whether Clawtrate said once that it still runs. */
+let windowClose: WindowClose | undefined;
+/** Takes Clawtrate's icon out of Windows' notification area; set while it is there. */
+let removeTray: (() => void) | undefined;
+/** On Windows, a closed window is put away: the person keeps it so, and the icon is there. */
+const keepsRunning = () =>
+  process.platform === "win32" &&
+  started &&
+  removeTray !== undefined &&
+  windowClose?.keepsRunning() === true;
 /**
  * Told as the window is put away and as it is back: what a closed window ends, and whether its page
  * reads what it holds open. Set once the app has started.
@@ -641,21 +658,27 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     );
   }
   rememberWindowBounds(win, boundsPath);
-  if (process.platform === "darwin") {
+  if (process.platform === "darwin" || process.platform === "win32") {
     // A quit, an update, a start that isn't through, the Mac shutting down and a page that has gone
-    // close it for real.
+    // close it for real, and on Windows a close the person chose to quit. Windows asks about a
+    // sign-out first, and the person can still cancel it: nothing here answers, so Windows ends
+    // Clawtrate only once the session does (#5498).
     win.on("close", (event) => {
       if (quitting || endingSession || !started || win.webContents.isCrashed()) return;
       if (process.env.CLAWTRATE_SCREENSHOT) return;
+      if (process.platform === "win32" && !keepsRunning()) return;
       event.preventDefault();
       putAwayWindow(win);
     });
-    // A page that goes while the window is away is closed with it: the Dock opens a new one.
+    // A page that goes while the window is away is closed with it: the Dock, or the icon in
+    // Windows' notification area, opens a new one.
     win.webContents.on("render-process-gone", () => {
       if (putAway && window === win) win.destroy();
     });
     // Shown in any way, by macOS's own menus too, the window is back.
     win.on("show", cameBack);
+  }
+  if (process.platform === "darwin") {
     win.on("show", menuItem.windowChanged);
     win.on("hide", menuItem.windowChanged);
     win.on("minimize", menuItem.windowChanged);
@@ -667,6 +690,12 @@ function createWindow(hostReady?: Promise<void>): BrowserWindow {
     followCaptionColors(win, initialRow!);
     followMenuKeys(win);
     followFullScreen(win);
+    win.on("show", () => {
+      overlayAgain?.(win);
+      setTimeout(() => {
+        if (!win.isDestroyed()) overlayAgain?.(win);
+      }, TASKBAR_BUTTON_MS);
+    });
   }
   win.on("closed", () => {
     if (window !== win) return;
@@ -1536,6 +1565,18 @@ async function startInterface(): Promise<void> {
     "clawtrate:update:idle",
     withUpdates((updates, on: unknown) => updates.setIdleInstall(on)),
   );
+  if (process.platform === "win32") {
+    // Settings › General: whether closing the window keeps Clawtrate running (#5498).
+    const closing = windowCloseFile(join(app.getPath("userData"), "window-close.json"));
+    windowClose = closing;
+    ipcMain.handle("clawtrate:window-close:get", (event) =>
+      fromAppPage(event) ? closing.keepsRunning() : null,
+    );
+    ipcMain.handle("clawtrate:window-close:set", (event, on: unknown) => {
+      if (!fromAppPage(event) || typeof on !== "boolean") return null;
+      return closing.setKeepsRunning(on) ? on : closing.keepsRunning();
+    });
+  }
   let going: Promise<void> | null = null;
   let arrived = false;
   ipcMain.handle("clawtrate:update:move", async () => {
@@ -1980,6 +2021,10 @@ async function startInterface(): Promise<void> {
     if (macMode && fromAppPage(event) && (raw === "recording" || raw === "accessibility"))
       void openPermission(helpers(), raw, accessible, (url) => shell.openExternal(url));
   });
+  let overlay: { icon: "dot" | null; description: string } = { icon: null, description: "" };
+  overlayAgain = (win) => {
+    if (overlay.icon) win.setOverlayIcon(dot, overlay.description);
+  };
   ipcMain.on("clawtrate:badge", (_event, raw: unknown) => {
     const count = parseBadgeCount(raw);
     if (count === null) return;
@@ -1988,6 +2033,7 @@ async function startInterface(): Promise<void> {
         platform: process.platform,
         setBadgeCount: (value) => app.setBadgeCount(value),
         setOverlay: (icon, description) => {
+          overlay = { icon, description };
           for (const win of BrowserWindow.getAllWindows()) {
             win.setOverlayIcon(icon ? dot : null, description);
           }
@@ -2069,6 +2115,11 @@ async function startInterface(): Promise<void> {
     if (on) {
       notifications.calling(null);
       refreshMenuBar?.();
+      // The first time on Windows, one line says Clawtrate still runs: told once Windows shows it.
+      // Not shown, it waits for the next close.
+      const closing = windowClose;
+      if (closing && !closing.told())
+        notifications.showOwn(STILL_RUNNING, openWindow, () => closing.markTold());
     }
     // Nobody reads the chat open in a window put away: a reply there is unread on every device.
     if (window && !window.isDestroyed()) sessions.get(window.webContents.id)?.away?.(on);
@@ -2142,6 +2193,12 @@ async function startInterface(): Promise<void> {
   if (quitting || firstWindow?.isDestroyed()) return;
   started = true;
   window = firstWindow;
+  // Clawtrate in the notification area while it runs (#5498): its icon and Open bring the window,
+  // Exit quits.
+  if (process.platform === "win32")
+    removeTray =
+      showWindowsTray(join(RESOURCES, "icon.png"), { open: openWindow, exit: () => app.quit() }) ??
+      undefined;
   dictation?.tell();
   serviceSettings?.tell();
   ready.resolve();
@@ -2266,13 +2323,16 @@ function promote() {
 }
 
 // On a Mac closing the window never quits, wherever the bots are: the Dock icon stays and opens one
-// again. Only a start that isn't through goes with its window.
+// again. Only a start that isn't through goes with its window. On Windows, while Clawtrate keeps
+// running, a window that went for real, as its page did, leaves it in the notification area.
 app.on("window-all-closed", () => {
   // The move's small window has gone: why it couldn't move comes next.
   if (askingToMove) return;
   // So has the start's: its own window comes next, or why it couldn't start.
   if (!started && slow?.shown()) return;
-  const stays = process.platform === "darwin" && (started || menuItem.active);
+  const stays =
+    (process.platform === "darwin" && (started || menuItem.active)) ||
+    (keepsRunning() && !quitting);
   if (!stays || process.env.CLAWTRATE_SCREENSHOT) app.quit();
 });
 
@@ -2346,6 +2406,7 @@ app.on("before-quit", (event) => {
     quitting = true;
     computer?.close();
     menuItem.quit();
+    removeTray?.();
   }
   dictation?.hide();
   callChecks.abort();
@@ -2381,15 +2442,17 @@ function bringForward(): void {
 }
 
 /**
- * The window closed on a Mac goes out of sight as it is. The person has gone: a call ends and a
- * voice sample stops, as a closed window's would; Dictate ends by itself, its words in the box.
+ * The window closed on a Mac, or on Windows, goes out of sight as it is. The person has gone: a call
+ * ends and a voice sample stops, as a closed window's would; Dictate ends by itself, its words in
+ * the box.
  */
 function putAwayWindow(win: BrowserWindow): void {
   putAway = true;
   calling?.stop(null);
   windowAway?.(true);
-  // Hidden in full screen, the window would leave its empty space behind.
-  if (!win.isFullScreen()) win.hide();
+  // Hidden in full screen, the window would leave its empty space behind on a Mac. Windows shows
+  // it again in full screen.
+  if (process.platform !== "darwin" || !win.isFullScreen()) win.hide();
   else {
     win.once("leave-full-screen", () => {
       if (putAway && !win.isDestroyed()) win.hide();

@@ -2601,6 +2601,14 @@ export type ClawtrateBridge = {
     open(permission: MacPermission): void;
   };
   /**
+   * Whether closing the window keeps Clawtrate running in the notification area, or quits it
+   * (#5498). A change answers what is kept now. Absent where the host is no Windows app.
+   */
+  windowClose?: {
+    keepsRunning(): Promise<boolean>;
+    setKeepsRunning(on: boolean): Promise<boolean>;
+  };
+  /**
    * Hears what a bot the person asked from this device asks of the settings the page keeps itself
    * (`app-settings.ts`), and answers each once. Absent where the host carries none.
    */

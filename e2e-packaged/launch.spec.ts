@@ -47,10 +47,17 @@ import {
 } from "./global-setup.ts";
 import {
   askToClose,
+  cancelledSignOut,
+  closeAsPerson,
+  exitFromTray,
   integrityLevels,
   mainWindowTitle,
+  pictureLines,
+  quitsWhenClosed,
   taskbarOverlayDescription,
   windowsProcesses,
+  windowsShown,
+  type OverlayRead,
 } from "./windows.ts";
 import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
 
@@ -257,7 +264,8 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
   // `onAppSetting` hears what a bot asks of the settings this page keeps, and answers it.
-  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
+  // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowClose` reads and
+  // changes whether closing the window keeps the app running, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
   // Only on a Mac, `haptic` asks for a tap on the trackpad, `chatOnScreen` says which chat is on
@@ -298,6 +306,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
     "storageWritten",
     "undoInPage",
+    ...(WINDOWS ? ["windowClose"] : []),
     "windowMenu",
     "zoomFactor",
   ]);
@@ -756,7 +765,10 @@ test("#103: the system opens Clawtrate's links with this app, by the command the
 });
 
 test("#4760: closing and reopening the window keeps the chat and the unsent words", async () => {
-  test.skip(process.platform !== "darwin", "Mac only: elsewhere closing the window quits");
+  test.skip(
+    process.platform !== "darwin",
+    "Mac only: Windows has its own check (#5498), and on Linux closing the window quits",
+  );
   await page
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Juniper(,|$)/ })
@@ -820,6 +832,95 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
   await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
   await expect(composer).toHaveValue("Words not sent yet");
   // The box empty again for the tests after this one.
+  await composer.fill("");
+});
+
+test("#5498: on Windows closing the window puts it away with the app and its engine still running, and a second start brings back the same chat, unsent words and taskbar dot", async () => {
+  test.skip(!WINDOWS, "Windows only: the Mac's is #4760, and on Linux closing the window quits");
+  test.setTimeout(240_000);
+  await page
+    .getByTestId("bot-list")
+    .getByRole("button", { name: /^Juniper(,|$)/ })
+    .click();
+  await page
+    .getByRole("list", { name: "Juniper's tasks" })
+    .getByRole("button", { name: "Main", exact: true })
+    .click();
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  const composer = page.getByTestId("composer-input");
+  await composer.fill("Words not sent yet");
+  // The run's app starts with the setting off, for its close at the end: on for this one close.
+  // The two checks below begin with it on, as a new install has it.
+  const keepRunning = (on: boolean) =>
+    page.evaluate(
+      (value) =>
+        (
+          window as unknown as {
+            clawtrateHost: { windowClose: { setKeepsRunning(on: boolean): Promise<unknown> } };
+          }
+        ).clawtrateHost.windowClose.setKeepsRunning(value),
+      on,
+    );
+  const setBadge = (count: number) =>
+    page.evaluate(
+      (value) =>
+        (
+          window as unknown as { clawtrateHost: { setBadge(n: number): void } }
+        ).clawtrateHost.setBadge(value),
+      count,
+    );
+  await setBadge(3);
+  const loadedAt = () => page.evaluate(() => performance.timeOrigin);
+  const before = await loadedAt();
+  const engineAt = (await hello()).state.connection.gatewayUrl;
+  expect(windowsShown(APP_PID), "the app's windows a person sees").toBe(1);
+  let after: unknown;
+  try {
+    expect(await keepRunning(true)).toBe(true);
+    // The caption's close, as a person presses it.
+    expect(closeAsPerson(APP_PID), "the windows closed").toBe(1);
+    await expect.poll(() => windowsShown(APP_PID), { timeout: 15_000 }).toBe(0);
+  } finally {
+    // Whatever that did, a close quits again, for the run's end. Checked below, to hide no failure.
+    after = await keepRunning(false).catch((error: unknown) => String(error));
+  }
+  expect(after, "a close quits again").toBe(false);
+  // Windows asks about a sign-out, and the person cancels it: Clawtrate answers yes and goes on.
+  const signOut = cancelledSignOut(APP_PID);
+  expect(signOut.asked, "the app's windows asked about the sign-out").toBeGreaterThan(0);
+  expect(signOut.held, "the app's windows that would hold it").toBe(0);
+  // Long enough for a close, or that question, to have quit it.
+  await sleep(5_000);
+  expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
+  const { connection } = (await hello()).state;
+  expect(connection.status, "its engine").toBe("connected");
+  expect(connection.gatewayUrl).toBe(engineAt);
+  // Opening Clawtrate again, as a second start does.
+  const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
+  const again = spawn(
+    packagedExecutable(APP),
+    [`--user-data-dir=${USER_DATA}`, `--clawtrate-setup-sandbox=${SANDBOX}`],
+    { cwd: place.cwd, env: place.env, stdio: "ignore" },
+  );
+  const code = await Promise.race([
+    new Promise<number | null>((resolve) => again.once("exit", resolve)),
+    sleep(15_000).then(() => "running" as const),
+  ]);
+  if (code === "running") again.kill();
+  expect(code, "the second start's exit code").toBe(0);
+  await expect.poll(() => windowsShown(APP_PID), { timeout: 15_000 }).toBe(1);
+  expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
+  expect(await loadedAt(), "the same page, never loaded again").toBe(before);
+  await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
+  await expect(composer).toHaveValue("Words not sent yet");
+  // Its new button on the taskbar has the dot the old one had, which Windows dropped with it.
+  const reads: OverlayRead[] = [];
+  await expect
+    .poll(() => taskbarOverlayDescription(APP_ID, reads), { timeout: 45_000 })
+    .toBe("3 tasks need attention");
+  // No dot, and the box empty again, for the tests after this one.
+  await setBadge(0);
   await composer.fill("");
 });
 
@@ -1038,8 +1139,8 @@ test("F-393: checking spelling asks for no dictionary", async () => {
 });
 
 test("#311: the Windows app quit and opened again keeps its engine, bot, tasks and chat, and answers", async () => {
-  // Two processes in turn on one data folder of this test's own, each quit by the close message
-  // Windows sends at sign-out and checked gone with every helper before the next starts. The
+  // Two processes in turn on one data folder of this test's own, each quit by closing its window
+  // with Keep running off and checked gone with every helper before the next starts. The
   // run's app keeps running alongside.
   test.skip(!WINDOWS, "the Keychain check's launches reopen a profile on macOS");
   test.setTimeout(240_000);
@@ -1218,15 +1319,84 @@ test("#3665: a packaged Mac window shows no Call while calls are off; with them 
   }
 });
 
+// The last two, the icon last: a failure here ends the file, and hides no other case.
+test("#5498: on Windows, with Keep running turned off in Settings, closing the window quits the app", async () => {
+  test.skip(!WINDOWS, "only Windows keeps running when its window closes");
+  test.setTimeout(240_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "keep-running-")),
+  );
+  await withCopy(
+    dir,
+    [],
+    () => {},
+    async (shown, pid) => {
+      // A bot first, as in the run's own app: with none, first setup can open over the window.
+      await expect
+        .poll(async () => (await hello(shown)).state.connection.gatewayId, { timeout: 30_000 })
+        .not.toBeNull();
+      await createBot("Sorrel", shown);
+      const bot = shown.getByTestId("bot-list").getByRole("button", { name: /^Sorrel(,|$)/ });
+      await expect(bot).toBeVisible({ timeout: 20_000 });
+      await bot.click();
+      await shown.keyboard.press("Control+,");
+      const settings = shown.getByRole("navigation", { name: "Settings" });
+      await expect(settings).toBeVisible();
+      await settings.getByRole("button", { name: /^General/ }).click();
+      const keep = shown.getByRole("switch", { name: "Keep running when the window closes" });
+      await expect(keep).toHaveAttribute("aria-checked", "true");
+      await keep.click();
+      await expect(keep).toHaveAttribute("aria-checked", "false");
+      // Then the caption's close, as a person presses it.
+      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
+    },
+    // The window is closed: withCopy waits for the copy to quit.
+    () => {},
+  );
+});
+
+test("#5498: on Windows the icon's menu has Open Clawtrate and Exit, and Exit quits the app with its window put away", async () => {
+  test.skip(!WINDOWS, "only Windows has the icon in its notification area");
+  test.setTimeout(300_000);
+  const dir = realpathSync.native(
+    mkdtempSync(join(process.env.CLAWTRATE_PACKAGED_PLACE!, "exit-")),
+  );
+  await withCopy(
+    dir,
+    [],
+    // It has said once that it still runs: the notification could lie over the icon and its menu.
+    (data) => writeFileSync(join(data, "window-close.json"), JSON.stringify({ told: true })),
+    async (_shown, pid) => {
+      expect(closeAsPerson(pid), "the copy's windows closed").toBe(1);
+      await expect.poll(() => windowsShown(pid), { timeout: 15_000 }).toBe(0);
+      const menu = exitFromTray(pid);
+      // What Windows answered about the icon, for #5498's question of how to tell it's there.
+      console.log(["#5498: the icon and its menu", ...menu.said].join("\n  "));
+      // The menu as Windows shows it, for a person to look at: the lines between the markers. On
+      // GitHub only, as other apps' icons can show behind the menu's clear edge.
+      if (process.env.GITHUB_ACTIONS === "true")
+        console.log(pictureLines("#5498 tray menu", menu.png).join("\n"));
+      expect(menu.png.subarray(1, 4).toString(), "a picture of the menu").toBe("PNG");
+      expect(menu.items).toEqual(["Open Clawtrate", "Exit"]);
+      expect(menu.pressed, "Exit was pressed").toBe(true);
+    },
+    // Exit is pressed: withCopy waits for the copy to quit.
+    () => {},
+  );
+});
+
 /**
  * Another launch, in its own sandbox, recorded and reaped even if the check fails. `check` gets
- * the copy's window and its PID.
+ * the copy's window and its PID. Then the copy is asked to quit, and must within 15 seconds. On
+ * Windows it starts with "Keep running when the window closes" off, and closing its window quits it.
+ * A check of what that setting does gives `quit` instead: its copy starts with it on, as installed.
  */
 async function withCopy(
   dir: string,
   copyFlags: string[],
   prepare: (data: string) => void,
   check: (page: Page, pid: number) => Promise<void>,
+  quit?: (pid: number) => void,
 ) {
   // macOS keeps a sandboxed app's data in its sandbox's folder, so the copy gets
   // a sandbox of its own, as the Keychain check's launches do. Windows reads no
@@ -1235,8 +1405,10 @@ async function withCopy(
   // later copy in the same `dir` opens the data the one before it left.
   let data = join(dir, "data");
   let sandbox = SANDBOX;
-  if (WINDOWS) mkdirSync(data, { recursive: true });
-  else {
+  if (WINDOWS) {
+    mkdirSync(data, { recursive: true });
+    if (!quit) quitsWhenClosed(data);
+  } else {
     const own = writeSandbox({ instance: INSTANCE, parent: dir });
     data = realpathSync.native(own.appData);
     sandbox = own.file;
@@ -1290,20 +1462,21 @@ async function withCopy(
     const shown = view.contexts().flatMap((context) => context.pages())[0]!;
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    await check(shown, copy.pid!);
-    // Windows refuses the close message until the window is shown.
+    // Windows refuses a close until the window is shown. Before the check, which may put it away.
     if (WINDOWS)
       await expect.poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 }).toBe("Clawtrate");
-    const quit = await quitWithin(
+    await check(shown, copy.pid!);
+    const quitIn = await quitWithin(
       () => {
-        if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
+        if (quit) quit(copy.pid!);
+        else if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();
         else copy.kill("SIGTERM");
       },
       () => exited,
       async () => view?.close(),
       15_000,
     );
-    expect(quit, "the copy quits within 15 seconds").toBe(true);
+    expect(quitIn, "the copy quits within 15 seconds").toBe(true);
     expect(copy.exitCode, "the copy's exit code").toBe(0);
   } finally {
     // Whatever is left is ended by PID: nothing outlives the test.

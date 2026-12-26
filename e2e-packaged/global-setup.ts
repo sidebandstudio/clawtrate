@@ -36,7 +36,13 @@ import { APP_ID } from "../apps/desktop/src/main/identity.ts";
 import { gatedSpawn, processIdentity } from "../e2e/processes.ts";
 import { writeSandbox } from "../e2e/setup-sandbox.ts";
 import { FORBIDDEN_PORTS } from "../e2e/global-setup.ts";
-import { askToClose, forceEnd, windowsProcesses } from "./windows.ts";
+import {
+  askToClose,
+  forceEnd,
+  prepareWindowsDesk,
+  quitsWhenClosed,
+  windowsProcesses,
+} from "./windows.ts";
 import { exitOf, recordTeardownExit, type TeardownExit } from "./overlay-diagnostics.ts";
 import type { FullConfig } from "@playwright/test";
 import {
@@ -460,9 +466,10 @@ function codeOf(error: unknown): string {
 /**
  * The Windows run: the packaged app alone, with a temporary data folder. No
  * development gateway runs on Windows, so there are no instances, no run
- * record and no listeners to protect. The app is asked to close the way
- * Windows asks at sign-out (a close message to its windows), and the run
- * fails if it or a helper is still running 15 seconds later. The app, if it
+ * record and no listeners to protect. The app starts with "Keep running when
+ * the window closes" off, so closing its window quits it (#5498). It is asked
+ * to close with a close message to its windows, and the run fails if it or a
+ * helper is still running 15 seconds later. The app, if it
  * still runs then, is ended by its handle; nothing is ended by PID, so a helper
  * or any other process still listed with its data folder fails the run, named
  * by PID for a person to check. How the app had ended by then goes beside any
@@ -620,9 +627,12 @@ async function windowsSetup(outputDirs: string[]) {
   };
 
   try {
+    // The checks' own helper for Windows' desktop, made before anything is timed.
+    prepareWindowsDesk(dir);
     const written = setupSandbox(dir, `e2e-${randomBytes(4).toString("hex")}`);
     const sandbox = written.file;
     userData = written.appData;
+    quitsWhenClosed(userData);
     process.env.CLAWTRATE_PACKAGED_SANDBOX = sandbox;
     const place = launchPlace(dir);
     process.env.CLAWTRATE_PACKAGED_PLACE = dir;

@@ -28,6 +28,7 @@ import {
   askToClose,
   forceEnd,
   mainWindowTitle,
+  quitsWhenClosed,
   windowsProcesses,
   type WindowsProcess,
 } from "./windows.ts";
@@ -272,6 +273,8 @@ async function launchFromConsole(
   const bin = join(dir, "bin");
   const record = join(dir, "codex-console.txt");
   codexStandIn(bin, record, SYSTEM_ROOT);
+  // Its close at the end quits it, rather than putting its window away (#5498).
+  quitsWhenClosed(userData);
   const place = launchPlace(dir);
   const env = standInEnvironment(place.env, {
     systemRoot: SYSTEM_ROOT,
