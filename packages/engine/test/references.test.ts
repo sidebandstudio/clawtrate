@@ -72,6 +72,18 @@ function pipeAt(path: string) {
 }
 const FILE = { kind: "file", name: "trip.txt" } as const;
 
+function expectOnlyTripMissing(read: ReturnType<typeof setUp>["read"]) {
+  const listed = read("bot.references") as {
+    value: { files: { name: string; missing?: true }[] };
+  };
+  const files = listed.value.files.toSorted((a, b) => a.name.localeCompare(b.name));
+  expect(files).toEqual([
+    expect.objectContaining({ name: "notes.txt" }),
+    expect.objectContaining({ name: "trip.txt", missing: true }),
+  ]);
+  expect(files[0]).not.toHaveProperty("missing");
+}
+
 describe("references a person gives a bot", () => {
   it("#3857: Use this file puts it in the bot's references/, and its next session is told of it as information", async () => {
     const { folder, call, read, start } = setUp();
@@ -460,14 +472,7 @@ describe("references a person gives a bot", () => {
     const locked = join(folder, "references", "trip.txt");
     chmodSync(locked, 0o000);
     onTestFinished(() => chmodSync(locked, 0o644));
-    const listed = read("bot.references") as {
-      value: { files: { name: string; missing?: true }[] };
-    };
-    expect(listed.value.files).toEqual([
-      expect.objectContaining({ name: "trip.txt", missing: true }),
-      expect.objectContaining({ name: "notes.txt" }),
-    ]);
-    expect(listed.value.files[1]).not.toHaveProperty("missing");
+    expectOnlyTripMissing(read);
     const given = await turn();
     expect(given).toContain("- references/notes.txt");
     expect(given).not.toContain("- references/trip.txt");
@@ -569,13 +574,7 @@ describe("references a person gives a bot", () => {
     rmSync(at);
     const pipe = pipeAt(at);
     expect(read("bot.reference", { name: "trip.txt" })).toEqual({ refused: REFERENCE_GONE });
-    const listed = read("bot.references") as {
-      value: { files: { name: string; missing?: true }[] };
-    };
-    expect(listed.value.files).toEqual([
-      expect.objectContaining({ name: "trip.txt", missing: true }),
-      expect.objectContaining({ name: "notes.txt" }),
-    ]);
+    expectOnlyTripMissing(read);
     const given = await turn();
     expect(given).toContain("- references/notes.txt");
     expect(given).not.toContain("- references/trip.txt");
