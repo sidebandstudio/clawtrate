@@ -283,6 +283,18 @@ describe("the first-run page on the engine", () => {
     expect(row(run.client.state, "codex")).toMatchObject({ state: "not-found", installing: false });
   });
 
+  it("#5658: Update asks the engine, which updates none of an agent it has no way for", async () => {
+    const run = await setUp();
+    run.place("claude");
+    run.opened();
+    await until(run.client, (state) => row(state, "claude")?.state === "not-signed-in");
+    expect(await run.apply({ type: "updateAgent", agent: "claude" })).toEqual({
+      result: "failed",
+      reason: "not-supported",
+    });
+    expect(run.installs()).toEqual([]);
+  });
+
   it("starts the engine's sign-in, and Cancel stops only that one", async () => {
     const run = await setUp();
     run.place("claude");

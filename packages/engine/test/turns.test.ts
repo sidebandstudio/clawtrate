@@ -35,7 +35,12 @@ const YES_NO = [
 ];
 
 /** A record with a turn runner and its worker. `handled` resolves when an effect of a kind has run. */
-function engine(agent: AgentAdapter, path = recordPath()) {
+function engine(
+  agent: AgentAdapter,
+  path = recordPath(),
+  updated?: (agent: unknown, signal: AbortSignal) => Promise<number>,
+  resolveBot: () => Promise<BotSetup> = async () => BOT,
+) {
   // Ids that stay unique when a record is opened again.
   const record = testRecord(path, { newId: randomUUID });
   const live = new Live();
@@ -45,9 +50,10 @@ function engine(agent: AgentAdapter, path = recordPath()) {
   const runner = createTurnRunner({
     record,
     agents: new Map([["scripted", agent]]),
-    resolveBot: async () => BOT,
+    resolveBot,
     live,
     clock,
+    ...(updated !== undefined && { updated }),
   });
   const done = new Map<string, () => void>();
   const handlers = Object.fromEntries(
@@ -608,6 +614,191 @@ describe("turns", () => {
     record.close();
     expect(reads(testRecord(path))).toMatchObject([expected, expected]);
   });
+
+  it("#5658: a turn that starts while its program is updated opens no session before the end, and a Stop ends the wait", async () => {
+    const scripted = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Done"] }]] });
+    let opened = 0;
+    const agent: AgentAdapter = {
+      kind: scripted.kind,
+      capabilities: () => scripted.capabilities(),
+      openSession: (input) => {
+        opened += 1;
+        return scripted.openSession(input);
+      },
+    };
+    let waits = Promise.withResolvers<() => void>();
+    const { record, worker } = engine(agent, undefined, async (of, signal) => {
+      expect(of).toBe("scripted");
+      const { promise: over, resolve } = Promise.withResolvers<void>();
+      signal.addEventListener("abort", () => resolve(), { once: true });
+      waits.resolve(resolve);
+      await over;
+      return 0;
+    });
+    const stopped = taskIdOf(createTask(record));
+    const turnId = turnOf(send(record, stopped));
+    let drained = worker.drain();
+    await waits.promise;
+    expect(opened).toBe(0);
+    command(record, "turn.stop", { turnId });
+    await drained;
+    expect(record.snapshot(stopped).turns).toMatchObject([{ status: "stopped" }]);
+    expect(opened).toBe(0);
+
+    waits = Promise.withResolvers();
+    const waiting = taskIdOf(createTask(record, "create-2"));
+    send(record, waiting);
+    drained = worker.drain();
+    const end = await waits.promise;
+    const before = opened;
+    end();
+    await drained;
+    expect(opened).toBe(before + 1);
+    expect(record.snapshot(waiting).turns).toMatchObject([{ status: "finished" }]);
+  });
+
+  it("#5658: a bot set to ask before changes while its turn waits for an update asks in that turn, before what was sent after it", async () => {
+    const done = [{ type: "say", pieces: ["Done"] }] as const;
+    const scripted = new ScriptedAgent({ turns: [done, done] });
+    const opened: unknown[] = [];
+    const agent: AgentAdapter = {
+      kind: scripted.kind,
+      capabilities: () => scripted.capabilities(),
+      openSession: (input) => {
+        opened.push(input.permissionMode);
+        return scripted.openSession(input);
+      },
+    };
+    const path = recordPath();
+    let permissions: "ask" | "full-access" = "full-access";
+    let waited = 0;
+    const waits = Promise.withResolvers<() => void>();
+    const { record, worker } = engine(
+      agent,
+      path,
+      async () => {
+        waited += 1;
+        if (waited > 1) return 1;
+        const { promise: over, resolve } = Promise.withResolvers<void>();
+        waits.resolve(resolve);
+        await over;
+        return 1;
+      },
+      async () => ({ ...BOT, permissions }),
+    );
+    const taskId = taskIdOf(createTask(record));
+    const first = turnOf(send(record, taskId, "send-1"));
+    const second = turnOf(send(record, taskId, "send-2"));
+    const began: unknown[] = [];
+    const unwatch = record.subscribe((event) => {
+      if (event.kind === "turn.began") began.push(event.payload.turnId);
+    });
+    onTestFinished(unwatch);
+    const drained = worker.drain();
+    const end = await waits.promise;
+    const db = new DatabaseSync(path);
+    db.prepare("UPDATE bots SET permissions = 'ask'").run();
+    db.close();
+    permissions = "ask";
+    end();
+    await drained;
+    expect(opened).toEqual(["ask"]);
+    expect(began).toEqual([first, first, second]);
+    expect(record.snapshot(taskId).turns).toMatchObject([
+      { status: "finished" },
+      { status: "finished" },
+    ]);
+  });
+
+  it("#5658: a turn after an update of its program goes on in a new session, not in one from before", async () => {
+    const done = [{ type: "say", pieces: ["Done"] }] as const;
+    const scripted = new ScriptedAgent({ turns: [done, done, done, done] });
+    let [opened, ran] = [0, 0];
+    const agent: AgentAdapter = {
+      kind: scripted.kind,
+      capabilities: () => scripted.capabilities(),
+      openSession: (input) => {
+        opened += 1;
+        return scripted.openSession(input);
+      },
+    };
+    const { record, worker } = engine(agent, undefined, async () => ran);
+    const taskId = taskIdOf(createTask(record));
+    const turn = async (id: string) => {
+      send(record, taskId, id);
+      await worker.drain();
+      expect(record.snapshot(taskId).turns.at(-1)).toMatchObject({ status: "finished" });
+      return opened;
+    };
+    expect(await turn("send-1")).toBe(1);
+    expect(await turn("send-2")).toBe(1);
+    ran = 1;
+    expect(await turn("send-3")).toBe(2);
+    expect(await turn("send-4")).toBe(2);
+  });
+
+  it.each([
+    ["", false],
+    [", also with a setting of its bot changed in that wait", true],
+  ])(
+    "#5658: a message that waits for an update goes on in a new conversation, handed what was said, when its program no longer has the old one%s",
+    async (_, changes) => {
+      const says = (text: string) => ({ type: "say", pieces: [text] }) as const;
+      const capabilities = { canResumeAfterRestart: true };
+      const old = new ScriptedAgent({
+        turns: [[says("On Friday, then.")]],
+        sessionId: "old",
+        capabilities,
+      });
+      const now = new ScriptedAgent({
+        turns: [[says("Done")], [says("Done")]],
+        sessionId: "new",
+        gone: true,
+        capabilities,
+      });
+      const opened: (string | undefined)[] = [];
+      const agent: AgentAdapter = {
+        kind: old.kind,
+        capabilities: () => old.capabilities(),
+        openSession: (input) => {
+          opened.push(input.resumeSessionId);
+          return (opened.length === 1 ? old : now).openSession(input);
+        },
+      };
+      const path = recordPath();
+      let ran = 0;
+      const waits = Promise.withResolvers<() => void>();
+      const { record, worker } = engine(agent, path, async () => {
+        if (opened.length === 0 || ran === 1) return ran;
+        const { promise: over, resolve } = Promise.withResolvers<void>();
+        waits.resolve(resolve);
+        await over;
+        ran = 1;
+        return ran;
+      });
+      const taskId = taskIdOf(createTask(record));
+      send(record, taskId, "The launch is on Friday");
+      await worker.drain();
+      send(record, taskId, "Write the plan");
+      const drained = worker.drain();
+      const end = await waits.promise;
+      if (changes) {
+        const db = new DatabaseSync(path);
+        db.prepare("UPDATE bots SET permissions = 'ask'").run();
+        db.close();
+      }
+      end();
+      await drained;
+      expect(opened).toEqual([undefined, "old"]);
+      const { turns, messages } = record.snapshot(taskId);
+      expect(turns.at(-1)).toMatchObject({ status: "finished" });
+      expect(messages.filter(({ role }) => role === "system")).toHaveLength(1);
+      expect(now.prompts).toHaveLength(1);
+      expect(now.prompts[0]).toMatch(
+        /The launch is on Friday[^]*On Friday, then\.[^]*Write the plan$/u,
+      );
+    },
+  );
 
   it("stops a turn in the middle, closes what it left open, and a second stop does nothing", async () => {
     const agent = new ScriptedAgent({
