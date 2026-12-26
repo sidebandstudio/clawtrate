@@ -25,6 +25,9 @@ import { type ClawtrateState, type GatewayStamp } from "./types.ts";
 export const MAX_SHARED_NAMES = 8;
 /** A name shown in the dialog; a longer one is cut for display, and confirmed by the bot's id. */
 export const MAX_SHOWN_NAME_CHARS = 256;
+/** A held file blocked the move in either direction. */
+export const BOT_FILE_BUSY =
+  "A file in the bot's folder is open in another program. Close the file there and try again.";
 
 /**
  * Whether the bot's workspace folder may be offered for removal. `shared`: another bot the

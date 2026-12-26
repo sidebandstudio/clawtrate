@@ -30,10 +30,12 @@
 //            stored conversations (OpenClaw 2026.11's refusal); Finish removing is refused the
 //            same way. pendingonce: as pending, and Finish removing ends it.
 //            busy: the engine cleared the chats, but a file is still open.
+//            held: the folder couldn't move. undoheld: it can't move back on the first Undo.
 //            undofails: on the engine, Undo finds the folder gone; undolost: the connection drops
 //            before Undo's first answer, and the next one brings the bot back.
 
 import {
+  BOT_FILE_BUSY,
   confirmMatches,
   confirmTargetOf,
   endsWithBot,
@@ -173,9 +175,12 @@ export function botDeleteCommands(params: BotDeleteParams) {
         const kept = gone.get(command.botId);
         if (kept === undefined || params.result === "undofails")
           return { kind: "refused", message: "Its folder is gone.", again: false };
-        if (params.result === "undolost" && !lostOnce) {
+        if ((params.result === "undolost" || params.result === "undoheld") && !lostOnce) {
           lostOnce = true;
-          const message = "The connection dropped before the answer came.";
+          const message =
+            params.result === "undoheld"
+              ? BOT_FILE_BUSY
+              : "The connection dropped before the answer came.";
           return { kind: "refused", message, again: true };
         }
         gone.delete(command.botId);
@@ -271,6 +276,14 @@ export function botDeleteCommands(params: BotDeleteParams) {
         };
       if (params.result === "failed")
         return { kind: "not-sent", message: "Not connected to the gateway." };
+      if (params.result === "held")
+        return {
+          kind: "unconfirmed",
+          moveFailed: true,
+          message: BOT_FILE_BUSY,
+          deleteFiles,
+          listed: true,
+        };
       if (params.result === "refused")
         return {
           kind: "unconfirmed",

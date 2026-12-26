@@ -1,5 +1,6 @@
 // Deleting a bot, and its picture: what their dialogs read before anything is written, and the write.
 import {
+  BOT_FILE_BUSY,
   confirmMatches,
   confirmTargetOf,
   endsWithBot,
@@ -27,8 +28,7 @@ import { heldTo, pictureOf, untilBot } from "./bots.ts";
 export const NOT_CONFIRMED = "What was typed isn't the bot's name, so nothing was deleted.";
 
 function moveFailure(failure: ShellBot["failure"]): string | undefined {
-  if (failure === "file-busy")
-    return "A file in the bot's folder is open in another program. Close the file there and try again.";
+  if (failure === "file-busy") return BOT_FILE_BUSY;
   if (failure === "move-denied")
     return "Check that Clawtrate has permission to move the folder. If another program has a file open, close it and try again.";
   return undefined;
