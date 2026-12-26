@@ -2,12 +2,12 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, linkSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { onTestFinished } from "vitest";
+import { onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { ConnectionPerson } from "../src/connections/record.ts";
 import { openRecord, type EngineRecord, type RecordOptions } from "../src/index.ts";
 import { asideName, copyName, WRITTEN_FILE } from "../src/record-copy.ts";
-import { ENGINE_ID, migrateTo, openDatabase } from "../src/schema.ts";
+import { ENGINE_ID, MIGRATIONS, migrateTo, openDatabase } from "../src/schema.ts";
 import type { Scope } from "../src/wire/frames.ts";
 
 /** A search went through every message for each page before `SEARCH_ORDER_MIGRATION`. */
@@ -729,4 +729,25 @@ export function othersKept(home: string, until: number): string[] {
   );
   writeFileSync(join(home, WRITTEN_FILE), JSON.stringify(list));
   return [copy, aside, link];
+}
+
+/**
+ * A disk with no room left for the last migration, as SQLite itself finds and says it: the record
+ * may grow by no page there. Gives what makes room again; the end of the test does too.
+ */
+export function noRoomToMigrate(): () => void {
+  const last = MIGRATIONS.at(-1)!.sql;
+  const { exec } = DatabaseSync.prototype;
+  const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (
+    this: DatabaseSync,
+    sql: string,
+  ) {
+    if (sql !== last) return exec.call(this, sql);
+    const pages = Number(this.prepare("PRAGMA page_count").get()!.page_count);
+    exec.call(this, `PRAGMA max_page_count = ${pages}`);
+    exec.call(this, "CREATE TABLE filler (x); INSERT INTO filler VALUES (zeroblob(10000000));");
+  });
+  const free = () => spy.mockRestore();
+  onTestFinished(free);
+  return free;
 }

@@ -68,7 +68,7 @@ import {
 } from "./record-switch.ts";
 import { ENGINE_ID, readMeta, SCHEMA_VERSION } from "./schema.ts";
 import { ENGINE_VERSION } from "./version.ts";
-import { EXPIRED_LOOK_MS, freeBytes, removeExpired } from "./record-copy.ts";
+import { EXPIRED_LOOK_MS, freeBytes, isFull, noSpaceOr, removeExpired } from "./record-copy.ts";
 import { lowOnSpace } from "./help.ts";
 import {
   ACTIVATION_LOOK_MS,
@@ -761,19 +761,22 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
         await closeServer(probe);
         record.close();
         record = undefined;
+        let failure = noSpaceOr(error);
         // Never opened to apps: the record goes back to as it was before this version migrated it.
         try {
           restoreOwn(folder, attempt, SCHEMA_VERSION, clock.now());
-        } catch {
-          // Put back by the version it came from, or held at a later start.
+        } catch (notBack) {
+          // Put back by the version it came from, or held at a later start. For want of room, that
+          // is what the person has to know first.
+          if (isFull(notBack)) failure = noSpaceOr(notBack);
         }
         // Put back or not: a later start that holds says it.
         try {
-          writeAttempt(folder, { ...attempt, reason: reasonOf(error) });
+          writeAttempt(folder, { ...attempt, reason: reasonOf(failure) });
         } catch {
           // Its note stays as it was, without the reason.
         }
-        throw error;
+        throw failure;
       }
       await closedControl?.close();
       await closeServer(probe);
