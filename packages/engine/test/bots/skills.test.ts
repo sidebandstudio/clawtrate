@@ -1377,6 +1377,22 @@ describe("the turn runner and a bot's skills", () => {
     expect(lines()).toHaveLength(1);
   });
 
+  it("#2112: a link made after a turn opens one fresh session for an unchanged skill", async () => {
+    const { folder, turn, opened, lines } = runnerWith(["alpha"]);
+    const place = join(folder, ".agents", "skills");
+    mkdirSync(dirname(place), { recursive: true });
+    writeFileSync(place, "occupied");
+    await turn();
+    await turn(() => rmSync(place));
+    expect(opened).toHaveLength(1);
+    await turn();
+    expect(linkAt(folder, ".agents/skills/alpha")).toBe("../../skills/alpha");
+    expect(opened).toHaveLength(2);
+    await turn();
+    expect(opened).toHaveLength(2);
+    expect(lines()).toHaveLength(1);
+  });
+
   it("#2112: a skill clash with a large file ID is not reported again after an update", async () => {
     const { folder, record, taskId, turn, lines } = runnerWith(["alpha", "beta"]);
     const place = join(folder, ".claude", "skills");

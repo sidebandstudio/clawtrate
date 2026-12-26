@@ -1228,10 +1228,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const ending = new Set<Promise<void>>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
+  const unlinked = new Map<string, Set<string>>();
   const stopLinks = new AbortController();
 
   /** By bot: how often its sessions were outdated (`TurnRunner.reopen`). */
   const outdatings = new Map<string, number>();
+  const reopen = (botId: string) => {
+    outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
+  };
   let closing = false;
   /**
    * A task deleted, by itself or with its purged bot, is gone from the record: nothing more is
@@ -1451,7 +1455,14 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (missingFolder(botId) !== undefined) return;
         const left = await skills.link(botId, stopLinks.signal);
         // Stopped as the runner closed: the places it says are the stop's, not the bot's.
-        if (!stopLinks.signal.aborted) sayLeft(turn, botId, left);
+        if (stopLinks.signal.aborted) return;
+        // A program that only looks at startup missed these skills even if their files never changed.
+        const before = unlinked.get(botId);
+        const now = new Set(left.map((each) => each.path));
+        if (before && [...before].some((path) => !now.has(path))) reopen(botId);
+        if (now.size) unlinked.set(botId, now);
+        else unlinked.delete(botId);
+        sayLeft(turn, botId, left);
       } catch {
         // The bot's folder could not be read now: the next step tries again.
       }
@@ -3839,9 +3850,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return turn?.waitingSince !== undefined && turn.asking.size === 0;
     },
     closeBot,
-    reopen(botId) {
-      outdatings.set(botId, (outdatings.get(botId) ?? 0) + 1);
-    },
+    reopen,
     skillMoved(botId, name) {
       const turns = [...active.values()].filter((turn) => turn.skillsBefore?.botId === botId);
       if (turns.length === 0) return;
