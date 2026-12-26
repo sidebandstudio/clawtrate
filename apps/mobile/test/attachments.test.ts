@@ -33,7 +33,7 @@ import {
   type Pickers,
 } from "../src/host/pickers.ts";
 import { REDACTED } from "../src/host/secrets.ts";
-import { ATTACH_WORDS, attachedView } from "../src/presentation/attachments.ts";
+import { ATTACH_WORDS, attachedView, notKeptNote } from "../src/presentation/attachments.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { Chat } from "../src/screens/Chat.tsx";
 import { NewTask } from "../src/screens/NewTask.tsx";
@@ -324,7 +324,10 @@ function fakePickers(): FakePickers {
     },
     kept: (folder, names) => {
       pickers.swept.push([folder, [...names]]);
-      return names.map((name) => `file:///library/Application Support/Drafts/${folder}/${name}`);
+      return names.map((name) => {
+        const uri = `file:///library/Application Support/Drafts/${folder}/${name}`;
+        return pickers.unreadable.has(uri) ? null : uri;
+      });
     },
     keptFolders: () => {},
   };
@@ -389,7 +392,11 @@ async function draw(
   const session = options.engine.session;
   const drafts = options.drafts ?? createDrafts(memoryStorage(), client.store);
   const commands: BridgeCommand[] = [];
-  const attached = createAttached(store, pickers, options.keep && { drafts, pickers, folder: "f" });
+  const attached = createAttached(
+    store,
+    pickers,
+    options.keep && { drafts, pickers, folder: "f", device: "iPhone" },
+  );
   const runtime = {
     client,
     send: (command: BridgeCommand) => {
@@ -765,10 +772,8 @@ describe("the system's pickers (host/pickers.ts)", () => {
     native.exists.add("file:///library/Application Support/Drafts/f0/left-by-a-crash");
     native.exists.add("file:///library/Application Support/Drafts/other/1-1");
     const name = kept.slice(kept.lastIndexOf("/") + 1);
-    expect(pickers.kept("f0", [name, "gone-1"])).toEqual([
-      kept,
-      "file:///library/Application Support/Drafts/f0/gone-1",
-    ]);
+    // A copy no longer there, for whatever reason, is said to be gone.
+    expect(pickers.kept("f0", [name, "gone-1"])).toEqual([kept, null]);
     expect(native.asked).toEqual([
       ["delete", "file:///library/Application Support/Drafts/f0/left-by-a-crash"],
     ]);
@@ -816,6 +821,7 @@ describe("the system's pickers (host/pickers.ts)", () => {
       drafts,
       pickers,
       folder: "f0",
+      device: "iPhone",
     });
     await drafts.ready;
     await until(() => attached.get(A).length === 2);
@@ -1713,13 +1719,16 @@ describe("files follow their draft", () => {
 describe("files and the end of the app, on the engine", () => {
   const A = "engine-test|agent:otto:disk-space";
   /** A launch of the app over `storage`: its drafts, and the files kept with them in folder "f". */
-  async function launch(storage: ReturnType<typeof memoryStorage>) {
+  async function launch(
+    storage: ReturnType<typeof memoryStorage>,
+    device: "iPhone" | "iPad" = "iPhone",
+  ) {
     const pickers = fakePickers();
     const drafts = createDrafts(storage);
     const attached = createAttached(
       new AttachmentStore({ newId: randomUUID, ...ENGINE_ATTACHMENTS }),
       pickers,
-      { drafts, pickers, folder: "f" },
+      { drafts, pickers, folder: "f", device },
     );
     await drafts.ready;
     return { drafts, attached, pickers };
@@ -1819,7 +1828,7 @@ describe("files and the end of the app, on the engine", () => {
     await settle(() => keptFiles(storage) === undefined);
   });
 
-  it("#6052: a file kept 30 days goes: its words stay, and its chip says to add it again, also after the next launch, until it is removed", async () => {
+  it("#6052: a file kept 30 days goes: its words stay, and its chip says to add it again, in the desktop's words, also after the next launch, until it is removed; it doesn't hold the message back", async () => {
     const day = 24 * 60 * 60_000;
     const storage = memoryStorage({
       [DRAFTS_KEY]: JSON.stringify({
@@ -1836,9 +1845,9 @@ describe("files and the end of the app, on the engine", () => {
     });
     const first = await launch(storage);
     expect(first.drafts.get(A)).toBe("Check the shelf");
-    expect(first.attached.get(A).map((chip) => [chip.name, chip.error])).toEqual([
-      ["old.png", "Wasn't kept. Add it again."],
-      ["new.png", null],
+    expect(first.attached.get(A).map((chip) => [chip.name, chip.gone ?? false])).toEqual([
+      ["old.png", true],
+      ["new.png", false],
     ]);
     // Its copy goes; the other stays.
     expect(first.pickers.swept).toEqual([["f", ["1-2"]]]);
@@ -1847,12 +1856,10 @@ describe("files and the end of the app, on the engine", () => {
       ["Wasn't kept. Add it again.", true],
       ["1 KB", false],
     ]);
+    expect(view.sendReason).toBeNull();
     await sleep(10);
     const second = await launch(storage);
-    expect(second.attached.get(A).map((chip) => chip.error)).toEqual([
-      "Wasn't kept. Add it again.",
-      null,
-    ]);
+    expect(second.attached.get(A).map((chip) => chip.gone ?? false)).toEqual([true, false]);
     second.attached.remove(A, second.attached.get(A)[0]!.key);
     await sleep(10);
     expect((await launch(storage)).attached.get(A).map((chip) => chip.name)).toEqual(["new.png"]);
@@ -1869,11 +1876,89 @@ describe("files and the end of the app, on the engine", () => {
     expect(chip).toMatchObject({ uri: "file:///cache/DocumentPicker/shelf.png", error: null });
     const view = attachedView(first.attached.get(A), { taskKey: A, text: "", steer: false }, null);
     expect(view.rows.map((row) => [row.line, row.refused])).toEqual([
-      ["1 KB. Won't be kept if Clawtrate closes.", false],
+      ["Won't be kept if Clawtrate closes. This iPhone is full.", false],
     ]);
     expect(view.sendReason).toBeNull();
     await sleep(10);
     expect(keptFiles(storage)).toBeUndefined();
+    // On an iPad, it names the iPad.
+    const pad = await launch(memoryStorage(), "iPad");
+    pad.pickers.keep = first.pickers.keep;
+    pad.attached.add(A, [chosen(pad.pickers, "shelf.png", "image/png", SHOT)]);
+    expect(
+      attachedView(pad.attached.get(A), { taskKey: A, text: "", steer: false }, null).rows[0]!.line,
+    ).toBe("Won't be kept if Clawtrate closes. This iPad is full.");
+  });
+
+  it("#6052: a kept file whose copy is gone at launch, for any other reason, says so on its chip as one kept 30 days does", async () => {
+    const storage = memoryStorage({
+      [DRAFTS_KEY]: JSON.stringify({
+        drafts: { [A]: "Check the shelf" },
+        held: [],
+        returned: [],
+        files: { [A]: [["1-1", "shelf.png", "image/png", 10, Date.now()]] },
+      }),
+    });
+    const pickers = fakePickers();
+    pickers.unreadable.add("file:///library/Application Support/Drafts/f/1-1");
+    const drafts = createDrafts(storage);
+    const attached = createAttached(new AttachmentStore({ newId: randomUUID }), pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
+    await drafts.ready;
+    await until(() => attached.get(A).length === 1);
+    expect(attached.get(A)[0]).toMatchObject({ name: "shelf.png", gone: true });
+    expect(
+      attachedView(attached.get(A), { taskKey: A, text: "", steer: false }, null).rows[0]!.line,
+    ).toBe("Wasn't kept. Add it again.");
+  });
+
+  it("#6052: above the box, the desktop's words name the files that weren't kept, and Send sends the message without them", async () => {
+    const day = 24 * 60 * 60_000;
+    const { drawn, kept } = await onEngine(
+      {},
+      {
+        drafts: async (chat) => {
+          const key = draftKey(chat.me.client.state.connection, chat.key);
+          const drafts = createDrafts(
+            memoryStorage({
+              [DRAFTS_KEY]: JSON.stringify({
+                drafts: { [key]: "Check the shelf" },
+                held: [],
+                returned: [],
+                files: {
+                  [key]: [
+                    ["1-1", "image.png", "image/png", 10, Date.now() - 31 * day],
+                    ["1-2", "notes.txt", "text/plain", 10, Date.now() - 31 * day],
+                  ],
+                },
+              }),
+            }),
+          );
+          await drafts.ready;
+          return drafts;
+        },
+        keep: true,
+      },
+    );
+    await settle(() => all(drawn, "composer-files-gone").length === 1);
+    expect(texts(drawn, "composer-files-gone")).toEqual([
+      "image.png and notes.txt weren't kept. Add them again, or send without them.",
+    ]);
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1);
+    expect(kept()).toEqual([["Check the shelf", []]]);
+    expect(all(drawn, "composer-files-gone")).toHaveLength(0);
+    // One file, and more than two, as the desktop says them.
+    expect(notKeptNote(["image.png"])).toBe(
+      "image.png wasn't kept. Add it again, or send without it.",
+    );
+    expect(notKeptNote(["a.png", "b.png", "c.png"])).toBe(
+      "3 files weren't kept. Add them again, or send without them.",
+    );
   });
 
   it("#6052: files beside words typed for a secret live only while the app runs, as those words do (#6045)", async () => {

@@ -285,7 +285,14 @@ function createRuntime(
   const attached = createAttached(
     attachments,
     pickers,
-    joined ? { drafts, pickers, folder: keptFolder(joined) } : undefined,
+    joined
+      ? {
+          drafts,
+          pickers,
+          folder: keptFolder(joined),
+          device: ios.deviceModel()?.startsWith("iPad") ? "iPad" : "iPhone",
+        }
+      : undefined,
   );
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;

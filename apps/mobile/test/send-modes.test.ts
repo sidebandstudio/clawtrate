@@ -261,7 +261,12 @@ async function draw(opened: Opened, storage = memoryStorage(), dark = false): Pr
     drafts,
     questions: createQuestionDrafts(chat.me.client.store),
     pickers,
-    attached: createAttached(chat.files, pickers, { drafts, pickers, folder: "f" }),
+    attached: createAttached(chat.files, pickers, {
+      drafts,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    }),
   });
   const renderer = await drawOver(chat, chatScreen(chat), { runtime, createNodeMock, dark });
   return { renderer, commands: chat.commands, drafts, pickers, runtime };
@@ -1531,7 +1536,12 @@ describe("after a relaunch", () => {
     await act(() => sleep(20));
     const again = createDrafts(storage);
     const pickers = fakePickers();
-    const files = createAttached(task.chat.files, pickers, { drafts: again, pickers, folder: "f" });
+    const files = createAttached(task.chat.files, pickers, {
+      drafts: again,
+      pickers,
+      folder: "f",
+      device: "iPhone",
+    });
     await again.ready;
     expect(again.get(key)).toBe("Then the forecast");
     expect(again.chip(key)).toMatchObject({ insert: "/weather" });

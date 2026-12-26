@@ -5,8 +5,9 @@
 // sent with it: its copy moves to the session's own folder (`Pickers.keep`) and the draft keeps
 // it by name (`Drafts.setFiles`), so after iOS ends the app it is back in its box with the words;
 // copies no draft names any more are deleted then (`Pickers.kept`). A file kept 30 days goes at
-// the next launch: its chip stays, saying to add it again, until it is removed. A copy that can't
-// be moved, as on a full phone, serves this launch only, and its chip says so at once. A draft's
+// the next launch, as does one whose copy is gone: its chip stays, saying to add it again, until
+// it is removed, and the message is sent without it. A copy that can't be moved, as on a full
+// phone, serves this launch only, and its chip says so at once. A draft's
 // words typed for a secret, and so its files, are kept only while the app runs (`drafts.ts`).
 // Elsewhere, files live while the app runs, their copies in the cache, which the next launch
 // sweeps (`Pickers.sweep`).
@@ -44,8 +45,10 @@ export type Chip = {
   error: string | null;
   /** When it was kept with its draft across launches (`keeping`). */
   keptAt?: number;
-  /** Its copy couldn't be kept: it is lost if the app closes. */
-  unkept?: true;
+  /** Nothing is left of it to send: it goes without it. */
+  gone?: true;
+  /** Its copy couldn't be kept, as on a full device, which this names: it is lost if the app closes. */
+  unkept?: Device;
 };
 
 export type Attached = {
@@ -90,6 +93,8 @@ export type Attached = {
   /** Called after each change to what `get` gives. */
   subscribe(listener: () => void): () => void;
 };
+
+export type Device = "iPhone" | "iPad";
 
 const NONE: readonly Chip[] = Object.freeze([]);
 /** How long a file is kept with its draft. */
@@ -137,11 +142,15 @@ export function createAttached(
   store: AttachmentStore,
   /** Without `write`, a file given back to be edited comes back marked unreadable. */
   pickers: Pick<Pickers, "read" | "remove"> & Partial<Pick<Pickers, "write">>,
-  /** Files kept with `drafts` across launches, their copies in the session's own `folder`. */
+  /**
+   * Files kept with `drafts` across launches, their copies in the session's own `folder` on this
+   * `device`.
+   */
   keeping?: {
     drafts: Pick<Drafts, "files" | "setFiles" | "subscribe">;
     pickers: Pick<Pickers, "keep" | "kept">;
     folder: string;
+    device: Device;
   },
 ): Attached {
   const drafts = new Map<string, readonly Chip[]>();
@@ -211,7 +220,7 @@ export function createAttached(
     try {
       return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder), keptAt: Date.now() };
     } catch {
-      return { ...file, unkept: true };
+      return { ...file, unkept: keeping.device };
     }
   };
 
@@ -241,13 +250,10 @@ export function createAttached(
       // After any chosen before the kept drafts were read.
       for (const each of back) {
         const { name, mimeType, bytes, at: keptAt } = each.file;
-        // An ended one's copy is gone: its chip only says so.
-        const uri = each.ended ? each.file.copy : uris[live.indexOf(each)]!;
-        const chip = chipOf({ uri, name, mimeType, bytes, keptAt });
-        drafts.set(each.draft, [
-          ...get(each.draft),
-          each.ended ? { ...chip, error: ATTACH_WORDS.notKept } : chip,
-        ]);
+        const uri = each.ended ? null : uris[live.indexOf(each)]!;
+        // Its copy gone, its chip only says so, under the copy's name it was kept by.
+        const chip = chipOf({ uri: uri ?? each.file.copy, name, mimeType, bytes, keptAt });
+        drafts.set(each.draft, [...get(each.draft), uri === null ? { ...chip, gone: true } : chip]);
       }
       for (const draft of changed) save(draft);
       notify();
@@ -287,6 +293,7 @@ export function createAttached(
       const ids: string[] = [];
       try {
         for (const chip of taken) {
+          if (chip.gone) continue;
           // Room in core's store, by core's own checks, before anything is read.
           const room = store.reserve({ fileName: chip.name, mimeType: chip.mimeType }, chip.bytes);
           let content: string | null;

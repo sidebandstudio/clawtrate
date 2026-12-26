@@ -66,10 +66,10 @@ export type Pickers = {
   /** Move a copy into the app's own `folder`, out of the cache, under a new name; its address. */
   keep(uri: string, folder: string): string;
   /**
-   * The copies `keep` put in `folder`, by name: each one's address, in order. Every other copy
-   * there is deleted: no draft holds it any more.
+   * The copies `keep` put in `folder`, by name: each one's address, in order, or null where it is
+   * no longer there. Every other copy there is deleted: no draft holds it any more.
    */
-  kept(folder: string, names: readonly string[]): string[];
+  kept(folder: string, names: readonly string[]): Array<string | null>;
   /**
    * Delete the kept folders of every session but these: a phone restored from a backup has the
    * files of sessions it no longer has.
@@ -197,7 +197,10 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       } catch {
         // What is left goes at the next launch.
       }
-      return names.map((name) => new File(into, name).uri);
+      return names.map((name) => {
+        const copy = new File(into, name);
+        return copy.exists ? copy.uri : null;
+      });
     },
     keptFolders: (folders) => {
       const root = keptRoot();

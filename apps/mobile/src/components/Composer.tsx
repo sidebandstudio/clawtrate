@@ -1016,7 +1016,8 @@ export function Composer({
     // A task deleted since is not sent into: Send makes another.
     if (saved && !client.store.get().tasksByBot[bot.id]?.some((each) => each.key === saved))
       madeFor.delete(madeAt);
-    const makeThenSend = !taskKey && (attach.count > 0 || madeFor.has(madeAt));
+    // With any chip, even one only gone, so the chips leave the box with the message.
+    const makeThenSend = !taskKey && (attach.chips.length > 0 || madeFor.has(madeAt));
     // What `attached.send` takes now, before any wait: a file picked meanwhile is the next message's.
     const taken = attached.get(where);
     const O = OUTBOX_WORDS;
@@ -1497,6 +1498,11 @@ export function Composer({
         {lost && (
           <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
             {ATTACH_WORDS.filesNotKept}
+          </Txt>
+        )}
+        {attach.notKept !== null && (
+          <Txt testID="composer-files-gone" size={S["text-sm"]} color="text-muted">
+            {attach.notKept}
           </Txt>
         )}
         {notices.length > 0 && (

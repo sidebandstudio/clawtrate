@@ -28,6 +28,7 @@ import {
   chipsMaxHeight,
   couldNotOpen,
   notAdded,
+  notKeptNote,
   pastedLine,
   removeName,
   type AttachedView,
@@ -59,6 +60,7 @@ export function useAttach(
   // The line a pick left, for the draft it was made for.
   const [said, setSaid] = useState<{ draft: string; line: string } | null>(null);
   const view = attachedView(chips, { ...message, taskKey: message.taskKey ?? "" }, limits);
+  const gone = chips.filter((chip) => chip.gone);
   // The file limit as it is now, for a pick that comes back to this draft.
   const latest = useRef({ draft, most: view.most });
   useLayoutEffect(() => {
@@ -104,7 +106,9 @@ export function useAttach(
       rows: view.rows.map((row) => ({ ...row, name: redact(row.name) })),
     } satisfies AttachedView,
     chips,
-    count: chips.length,
+    /** The files that go with the message: not those gone (`notKept`). */
+    count: chips.filter((chip) => !chip.gone).length,
+    notKept: gone.length === 0 ? null : notKeptNote(gone.map((chip) => redact(chip.name))),
     line: said?.draft === draft ? said.line : null,
     /** "+"'s menu; `chosen` hears a choice before its picker opens. */
     menu: (chosen: () => void): MenuActions => ({
