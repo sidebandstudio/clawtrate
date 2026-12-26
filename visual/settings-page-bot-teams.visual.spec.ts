@@ -615,7 +615,21 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Compare flats and bring me three");
   });
 
-  test("#5506: a description takes the place of the last one left as it was, nothing else does, and it goes after a draft", async ({
+  test("#5912: choosing a team example keeps the person's description above it", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    await settings.getByTestId("describe-team").click();
+    const sheet = page.getByRole("dialog", { name: "Describe a team" });
+    const field = sheet.getByLabel("What should they do together?");
+    await field.fill("Our new home");
+    await sheet.getByRole("button", { name: "Real estate" }).click();
+    await expect(field).toHaveValue(/^Our new home\n\nFind listings/);
+    await field.fill("x".repeat(650));
+    await expect(sheet.getByRole("button", { name: "Real estate" })).toBeDisabled();
+  });
+
+  test("#5506: a description follows earlier descriptions and any other draft", async ({
     page,
   }) => {
     const settings = await open(page, "dark", "one");
@@ -631,18 +645,42 @@ test.describe("bot teams, one size", () => {
     await expect(box).toHaveValue("Set up a bot team: Find a flat");
     await again();
     await describe(settings, "Find a house");
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
-    // Only a description does: neither an empty one nor a change to a team takes it away.
+    const both = "Set up a bot team: Find a flat\n\nSet up a bot team: Find a house";
+    await expect(box).toHaveValue(both);
     await again();
     await describe(settings);
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await again();
     await settings.getByTestId("ask-team-change").click();
-    await expect(box).toHaveValue("Set up a bot team: Find a house");
+    await expect(box).toHaveValue(both);
     await box.fill("Half a thought");
     await again();
     await describe(settings, "Find a boat");
     await expect(box).toHaveValue(/^Half a thought\s+Set up a bot team: Find a boat$/);
+  });
+
+  test("#5912: a team description replaces a suggestion but follows the same words typed by hand", async ({
+    page,
+  }) => {
+    const settings = await open(page, "dark", "one");
+    const box = page.locator(".composer-input");
+    const again = async () => {
+      await page.keyboard.press("ControlOrMeta+,");
+      await page
+        .getByRole("navigation", { name: "Settings" })
+        .getByRole("button", { name: "Bot teams", exact: true })
+        .click();
+    };
+    await describe(settings);
+    const stock = "Set up a bot team to ";
+    await expect(box).toHaveValue(stock);
+    await again();
+    await describe(settings, "Compare flats");
+    await expect(box).toHaveValue("Set up a bot team: Compare flats");
+    await box.fill(stock);
+    await again();
+    await describe(settings, "Find movers");
+    await expect(box).toHaveValue(`${stock}\n\nSet up a bot team: Find movers`);
   });
 
   test("#4322: Describe a team keeps a draft and sends nothing", async ({ page }) => {

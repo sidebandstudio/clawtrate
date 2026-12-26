@@ -1,6 +1,6 @@
 // Drafts are the person's unsent words: kept per gateway and task for this
 // viewer, in memory and, where the browser allows it, across reloads.
-const drafts = new Map<string, string>();
+const drafts = new Map<string, { text: string; suggested: boolean }>();
 type Kept = {
   readonly length: number;
   key(at: number): string | null;
@@ -11,7 +11,7 @@ type Kept = {
 /** The browser's storage. The iPhone app reads a page's notes through here and has none: it throws. */
 export const storage = () => (globalThis as { localStorage?: Kept }).localStorage!;
 export function readDraft(key: string): string {
-  if (drafts.has(key)) return drafts.get(key)!;
+  if (drafts.has(key)) return drafts.get(key)!.text;
   try {
     return storage().getItem(`clawtrate.draft.${key}`) ?? "";
   } catch {
@@ -31,12 +31,32 @@ export function draftKeys(start: string): string[] {
   }
   return [...keys].filter((key) => key.startsWith(start));
 }
+// The composer writes a suggestion in the same call that takes it, or declines it (for example
+// while a file is attached). Any later write, even of identical words, belongs to the person.
+let offering: { key: string; text: string } | null = null;
+export function offerSuggestion(key: string, text: string): void {
+  if (readDraft(key) && !drafts.get(key)?.suggested) return;
+  const offer = { key, text };
+  offering = offer;
+  queueMicrotask(() => {
+    if (offering === offer) offering = null;
+  });
+}
+
+/** Only this window knows which words it supplied itself, until the next edit or removal. */
+export function suggestedWords(key: string): string | undefined {
+  const draft = drafts.get(key);
+  return draft?.suggested ? draft.text : undefined;
+}
+
 /**
  * `secret`: for this page alone, never in the browser's storage, such as a key. A draft once
  * written so stays so until it is empty: part of the key may still be in it.
  */
 export function writeDraft(key: string, text: string, secret = false): void {
-  drafts.set(key, text);
+  const suggested = offering?.key === key && offering.text === text;
+  if (offering?.key === key) offering = null;
+  drafts.set(key, { text, suggested });
   const memoryOnly = secret || (unkept.get(key) ?? Infinity) < Infinity;
   let since = memoryOnly && text ? Date.now() : 0;
   try {
