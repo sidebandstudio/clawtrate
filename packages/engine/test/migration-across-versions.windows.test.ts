@@ -308,6 +308,7 @@ describe("#312: a start of one version on a migration another version left uncom
     const { home, record, before: was } = await olderHome(before);
     const made = leftUncommitted(home, record, "2.0.0", before, SCHEMA_VERSION);
     rmSync(join(home, made.name));
+    rmSync(join(home, made.link));
     // Nothing to migrate and nothing to go back to: open at once, 2.0.0's note cleared.
     const opened = openForStart(home, { version: "2.0.1", now: 1 });
     opened.db.close();

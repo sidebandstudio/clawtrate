@@ -1256,7 +1256,8 @@ describe("a service whose engine stays closed to apps", () => {
       expect(said).toContain(
         "\nIt tried again. The engine 2.0.0 is not open to apps. It failed to start 3 times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used.",
       );
-      expect(said).toContain("If it still can't start, install a newer version once there is one.");
+      expect(said).toContain("To try again once the cause is fixed, run");
+      expect(said).not.toContain("install a newer version");
       expect(said).not.toMatch(/update --back|go back|open to apps now|is starting|pair/);
       const json = await again(gone, [gone], { json: true });
       expect(json.stopped).toBe(1);
