@@ -315,7 +315,7 @@ it("#2112: a bot's folder put back with a skill link that leads out of it gets n
     return;
   }
   expect(came).toEqual({});
-  expect(left).not.toEqual({});
+  expect(left).toMatchObject({ botReplaced: 1 });
   expect(e.files(e.folder)).toEqual(before);
   unlinkSync(join(e.folder, ".agents", "skills", "outside"));
   expect((await e.bringOver()).came).toMatchObject({ files: 1, filesUpdated: 1, skills: 1 });
