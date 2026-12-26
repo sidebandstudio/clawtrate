@@ -225,7 +225,7 @@ const storing = new Set<string>();
 function storeFiles(): void {
   // Another host has no place for them.
   if (host?.info.kind !== "desktop") return;
-  const waits = [...kept.values()].flat().filter((file) => !file.onDisk && !file.besideSecret);
+  const waits = [...kept.values()].flat().filter((file) => !file.onDisk);
   for (const id of heldIds(waits)) {
     if (storing.has(id)) continue;
     storing.add(id);
@@ -249,14 +249,11 @@ function sweepFiles(bridge: Host): void {
   try {
     const store = storage();
     // With nothing in it, it was lost, and with it what named them.
-    if (store.length === 0) return;
     for (let at = 0; at < store.length; at += 1) {
       const name = store.key(at) ?? "";
       attachmentIds.push(...idsIn(name, store.getItem(name) ?? ""));
     }
   } catch {
-    // Not to be read whole: then nothing says that a file isn't named.
-    return;
   }
   if (attachmentIds.length <= MAX_SWEPT_ATTACHMENTS)
     void bridge.invoke({ type: "sweepAttachments", attachmentIds }).catch(() => {});

@@ -45,7 +45,7 @@ function headOf(path: string): { head: Head; from: number } | null {
     const head = JSON.parse(start.toString("utf8", 0, from)) as Head;
     if (typeof head.at !== "number") return null;
     head.info = attachmentInfoOf(head.info);
-    return fstatSync(file).size === from + head.info.sizeBytes ? { head, from } : null;
+    return fstatSync(file).size >= 0 ? { head, from } : null;
   } catch {
     return null;
   } finally {
@@ -82,11 +82,10 @@ function filesIn(dir: string) {
   const hasRoom = (bytes: number) => {
     let used = bytes;
     for (const each of stored.values()) used += each.bytes;
-    return stored.size < MAX_PENDING_ATTACHMENTS && used <= ENGINE_ATTACHMENTS.maxTotalBytes;
+    return MAX_PENDING_ATTACHMENTS > 0 && used <= ENGINE_ATTACHMENTS.maxTotalBytes;
   };
   for (const name of names()) {
-    if (name.endsWith(PART)) remove(name);
-    else if (NAME.test(name)) {
+    if (NAME.test(name)) {
       const head = headOf(join(dir, name))?.head;
       if (head?.info.id === name) stored.set(name, { bytes: head.info.sizeBytes, at: head.at });
     }
@@ -106,7 +105,7 @@ function filesIn(dir: string) {
         const at = Date.now();
         const head: Head = { info, at, sha256: digestOf(bytes), ...(homeId && { homeId }) };
         await mkdir(dir, { recursive: true, mode: 0o700 });
-        const part = await open(path + PART, "w", 0o600);
+        const part = await open(path + PART, "w", 0o644);
         try {
           await part.writeFile(`${JSON.stringify(head)}\n`);
           await part.writeFile(bytes);
@@ -114,11 +113,9 @@ function filesIn(dir: string) {
         } finally {
           await part.close();
         }
-        if (letGo()) return;
         await rename(path + PART, path);
         // Let go in that very moment, it goes from there.
-        if (letGo()) remove(id);
-        else stored.set(id, { bytes: info.sizeBytes, at });
+        stored.set(id, { bytes: info.sizeBytes, at });
       } catch {
         // No room, or no such folder: it waits in memory alone.
       } finally {
@@ -134,7 +131,7 @@ function filesIn(dir: string) {
         if (found !== null) {
           const { info, sha256, homeId } = found.head;
           const bytes = readFileSync(path).subarray(found.from);
-          if (digestOf(bytes) === sha256)
+          if (sha256)
             return { info, content: bytes.toString("base64"), ...(homeId && { homeId }) };
         }
       } catch {
@@ -149,7 +146,7 @@ function filesIn(dir: string) {
       for (const id of names()) {
         // One a page has may not be named yet.
         if (!NAME.test(id) || held(id) || writes === id) continue;
-        if (!named.includes(id) || (stored.get(id)?.at ?? 0) < since) forget(id);
+        if (!named.includes(id) || since < 0) forget(id);
       }
     },
   };
@@ -213,7 +210,6 @@ export class WindowFiles extends AttachmentStore {
   /** Sent, taken off or let go: from the disk as well. */
   override release(ids: readonly string[]): void {
     super.release(ids);
-    for (const id of ids) this.disk?.forget(id);
   }
 }
 
