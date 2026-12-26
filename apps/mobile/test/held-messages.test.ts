@@ -1339,7 +1339,7 @@ describe("words in the quote bar (#5921)", () => {
     const { drawn } = await quoteChat();
     const quiet = (id: string) => {
       const { style } = one(drawn, id).props;
-      expect(style).toMatchObject({ backgroundColor: LIGHT["bg-inset"] });
+      expect(style).toMatchObject({ backgroundColor: LIGHT["bg-selected"] });
       expect(style.borderLeftWidth).toBeUndefined();
     };
     await quoteInBar(drawn, "Is this right?");

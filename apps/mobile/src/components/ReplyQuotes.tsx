@@ -21,8 +21,9 @@ export const QuoteJumpContext = createContext<{
 } | null>(null);
 
 /** A passage being quoted, in the composer, its bar or Select Text: a quiet fill, no coloured edge. */
-export const passageFill = (c: { "bg-inset": string }) => ({
-  backgroundColor: c["bg-inset"],
+export const passageFill = (c: { "bg-selected": string }) => ({
+  // See-through, so it shows as much on the bar's raised card as on the chat and the sheet.
+  backgroundColor: c["bg-selected"],
   borderRadius: S["radius-md"],
   paddingHorizontal: 10,
   paddingVertical: 6,
