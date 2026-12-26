@@ -62,10 +62,6 @@ export function useRunNow(
     } catch (error) {
       result = { status: "unknown", error: error instanceof Error ? error.message : String(error) };
     }
-    // A retry can have waited only for a list read begun before the press. Wait for the
-    // following read before a stale skip can offer another start under a new command id.
-    if (result.status === "started" && result.retried && sending.current === on)
-      await send({ type: "refreshRoutines" }).catch(() => {});
     // A start on a newer connection holds Run now and its note; this answer is no longer asked for.
     if (sending.current !== on) return false;
     sending.current = null;
