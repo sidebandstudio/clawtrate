@@ -1311,6 +1311,8 @@ export async function withOtherComputer(
     inner: BridgeSession;
     policy: BridgePolicy;
     recovery: StartRecovery;
+    /** The task the window shows. What else it holds open is a preview. */
+    reading: string | null;
     /** The window is put away: the session it is given next is told too (#4760). */
     away: boolean;
   }>();
@@ -1331,7 +1333,11 @@ export async function withOtherComputer(
       held.inner.dispose();
       held.inner = sessionOf(held.policy, held.recovery);
       if (held.away) held.inner.away?.(true);
-      for (const key of open) void held.inner.apply({ type: "openSession", key }).catch(() => {});
+      // Only the task the window shows is its own; the rest stay previews, read by no one (#4268).
+      for (const key of open) {
+        const preview = key !== held.reading && { preview: true as const };
+        void held.inner.apply({ type: "openSession", key, ...preview }).catch(() => {});
+      }
     }
     refresh();
   };
@@ -1941,10 +1947,23 @@ export async function withOtherComputer(
     info: local.info,
     policy: local.policy,
     session(policy, recovery = createStartRecovery()) {
-      const held = { inner: sessionOf(policy, recovery), policy, recovery, away: false };
+      const held = {
+        inner: sessionOf(policy, recovery),
+        policy,
+        recovery,
+        reading: null as string | null,
+        away: false,
+      };
       sessions.add(held);
       return {
-        apply: (command) => held.inner.apply(command),
+        apply(command) {
+          if (command.type === "openSession") {
+            if (command.preview !== true) held.reading = command.key;
+            // Left, and kept only for the way back.
+            else if (command.spare && held.reading === command.key) held.reading = null;
+          }
+          return held.inner.apply(command);
+        },
         openTasks: () => held.inner.openTasks(),
         away(on) {
           held.away = on;
