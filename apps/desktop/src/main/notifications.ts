@@ -1152,8 +1152,7 @@ export function startNotifications(options: {
       if (homes.has(id)) continue;
       notifier.stop();
       notifiers.delete(id);
-      if (!windows)
-        for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
+      if (!windows) for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
     }
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
     openWaitingChoice();
