@@ -573,7 +573,7 @@ const readCalendar = (use: GoogleUse) =>
           const asked = { ...range!, query, max: max ?? MAX_EVENTS };
           const { events, received, more } = await use.api.events(access, asked, signal);
           const fields = { account: named, more_possible: more };
-          return { text: fitted(fields, "events", events, received), count: events.length };
+          return { text: fitted(fields, "events", events), count: events.length };
         },
         invalid,
       );
