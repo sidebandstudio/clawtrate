@@ -408,16 +408,23 @@ async function using(
     if ((status === -1 || status === 401) && lost === "disconnected")
       return refuse(`${named} needs the owner to reconnect it before you can use it.`);
     if (status === 404) return refuse(`Nothing with that ID is on ${named}.`);
+    if (status === 429 && ability === "calendar-read")
+      return refuse("Google is limiting calendar requests right now. Try again later.");
     if (status === 401 || status === 403) return refuse(`Google refused the request on ${named}.`);
     return refuse(`Google could not be reached for ${named}. Try again later.`);
   }
 }
 
-/** The items that fit whole under the result limit, with how many were left out. */
-function fitted<T>(fields: Record<string, unknown>, key: string, items: T[]): string {
+/** The items that fit whole under the result limit, with how many of `total` were left out. */
+function fitted<T>(
+  fields: Record<string, unknown>,
+  key: string,
+  items: T[],
+  total = items.length,
+): string {
   let kept = items.length;
   const text = () =>
-    JSON.stringify({ ...fields, [key]: items.slice(0, kept), left_out: items.length - kept });
+    JSON.stringify({ ...fields, [key]: items.slice(0, kept), left_out: total - kept });
   while (kept > 0 && text().length > MAX_TOOL_RESULT_CHARS) kept--;
   return text();
 }
@@ -521,11 +528,14 @@ const readCalendar = (use: GoogleUse) =>
     description:
       "Reads the primary calendar of a connected Google account, if the owner allowed you to read " +
       "Calendar on it. With event_id, returns that event as JSON: id, title, start, end, " +
-      "location, description and attendees. Without it, lists events between from and to " +
+      "location, description, attendees and attendees_left_out, how many guests aren't named. " +
+      "Without it, lists events between from and to " +
       "(ISO 8601 times with Z or an offset from UTC, so give a day as its midnight and the next " +
       "one in the person's time zone, each with its own offset; by default the next 7 days), at " +
       `most ${MAX_EVENTS}, as JSON: id, title, ` +
-      "start, end and location for each, and left_out. Long text is cut. " +
+      "start, end and location for each, with left_out, how many of the events found aren't " +
+      "listed, and more_possible, true when there may be others. With either, ask for fewer days " +
+      "before you say that a time is free. Long text is cut. " +
       UNTRUSTED,
     input: {
       account,
@@ -559,8 +569,9 @@ const readCalendar = (use: GoogleUse) =>
             return { text: JSON.stringify({ account: named, event }), count: 1 };
           }
           const asked = { ...range!, query, max: max ?? MAX_EVENTS };
-          const events = await use.api.events(access, asked, signal);
-          return { text: fitted({ account: named }, "events", events), count: events.length };
+          const { events, received, more } = await use.api.events(access, asked, signal);
+          const fields = { account: named, more_possible: more };
+          return { text: fitted(fields, "events", events, received), count: events.length };
         },
         invalid,
       );
