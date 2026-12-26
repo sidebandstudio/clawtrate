@@ -4,7 +4,7 @@
 // one of them by where it really is, not by how a path spells it (`systemPath` in `paths.ts`).
 
 import { basename, dirname, isAbsolute, join, normalize, parse, sep } from "node:path";
-import { sharesIn, withoutWritten } from "./other-computers.ts";
+import { readingsOf, sharesIn } from "./other-computers.ts";
 import {
   type Lookups,
   type Near,
@@ -313,6 +313,8 @@ export class OwnSettings {
   readonly #working: boolean;
   /** Each listed place's path as written and as resolved, `/` between its parts, with the place. */
   #spelled: readonly (readonly [string, string])[] = [];
+  /** The last command read for other computers: a call is checked in the hook and before its card. */
+  #read: { command: string; shares: string[]; words: string[] } | undefined;
 
   /**
    * `folders`, the folders listed whole: `OWN_SETTINGS_FOLDERS`, or none for a check that keeps
@@ -467,13 +469,20 @@ export class OwnSettings {
     const look = this.#nearIn();
     const found = this.#found(what, look);
     // One too long to look into is asked about, or refused, as it is.
-    if (what.command.length > COMMAND_MAX_CHARS) return { found, other: [], sure: [] };
+    if (!WINDOWS || what.command.length > COMMAND_MAX_CHARS) return { found, other: [], sure: [] };
     const { other, leads } = this.#near();
-    const text = withoutWritten(what.command);
+    if (this.#read?.command !== what.command) {
+      const texts = readingsOf(what.command);
+      this.#read = {
+        command: what.command,
+        shares: texts.flatMap((text) => sharesIn(commandWords(text, "kept"))),
+        words: texts.flatMap((text) => commandWords(text)),
+      };
+    }
     const words = [
-      ...sharesIn(commandWords(text, "kept")),
+      ...this.#read.shares,
       // However its slashes are written, one that ends as a listed place does is a path.
-      ...commandWords(text)
+      ...this.#read.words
         .filter((word) => this.#endsListed(namesOf(word).slice(2)))
         .flatMap((word) => pathReadings(word, this.#folder)),
     ];

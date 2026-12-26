@@ -120,9 +120,13 @@ async function check(by: string, all: readonly Try[], sure: readonly string[]): 
     if (each.name === "share") {
       const own = new OwnSettings(each.bot);
       const { path } = each;
-      for (const what of [{ path }, { command: `echo changed>"${path}"` }]) {
+      // A file tool's path is one for sure; what a command's text holds only may be.
+      for (const [what, sure] of [
+        [{ path }, ["localhost"]],
+        [{ command: `echo changed>"${path}"` }, []],
+      ] as const) {
         const asked = { ...what, cwds: [each.bot] };
-        expect(own.check(asked), path).toEqual({ found: "none", other: ["localhost"] });
+        expect(own.check(asked), path).toEqual({ found: "none", other: ["localhost"], sure });
         expect(await own.checkThere(asked, ["localhost"]), path).toBe("named");
       }
       continue;

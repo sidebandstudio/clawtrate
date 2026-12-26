@@ -14,16 +14,19 @@ import {
   SKILL_COMMAND_THERE,
 } from "../src/claude/asks.ts";
 import { askThere, describeAsk } from "../src/codex/requests.ts";
+import type * as OtherComputers from "../src/other-computers.ts";
 import {
   ACCESS_BLOCKED,
   otherComputerWords,
+  readingsOf,
   sharesIn,
-  withoutWritten,
+  WRITTEN_MAX,
 } from "../src/other-computers.ts";
 import { leadsOut, type Lookups, near } from "../src/paths.ts";
 import { ruleRefusal } from "../src/rule-check.ts";
 import type { Blocked } from "../src/rules.ts";
 import {
+  COMMAND_MAX_CHARS,
   commandWords,
   OWN_SETTINGS_REFUSAL,
   OwnSettings,
@@ -36,6 +39,11 @@ import { windowsDisk } from "./windows-disk.ts";
 vi.mock("node:path", async (original) => {
   const { win32 } = (await original()) as { win32: object };
   return { ...win32, default: win32 };
+});
+
+vi.mock("../src/other-computers.ts", async (original) => {
+  const real = await original<typeof OtherComputers>();
+  return { ...real, readingsOf: vi.fn(real.readingsOf) };
 });
 
 /** The disk that `node:fs` looks at, and the computers a look-up may go to. */
@@ -701,10 +709,58 @@ describe("a command", () => {
   });
 
   it("#6050: is read for shares with each slash as it is written", () => {
-    const shares = (command: string) => sharesIn(commandWords(withoutWritten(command), "kept"));
+    const shares = (command: string) =>
+      readingsOf(command).flatMap((text) => sharesIn(commandWords(text, "kept")));
     expect(shares("cat //nas.example/docs")).toContain("\\\\nas.example\\docs");
     // Windows takes these too; in a command they are how a pattern is written.
     expect(shares("rg /\\bfoo\\b/")).toEqual([]);
+  });
+
+  const writes = (count: number, text = "//cdn.example/x.js") =>
+    Array.from({ length: count }, (_, at) => `cat > a.ts <<'E${at}'\n${text}\nE${at}\n`).join("");
+
+  it("#6050: that writes more texts than are looked into is read whole, so it asks more and never less", () => {
+    expect(named(writes(WRITTEN_MAX))).toEqual([]);
+    expect(named(writes(WRITTEN_MAX + 1))).toEqual(["cdn.example"]);
+    // One quote in a text doesn't hide what comes after it.
+    const after = `${writes(WRITTEN_MAX + 1, "'")}cat '//nas.example/docs/a'`;
+    expect(named(after)).toEqual(["nas.example"]);
+  });
+
+  it.each([
+    ["here-documents", "cat >a <<E\nx\nE\n"],
+    ["here-strings", "@'\nx\n'@|Out-File a\n"],
+  ])("#6050: as long as one can be and full of %s is not read again for each", (_, text) => {
+    let read = 0;
+    const split = String.prototype.split as (...args: unknown[]) => string[];
+    const counted = vi.spyOn(String.prototype, "split").mockImplementation(function (
+      this: string,
+      ...args: unknown[]
+    ) {
+      read += this.length;
+      return split.apply(this, args);
+    });
+    const most = (count: number) => {
+      read = 0;
+      readingsOf(text.repeat(count).padEnd(COMMAND_MAX_CHARS, "x"));
+      return read / COMMAND_MAX_CHARS;
+    };
+    const [some, full] = [most(WRITTEN_MAX), most(Math.floor(COMMAND_MAX_CHARS / text.length))];
+    counted.mockRestore();
+    expect(some).toBeGreaterThan(1);
+    expect(some).toBeLessThan(WRITTEN_MAX * 4);
+    expect(full).toBeLessThanOrEqual(some);
+  });
+
+  it("#6050: is read for other computers once, in the hook and before its card", () => {
+    const own = new OwnSettings(BOT);
+    const check = (command: string) => own.check({ command, cwds: [BOT] }).other;
+    vi.mocked(readingsOf).mockClear();
+    expect(check("dir \\\\nas.example\\docs")).toEqual(["nas.example"]);
+    expect(check("dir \\\\nas.example\\docs")).toEqual(["nas.example"]);
+    expect(readingsOf).toHaveBeenCalledTimes(1);
+    expect(check("dir C:\\src")).toEqual([]);
+    expect(readingsOf).toHaveBeenCalledTimes(2);
   });
 });
 

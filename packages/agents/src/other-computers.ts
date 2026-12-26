@@ -63,10 +63,16 @@ export const sharesIn = (words: readonly string[]): string[] =>
 
 /** The text a command may only write to a file, as `cat` and `Set-Content` are given it: `body`. */
 const WRITTEN: readonly RegExp[] = [
-  /(?<=^|[\n;|&])[ \t]*(?:cat|tee)\b[^\n;|&]*<<-?[ \t]*(?<quote>['"]?)(?<end>\w+)\k<quote>[^\n|]*\n(?<body>[\s\S]*?)\n[ \t]*\k<end>(?=\s|$)/gu,
+  /(?<=^|[\n;|&])[ \t]*(?:cat|tee)\b[^\n;|&<]*<<-?[ \t]*(?<quote>['"]?)(?<end>\w+)\b\k<quote>[^\n|]*\n(?<body>[\s\S]*?)\n[ \t]*\k<end>(?=\s|$)/gu,
   /@(?<quote>['"])[ \t]*\r?\n(?<body>[\s\S]*?)\r?\n\k<quote>@(?=[ \t]*\|[ \t]*(?:Set-Content|Add-Content|Out-File)\b)/giu,
   /(?<=^|[\n;|])[ \t]*(?:Set-Content|Add-Content)\b[^\n;|]*@(?<quote>['"])[ \t]*\r?\n(?<body>[\s\S]*?)\r?\n\k<quote>@/giu,
 ];
+
+/** Where such a text may start. */
+const WRITTEN_STARTS = /(?<=^|[\n;|&])[ \t]*(?:cat|tee)\b[^\n;|&<]*<<|@['"][ \t]*\r?\n/giu;
+
+/** A command that may hold more such texts is read whole: each costs a look at all the rest of it. */
+export const WRITTEN_MAX = 8;
 
 /** `cat` with what it prints sent to a file, and not to another program or out of the command. */
 const TO_FILE = /(?:^|[^<>&\d])[1&]?>{1,2}\|?[ \t]*(?![\s&(<>]|['"]?\/dev\/)/u;
@@ -79,7 +85,8 @@ const RUNS =
 const RUNS_TEXT =
   /\|[ \t]*(?:&[ \t]*)?(?:\S{0,200}[\\/])?(?:[a-z]{0,20}sh|iex|invoke-expression|cmd|node|python[\d.]*)\b|\beval\b|[ \t]-c\b/iu;
 
-const lastName = (word: string): string => word.slice(word.search(/[^\\/]*$/u)).toLowerCase();
+const lastName = (word: string): string =>
+  word.slice(Math.max(word.lastIndexOf("/"), word.lastIndexOf("\\")) + 1).toLowerCase();
 
 /** Whether what is `around` a text written by the `line` runs the file it is written to. */
 function runsIt(line: string, around: string): boolean {
@@ -104,7 +111,7 @@ function runsIt(line: string, around: string): boolean {
  * `command` without such text. It stays where the shell would run a part of it, where it goes on to
  * another program, and where the same command runs the file.
  */
-export const withoutWritten = (command: string): string =>
+const withoutWritten = (command: string): string =>
   WRITTEN.reduce(
     (text, written) =>
       text.replace(written, (whole: string, ...given: unknown[]) => {
@@ -126,6 +133,16 @@ export const withoutWritten = (command: string): string =>
       }),
     command,
   );
+
+/**
+ * How a command's text is read for the paths it goes to: without what it only writes to a file. One
+ * that may hold more than `WRITTEN_MAX` such texts is read whole, and once more with no quotes, as
+ * one quote in such a text would hide what comes after it.
+ */
+export const readingsOf = (command: string): string[] =>
+  (command.match(WRITTEN_STARTS)?.length ?? 0) > WRITTEN_MAX
+    ? [command, command.replace(/['"]/gu, " ")]
+    : [withoutWritten(command)];
 
 /** What names this computer itself, or a Linux on it, as well as it may name another one. */
 const MAYBE_HERE =
