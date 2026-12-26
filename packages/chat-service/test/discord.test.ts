@@ -17,7 +17,8 @@ import { APP, createWorld, FACE, ORIGIN, type World } from "./world.ts";
 
 const BEA = "800000000000000001";
 const PERSON = "Bea Example";
-const TOKEN = "canary-command-token";
+const TOKEN = "canary.command-token";
+const USERNAME = "canary.command-user";
 let world: World;
 let own: EngineKey;
 let ids: number;
@@ -48,7 +49,7 @@ const command = (data: object, more: object = {}, user = BEA) =>
       token: TOKEN,
       channel_id: "600000000000000001",
       guild_id: "500000000000000001",
-      member: { user: { id: user, username: "canary-name" } },
+      member: { user: { id: user, username: USERNAME } },
       data,
       ...more,
     },
@@ -216,7 +217,8 @@ describe("Discord", () => {
       const { request } = await signIn(engine);
       await world.post(command(data, { channel }));
       expect(await engine.seen("place")).toMatchObject({ request, name });
-      expect(world.host.everything() + world.lines.join()).not.toContain(marker);
+      const recorded = world.host.everything() + world.lines.join();
+      for (const secret of [marker, TOKEN, USERNAME]) expect(recorded).not.toContain(secret);
       await engine.call({ kind: "cancel", request });
     }
   });
