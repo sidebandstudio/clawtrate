@@ -87,12 +87,22 @@ describe("#5276: how a routine's last run ended", () => {
   });
 
   it("#5276: a program's own notice as the last line hides no failure", async () => {
-    const { id, chat, ended } = await routine([
-      [SAYS, { type: "notice", notice: { kind: "warning", text: "Slow today." } }, FAILS],
+    const notice: ScriptStep = {
+      type: "notice",
+      notice: { kind: "warning", text: "Slow today." },
+    };
+    const { id, clock, paused, chat, said, ended } = await routine([
+      [SAYS, { type: "pause", ms: 1 }, notice, FAILS],
     ]);
+    await said("Checked.");
+    clock.advance(60_000);
+    paused.resolve();
     await ended("failed");
-    // What the program said stands last, and it is nobody's in the list.
-    expect(chat().preview).toContain("Slow today.");
-    expect(chat().routineRun).toEqual({ id, endedAt: T0, failed: true });
+    // What the program said stands last, by its time, and it is nobody's in the list.
+    expect(chat()).toMatchObject({
+      updatedAt: T0 + 60_000,
+      preview: "Checked.",
+      routineRun: { id, endedAt: T0 + 60_000, failed: true },
+    });
   });
 });

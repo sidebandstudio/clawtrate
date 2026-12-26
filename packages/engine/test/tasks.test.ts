@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { ScriptedAgent, type AgentAdapter, type AgentSession } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
+  carriedOnLine,
   createTurnRunner,
   ENGINE_PROTOCOL,
   EXCERPT_CHARS,
@@ -19,6 +20,7 @@ import {
   type StoredEvent,
 } from "../src/index.ts";
 import { DECIDERS } from "../src/commands.ts";
+import { cutAtWord } from "../src/tasks/commands.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
@@ -897,6 +899,56 @@ describe("text cut short", () => {
     // A word boundary that keeps at least half is taken.
     const words = titleFrom(`${"word ".repeat(11)}Investigate`);
     expect(words).toBe(`${"word ".repeat(10).trim()} word…`);
+  });
+
+  it("#5843: a chat's preview is the last thing said, not the line that it goes on with another agent", () => {
+    const record = testRecord();
+    const other = newTask(record, 1000, "bot-1", "Other");
+    const taskId = newTask(record, 1000, "bot-1", "Launch");
+    const turnId = String(
+      say(record, taskId, "The launch is on Friday").events[0]?.payload.startsTurn,
+    );
+    run(record, "turn.begin", { turnId, canSteer: false });
+    run(record, "turn.message", { turnId, messageId: "reply", text: "Noted.", whole: true }, 2500);
+    say(record, other, "Later words", 2700);
+    const before = listed(record, taskId);
+    expect(before?.preview).toBe("Noted.");
+    run(record, "turn.line", { taskId, text: carriedOnLine("claude") }, 3000);
+    // Only the words stay: the chat's time and its place in the list go by the line, as before.
+    expect(listed(record, taskId)).toMatchObject({
+      preview: "Noted.",
+      lastMessageAt: 3000,
+      unread: before?.unread,
+    });
+    expect(record.shell().tasks.map(({ id }) => id)).toEqual([taskId, other]);
+    say(record, taskId, "And the party?", 4000);
+    expect(listed(record, taskId)?.preview).toBe("And the party?");
+  });
+
+  it("#5843: a chat in which nobody said anything has an empty preview, also with a line in it", () => {
+    const record = testRecord();
+    const taskId = newTask(record, 1000, "bot-1", "Quiet");
+    expect(listed(record, taskId)).toMatchObject({ preview: "", lastMessageAt: null });
+    run(record, "turn.line", { taskId, text: carriedOnLine("claude") }, 3000);
+    expect(listed(record, taskId)).toMatchObject({ preview: "", lastMessageAt: 3000 });
+    expect(listed(record, taskId)).not.toHaveProperty("previewPlain");
+  });
+
+  it("#5843: a long message is cut for a preview as it is when every character of it is read", () => {
+    const max = 12;
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const whole = (text: string) => {
+      const chars = graphemes(text);
+      return chars.length <= max ? text : `${chars.slice(0, max - 1).join("")}…`;
+    };
+    // The start read of a long text ends inside a character, at each place in it.
+    for (let lead = 0; lead <= max + 1; lead++) {
+      const text = "a".repeat(lead) + family.repeat(max);
+      expect(cutAtWord(text, max)).toBe(whole(text));
+      expect(cutAtWord("a".repeat(lead) + `e${"\u0301".repeat(max * 5)}`, max)).toBe(
+        whole("a".repeat(lead) + `e${"\u0301".repeat(max * 5)}`),
+      );
+    }
   });
 
   it("previews a message after collapsing its spaces", () => {

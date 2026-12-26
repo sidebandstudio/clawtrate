@@ -2649,6 +2649,15 @@ describe("a bot's main chat", () => {
     e.record.keepWriters();
   };
 
+  it("#5843: a chat brought over shows the last thing said in it, not that it was brought over", async () => {
+    const { e, taskId, gives } = await wentOver();
+    const listed = () => e.record.shell().tasks.find(({ id }) => id === taskId);
+    expect(e.record.snapshot(taskId).messages.at(-1)?.text).toBe(FRESH_START_TEXT);
+    expect(listed()?.preview).toBe("Standup at ten.");
+    await gives("And now?");
+    expect(listed()?.preview).toBe("Noted.");
+  });
+
   it("#5717: the first message is given the last of the chat brought over, once, as what was said before", async () => {
     const { e, taskId, gives, lines } = await wentOver();
     expect(lines()).toEqual([{ ...FRESH, goesOn: true }]);
