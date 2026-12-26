@@ -3356,7 +3356,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.more = begun.more !== undefined;
       checkHome(turn, bot);
       // Check after linking and again once open. A restart keeps its original limits and
-      // settings. A new turn can instead begin again on the settings the person chose.
+      // settings. Only a different agent or subscription restarts an ordinary turn here.
       const canStart = () => {
         if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
           checkLimits();
@@ -3368,7 +3368,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (!resuming && !withSkills) return true;
         const now = settings();
         if (now === resumedOn) return true;
-        if (resuming) endedByRestart(turn, settingsMoved(resumedOn, now));
+        const moved = settingsMoved(resumedOn, now);
+        if (!resuming && !moved.includes("account")) return true;
+        if (resuming) endedByRestart(turn, moved);
         else waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
         return false;
       };
