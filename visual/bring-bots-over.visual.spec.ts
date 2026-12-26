@@ -1002,8 +1002,8 @@ for (const theme of ["dark", "light"] as const) {
         await expect(opened.getByRole("heading", { name: "2 bots are here" })).toBeVisible();
         await opened.getByRole("button", { name: "3 things stayed behind" }).click();
         await expect(opened.getByTestId("bring-left")).toHaveText([
-          /^Folders of some bots are missingJuniper, MarlowNothing was changed in any folder that's/,
-          /^A bot's folder can't be confirmedPipThe folder's settings file \(bot\.json\) is damaged/,
+          /^Folders of some bots are missingJuniper, MarlowNothing more was changed in any folder/,
+          /^A bot's folder can't be confirmedPipClawtrate can't tell whether the folder is this bot's/,
         ]);
         await picture(page, name("left-folders"));
       });

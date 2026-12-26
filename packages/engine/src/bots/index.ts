@@ -808,10 +808,6 @@ function openBot(
   return { folder, folders, bot };
 }
 
-/**
- * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
- * ids, held to them (see `walk`).
- */
 /** One bot's own folder as it was checked: the folder itself, and when its bot was made. */
 export interface OwnFolder {
   seen: { dev: bigint; ino: bigint };
@@ -827,6 +823,10 @@ function openOwn(root: string, id: string, how: "read" | "write", own?: OwnFolde
   return opened;
 }
 
+/**
+ * The bot's folder, by its id, without reading its `bot.json`; with `whole`, the one with those
+ * ids, held to them (see `walk`).
+ */
 function botFolder(
   root: string,
   id: string,

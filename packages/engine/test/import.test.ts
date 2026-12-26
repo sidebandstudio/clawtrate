@@ -3435,6 +3435,20 @@ describe("a bot's main chat", () => {
     expect(e.record.snapshot(mainOfBot()).messages).toHaveLength(all + 1);
   });
 
+  it("#2112: a bot already here that got only messages before its folder went is said to have got some of it", async () => {
+    const { e, after, stopImport } = await twoPages();
+    after(1, stopImport);
+    expect((await importAll(e)).status).toBe("stopped");
+    const folder = join(e.botsRoot, e.record.shell().bots[0]!.id);
+    after(1, () => renameSync(folder, join(e.home, "away")));
+    const { came, left, made } = (await importAll(e)).bots[0]!;
+    expect(made).toBeUndefined();
+    // No file and no skill: only messages say that something came.
+    expect(came.messages).toBeGreaterThan(0);
+    expect([came.files, came.filesUpdated, came.skills]).toEqual([undefined, undefined, undefined]);
+    expect(left).toMatchObject({ folderMissing: 1 });
+  });
+
   it("cuts a main chat short when its database stays mid-write part way, waiting once, and finishes it on the next import", async () => {
     const { made, e, mainOfBot } = await twoPages();
     const journal = join(made.dir, "agents/main/agent/openclaw-agent.sqlite-journal");

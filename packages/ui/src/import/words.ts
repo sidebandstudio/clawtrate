@@ -325,13 +325,16 @@ const unsupportedGroup = (count: number) => ({
  */
 const noFolder = ["botMissing", "folderMissing"];
 const otherFolder = ["botReplaced", "folderReplaced"];
-const missingFolderGroup = (product: ImportProduct, count: number, isOther: boolean) => ({
+const missingFolderGroup = (
+  product: ImportProduct,
+  count: number,
+  isOther: boolean,
+  isPartWay: boolean,
+) => ({
   title: count === 1 ? "A bot's folder is missing" : "Folders of some bots are missing",
   line: [
     isOther &&
-      (count === 1
-        ? "Nothing was changed in the folder that's there now."
-        : "Nothing was changed in any folder that's there now."),
+      `Nothing ${isPartWay ? "more " : ""}was changed in ${count === 1 ? "the" : "any"} folder that's there now.`,
     count === 1
       ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Put the bot's own folder back, then bring it over again.`
       : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Put each bot's own folder back, then bring them over again.`,
@@ -349,12 +352,12 @@ const unconfirmedGroup = (product: ImportProduct, count: number, isPartWay: bool
     count === 1 ? "A bot's folder can't be confirmed" : "Folders of some bots can't be confirmed",
   line: [
     count === 1
-      ? "The folder's settings file (bot.json) is damaged or missing, so Clawtrate can't tell whether the folder is this bot's."
-      : "The folders' settings files (bot.json) are damaged or missing, so Clawtrate can't tell whether the folders are these bots'.",
+      ? "Clawtrate can't tell whether the folder is this bot's, because its settings file (bot.json) can't be read, or is damaged or missing."
+      : "Clawtrate can't tell whether the folders are these bots', because their settings files (bot.json) can't be read, or are damaged or missing.",
     `Nothing ${isPartWay ? "more " : ""}was changed in ${count === 1 ? "it" : "them"}.`,
     count === 1
-      ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Put back the bot's own folder from a backup, then bring it over again.`
-      : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Put back each bot's own folder from a backup, then bring them over again.`,
+      ? `The bot's chats are still in ${PRODUCT_NAMES[product]}. Check that Clawtrate can open the folder. If it is this bot's folder and the file is damaged or missing, put back only that file from a backup. Then bring the bot over again.`
+      : `The bots' chats are still in ${PRODUCT_NAMES[product]}. Check that Clawtrate can open the folders. If a folder is the bot's own and its file is damaged or missing, put back only that file from a backup. Then bring the bots over again.`,
   ].join(" "),
   count,
   names: true as const,
@@ -393,7 +396,10 @@ export function leftGroups(left: Readonly<Record<string, number>>, product: Impo
   const isOther = otherFolder.some((code) => (left[code] ?? 0) > 0);
   const doubted = holds((code) => unconfirmed.includes(code));
   const groups = [
-    { ...missingFolderGroup(product, missing.count, isOther), ...missing },
+    {
+      ...missingFolderGroup(product, missing.count, isOther, (left.folderReplaced ?? 0) > 0),
+      ...missing,
+    },
     {
       ...unconfirmedGroup(product, doubted.count, (left.folderUnconfirmed ?? 0) > 0),
       ...doubted,

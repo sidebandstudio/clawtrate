@@ -260,6 +260,7 @@ export const WINDOWS_PATHS = [
   "packages/engine-client/test/engine.ts",
   "test/says-where.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/held-open.ts",
   "packages/engine/test/held-start.test.ts",
   "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
@@ -268,6 +269,8 @@ export const WINDOWS_PATHS = [
   "packages/engine/test/socket.ts",
   // The older records' check reads it by path.
   "packages/engine/test/fixtures/waited-handoff-74.json",
+  "packages/import/test/make-home.ts",
+  "packages/import/test/openclaw-tables.ts",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the

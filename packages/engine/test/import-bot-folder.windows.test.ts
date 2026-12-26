@@ -1,7 +1,19 @@
 // Bringing a bot over again writes only in the bot's own folder, with real folders on a real engine
 // with a scripted agent: the folder is put back, another one stands there, or it is swapped while
 // the import runs. Windows moves folders by its own rules, so this runs there too.
-import { cpSync, existsSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { ScriptedAgent } from "@clawtrate/agents";
 import { afterEach, expect, it, onTestFinished, vi } from "vitest";
@@ -16,6 +28,7 @@ import type * as Bots from "../src/bots/index.ts";
 import { hashText } from "../src/bots/files.ts";
 import type * as Source from "../src/import/source.ts";
 import { startEngine, type ImportRow } from "../src/index.ts";
+import { heldOpen } from "./held-open.ts";
 import { owner, SECRET } from "./socket.ts";
 
 // Runs once as the import copies a bot's file: once its source is `read`, `before` the new file takes
@@ -242,4 +255,87 @@ it("#2112: a bot with nothing to copy is still listed when its folder is missing
   renameSync(e.folder, e.away);
   expect(await e.bringOver()).toMatchObject({ came: {}, left: { botMissing: 1 } });
   expect(existsSync(e.folder)).toBe(false);
+}, 120_000);
+
+it("#2112: a bot whose settings file can't be read gets nothing, and what is new once it can be", async () => {
+  const e = await broughtOnce();
+  const before = treeHash(e.folder);
+  const settings = join(e.folder, "bot.json");
+  // On Windows another program holds the file; elsewhere the engine has no permission to read it.
+  const { mode } = statSync(settings);
+  let release = async () => chmodSync(settings, mode);
+  if (process.platform === "win32") ({ release } = await heldOpen(settings, "None"));
+  else chmodSync(settings, 0);
+  onTestFinished(release);
+  expect(await e.bringOver()).toMatchObject({ came: {}, left: { botUnconfirmed: 1 } });
+  await release();
+  expect(treeHash(e.folder)).toEqual(before);
+  expect((await e.bringOver()).came).toMatchObject({ files: 1, filesUpdated: 1, skills: 1 });
+  expect(e.files(e.folder)).toEqual(ALL);
+}, 120_000);
+
+it.each([
+  ["is gone", undefined],
+  ["is damaged", '{"id":'],
+])(
+  "#2112: a bot whose settings file %s gets nothing, and what is new once that file is put back",
+  async (_, damaged) => {
+    const e = await broughtOnce();
+    const settings = join(e.folder, "bot.json");
+    const own = readFileSync(settings);
+    if (damaged === undefined) rmSync(settings);
+    else writeFileSync(settings, damaged);
+    const before = treeHash(e.folder);
+    expect(await e.bringOver()).toMatchObject({ came: {}, left: { botUnconfirmed: 1 } });
+    expect(treeHash(e.folder)).toEqual(before);
+    writeFileSync(settings, own);
+    expect((await e.bringOver()).came).toMatchObject({ files: 1, filesUpdated: 1, skills: 1 });
+    expect(e.files(e.folder)).toEqual(ALL);
+  },
+  120_000,
+);
+
+it("#2112: a bot's folder put back with a skill link that leads out of it gets nothing on Windows", async () => {
+  const e = await broughtOnce();
+  renameSync(e.folder, e.away);
+  // The import finds the folder gone, so the engine holds the bot missing until it is checked.
+  expect((await e.bringOver()).left).toMatchObject({ botMissing: 1 });
+  const outside = join(e.workspace, "..", "outside");
+  write(join(outside, "SKILL.md"), "Someone's.\n");
+  const place = join(e.away, ".agents", "skills");
+  mkdirSync(place, { recursive: true });
+  symlinkSync(outside, join(place, "outside"), "junction");
+  renameSync(e.away, e.folder);
+  const [before, there] = [e.files(e.folder), treeHash(outside)];
+  const { came, left } = await e.bringOver();
+  expect(treeHash(outside)).toEqual(there);
+  if (process.platform !== "win32") {
+    // Only on Windows is a folder's place for skills checked before the bot is ready again.
+    expect(e.files(e.folder)).toEqual(ALL);
+    return;
+  }
+  expect(came).toEqual({});
+  expect(left).not.toEqual({});
+  expect(e.files(e.folder)).toEqual(before);
+  unlinkSync(join(e.folder, ".agents", "skills", "outside"));
+  expect((await e.bringOver()).came).toMatchObject({ files: 1, filesUpdated: 1, skills: 1 });
+  expect(e.files(e.folder)).toEqual(ALL);
+}, 120_000);
+
+it("#2112: a bot's folder swapped between two files of a skill is said to have got some of it", async () => {
+  const e = await broughtOnce(false);
+  write(join(e.workspace, BREW), ALL[BREW]);
+  write(join(e.workspace, "skills/brew/more.md"), "Beans.\n");
+  let before: string[] = [];
+  swap.at = {
+    file: BREW,
+    when: "after",
+    act: () => {
+      e.putAnother();
+      before = treeHash(e.folder);
+    },
+  };
+  // Nothing is counted: no skill came whole.
+  expect(await e.bringOver()).toMatchObject({ came: {}, left: { folderReplaced: 1 } });
+  expect(treeHash(e.folder)).toEqual(before);
 }, 120_000);

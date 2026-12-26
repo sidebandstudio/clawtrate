@@ -30,11 +30,11 @@
     - listitem:
       - paragraph: Folders of some bots are missing
       - paragraph: Juniper, Marlow
-      - paragraph: Nothing was changed in any folder that's there now. The bots' chats are still in OpenClaw. Put each bot's own folder back, then bring them over again.
+      - paragraph: Nothing more was changed in any folder that's there now. The bots' chats are still in OpenClaw. Put each bot's own folder back, then bring them over again.
       - text: "2"
     - listitem:
       - paragraph: A bot's folder can't be confirmed
       - paragraph: Pip
-      - paragraph: The folder's settings file (bot.json) is damaged or missing, so Clawtrate can't tell whether the folder is this bot's. Nothing was changed in it. The bot's chats are still in OpenClaw. Put back the bot's own folder from a backup, then bring it over again.
+      - paragraph: Clawtrate can't tell whether the folder is this bot's, because its settings file (bot.json) can't be read, or is damaged or missing. Nothing was changed in it. The bot's chats are still in OpenClaw. Check that Clawtrate can open the folder. If it is this bot's folder and the file is damaged or missing, put back only that file from a backup. Then bring the bot over again.
       - text: "1"
 - status

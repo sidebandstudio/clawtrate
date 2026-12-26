@@ -1408,16 +1408,27 @@ describe("#2112: a bot whose folder is missing or can't be confirmed", () => {
   const MISSING_OPENCLAW =
     "The bot's chats are still in OpenClaw. Put the bot's own folder back, then bring it over again.";
   const doubt =
-    "The folder's settings file (bot.json) is damaged or missing, so Clawtrate can't tell whether the folder is this bot's.";
+    "Clawtrate can't tell whether the folder is this bot's, because its settings file (bot.json) can't be read, or is damaged or missing.";
   const backup =
-    "The bot's chats are still in OpenClaw. Put back the bot's own folder from a backup, then bring it over again.";
+    "The bot's chats are still in OpenClaw. Check that Clawtrate can open the folder. If it is this bot's folder and the file is damaged or missing, put back only that file from a backup. Then bring the bot over again.";
 
   it.each([
     [{ botMissing: 1 }, "A bot's folder is missing", MISSING_OPENCLAW],
     [
-      { folderReplaced: 1 },
+      { botReplaced: 1 },
       "A bot's folder is missing",
       `Nothing was changed in the folder that's there now. ${MISSING_OPENCLAW}`,
+    ],
+    // Stopped part way: the folder can be the one that some of it came to.
+    [
+      { folderReplaced: 1 },
+      "A bot's folder is missing",
+      `Nothing more was changed in the folder that's there now. ${MISSING_OPENCLAW}`,
+    ],
+    [
+      { botReplaced: 2, folderReplaced: 1 },
+      "Folders of some bots are missing",
+      "Nothing more was changed in any folder that's there now. The bots' chats are still in OpenClaw. Put each bot's own folder back, then bring them over again.",
     ],
     [
       { botUnconfirmed: 1 },
@@ -1438,7 +1449,7 @@ describe("#2112: a bot whose folder is missing or can't be confirmed", () => {
     [
       { botUnconfirmed: 2 },
       "Folders of some bots can't be confirmed",
-      "The folders' settings files (bot.json) are damaged or missing, so Clawtrate can't tell whether the folders are these bots'. Nothing was changed in them. The bots' chats are still in OpenClaw. Put back each bot's own folder from a backup, then bring them over again.",
+      "Clawtrate can't tell whether the folders are these bots', because their settings files (bot.json) can't be read, or are damaged or missing. Nothing was changed in them. The bots' chats are still in OpenClaw. Check that Clawtrate can open the folders. If a folder is the bot's own and its file is damaged or missing, put back only that file from a backup. Then bring the bots over again.",
     ],
   ] as [Record<string, number>, string, string][])("says what helps: %j", (left, title, line) => {
     const { groups, total } = leftGroups({ ...left, unreadableChats: 1 }, "openclaw");
@@ -1473,7 +1484,7 @@ describe("#2112: a bot whose folder is missing or can't be confirmed", () => {
     expect(here).toContain("\n1 bot is here\n");
     expect(here).not.toContain("Wren");
     expect(text(sheet({ run, left: true }))).toContain(
-      "\nFolders of some bots are missing\nOtto, Wren\nNothing was changed in any folder",
+      "\nFolders of some bots are missing\nOtto, Wren\nNothing more was changed in any folder",
     );
   });
 });
