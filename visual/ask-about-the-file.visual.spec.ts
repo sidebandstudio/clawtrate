@@ -12,7 +12,16 @@ import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/bridge
 import type { HandedFileList } from "../packages/core/src/handed-files.ts";
 import { zip } from "../packages/ui/test/docx-fixtures.ts";
 import { sheetXml, workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, picture, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  picture,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -326,12 +335,21 @@ for (const size of [WIDE, PHONE])
       const id = cell(page, 0, 1);
       await expect(id).toHaveText("⟨U+202E⟩123");
       await id.click();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`ask-cell-direction-table-dark-${size.name}.png`);
       await reader(page).getByTestId("ask-about-cells").click();
       await expect(chips(page).locator("q")).toHaveText("ID ⟨U+202E⟩123");
       await field(page).fill("Which trail is this?");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`ask-cell-direction-chip-dark-${size.name}.png`);
       await page.keyboard.press("Enter");
       const sent = page.getByTestId("outgoing").last().locator(".sent-quote-text");
       await expect(sent).toHaveText("ID\n⟨U+202E⟩123");
+      await sent.scrollIntoViewIfNeeded();
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`ask-cell-direction-sent-dark-${size.name}.png`);
       const message = await page.evaluate(() => {
         const w = window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } };
         return w.clawtrateFixture.sent.find((command) => command.type === "sendMessage")?.text;
