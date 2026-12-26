@@ -1,5 +1,6 @@
 // Only the folder put away by bot.remove can be deleted. A recursive delete can get as far
 // as bot.json before a sharing violation, so keep the folder's identity outside it.
+import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
@@ -14,6 +15,8 @@ import { trashFolder, type TrashPlace } from "./trash.ts";
 
 const REMOVED = "removed-folder:";
 const PENDING = "purge-folder:";
+// A notice identifies one deletion, never the path or the file number used to retry it.
+const LEFT = "purge-left:";
 
 export function folderId(path: string): string | undefined {
   const found = idAt(path);
@@ -28,17 +31,21 @@ export function rememberRemoval(db: DatabaseSync, botId: string, identity: strin
 export function forgetRemoval(db: DatabaseSync, botId: string, purge?: StoredEvent): void {
   const key = REMOVED + botId;
   const filesLeft = purge?.payload.filesLeft;
-  if (purge && (filesLeft === "busy" || filesLeft === "unavailable")) {
-    const row = db.prepare("SELECT removed_entry, created_at FROM bots WHERE id = ?").get(botId);
+  if (purge && (filesLeft === "busy" || filesLeft === "unavailable" || filesLeft === "changed")) {
+    const row = db
+      .prepare("SELECT name, removed_entry, created_at FROM bots WHERE id = ?")
+      .get(botId);
+    const ref = String(purge.sequence);
+    writeMeta(db, LEFT + ref, JSON.stringify({ name: row?.name, at: purge.occurredAt, filesLeft }));
     const identity = readMeta(db, key);
-    if (typeof row?.removed_entry === "string" && identity) {
+    if (filesLeft !== "changed" && typeof row?.removed_entry === "string" && identity) {
       // Use the purge's own sequence so an owner who saw the removal hears of completion too.
       const { sequence, occurredAt, payload } = purge;
       const deletion = payload.deletion && { sequence, occurredAt, payload: payload.deletion };
       writeMeta(
         db,
         PENDING + row.removed_entry,
-        JSON.stringify({ createdAt: row.created_at, identity, deletion }),
+        JSON.stringify({ ref, createdAt: row.created_at, identity, deletion }),
       );
     }
   }
@@ -117,7 +124,14 @@ export async function purgeFolder(
   return target.identity ? result : { filesLeft: "changed" };
 }
 
-function pendingPurge(value: string): { createdAt: number; identity: string; deletion?: Deletion } {
+interface PendingPurge {
+  createdAt: number;
+  identity: string;
+  deletion?: Deletion;
+  ref?: string;
+}
+
+function pendingPurge(value: string): PendingPurge {
   if (value.startsWith("{")) return JSON.parse(value);
   // Older entries identify the folder but not who requested permanent deletion.
   const [saved = ""] = value.split("/");
@@ -132,11 +146,26 @@ export function finishPurges(db: DatabaseSync, root: string, trash?: TrashPlace)
     const entry = String(key).slice(PENDING.length);
     const target = pendingPurge(String(value));
     const { folder, filesLeft } = attempt(root, entry, target, trash);
-    if (folder || filesLeft === "changed") {
-      transaction(db, () => {
-        if (folder && target.deletion) recordDeletion(db, target.deletion);
-        db.prepare("DELETE FROM meta WHERE key = ?").run(String(key));
-      });
-    }
+    transaction(db, () => {
+      if (folder) {
+        if (target.deletion) recordDeletion(db, target.deletion);
+        if (target.ref) db.prepare("DELETE FROM meta WHERE key = ?").run(LEFT + target.ref);
+      } else {
+        // Older retries have no notice yet. Give them a stable reference without naming a path.
+        const ref = target.ref ?? randomUUID();
+        const previous = readMeta(db, LEFT + ref);
+        writeMeta(
+          db,
+          LEFT + ref,
+          JSON.stringify({ ...(previous && JSON.parse(previous)), filesLeft }),
+        );
+        if (filesLeft !== "changed") {
+          if (!target.ref) writeMeta(db, String(key), JSON.stringify({ ...target, ref }));
+          return;
+        }
+      }
+      // Once ownership is in doubt, even seeing the original folder again cannot restart cleanup.
+      db.prepare("DELETE FROM meta WHERE key = ?").run(String(key));
+    });
   }
 }

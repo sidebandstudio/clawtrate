@@ -271,6 +271,74 @@ it("#6116: matching settings and file number cannot override a changed birth tim
   expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
 });
 
+/** Inspect the owner notice independently of the engine's private retry details. */
+function unfinished(home: string) {
+  const db = new DatabaseSync(join(home, "record.sqlite"), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT key, value FROM meta WHERE key GLOB 'purge-left:*'")
+      .all()
+      .map(({ key, value }) => ({
+        key: String(key),
+        notice: JSON.parse(String(value)),
+      }));
+  } finally {
+    db.close();
+  }
+}
+
+it("#6116: a file left behind keeps one reference and the latest reason until cleanup succeeds", async () => {
+  const { first, home, purge } = await setup(Infinity);
+  const at = first.clock.now();
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  const pending = unfinished(home);
+  expect(pending).toEqual([
+    {
+      key: expect.stringMatching(/^purge-left:[0-9]+$/),
+      notice: { name: "Notes", at, filesLeft: "busy" },
+    },
+  ]);
+  disk.code = "EACCES";
+  const again = await engine([], { home });
+  await again.close();
+  expect(unfinished(home)).toEqual([
+    {
+      key: pending[0]!.key,
+      notice: { name: "Notes", at, filesLeft: "unavailable" },
+    },
+  ]);
+  disk.held = 0;
+  const last = await engine([], { home });
+  await last.close();
+  expect(unfinished(home)).toEqual([]);
+  expectNoRemoval(home);
+});
+
+it("#6116: a changed folder keeps only the notice even when the original later returns", async () => {
+  const { first, home, folder, purge } = await setup(Infinity);
+  const at = first.clock.now();
+  expect(await purge()).toMatchObject({ filesLeft: "busy" });
+  await first.close();
+  const [pending] = unfinished(home);
+  renameSync(folder, folder + "-old");
+  mkdirSync(folder);
+  writeFileSync(join(folder, "keep"), "New");
+  disk.held = 0;
+  const changed = await engine([], { home });
+  await changed.close();
+  expectNoRemoval(home);
+  const stopped = [{ key: pending!.key, notice: { name: "Notes", at, filesLeft: "changed" } }];
+  expect(unfinished(home)).toEqual(stopped);
+  renameSync(folder, folder + "-new");
+  renameSync(folder + "-old", folder);
+  const last = await engine([], { home });
+  await last.close();
+  expect(unfinished(home)).toEqual(stopped);
+  expect(readFileSync(join(folder, "sheet.csv"), "utf8")).toBe("Mine");
+  expect(readFileSync(join(folder + "-new", "keep"), "utf8")).toBe("New");
+});
+
 it("#6116: a held file waits across starts without keeping the chat or needing bot.json", async () => {
   const { first, home, me, botId, bots, folder, purge } = await setup(Infinity, true);
   const { key } = await me.apply({ type: "createTask", botId, text: "Plan", label: "Plan" });
@@ -353,6 +421,12 @@ it("#6116: a retry stops when another folder takes the removed folder's place", 
   expect(await purge()).toMatchObject({ filesLeft: "changed", purgeFailed: false });
   expect(disk.attempts).toBe(1);
   await first.close();
+  expect(unfinished(home)).toEqual([
+    {
+      key: expect.stringMatching(/^purge-left:[0-9]+$/),
+      notice: { name: "Notes", at: first.clock.now(), filesLeft: "changed" },
+    },
+  ]);
   expectNoRemoval(home);
   await engine([], { home });
   expect(readFileSync(join(folder, "keep"), "utf8")).toBe("New");
