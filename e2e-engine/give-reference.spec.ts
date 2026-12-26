@@ -499,6 +499,8 @@ test("#3857: a file still being read never replaces a later pick, an edit or wha
   await pickFile(page, "stale.txt", "Never read either.\n");
   await pickFile(page, "fresh.txt", "Read in time.\n");
   await endRead(page, "fresh.txt", "release");
+  await expect(passage).toHaveValue("Keep this text.");
+  await page.getByRole("button", { name: "Discard", exact: true }).click();
   await expect(chosen).toHaveText("fresh.txt");
   await endRead(page, "stale.txt", "fail");
   await expect(knowledge(page).getByRole("alert")).toHaveCount(0);
