@@ -1558,7 +1558,7 @@ describe("the answer bar above the composer (#3824)", () => {
             bot: "Wren",
             passage: { at: 0, text: "check the cache", cut: false },
             sends: true,
-            onAdd: () => true,
+            onAdd: () => null,
             onKeep: () => {},
             onSend: async () => null,
             onCancel: () => {},
