@@ -28,7 +28,7 @@
   - button "Close"
   - list:
     - listitem:
-      - paragraph: Skill files that may hold sign-ins or keys
+      - paragraph: Skill files that look like keys
       - paragraph: They stay where they are. Your bots use the agent signed in here.
       - text: "6"
     - listitem:

@@ -235,7 +235,7 @@ export const LEFT_GROUPS: readonly {
   codes: string[];
 }[] = [
   {
-    title: "Skill files that may hold sign-ins or keys",
+    title: "Skill files that look like keys",
     line: "They stay where they are. Your bots use the agent signed in here.",
     codes: ["skillSecretFiles"],
   },

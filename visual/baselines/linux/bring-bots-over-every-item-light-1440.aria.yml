@@ -41,7 +41,7 @@
   - button "Back"
   - heading "Every item" [level=2]
   - button "Close"
-  - heading "Skill files that may hold sign-ins or keys" [level=3]
+  - heading "Skill files that look like keys" [level=3]
   - list:
     - listitem:
       - paragraph: workspace/skills/brew/.env
