@@ -11,6 +11,7 @@
   - button "Cancel"
   - text: Its own name is mac-mini.
   - alert: That name can't be used. Use one line of up to 60 characters.
+  - paragraph: No bots yet
   - button "Remove Clawtrate from Kitchen Mac…"
   - status: Renamed to Kitchen Mac
 - status

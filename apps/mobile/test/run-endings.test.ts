@@ -5,18 +5,26 @@
 // client and session. Every name and text is invented.
 
 import {
+  AttachmentStore,
   createStore,
   emptyActivity,
   initialState,
   newRun,
+  type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
+  type GatewayAccount,
   type GatewayStamp,
   type Routine,
   type Run,
   type Task,
   type Transcript,
 } from "@clawtrate/core";
+import {
+  createEngineSession,
+  OutcomeUnknownError,
+  type EngineClient,
+} from "@clawtrate/engine-client";
 import { createElement, Fragment, useState, useSyncExternalStore, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -25,6 +33,9 @@ import { until } from "../../../packages/core/test/helpers.ts";
 import { peer, stamp } from "../../../packages/engine-client/test/engine.ts";
 import { HELP_WORDS, OUTCOME_WORDS } from "../../../packages/ui/src/help-prompt.ts";
 import { runNoteWords } from "../../../packages/ui/src/routines/refusals.ts";
+import { createAttached } from "../src/attached.ts";
+import { historyStamps } from "../src/bot-files.ts";
+import { createDrafts } from "../src/drafts.ts";
 import { ChevronIcon } from "../src/components/icons.tsx";
 import type { MessageEnv } from "../src/components/MessageActions.tsx";
 import { RunActivity } from "../src/components/RunActivity.tsx";
@@ -55,8 +66,9 @@ import {
 } from "./fixtures/engine-chat.ts";
 import { toolStep } from "./fixtures/run-model.ts";
 import { modifierOf } from "./expo-ui-modifiers.ts";
-import { waitForScreen } from "./fixtures/render.ts";
-import { deferred, sleep } from "./fixtures/waits.ts";
+import { mount, waitForScreen } from "./fixtures/render.ts";
+import { connected, plainClient } from "./fixtures/plain-chat.ts";
+import { deferred, memoryStorage, sleep } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -1289,6 +1301,55 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
     expect(label(skipped.drawn)).toBe("Run now");
   });
 
+  it("#5276: a newer routine chat keeps Run now off an older failure even after a skip and reset", async () => {
+    const { drawn, store } = await drawCard([ROUTINE]);
+    const old = one(drawn, "turn-error-run-now").props.onPress;
+    const next = {
+      ...TASK,
+      key: "chat-2",
+      routine: { id: ROUTINE.id, name: ROUTINE.name, at: 20 },
+    };
+    const later = { ...ROUTINE, lastRunAt: 20, lastStatus: "ok" as const };
+    const update = (routine: Routine) =>
+      act(async () =>
+        store.update((state) => ({
+          ...state,
+          tasksByBot: { otto: [TASK, next] },
+          routines: { ...state.routines, routines: [routine] },
+        })),
+      );
+    await update(later);
+    expect(label(drawn)).toBeUndefined();
+    await update({ ...later, lastRunAt: 30, lastStatus: "skipped", lastSkip: "plan-out" });
+    expect(label(drawn)).toBeUndefined();
+    await act(async () => old({ nativeEvent: {} }));
+    expect(drawn.commands).toEqual([]);
+  });
+
+  it("#5276: a failed routine waits for the current plan's reset and rechecks it on press", async () => {
+    vi.useFakeTimers({ now: 100, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const { drawn, store } = await drawCard([ROUTINE]);
+    const old = one(drawn, "turn-error-run-now").props.onPress;
+    await act(async () =>
+      store.update((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: [{ id: "work", out: { skips: true, until: 200 } } as GatewayAccount],
+          bindings: [{ botId: BOT.id, account: "work" } as BotBinding],
+        },
+      })),
+    );
+    expect(label(drawn)).toBeUndefined();
+    await act(async () => old({ nativeEvent: {} }));
+    expect(drawn.commands).toEqual([]);
+    await act(async () => void vi.advanceTimersByTime(100));
+    expect(label(drawn)).toBe("Run now");
+    await press(one(drawn, "turn-error-run-now"));
+    expect(of(drawn, "runRoutineNow")).toHaveLength(1);
+  });
+
   it("#5276: the person's own failed message keeps Try again, and offers no Run now", async () => {
     expect(cardOf(true)).toMatchObject({ tryAgain: "offered", routine: null });
     const { drawn } = await drawCard([ROUTINE], { own: true });
@@ -1398,5 +1459,381 @@ describe("#5276: Run now on a routine's failed run, on iPhone", () => {
       (each) => each.routine?.id === id && each.key !== key,
     )!;
     expect(opened).toEqual([{ botId: chat.botId, key: next.key, runId: null }]);
+  });
+});
+
+describe("#5276: a routine skipped while its plan was used up on iPhone", () => {
+  const dueAt = new Date(2026, 11, 14, 15).getTime();
+  const reset = new Date(2026, 11, 14, 16, 20).getTime();
+  const routine = {
+    id: "backup",
+    name: "Nightly backup",
+    botId: BOT.id,
+    enabled: true,
+    lastStatus: "skipped",
+    lastSkip: "plan-out",
+    lastRunAt: dueAt,
+    runningAt: null,
+  } as Routine;
+
+  async function skipped(
+    now: number,
+    answer?: (command: Extract<BridgeCommand, { type: "runRoutineNow" }>) => Promise<unknown>,
+  ) {
+    vi.useFakeTimers({ now, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    onTestFinished(() => void vi.useRealTimers());
+    const line = {
+      kind: "routine-plan-out" as const,
+      routineId: routine.id,
+      name: routine.name,
+      dueAt,
+      wallAt: null,
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      plan: { id: "work", name: "Work", until: reset },
+    };
+    const item = {
+      id: "skip",
+      role: "system" as const,
+      timestamp: dueAt,
+      model: null,
+      missedRun: line,
+      blocks: [{ kind: "text" as const, text: "Nightly backup didn't run: Work was used up." }],
+    };
+    const account = {
+      id: "claude:work",
+      provider: "claude",
+      subscription: "work",
+      label: "Work",
+      out: { until: reset, skips: true },
+    } as GatewayAccount;
+    const client = plainClient(
+      connected(
+        {
+          bots: [BOT],
+          tasksByBot: { otto: [TASK] },
+          transcripts: { [KEY]: blank({ items: [item] }) },
+          routines: {
+            ...initialState.routines,
+            status: "loaded",
+            listedOn: 1,
+            routines: [routine],
+          },
+          accounts: {
+            ...initialState.accounts,
+            accounts: [account],
+            bindings: [{ botId: BOT.id, account: account.id } as BotBinding],
+          },
+        },
+        { engine: true, canManage: true },
+      ),
+    );
+    const commands: BridgeCommand[] = [];
+    const runtime = {
+      client,
+      engine: true,
+      send: async (command: BridgeCommand) => {
+        commands.push(command);
+        if (answer && command.type === "runRoutineNow") return answer(command);
+        return { status: "started", runId: null };
+      },
+      redact: (text: string) => text,
+      readOn: historyStamps({ getState: client.store.get, subscribe: client.store.subscribe }).of,
+      drafts: createDrafts(memoryStorage(), client.store),
+      attached: createAttached(new AttachmentStore({ newId: () => "file" }), {
+        read: async () => "",
+        remove: () => {},
+      }),
+    } as unknown as Runtime;
+    function Live() {
+      const state = useSyncExternalStore(client.store.subscribe, client.store.get);
+      return createElement(Chat, {
+        state,
+        bot: BOT,
+        task: TASK,
+        now,
+        onBack: () => {},
+        onRead: () => {},
+      });
+    }
+    const renderer = await mount(
+      createElement(
+        RuntimeContext.Provider,
+        { value: runtime },
+        createElement(ThemeContext.Provider, { value: themeFor("light") }, createElement(Live)),
+      ),
+      { createNodeMock },
+    );
+    return { renderer, commands, client };
+  }
+
+  it("#5276: the chat shows the skipped routine's reset and offers Run now only at that time", async () => {
+    const drawn = await skipped(reset - 1000);
+    expect(textOf(one(drawn, "event-line"))).toMatch(
+      /Nightly backup.*Work is used up until 4:20\sPM/u,
+    );
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+    await act(async () => void vi.advanceTimersByTime(1000));
+    expect(textOf(one(drawn, "event-line"))).toMatch(/Work was used up until 4:20\sPM/u);
+    expect(of(drawn, "runRoutineNow")).toEqual([]);
+    const button = one(drawn, "skipped-run-now");
+    expect(button.props.accessibilityLabel).toBe("Run now");
+    await press(button);
+    expect(of(drawn, "runRoutineNow")).toEqual([
+      {
+        type: "runRoutineNow",
+        id: routine.id,
+        listedOn: 1,
+        stamp: { gatewayId: "gateway-test", target: 1 },
+      },
+    ]);
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+    expect(native.announced).toContain("Queued");
+    // The previous result can still say "skipped" while the new run is in progress.
+    await act(async () =>
+      drawn.client.set((state) => ({
+        ...state,
+        routines: { ...state.routines, routines: [{ ...routine, runningAt: reset }] },
+      })),
+    );
+    expect(textOf(drawn.renderer.root)).toContain("Running…");
+  });
+
+  it("#5276: confirming a lost start leaves a later skip for a separate press", async () => {
+    const confirmation = deferred<unknown>();
+    const answer = vi
+      .fn()
+      .mockResolvedValueOnce({ status: "unknown", error: "Reply lost." })
+      .mockReturnValueOnce(confirmation.promise)
+      .mockResolvedValueOnce({ status: "started", runId: null });
+    const drawn = await skipped(reset, answer);
+    const button = () => one(drawn, "skipped-run-now");
+    await press(button());
+    expect(textOf(drawn.renderer.root)).toContain("Not confirmed.");
+    await press(button());
+    // The refreshed routine still has a skipped slot, under the same notice.
+    await act(async () => {
+      drawn.client.set((state) => ({
+        ...state,
+        routines: { ...state.routines, routines: [{ ...routine, lastRunAt: dueAt + 1000 }] },
+      }));
+      confirmation.resolve({ status: "started", runId: null, retried: true });
+    });
+    expect(answer).toHaveBeenCalledTimes(2);
+    expect(button().props.accessibilityLabel).toBe("Run now");
+    expect(textOf(drawn.renderer.root)).not.toContain("Queued");
+    await press(button());
+    expect(answer).toHaveBeenCalledTimes(3);
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+  });
+
+  it.each(["start", "retry"])(
+    "#5276: a %s waits for a fresh list even when its chat row remounts",
+    async (action) => {
+      const reading = deferred<void>();
+      const stale = deferred<void>();
+      const fresh = deferred<void>();
+      const commandOnce = vi.fn().mockResolvedValue({ sequence: 1, made: [] });
+      const calls = action === "retry" ? 2 : 1;
+      let reads = 0;
+      const read = async (kind: string) => {
+        if (kind === "checkins.list") {
+          reads++;
+          reading.resolve();
+          await (reads === 1 ? stale : fresh).promise;
+          return {
+            checkIns: [{ id: routine.id, lastRunAt: reads === 1 ? dueAt : reset }],
+            next: null,
+          };
+        }
+        if (kind === "checkin.runs") return { runs: [], next: null };
+        return {
+          ...routine,
+          text: ASK,
+          schedule: { kind: "every", ms: 3_600_000, anchor: dueAt },
+          target: "new-task",
+          lastStatus: reads === 1 ? "skipped-run-limit" : "sent",
+          lastError: reads === 1 ? "Work was used up." : null,
+          lastRunAt: reads === 1 ? dueAt : reset,
+        };
+      };
+      const drawn = await skipped(reset, (command) => phone.apply(command));
+      const phone = createEngineSession(
+        Object.assign(drawn.client, { read, commandOnce }) as unknown as EngineClient,
+        { retryRoutineStarts: true },
+      );
+      onTestFinished(() => phone.dispose());
+      if (action === "retry") {
+        commandOnce.mockRejectedValueOnce(new OutcomeUnknownError());
+        await press(one(drawn, "skipped-run-now"));
+      }
+      // A list read begun before the press still has the skip. Hold the next read too.
+      const pending = phone.apply({ type: "refreshRoutines" });
+      await reading.promise;
+      const start = one(drawn, "skipped-run-now").props.onPress;
+      await act(async () => start({ nativeEvent: {} }));
+      await act(async () => {
+        stale.resolve();
+        await pending;
+      });
+      expect(reads).toBe(2);
+      expect(one(drawn, "skipped-run-now").props.accessibilityLabel).toBe("Starting…");
+      await act(async () => start({ nativeEvent: {} }));
+      expect(commandOnce).toHaveBeenCalledTimes(calls);
+      // Scrolling the notice offscreen and back gives it a new button on the same session.
+      const transcript = drawn.client.state.transcripts[KEY]!;
+      await act(async () => drawn.client.put({ ...transcript, items: [] }));
+      expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+      await act(async () => drawn.client.put(transcript));
+      await press(one(drawn, "skipped-run-now"));
+      expect(of(drawn, "runRoutineNow")).toHaveLength(calls + 1);
+      expect(commandOnce).toHaveBeenCalledTimes(calls);
+      await act(async () => fresh.resolve());
+      expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+      expect(commandOnce).toHaveBeenCalledTimes(calls);
+    },
+  );
+
+  it("#5276: a missed schedule between two plan skips gets Run now at reset", async () => {
+    const drawn = await skipped(reset - 1000);
+    const { client } = drawn;
+    const transcript = client.state.transcripts[KEY]!;
+    const first = transcript.items[0]!;
+    const { routineId, name, timeZone, wallAt } = first.missedRun!;
+    const missed = {
+      ...first,
+      id: "missed",
+      timestamp: dueAt + 1000,
+      missedRun: {
+        kind: "routine-missed" as const,
+        routineId,
+        name,
+        timeZone,
+        wallAt,
+        dueAt: dueAt + 1000,
+      },
+      blocks: [{ kind: "text" as const, text: "Nightly backup was missed." }],
+    };
+    await act(async () => {
+      client.put({ ...transcript, items: [first, missed] });
+      // The engine records another plan skip, without repeating its notice before reset.
+      client.set((state) => ({
+        ...state,
+        routines: { ...state.routines, routines: [{ ...routine, lastRunAt: dueAt + 2000 }] },
+      }));
+    });
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+    await act(async () => void vi.advanceTimersByTime(1000));
+    expect(all(drawn, "event-line").map(textOf)).toContain("Nightly backup was missed.");
+    await press(one(drawn, "skipped-run-now"));
+    expect(of(drawn, "runRoutineNow")).toHaveLength(1);
+  });
+
+  function failedRequest(at: number) {
+    const request = {
+      id: "request",
+      role: "user" as const,
+      model: null,
+      timestamp: at,
+      sender: "check-in" as const,
+      routineId: routine.id,
+      blocks: [{ kind: "text" as const, text: ASK }],
+    };
+    const failed = ended("failed", {
+      anchorItemId: request.id,
+      startedAt: at,
+      endedAt: at + 1000,
+      error: { message: REASON, kind: "other" },
+    });
+    return { request, failed };
+  }
+
+  it("#5276: the skipped line takes Run now from the earlier failure in the same chat", async () => {
+    const drawn = await skipped(reset);
+    const { client } = drawn;
+    const transcript = client.state.transcripts[KEY]!;
+    const { request, failed } = failedRequest(dueAt - 2000);
+    await act(async () => client.put({ ...transcript, items: [request], runs: [failed] }));
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(1);
+    await act(async () =>
+      client.put({ ...transcript, items: [request, ...transcript.items], runs: [failed] }),
+    );
+    expect(all(drawn, "skipped-run-now")).toHaveLength(1);
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(0);
+  });
+
+  it("#5276: a second plan skip in a shared chat leaves Run now only on the original notice", async () => {
+    const drawn = await skipped(reset);
+    const { client } = drawn;
+    const transcript = client.state.transcripts[KEY]!;
+    const { request, failed } = failedRequest(dueAt + 1000);
+    const update = (held: Routine) =>
+      client.set((state) => ({
+        ...state,
+        routines: { ...state.routines, routines: [{ ...held, sharedSessionKey: KEY }] },
+      }));
+    await act(async () => {
+      client.put({ ...transcript, items: [...transcript.items, request], runs: [failed] });
+      update({ ...routine, lastStatus: "error", lastRunAt: dueAt + 1000 });
+    });
+    const old = one(drawn, "turn-error-run-now").props.onPress;
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+    await act(async () => update({ ...routine, lastRunAt: dueAt + 3000 }));
+    expect(all(drawn, "turn-error-run-now")).toHaveLength(0);
+    await act(async () => old({ nativeEvent: {} }));
+    expect(of(drawn, "runRoutineNow")).toHaveLength(0);
+    await press(one(drawn, "skipped-run-now"));
+    expect(of(drawn, "runRoutineNow")).toHaveLength(1);
+  });
+
+  it("#5276: moving off the used-up plan offers Run now early, only on the newest notice", async () => {
+    const drawn = await skipped(dueAt);
+    const { client } = drawn;
+    const transcript = client.state.transcripts[KEY]!;
+    const earlier = transcript.items[0]!;
+    const later = {
+      ...earlier,
+      id: "later",
+      missedRun: { ...earlier.missedRun!, dueAt: dueAt + 1 },
+    };
+    await act(async () => client.put({ ...transcript, items: [earlier, later] }));
+    await act(async () =>
+      client.set((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          bindings: [{ ...state.accounts.bindings[0]!, account: "claude:other" }],
+        },
+      })),
+    );
+    expect(all(drawn, "event-line")).toHaveLength(2);
+    expect(one(drawn, "skipped-run-now").props.accessibilityLabel).toBe("Run now");
+    expect(of(drawn, "runRoutineNow")).toEqual([]);
+  });
+
+  it("#5276: a skipped routine can't be started offline or after a later run", async () => {
+    const drawn = await skipped(reset);
+    const { client } = drawn;
+    const old = one(drawn, "skipped-run-now").props.onPress;
+    const connection = client.state.connection;
+    await act(async () =>
+      client.set((state) => ({
+        ...state,
+        connection: { ...connection, status: "disconnected" },
+      })),
+    );
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+    await act(async () =>
+      client.set((state) => ({
+        ...state,
+        connection,
+        routines: {
+          ...state.routines,
+          routines: [{ ...routine, lastStatus: "ok", lastRunAt: reset }],
+        },
+      })),
+    );
+    expect(all(drawn, "skipped-run-now")).toHaveLength(0);
+    await act(async () => old({ nativeEvent: {} }));
+    expect(of(drawn, "runRoutineNow")).toEqual([]);
   });
 });

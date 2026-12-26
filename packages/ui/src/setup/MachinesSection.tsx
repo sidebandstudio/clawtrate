@@ -100,7 +100,7 @@ import { KEY_FOUND, MACHINE_WORDS, MACHINES_WORDS as W, removeFailed } from "./m
 import { namesNone, opensOnRun, tailscaleName, WhereBotsLive } from "./WhereBotsLive.tsx";
 import { engineToForget, forgetComputer } from "../bots/forget-typed.ts";
 import { AddPage, WorkPage, WorkRemoveSheet } from "./WorkMachines.tsx";
-import { AddComputer, botsNamed, botsOf, ComputersList } from "../settings/ComputersPage.tsx";
+import { AddComputer, ComputerBots, ComputersList } from "../settings/ComputersPage.tsx";
 import { PEOPLE_WORDS } from "../settings/people-words.ts";
 
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -431,7 +431,7 @@ export const howLine = (machine: Machine) =>
 
 /**
  * The page of a computer that isn't in use: how it is reached, or for this computer until when its
- * bots work and which they are (`bots`), its state word from its own record, and its one button:
+ * bots work, its state word from its own record, and its one button:
  * Switch while it can be switched to, Retry while it is offline, and, for one whose session ended,
  * Connect again (over SSH) or Paste a setup code (`onConnectAgain`), which leaves the computer in
  * use as it is. While that connects it says so, and Connect again can be stopped; while its own
@@ -443,7 +443,6 @@ function AwayCard({
   connection,
   check,
   again,
-  bots = null,
   why,
   onConnectAgain,
   onInstall,
@@ -453,8 +452,6 @@ function AwayCard({
   connection: ConnectionState;
   check: MachineCheck | null;
   again: Again;
-  /** This computer's bots, as its row names them; null while none are known, and for any other. */
-  bots?: string | null;
   /** Why its session ended, said once it has; null when a removal made here ended it. */
   why: string | null;
   /** Null once Clawtrate was removed there, or may have been: Remove finishes it. */
@@ -545,7 +542,6 @@ function AwayCard({
               {keyed?.title ?? line}
             </span>
           )}
-          {bots !== null && <small>{bots}</small>}
           {checked && <small>{checked.line}</small>}
           {/* Only of a session its engine ended: one that can't be reached is offline. */}
           {ended && why !== null && !checked && !failed && !again.connecting && (
@@ -1005,7 +1001,6 @@ export function MachinePage({
       connection={connection}
       check={entry?.check ?? null}
       again={again}
-      bots={machine.kind === "here" ? botsNamed(botsOf(machine, [], botHomes, false)) : null}
       why={
         machine.kind === "here" || entry?.removal || entry?.unfinished
           ? null
@@ -1089,6 +1084,7 @@ export function MachinePage({
   return (
     <div className="settings-cards mh-cards" data-testid="machine-page" onClickCapture={held}>
       {state}
+      <ComputerBots machine={machine} />
       {/* On this Mac's own page too: the app may be a device of its background engine. */}
       {machine.current && (
         <OwnMark

@@ -107,6 +107,7 @@ export function useRunNow(
   return {
     start,
     starting,
+    pending: running || note?.status === "queued",
     label: starting ? "Starting…" : paused ? "Run once now" : "Run now",
     line: runLine,
     message,

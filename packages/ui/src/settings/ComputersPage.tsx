@@ -2,10 +2,18 @@
 // reached, its bots and its state, and the computers that run the bots of the one in use), then
 // what is paired with that computer. A computer's row opens its page (`MachinesSection.tsx`), which
 // has Switch and everything else it has; Add computer stands beside the page's title.
-import type { Bot, ListedDevice, WorkMachine } from "@clawtrate/core";
+import {
+  parseModelRef,
+  type Bot,
+  type BotHome,
+  type ListedDevice,
+  type WorkMachine,
+} from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { letsPhonesIn } from "../access.ts";
+import { providerName } from "../bots/runs-on-words.ts";
+import { ENGINE_AGENT_NAMES } from "../bots/words.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { homeInside } from "../computer-title.ts";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
@@ -28,7 +36,7 @@ import {
   type Removed,
 } from "../setup/MachinesSection.tsx";
 import { WorkRow } from "../setup/WorkMachines.tsx";
-import { botListStamp } from "../stamp.ts";
+import { botListStamp, sameShown } from "../stamp.ts";
 import { computersWords } from "./computers-words.ts";
 import {
   PageAction,
@@ -47,14 +55,13 @@ import "./computers.css";
 export function botsOf(
   machine: Machine,
   shown: readonly Bot[],
-  homes:
-    | readonly { id: string; connected: boolean; connecting?: true; bots: readonly Bot[] }[]
-    | undefined,
+  homes: readonly BotHome[] | undefined,
   answered: boolean,
 ): readonly Bot[] | null {
   if (machine.current) return answered ? shown : null;
   const home = homes?.find((each) => each.id === machine.homeId);
-  if (!home || (home.bots.length === 0 && (!home.connected || home.connecting))) return null;
+  if (!home) return null;
+  if (!home.bots.length && (!home.connected || home.connecting || !home.tasksRead)) return null;
   return home.bots;
 }
 
@@ -88,7 +95,7 @@ export function usePaired(canManage: boolean, connectedOn: string): ListedDevice
 
 /** The most bots a row names; past it, the first ones and how many more. */
 const NAMED = 6;
-/** A computer's bots as its row and its page name them, or that there are none yet. */
+/** A computer's bots as its row names them, or that there are none yet. */
 export function botsNamed(bots: readonly Bot[] | null): string | null {
   if (bots === null) return null;
   if (bots.length === 0) return computersWords.noBots;
@@ -100,6 +107,54 @@ export function botsNamed(bots: readonly Bot[] | null): string | null {
 export function botsLine(bots: readonly Bot[] | null): string | null {
   const named = botsNamed(bots);
   return named === null ? null : ` · ${named}`;
+}
+
+/** Only the computer in use reports its subscriptions. Bot ids can repeat on other computers. */
+export function ComputerBots({ machine }: { machine: Machine }) {
+  const { connection, discovery, bots, botHomes, accounts } = useClawtrateState();
+  const read = botListStamp(connection, discovery);
+  const here = botsOf(machine, bots, botHomes, read !== null);
+  if (here === null) return null;
+  if (!here.length) return <p className="settings-note">{computersWords.noBots}</p>;
+  const bindings =
+    machine.current && read && accounts.readOn && sameShown(read, accounts.readOn)
+      ? accounts.bindings
+      : [];
+  return (
+    <>
+      <h4 className="b-group">Bots</h4>
+      <div className="facts settings-card mh-bots" role="list" aria-label="Bots">
+        {here.map((bot) => {
+          const binding = bindings.find((each) => each.botId === bot.id);
+          // A bot working elsewhere uses that computer's sign-in, not a subscription here.
+          const account =
+            binding?.account && bot.worksOn === undefined
+              ? accounts.accounts.find((each) => each.id === binding.account)
+              : null;
+          const program = account
+            ? providerName(account, accounts.accounts)
+            : binding?.provider
+              ? ENGINE_AGENT_NAMES[binding.provider]
+              : null;
+          const model =
+            bot.needsModel || binding?.modelChoice === "needed"
+              ? null
+              : (parseModelRef(bot.model)?.model ?? bot.model)?.split("/").at(-1);
+          const runsOn = bot.needsSubscription
+            ? "Needs a subscription"
+            : [program, model].filter(Boolean).join(" · ");
+          return (
+            <div key={bot.id} role="listitem">
+              <span className="settings-card-title" title={bot.name}>
+                {bot.name}
+              </span>
+              {runsOn && <small>{runsOn}</small>}
+            </div>
+          );
+        })}
+      </div>
+    </>
+  );
 }
 
 /** Add a computer, beside the page's title; the keyboard comes back to it from a computer added. */

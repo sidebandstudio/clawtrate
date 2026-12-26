@@ -46,6 +46,7 @@ import {
   type EngineLine,
   type FeedEntry,
   type InterSessionMessage,
+  type MissedRun,
   type PersonShown,
   type ReadingContext,
   type ChatFile,
@@ -158,7 +159,7 @@ export type ChatRow =
    */
   | { kind: "received"; id: string; itemId: string; runId: string | null; routine?: true }
   /** A system line, such as the engine's own "Otto scheduled the routine …". */
-  | { kind: "event"; id: string; text: string }
+  | { kind: "event"; id: string; text: string; missedRun?: MissedRun }
   /** A message the engine cut or the gateway truncated, or earlier messages not loaded. */
   | { kind: "note"; id: string; text: string }
   /**
@@ -626,7 +627,13 @@ function rowsOf(
     const texts = item.blocks.map((block) => (block.kind === "text" ? block.text : ""));
     const said = texts.join(" ").trim();
     const text = item.settingChange && aboutItsMac(item.settingChange) ? macAsk(said, mac) : said;
-    if (text) rows.push({ kind: "event", id: item.id, text });
+    if (text)
+      rows.push({
+        kind: "event",
+        id: item.id,
+        text,
+        ...(item.missedRun && { missedRun: item.missedRun }),
+      });
     rows.push(...noteRow(item));
     return rows;
   }

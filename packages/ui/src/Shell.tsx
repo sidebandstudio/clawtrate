@@ -2299,9 +2299,12 @@ export function Shell({
     [drawerBack, setPanel, stillOnMachine, sayInChat],
   );
   const showComputer = useCallback(() => {
+    const unmoved = focusUnmoved();
     setPanel(true);
     setWorkTab("computer");
-    requestAnimationFrame(() => document.getElementById("work-tab-computer")?.focus());
+    requestAnimationFrame(() => {
+      if (unmoved()) document.getElementById("work-tab-computer")?.focus();
+    });
   }, [setPanel, setWorkTab]);
   useEffect(() => {
     if (!watchLinkRef) return;

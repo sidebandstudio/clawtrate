@@ -23,8 +23,8 @@ import {
   type ShellModel,
   type ShellSubscription,
 } from "@clawtrate/engine/wire";
-import { DEFAULT_MODEL, shownBots } from "./shell.ts";
-export { DEFAULT_MODEL } from "./shell.ts";
+import { DEFAULT_MODEL, needsModel, shownBots } from "./shell.ts";
+export { DEFAULT_MODEL, needsModel } from "./shell.ts";
 
 import { AGENT_NAMES } from "./agent-names.ts";
 export { AGENT_NAMES } from "./agent-names.ts";
@@ -269,15 +269,6 @@ function levelsOf(bot: ShellBot, shell: Shell, machines?: WorkMachine[]): string
   if (models === undefined) return undefined;
   return models.find((each) => each.id === (bot.model ?? DEFAULT_MODEL))?.levels ?? [];
 }
-
-/**
- * Whether a turn of the bot asks for a model first, as the engine decides it (`whyNotRunnable`): its
- * agent needs one chosen, and the bot's own wasn't chosen for the subscription it runs on.
- */
-export const needsModel = (
-  bot: Pick<ShellBot, "agent" | "model" | "modelSubscription" | "subscription">,
-): boolean =>
-  CHOICE_REQUIRED[bot.agent] && (bot.model === null || bot.modelSubscription !== bot.subscription);
 
 /** A bot's binding: the account of its subscription, and its model or the agent's default. */
 function bindingOf(
