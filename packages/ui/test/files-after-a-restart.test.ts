@@ -270,7 +270,7 @@ const FILES = [
 ] as const;
 
 it.each(FILES)(
-  "#6052: %s is in its box again after a restart, once, and goes as it was added",
+  "#6134: %s is in its box again after a restart, once, and goes as it was added",
   async (_, name, type) => {
     const [engine, dir] = [engineId(), folder()];
     const first = await start(engine, dir);
@@ -301,7 +301,7 @@ it.each(FILES)(
 );
 
 it.each(FILES)(
-  "#6052: %s of a message on its way as the app ended is back with it, once, and goes with it",
+  "#6134: %s of a message on its way as the app ended is back with it, once, and goes with it",
   async (_, name, type) => {
     const [engine, dir] = [engineId(), folder()];
     const first = await start(engine, dir);
@@ -336,7 +336,7 @@ it.each(FILES)(
   },
 );
 
-it("#6052: a file is let go once the engine says it has the message of the app that ended", async () => {
+it("#6134: a file is let go once the engine says it has the message of the app that ended", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   first.answer = () => new Promise(none);
@@ -355,7 +355,7 @@ it("#6052: a file is let go once the engine says it has the message of the app t
   await later.quit();
 });
 
-it("#6052: two files with one name, one in a box and one on its way, are each with their message", async () => {
+it("#6134: two files with one name, one in a box and one on its way, are each with their message", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   first.answer = () => new Promise(none);
@@ -377,7 +377,7 @@ it("#6052: two files with one name, one in a box and one on its way, are each wi
   await later.quit();
 });
 
-it("#6052: a file taken off its message leaves the disk, also after a restart", async () => {
+it("#6134: a file taken off its message leaves the disk, also after a restart", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const at = await first.chat();
@@ -403,7 +403,7 @@ for (const what of ["chat", "bot", "computer"] as const)
   it.each([
     ["in its box", false],
     ["on its way", true],
-  ])(`#6052: a file %s leaves the disk with its ${what}, though not drawn`, async (_, goes) => {
+  ])(`#6134: a file %s leaves the disk with its ${what}, though not drawn`, async (_, goes) => {
     const [engine, dir] = [engineId(), folder()];
     const first = await start(engine, dir);
     first.answer = () => new Promise(none);
@@ -421,7 +421,7 @@ for (const what of ["chat", "bot", "computer"] as const)
     await later.quit();
   });
 
-it("#6052: a message that waits for its box keeps its file, which is back with it once the box is free", async () => {
+it("#6134: a message that waits for its box keeps its file, which is back with it once the box is free", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const answer = Promise.withResolvers<unknown>();
@@ -457,7 +457,7 @@ it.each([
   ["a secret", true, 0],
   ["anything else", false, 1],
 ])(
-  "#6052: while a bot asks for %s, a file added then is on the disk or isn't",
+  "#6134: while a bot asks for %s, a file added then is on the disk or isn't",
   async (_, secret, written) => {
     const [engine, dir] = [engineId(), folder()];
     const first = await start(engine, dir);
@@ -476,7 +476,7 @@ it.each([
   },
 );
 
-it("#6052: a file added before a secret was asked for is still there after a restart", async () => {
+it("#6134: a file added before a secret was asked for is still there after a restart", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const at = await first.chat();
@@ -491,7 +491,7 @@ it("#6052: a file added before a secret was asked for is still there after a res
   await later.quit();
 });
 
-it("#6052: with no room on the disk the words are there after a restart, and the box names the file", async () => {
+it("#6134: with no room on the disk the words are there after a restart, and the box names the file", async () => {
   const engine = engineId();
   const first = await start(engine, null);
   const at = await first.chat();
@@ -509,7 +509,7 @@ it("#6052: with no room on the disk the words are there after a restart, and the
   await later.quit();
 });
 
-it("#6052: a file that is gone from the disk says so on its chip, and its words are there", async () => {
+it("#6134: a file that is gone from the disk says so on its chip, and its words are there", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const at = await first.chat();
@@ -526,7 +526,7 @@ it("#6052: a file that is gone from the disk says so on its chip, and its words 
   await later.quit();
 });
 
-it("#6052: at a start only a file that nothing names goes, and none when what names them is lost", async () => {
+it("#6134: at a start only a file that nothing names goes, and none when what names them is lost", async () => {
   const [engine, dir] = [engineId(), folder()];
   const first = await start(engine, dir);
   const at = await first.chat();

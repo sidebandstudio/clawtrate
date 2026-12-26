@@ -110,7 +110,7 @@ describe("#4317: unsent work in the window", () => {
     expect(told).toEqual([false, true, false]);
   });
 
-  it("#6052: a file that a restart brings back holds an update back all the same", () => {
+  it("#6134: a file that a restart brings back holds an update back all the same", () => {
     const told: (boolean | number)[] = [];
     const stop = followUnsent((holds) => told.push(holds));
     holdFiles("a", 1);

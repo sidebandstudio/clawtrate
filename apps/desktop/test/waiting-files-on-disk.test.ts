@@ -75,7 +75,7 @@ function bytesOf(files: WindowFiles, id: string) {
   return Buffer.from(files.get([id])[0]!.content, "base64");
 }
 
-it("#6052: files added to a message are there after a restart, as they were", async () => {
+it("#6134: files added to a message are there after a restart, as they were", async () => {
   const dir = folder();
   const before = start(dir);
   const picture = await kept(before, "image.png", PNG, "image/png");
@@ -93,7 +93,7 @@ it("#6052: files added to a message are there after a restart, as they were", as
   expect(after.belongTo([notes], "another")).toBe(false);
 });
 
-it("#6052: a file's name stands in no name on the disk, and only its person can read it", async () => {
+it("#6134: a file's name stands in no name on the disk, and only its person can read it", async () => {
   const dir = folder();
   const files = start(dir);
   const id = await kept(files, "for Dr. Rowan.txt");
@@ -103,7 +103,7 @@ it("#6052: a file's name stands in no name on the disk, and only its person can 
   expect(statSync(dir).mode & 0o777).toBe(0o700);
 });
 
-it("#6052: two files with one name are each their own", async () => {
+it("#6134: two files with one name are each their own", async () => {
   const dir = folder();
   const before = start(dir);
   const first = await kept(before, "plan.txt", Buffer.from("Water the beds"));
@@ -115,7 +115,7 @@ it("#6052: two files with one name are each their own", async () => {
   expect(inFolder(dir)).toEqual([first]);
 });
 
-it("#6052: a file that came back is sent as it was added, and leaves nothing on the disk", async () => {
+it("#6134: a file that came back is sent as it was added, and leaves nothing on the disk", async () => {
   const dir = folder();
   const before = start(dir);
   const attachmentIds = [
@@ -149,7 +149,7 @@ it("#6052: a file that came back is sent as it was added, and leaves nothing on 
   expect(files.missing(attachmentIds)).toEqual(attachmentIds);
 });
 
-it("#6052: a file taken off or let go with its message is gone from the disk", async () => {
+it("#6134: a file taken off or let go with its message is gone from the disk", async () => {
   const dir = folder();
   const before = start(dir);
   const [now, later] = [await kept(before, "plan.txt"), await kept(before, "beds.txt")];
@@ -161,7 +161,7 @@ it("#6052: a file taken off or let go with its message is gone from the disk", a
 });
 
 it.each([0, 1, 2, 3, 5, 8])(
-  "#6052: a file let go while it is being written leaves nothing (%i steps in)",
+  "#6134: a file let go while it is being written leaves nothing (%i steps in)",
   async (steps) => {
     const dir = folder();
     const files = start(dir);
@@ -175,7 +175,7 @@ it.each([0, 1, 2, 3, 5, 8])(
   },
 );
 
-it("#6052: with its page gone, a file on the disk is still there for the next one", async () => {
+it("#6134: with its page gone, a file on the disk is still there for the next one", async () => {
   const files = start(folder());
   const [stored, only] = [await kept(files, "plan.txt"), add(files, "beds.txt")];
   files.releasePage(1);
@@ -196,7 +196,7 @@ it.each([
       writeFileSync(path, bytes);
     },
   ],
-])("#6052: a file found %s after a crash is lost, and no other", async (_, damage) => {
+])("#6134: a file found %s after a crash is lost, and no other", async (_, damage) => {
   const dir = folder();
   const before = start(dir);
   const [bad, good] = [await kept(before, "plan.txt"), await kept(before, "beds.txt")];
@@ -207,7 +207,7 @@ it.each([
   expect(bytesOf(after, good)).toEqual(NOTES);
 });
 
-it("#6052: a file the app was still writing as it ended is none, and goes", async () => {
+it("#6134: a file the app was still writing as it ended is none, and goes", async () => {
   const dir = folder();
   const id = await kept(start(dir), "plan.txt");
   const half = "11111111-2222-4333-8444-555555555555.part";
@@ -217,7 +217,7 @@ it("#6052: a file the app was still writing as it ended is none, and goes", asyn
   expect(after.missing([id])).toEqual([]);
 });
 
-it("#6052: with no room on the disk a file waits in this window alone, and no other goes for it", async () => {
+it("#6134: with no room on the disk a file waits in this window alone, and no other goes for it", async () => {
   const dir = folder();
   const files = start(dir);
   const there = await kept(files, "plan.txt");
@@ -233,7 +233,7 @@ it("#6052: with no room on the disk a file waits in this window alone, and no ot
   expect(inFolder(dir)).toEqual([there, id].toSorted());
 });
 
-it("#6052: a folder that can't be made loses no file and stops nothing", async () => {
+it("#6134: a folder that can't be made loses no file and stops nothing", async () => {
   const home = tempDir("kept-files-");
   writeFileSync(join(home, "taken"), "");
   const files = start(join(home, "taken", "waiting-files"));
@@ -243,7 +243,7 @@ it("#6052: a folder that can't be made loses no file and stops nothing", async (
   expect(bytesOf(files, id)).toEqual(NOTES);
 });
 
-it("#6052: the folder holds no more files than a window may have waiting", async () => {
+it("#6134: the folder holds no more files than a window may have waiting", async () => {
   const dir = folder();
   const before = start(dir);
   const ids = Array.from({ length: 64 }, (_, at) => add(before, `${at}.txt`));
@@ -257,7 +257,7 @@ it("#6052: the folder holds no more files than a window may have waiting", async
   expect(inFolder(dir)).toHaveLength(64);
 });
 
-it("#6052: at a start, what no message names goes, but for a file added just now", async () => {
+it("#6134: at a start, what no message names goes, but for a file added just now", async () => {
   const dir = folder();
   const before = start(dir);
   const [named, orphan] = [await kept(before, "plan.txt"), await kept(before, "beds.txt")];
@@ -269,7 +269,7 @@ it("#6052: at a start, what no message names goes, but for a file added just now
   expect(inFolder(dir)).toEqual([named, added, "notes.md"].toSorted());
 });
 
-it("#6052: a file is kept for 30 days", async () => {
+it("#6134: a file is kept for 30 days", async () => {
   const dir = folder();
   const now = Date.now();
   const id = await kept(start(dir), "plan.txt");
@@ -284,7 +284,7 @@ it("#6052: a file is kept for 30 days", async () => {
   expect(last.missing([id])).toEqual([id]);
 });
 
-it("#6052: the window's page is answered which of its files are on the disk", async () => {
+it("#6134: the window's page is answered which of its files are on the disk", async () => {
   const dir = folder();
   const files = start(dir);
   const ask = (command: BridgeCommand) =>
