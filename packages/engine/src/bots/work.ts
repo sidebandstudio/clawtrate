@@ -114,8 +114,8 @@ import {
   writtenByPerson,
 } from "../memory/index.ts";
 import { heldBot, pictureInput, sentence, type BotWork } from "./record.ts";
-import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import { folderId } from "./purge.ts";
+import { carriesLinksOut, folderSeen, isSkillName, skillLinkCheck } from "./skills.ts";
 import type { TrashPlace } from "./trash.ts";
 import { OWNER_DOES } from "../devices/roles.ts";
 
