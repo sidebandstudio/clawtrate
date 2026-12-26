@@ -266,6 +266,20 @@ test.describe("reader compare behaviour", () => {
     await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "false");
   });
 
+  test("#1608: Compare and Source keep separate Wrap lines choices", async ({ page }) => {
+    await page.addInitScript(() => {
+      localStorage.setItem("clawtrate.wrapLines.code", "on");
+      localStorage.setItem("clawtrate.wrapLines.compare", "off");
+    });
+    await openNotes(page);
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(reader(page).getByTestId("compare-wrap")).toHaveAttribute("aria-pressed", "false");
+    await reader(page).getByTestId("compare-close").click();
+    await reader(page).getByRole("tab", { name: "Source" }).click();
+    await expect(reader(page).locator(".code-view")).toHaveAttribute("data-wrap", "true");
+  });
+
   test("F-638: the longest line a comparison takes, wrapped, draws with no long task", async ({
     page,
   }) => {
@@ -353,6 +367,41 @@ test.describe("reader compare behaviour", () => {
 for (const size of [WIDE, PHONE])
   test.describe(`reader compare pinned ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1608: Find brings the next match out from under the pinned number and sign", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await compareWith(page);
+      await choice(page, 1).click();
+      await reader(page).getByTestId("compare-wrap").click();
+      await page.keyboard.press("ControlOrMeta+f");
+      const field = reader(page).getByRole("textbox", { name: /^Find/ });
+      await field.fill("lane");
+      await expect(reader(page).locator(".find-count")).toHaveText("1 of 2");
+
+      // Both lines have "lane" in the same column. Scroll it behind the pinned gutter.
+      const lines = reader(page).getByTestId("compare-lines");
+      const position = () =>
+        lines.evaluate((list) => {
+          const matches = CSS.highlights.get("clawtrate-reader-find-current")!;
+          const match = matches.values().next().value as Range;
+          const row = match.startContainer.parentElement!.closest(".diff-line")!;
+          const at = match.getBoundingClientRect();
+          const box = list.getBoundingClientRect();
+          return {
+            offset: at.left - box.left,
+            clear: at.left >= row.querySelector(".sign")!.getBoundingClientRect().right,
+            inside: at.right <= box.right,
+          };
+        });
+      const shift = (await position()).offset - 8;
+      await lines.evaluate((list, dx) => (list.scrollLeft += dx), shift);
+      expect((await position()).clear).toBe(false);
+      await field.press("Enter");
+      await expect(reader(page).locator(".find-count")).toHaveText("2 of 2");
+      expect(await position()).toMatchObject({ clear: true, inside: true });
+    });
 
     test("F-638: unwrapped and scrolled fully right, a short row keeps its number and sign in view", async ({
       page,
