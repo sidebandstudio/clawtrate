@@ -490,6 +490,24 @@ test.describe("markdown outline behaviour", () => {
     await expect(row).toBeFocused();
   });
 
+  test("#1601: Back after Next and reopening Work focuses the original Library row", async ({
+    page,
+  }) => {
+    await openFixture(page, `scene=artifact-outline&${OTTO_DISK}&panel=open&tab=files`, "dark");
+    const row = page.getByTestId("sent-in-chat").getByRole("button", { name: /^garden-plan\.md,/ });
+    await row.click();
+    await reader(page).getByRole("button", { name: "Next file" }).click();
+    const next = reader(page).getByRole("heading", { name: "route.csv" });
+    await expect(next).toBeVisible();
+    await page.getByRole("button", { name: "Close work panel" }).click();
+    await expect(page.locator(".shell")).toHaveAttribute("data-panel", "closed");
+    await page.keyboard.press("ControlOrMeta+\\");
+    await expect(next).toBeVisible();
+    await reader(page).getByRole("button", { name: "Back to this task's files" }).click();
+    await still(page);
+    await expect(row).toBeFocused();
+  });
+
   test("F-632: the list holds the report's headings in order, each named with its level and set in by it", async ({
     page,
   }) => {

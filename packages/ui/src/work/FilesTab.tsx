@@ -127,6 +127,8 @@ const applied = new WeakSet<object>();
 
 /** The file a request moved to with Previous and Next: Files shows it again when it opens again. */
 const stepped = new WeakMap<ArtifactRequest, ArtifactRequest>();
+/** The Library row that opened a kept file, even after Previous or Next changed the file. */
+const openedFrom = new WeakMap<ArtifactRequest, string>();
 
 /**
  * The levels of `stack` that stand: a handed-over file's only while it is `current`, or the one
@@ -232,7 +234,9 @@ export function FilesTab({
   const reopened = kept && artifactBelongs(kept, connection, taskKey) ? kept : null;
   const [rawStack, setStack] = useState<Level[]>(() => {
     const stack = (known && places.get(taskKey)?.stack) || [{ kind: "task" }];
-    return reopened ? [...stack, { kind: "artifact", request: reopened, from: null }] : stack;
+    if (!reopened) return stack;
+    const from = openedFrom.get(reopened) ?? null;
+    return [...stack, { kind: "artifact", request: reopened, from }];
   });
   // The stack belongs to the gateway it was made on: under another, it is the task's list again.
   const [stackOn, setStackOn] = useState(gateway);
@@ -285,6 +289,7 @@ export function FilesTab({
         : null,
     );
     // The handed-over file open now is the one to reopen; none once it is closed (F-634).
+    if (level.kind === "artifact" && level.from) openedFrom.set(level.request, level.from);
     keepOpen(
       gatewayOf(bridge.getState().connection),
       taskKey,
@@ -443,11 +448,14 @@ export function FilesTab({
     if (el && el.scrollHeight - el.clientHeight >= saved) el.scrollTop = saved;
     if (!target) return;
     if ("preview" in target) return;
-    // A file opened from chat has no Library row to return to.
-    const destination =
+    // A search result may have no task row. Settle once, even if the list arrives later.
+    // A folder still waits for its rows.
+    let destination =
       target.row === null
-        ? rootRef.current?.closest<HTMLElement>('[role="tabpanel"]')
+        ? null
         : rootRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target.row)}"]`);
+    if (!destination && level.kind === "task")
+      destination = rootRef.current?.closest<HTMLElement>('[role="tabpanel"]');
     if (destination) {
       focusNext.current = null;
       destination.focus({ preventScroll: true });
