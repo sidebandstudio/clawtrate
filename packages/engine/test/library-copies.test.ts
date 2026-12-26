@@ -130,7 +130,7 @@ function open(home: string) {
   let turns = 0;
   const run = async (botId = "bot-2", beside = false) => {
     await library.copies.place(botId, `turn-${++turns}`, beside);
-    linkBotSkills(botsRoot, botId);
+    await linkBotSkills(botsRoot, botId);
   };
   const folder = (botId = "bot-2") => join(botsRoot, botId);
   const put = (path: string, text: string, mode = 0o644, botId = "bot-2") => {
@@ -961,7 +961,7 @@ describe("a bot's own skill of a shared one's name", () => {
     at.off();
     await at.run();
     at.put(`${own}/SKILL.md`, MINE);
-    linkBotSkills(join(at.home, "bots"), "bot-2");
+    await linkBotSkills(join(at.home, "bots"), "bot-2");
     const ask = { skillId: at.tide.id, botId: "bot-2", on: true };
     return {
       ...at,
