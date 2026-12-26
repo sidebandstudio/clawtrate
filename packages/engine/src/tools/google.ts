@@ -436,7 +436,7 @@ function calendarRange(input: { from?: unknown; to?: unknown }):
   const start = Math.floor(from / MINUTE_MS) * MINUTE_MS;
   const to = input.to === undefined ? start + 7 * DAY_MS : zonedTime(String(input.to));
   if (to === undefined || to <= from) return undefined;
-  const end = Math.ceil(to / MINUTE_MS) * MINUTE_MS;
+  const end = Math.floor(to / MINUTE_MS) * MINUTE_MS;
   return { from: new Date(start).toISOString(), to: new Date(end).toISOString() };
 }
 
