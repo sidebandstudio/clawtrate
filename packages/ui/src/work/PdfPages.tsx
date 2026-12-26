@@ -330,20 +330,19 @@ export function PdfPageList({
     left: 0,
     top: 0,
   });
-  // Finish a jump to an unmeasured page once, unless the reader moves on first.
-  const pendingJump = useRef<number | null>(null);
+  // A jump or saved offset may need more room than the pages measured so far provide.
+  const pendingJump = useRef<Top | null>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
     const was = keptScroll.current;
-    if (scroller && was.layout !== layout) {
+    if (scroller && (was.layout !== layout || pendingJump.current)) {
       const at = zoomAnchor(pointer.current, scroller.clientWidth);
       const next = scrollKeeping(was.layout, layout, scroller.clientWidth, was, at);
       scroller.scrollLeft = next.left;
       const target = pendingJump.current;
-      if (target !== null && sizes?.[target]) {
-        scroller.scrollTop = pageTop(layout, target);
-        pendingJump.current = null;
+      if (target) {
+        pendingJump.current = scrollToPage(scroller, layout, target, sizes?.length ?? 0);
       } else scroller.scrollTop = next.top;
       // A zoom isn't the person scrolling on: a page asked for by number still holds.
       if (askedNow.current !== null) jumped.current = scroller.scrollTop;
@@ -354,7 +353,7 @@ export function PdfPageList({
       left: scroller?.scrollLeft ?? 0,
       top: scroller?.scrollTop ?? 0,
     };
-  }, [layout, sizes]);
+  }, [layout, sizes, view.height]);
 
   // Reopened, a PDF is at the page it was read at, once its pages are laid out at their width.
   // A page asked for by number stays the one shown until the person scrolls on: two short pages
@@ -378,11 +377,11 @@ export function PdfPageList({
     if (opened && at) keepPage(at.where, at.version, opened);
     const kept = opened ?? (at && keptPage(at.where, at.version));
     if (!kept || kept.at >= shown) return;
-    scroller.scrollTop = topOf(layout, kept);
+    pendingJump.current = scrollToPage(scroller, layout, kept, sizes.length);
     keptScroll.current = { layout, left: scroller.scrollLeft, top: scroller.scrollTop };
     // A page the scroll can't bring up to the top (two short pages that both fit) is still the
     // one shown, as when it was asked for by number.
-    if (pageShare(layout, scroller.scrollTop).at !== kept.at) {
+    if (pendingJump.current || pageShare(layout, scroller.scrollTop).at !== kept.at) {
       jumped.current = scroller.scrollTop;
       askedNow.current = kept.at;
       queueMicrotask(() => setAsked(kept.at));
@@ -432,6 +431,11 @@ export function PdfPageList({
     if (!scroller) return;
     let frame = 0;
     const onScroll = () => {
+      // Take a real scroll before a size arriving on the next frame can undo it.
+      if (pendingJump.current && jumped.current !== scroller.scrollTop) {
+        scrolled(scroller);
+        return;
+      }
       if (frame) return;
       frame = requestAnimationFrame(() => {
         frame = 0;
@@ -578,7 +582,8 @@ export function PdfPageList({
     if (!scroller) return;
     textAfter.current = 0;
     const to = Math.max(0, Math.min(shown - 1, index));
-    scroller.scrollTop = pageTop(layout, to);
+    const target = { at: to, within: 0 };
+    pendingJump.current = scrollToPage(scroller, layout, target, sizes?.length ?? 0);
     jumped.current = scroller.scrollTop;
     // The place is the jump's at once, before its scroll event: a zoom right after keeps it.
     keptScroll.current = {
@@ -586,12 +591,11 @@ export function PdfPageList({
       left: scroller.scrollLeft,
       top: scroller.scrollTop,
     };
-    pendingJump.current = sizes?.[to] ? null : to;
     askedNow.current = to;
     setAsked(to);
     // Kept now: a jump the scroll can't follow sends no scroll event to keep it by.
     const at = placeRef.current;
-    if (at && restored.current) keepPage(at.where, at.version, { at: to, within: 0 });
+    if (at && restored.current) keepPage(at.where, at.version, target);
   };
   // A fling can leave several dense text layers ready at once. Start one
   // per frame, nearest first, and discard queued work when its page leaves.
@@ -804,10 +808,21 @@ function pageShare(layout: Layout, scrollTop: number): Top {
   return { at, within: Math.min(1, Math.max(0, (scrollTop - from) / span)) };
 }
 
-/** Where the view scrolls to show `page` at its top again. */
-function topOf(layout: Layout, page: Top): number {
-  const from = (layout.tops[page.at] ?? layout.gap) - layout.gap;
-  return Math.max(0, from + page.within * ((layout.heights[page.at] ?? 0) + layout.gap));
+/**
+ * Keep the original place if the browser clamped the scroll and more page sizes are coming.
+ * Even a measured page can be out of reach while a shorter placeholder follows it.
+ */
+export function scrollToPage(
+  scroller: { scrollTop: number },
+  layout: Layout,
+  page: Top,
+  measured: number,
+): Top | null {
+  const span = (layout.heights[page.at] ?? 0) + layout.gap;
+  const top = pageTop(layout, page.at) + page.within * span;
+  scroller.scrollTop = top;
+  if (measured === layout.tops.length) return null;
+  return page.at >= measured || scroller.scrollTop + 1 < top ? page : null;
 }
 
 /**

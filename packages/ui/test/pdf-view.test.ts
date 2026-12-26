@@ -17,6 +17,7 @@ import {
   writeReadingWidth,
 } from "../src/panel-width.ts";
 import { CONVERSATION_MIN } from "../src/rail-width.ts";
+import { scrollToPage } from "../src/work/PdfPages.tsx";
 import {
   CSS_PER_POINT,
   FIT_WIDEST,
@@ -64,6 +65,29 @@ describe("Opening a PDF", () => {
     expect(readyPageSizes(measured, 2)).toBeNull();
     measured[1] = letter;
     expect(readyPageSizes(measured, 2)).toEqual([letter, letter, tall]);
+  });
+
+  it("#1511: a short placeholder below the saved page cannot erase its offset", () => {
+    const short = { width: 612, height: 90 };
+    const saved = { at: 1, within: 0.8 };
+    let layout = pageLayout([short, letter, short], 1);
+    let top = 0;
+    const scroll = {
+      get scrollTop() {
+        return top;
+      },
+      set scrollTop(value: number) {
+        top = Math.min(value, layout.height - 600);
+      },
+    };
+    const pending = scrollToPage(scroll, layout, saved, 2);
+    expect(pending).toEqual(saved);
+    expect(top).toBe(layout.height - 600);
+    expect(top).toBeGreaterThan(pageTop(layout, 1));
+
+    layout = pageLayout([short, letter, letter], 1);
+    expect(scrollToPage(scroll, layout, pending!, 3)).toBeNull();
+    expect(top).toBeCloseTo(pageTop(layout, 1) + 0.8 * (layout.heights[1]! + PAGE_GAP));
   });
 });
 

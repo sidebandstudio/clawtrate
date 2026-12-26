@@ -103,7 +103,7 @@ for (const size of [WIDE, PHONE]) {
       await page.keyboard.press("ControlOrMeta+a");
       const selected = await page.evaluate(() => getSelection()?.toString());
       expect(selected).toContain("bearing");
-      expect(selected).not.toContain("cairns");
+      expect(selected).not.toContain("Twice the unit");
       await page.evaluate(() => getSelection()?.removeAllRanges());
 
       const field = reader(page).getByTestId("pdf-page-input");
@@ -111,7 +111,7 @@ for (const size of [WIDE, PHONE]) {
       await field.press("Enter");
       await page.evaluate(() => window.dispatchEvent(new Event("releasePage")));
       await expect(pages.nth(1)).toContainText("ford");
-      await expect(pages.last()).toContainText("cairns");
+      await expect(pages.last()).toContainText("Twice the unit");
       await expect(field).toHaveValue("3");
       await expect(pages.last()).toBeInViewport({ ratio: 0.95 });
     });
