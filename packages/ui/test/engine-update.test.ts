@@ -24,7 +24,7 @@ import { BridgeProvider } from "../src/bridge.tsx";
 import { engineCard, engineCheckDue, workingBots } from "../src/engine-update.ts";
 import { botsElsewhere } from "../src/format.ts";
 import { footWords } from "../src/OtherComputer.tsx";
-import { stripFor } from "../src/StatusStrip.tsx";
+import { engineRestart, stripFor } from "../src/StatusStrip.tsx";
 import { UpdateAnnouncer } from "../src/TitleBar.tsx";
 import { updateEntry } from "../src/update-entry.ts";
 import { EngineUpdate, EngineUpdatedNotice, useEngineResult } from "../src/Updates.tsx";
@@ -1076,6 +1076,20 @@ describe("F-790: the title bar's button and the window while it runs", () => {
         whole: true,
       });
     }
+  });
+
+  it("#6007: another computer's engine is known to restart only while this window follows its update and waits for it", () => {
+    const away = { status: "reconnecting" as const };
+    const restarting = at({ phase: "restarting" }, 0, "done", away);
+    for (const stage of ["opening", "slow", "trying"] as const)
+      expect(engineRestart(restarting, stage)).toEqual(
+        stripFor(restarting, "dropped", null, stage),
+      );
+    for (const stage of ["unreached", "stopped", null] as const)
+      expect(engineRestart(restarting, stage)).toBeNull();
+    expect(engineRestart(at({ phase: "updating" }, 0, "done", away), "slow")).toBeNull();
+    expect(engineRestart(at(undefined, 0, "done", away), "slow")).toBeNull();
+    expect(engineRestart(at({ phase: "restarting" }, 0, "done"), "slow")).toBeNull();
   });
 
   it("says that it restarts where the connection is lost, as a calm wait with nothing to press", () => {

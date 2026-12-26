@@ -23,6 +23,7 @@ import {
   updateUnfinished,
 } from "@clawtrate/engine/update-words";
 import { runsComputer } from "./access.ts";
+import { BACKGROUND_WORDS, onBackground } from "./background-engine.ts";
 import { botsElsewhere, hereOf, machineName } from "./format.ts";
 
 /** What the window says in place of its lost connection while the engine restarts on its update. */
@@ -39,6 +40,7 @@ export const updatedElsewhere = (connection: ClawtrateState["connection"]): stri
 
 /** The restart in the window's own lines: over a chat, and at the foot of the bots' list. */
 export const restartingSaid = (connection: ClawtrateState["connection"]): string => {
+  if (onBackground(connection)) return BACKGROUND_WORDS.restarting;
   const there = updatedElsewhere(connection);
   return there === null ? ENGINE_RESTARTING : restartingOn(there);
 };

@@ -89,6 +89,7 @@ import { choseElsewhere } from "./chat-link-ready.ts";
 import { canFocus, focusChat } from "./chat-focus.ts";
 import {
   CATCHING_UP,
+  engineRestart,
   liveFlags,
   refreshNoteShown,
   StatusStrip,
@@ -2864,6 +2865,7 @@ export function Shell({
                           current={current}
                           toggleRef={toggleRef}
                           inert={drawerOpen || inert || wideShown || opening}
+                          restarting={engineRestart(state, wait.stage) !== null}
                           updatingWords={updating ? updatingStripWords(updating).text : null}
                           onFirstBot={
                             !firstRunOn

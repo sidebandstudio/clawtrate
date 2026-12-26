@@ -167,7 +167,6 @@ import {
 import { drawable, tileOf } from "./picture-preview.ts";
 import { OpenableAttachment } from "./PictureViewer.tsx";
 import { isNotAvailable, notAvailableWords } from "./NotAvailable.tsx";
-import { OTHER_WORDS } from "./OtherComputer.tsx";
 import {
   bindQuotes,
   editQuote,
@@ -802,6 +801,7 @@ export function Composer({
   pageRequest,
   limits,
   holding = null,
+  away = null,
   canAnswer,
   team = null,
 }: {
@@ -836,6 +836,8 @@ export function Composer({
    * by Send and the field. Nothing is sent, and the draft stays, until then.
    */
   holding?: string | null;
+  /** Why Send waits while the engine is away (`awayReason`), said on Send alone. */
+  away?: string | null;
   /** This connection may answer a bot's question: an open one is answered from the box. */
   canAnswer: boolean;
   /** The bot team whose chat this is, and whether any of its bots is at work: Stop ends them all. */
@@ -1632,7 +1634,7 @@ export function Composer({
     live?.steerable === undefined ? null : !live.steerable ? "queue" : queueSends ? null : "steer";
   // The engine keeps no message for later: while it is away, Send waits as a held chat's does,
   // its reason on Send alone (`holding` is the chat's own, with its line).
-  const engineAway = engine && !connected && holding === null;
+  const engineAway = away !== null && holding === null;
   const viewOf: Parameters<typeof composerFor>[1] = {
     bot: bot.name,
     connected,
@@ -1787,7 +1789,7 @@ export function Composer({
   const canSend = hasContent && ready;
   const refusalReason =
     holding ??
-    (engineAway ? OTHER_WORDS.away : null) ??
+    (engineAway ? away : null) ??
     (refused
       ? ((secretStays && `${secretStays.title} ${secretStays.text}`) ??
         (handCarries ? HAND_TO_WORDS.carriesOnly : null) ??

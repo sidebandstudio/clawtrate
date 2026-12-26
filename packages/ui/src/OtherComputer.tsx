@@ -197,6 +197,8 @@ export const OTHER_WORDS = {
   /** In the chat of a kept view whose words weren't kept, until they come. */
   loadingMessages: "Loading messages…",
   away: "Can't reach this bot's computer right now.",
+  /** The same while its engine is known to restart: it is back by itself, and so is Send. */
+  awayRestarting: "You can keep writing. Sending works again after the restart.",
   holding: "You can send when this chat finishes syncing.",
   lastSynced: (at: number) =>
     daysAgo(at) <= 0 ? `Last synced at ${clockTime(at)}` : `Last synced ${fullDate(at)}`,

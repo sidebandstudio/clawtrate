@@ -16,6 +16,7 @@ import {
   type ClawtrateState,
   type JoinWait,
   type LetInWay,
+  LONG_RESTART_MS,
   type OtherComputerAnswer,
   phonesOut,
 } from "@clawtrate/core";
@@ -346,6 +347,9 @@ const UPDATES_OVER: ReadonlySet<HereEngine["state"]> = new Set([
   "held",
 ]);
 
+/** The same while the engine is away: what an update's restart makes of it for a while. */
+const AWAY: ReadonlySet<HereEngine["state"]> = new Set(["stopped", "starting", "no-answer"]);
+
 /** Whether a failed update is still news of the engine: it needs one, or is held and didn't go back. */
 const failsOver = ({ back }: BackgroundEngineUpdate, { state }: HereEngine): boolean =>
   state === (back ? "held" : "too-old");
@@ -553,6 +557,7 @@ export type ThisMacOptions = {
   serviceMs?: number;
   answersMs?: number;
   updateLookMs?: number;
+  longRestartMs?: number;
   askMs?: number;
   /** The first wait before looking again; each one that finds it away doubles it, up to `RETRY_MAX_MS`. */
   retryFirstMs?: number;
@@ -1472,7 +1477,14 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
   function follow(ran: Promise<Said> | null, back = false) {
     const goes = back ? { back: true as const } : {};
     const begun = Date.now();
-    update = { state: "running", ...goes };
+    /** Since when the engine is away; null while it answers. */
+    let since = AWAY.has(status.engine.state) ? begun : null;
+    const runs = (): BackgroundEngineUpdate => {
+      if (since === null || back) return { state: "running", ...goes };
+      const long = Date.now() - since >= (options.longRestartMs ?? LONG_RESTART_MS);
+      return { state: "running", restarting: true, ...(long && { long: true as const }) };
+    };
+    update = runs();
     const going = { said: null as Said | null };
     void ran?.then((said) => (going.said = said));
     const rest = () =>
@@ -1488,7 +1500,9 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
         if (going.said !== null || (ran === null && !program.updating())) break;
         // While its bots work, the update waits with its restart.
         const waits = answer?.ok === true && answer.turnsRunning === true;
-        update = { state: waits ? "waiting" : "running", ...goes };
+        const away = answer === null || AWAY.has(closedAs(answer).state);
+        since = away ? (since ?? Date.now()) : null;
+        update = waits ? { state: "waiting", ...goes } : runs();
         tell();
         await rest();
         if (closed) return;
@@ -1560,7 +1574,8 @@ export async function openThisMac(options: ThisMacOptions): Promise<ThisMac> {
       await refreshed();
       // Whatever the program said, it runs.
       if (status.engine.state !== "stopped") break;
-      if (closed) return "changed";
+      // An update began just before, which starts it itself.
+      if (closed || updating()) return "changed";
       if (Date.now() >= until) {
         const why = failed ?? { why: "no-answer" as const };
         const items = why.why === "failed" || why.why === "no-answer";

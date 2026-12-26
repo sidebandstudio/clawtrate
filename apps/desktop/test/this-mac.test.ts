@@ -2822,6 +2822,65 @@ describe("starting and updating this Mac's background engine", () => {
     expect(updateOf(here)).toBeUndefined();
     expect(ran()).toEqual([]);
   });
+
+  it("#6007: while an update begun elsewhere restarts the engine it is said to restart, and Start comes back only once that update is over", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at);
+    const stopped = drawn(here);
+    const lock = join(program.root, ".update.lock");
+    writeFileSync(lock, `${process.pid}\n`);
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running", restarting: true });
+    expect(await here.press.start(stopped)).toEqual({ kind: "changed" });
+    expect(ran()).toEqual([]);
+    // It ended without the engine.
+    rmSync(lock);
+    await vi.waitFor(() => expect(updateOf(here)).toBeUndefined(), 10_000);
+    expect(here.shown()).toMatchObject({ state: "stopped", launcher: true });
+    // A lock whose update was cut off holds nothing up.
+    writeFileSync(lock, "1\n");
+    const answer = here.press.start(drawn(here));
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    expect(updateOf(here)).toBeUndefined();
+    program.say({ refused: "no-session" });
+    expect(await answer).toEqual({ kind: "not-started", why: "no-session" });
+  });
+
+  it("#6007: a restart by an update begun elsewhere is said to be long once it is", async () => {
+    const at = mac();
+    const { here, program } = await stoppedBefore(at, { longRestartMs: 0 });
+    writeFileSync(join(program.root, ".update.lock"), `${process.pid}\n`);
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running", restarting: true, long: true });
+  });
+
+  it("#6007: an update is said to restart the engine only while that one is away or getting ready", async () => {
+    const at = mac();
+    const { here, now, program } = await heldClosed(at);
+    writeFileSync(join(program.root, ".update.lock"), `${process.pid}\n`);
+    await here.press.look();
+    expect(updateOf(here)).toEqual({ state: "running" });
+    const says = (said: object, update: object) => {
+      now.said = said;
+      return vi.waitFor(() => expect(updateOf(here)).toEqual(update), 10_000);
+    };
+    const version = "2.0.0";
+    await says({ ok: false, reason: "settling", version }, { state: "running", restarting: true });
+    await says({ ok: true, version, turnsRunning: true }, { state: "waiting" });
+    await says({ ok: false, reason: "starting" }, { state: "running", restarting: true });
+    await says({ ok: true, version, turnsRunning: false }, { state: "running" });
+  });
+
+  it("#6007: Start that finds an update just begun leaves the engine to it, and says nothing failed", async () => {
+    const at = mac();
+    const { here, program, ran } = await stoppedBefore(at);
+    const answer = here.press.start(drawn(here));
+    await vi.waitFor(() => expect(ran()).toHaveLength(1), 10_000);
+    writeFileSync(join(program.root, ".update.lock"), `${process.pid}\n`);
+    program.say({ refused: "busy", message: "Words of its own." });
+    expect(await answer).toEqual({ kind: "changed" });
+    expect(updateOf(here)).toEqual({ state: "running", restarting: true });
+  });
 });
 
 describe("letting devices in to this Mac's background engine", () => {
