@@ -1953,6 +1953,7 @@ export function startWork(options: WorkOptions): Work {
           movesLimits: Array.isArray(frame.movesLimits) ? frame.movesLimits : [],
           names: {
             takesNames: frame.takesNames === true,
+            ...(frame.takesWindowsNames === true && { takesWindowsNames: true }),
             tellsCaseApart: frame.tellsCaseApart === true,
             tellsAccentsApart: frame.tellsAccentsApart === true,
           },
