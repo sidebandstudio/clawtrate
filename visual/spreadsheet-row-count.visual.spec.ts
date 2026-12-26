@@ -5,7 +5,15 @@
 import { test, type Page } from "@playwright/test";
 import { zip } from "../packages/ui/test/docx-fixtures.ts";
 import { sheetXml, workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -44,6 +52,39 @@ async function readsGauge(page: Page, workbook = BYTES) {
 for (const size of [WIDE, PHONE]) {
   test.describe(`spreadsheet row count ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1903: a text-only sheet centres the chart message below its controls", async ({
+      page,
+    }) => {
+      const sheets = [
+        { name: "Crews", xml: sheetXml([[{ inline: "Crew" }], [{ inline: "North" }]]) },
+        { name: "Gauge", xml: GAUGE },
+      ];
+      await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed`, "dark");
+      await readsGauge(page, zip(workbookFiles({ sheets, strings: [] })));
+      await opener(page, "gauge-log.xlsx").click();
+      await reader(page).getByTestId("table-seen-chart").click();
+      const message = reader(page).locator(".chart-none");
+      await expect(message).toHaveText("This table has no column of numbers to chart.");
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await pictureOnly(page).toHaveScreenshot(`chart-none-sheet-dark-${size.name}.png`);
+      const offset = await message.evaluate((element) => {
+        const pane = element.closest(".work-sections")!;
+        const { left, right, bottom } = pane.getBoundingClientRect();
+        const end = bottom - parseFloat(getComputedStyle(pane).paddingBottom);
+        const controls = element.parentElement!.querySelector(".table-filter")!;
+        const top = controls.getBoundingClientRect().bottom;
+        const box = element.getBoundingClientRect();
+        return {
+          x: (box.left + box.right - left - right) / 2,
+          y: (box.top + box.bottom - top - end) / 2,
+        };
+      });
+      expect(Math.abs(offset.x)).toBeLessThan(2);
+      expect(Math.abs(offset.y)).toBeLessThan(6);
+      await expect(message).toHaveCSS("text-align", "center");
+    });
 
     test("#1531: the reader shows rows numbered by their cells and warns when only blank rows fit", async ({
       page,
