@@ -49,7 +49,14 @@ export interface WorkerOptions {
   wakes?: (effect: Effect) => string | undefined;
 }
 
+/** A task's lane can decide whether to queue work after setup. Only the committed
+ * effect survives a restart. If another effect came first it keeps its place. */
+export type Preparation = (
+  start: (commandId: string, handler: EffectHandler) => Promise<void>,
+) => Promise<void>;
+
 export interface Worker {
+  prepare(taskId: string, work: Preparation): void;
   /** Resolves when no effect is pending or running; rejects with a database error that stopped a round. */
   drain(): Promise<void>;
   /** Lets the effects in hand finish, then runs no more. */
@@ -112,6 +119,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   const marks = new Map<string, { status: "succeeded" | "failed"; error: string | null }>();
   /** The effect each busy lane is running. */
   const busy = new Map<string, Promise<void>>();
+  const preparations = new Set<{ taskId: string; work: Preparation }>();
   const pools = options.pools ?? {};
   /** An effect's own pool, if its kind has one. */
   const poolOf = (effect: Effect): string | undefined =>
@@ -156,8 +164,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     }
   };
 
-  const run = async (effect: Effect, rest: (resting: boolean) => void): Promise<void> => {
-    const handler = options.handlers[effect.kind];
+  const run = async (
+    effect: Effect,
+    rest: (resting: boolean) => void,
+    handler = options.handlers[effect.kind],
+  ): Promise<void> => {
     if (handler === undefined) {
       transaction(db, () =>
         settle(db, effect.effectId, "failed", now(), `No handler for ${effect.kind}`),
@@ -202,6 +213,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
 
   const tasksBusy = (): number => busy.size - taskless - inPools;
 
+  const taskRoom = () => tasksBusy() - Math.min(resting.size, MAX_LANES) < MAX_LANES;
+
   const hasRoom = (effect: Effect): boolean => {
     const pool = poolOf(effect);
     if (pool !== undefined) return (pooled.get(pool) ?? 0) < (pools[pool] ?? 0);
@@ -211,7 +224,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
         return false;
       return taskless < MAX_TASKLESS_LANES;
     }
-    return tasksBusy() - Math.min(resting.size, MAX_LANES) < MAX_LANES;
+    return taskRoom();
   };
 
   /** Counts the lane `effect` takes, or gives it back. */
@@ -223,11 +236,11 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
     } else if (effect.taskId === null) taskless += by;
   };
 
-  const start = (effect: Effect): void => {
-    const lane = laneOf(effect);
-    count(effect, 1);
+  const start = (lane: string, item: Effect | Preparation): void => {
+    const effect = typeof item === "function" ? undefined : item;
+    if (effect) count(effect, 1);
     // The turn it wakes takes its place now, before this round gives the place to another.
-    const woken = effect.taskId === null ? options.wakes?.(effect) : undefined;
+    const woken = effect?.taskId === null ? options.wakes?.(effect) : undefined;
     if (woken !== undefined) resting.delete(woken);
     let over = false;
     const rest = (on: boolean): void => {
@@ -236,13 +249,25 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
       else resting.delete(lane);
       poke();
     };
-    const done = run(effect, rest)
+    const prepared = async (commandId: string, handler: EffectHandler) => {
+      const head = laneHeads(db).find((next) => laneOf(next) === lane);
+      if (
+        stopped ||
+        head?.commandId !== commandId ||
+        head.kind !== "turn.start" ||
+        head.availableAt > now()
+      )
+        return;
+      const claimed = transaction(db, () => claim(db, head.effectId, now()));
+      if (claimed) await run(claimed, rest, handler);
+    };
+    const done = (typeof item === "function" ? item(prepared) : run(item, rest))
       .catch((error: unknown) => void (laneError ??= error))
       .finally(() => {
         over = true;
         resting.delete(lane);
         busy.delete(lane);
-        count(effect, -1);
+        if (effect) count(effect, -1);
         poke();
       });
     busy.set(lane, done);
@@ -260,14 +285,22 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
           raiseLaneError();
           writeMarks();
           let delay = Infinity;
-          for (const next of laneHeads(db)) {
+          const heads = laneHeads(db);
+          for (const next of heads) {
             if (busy.has(laneOf(next))) continue;
             const due = next.availableAt - now();
             if (due > 0) delay = Math.min(delay, due);
             else if (hasRoom(next)) {
               const effect = transaction(db, () => claim(db, next.effectId, now()));
-              if (effect !== undefined) start(effect);
+              if (effect !== undefined) start(laneOf(effect), effect);
             }
+          }
+          for (const item of preparations) {
+            if (!taskRoom()) break;
+            if (busy.has(item.taskId) || heads.some((head) => laneOf(head) === item.taskId))
+              continue;
+            preparations.delete(item);
+            start(item.taskId, item.work);
           }
           if (delay !== Infinity) {
             // No longer than a timer can hold: a far deadline is waited for in steps, each waking to
@@ -311,6 +344,10 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
   wake();
 
   return {
+    prepare(taskId, work) {
+      preparations.add({ taskId, work });
+      poke();
+    },
     async drain() {
       for (;;) {
         wake();

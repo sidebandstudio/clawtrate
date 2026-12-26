@@ -26,6 +26,7 @@ export const REMOVED_KEEP_MS = 60 * 60 * 1000;
 export const MAX_BOT_CHECKINS = 10;
 export type PauseReason = "person" | "imported" | "bot-removed";
 /**
+ * `skipped-empty`: a scheduled brief found nothing in the sources the person chose.
  * `skipped-no-subscription`: its bot came here from a machine with no subscription chosen here.
  * `skipped-away`: the machine its bot works on wasn't connected when it came due.
  * `skipped-run-limit`: its bot had used its runs for the day (`turns/run-limit.ts`), or its tokens
@@ -33,6 +34,7 @@ export type PauseReason = "person" | "imported" | "bot-removed";
  */
 export type RunStatus =
   | "sent"
+  | "skipped-empty"
   | "skipped-missed"
   | "skipped-busy"
   | "skipped-too-soon"
@@ -50,7 +52,7 @@ export type MadeBy = "person" | "bot" | "import";
 export const BRIEF_READS = ["overnight", "questions", "routines", "tasks"] as const;
 export type BriefRead = { kind: (typeof BRIEF_READS)[number] };
 /** Where a brief goes: always its routine's chat; with `phone`, as a phone notification too. */
-export type BriefDelivery = { chat: true; phone: boolean };
+export type BriefDelivery = { chat: true; phone: boolean; skipEmpty?: true };
 
 /** A message sent to a bot by itself at set times. */
 export interface CheckIn {

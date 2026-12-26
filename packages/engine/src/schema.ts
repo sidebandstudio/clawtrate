@@ -61,6 +61,7 @@ export const MADE_BY_MIGRATION = 122;
 
 /** The messages by when they were sent, for a search (`tasks/state.ts`). */
 export const SEARCH_ORDER_MIGRATION = 123;
+export const EMPTY_BRIEF_MIGRATION = 124;
 
 /** Numbered in order; a migration never changes once released. */
 export const MIGRATIONS: { version: number; sql: string }[] = [
@@ -2380,6 +2381,69 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
     // A search reads the newest messages first, a page at a time. Without it, each page goes through
     // every message. The order they were stored in won't do: chats brought over are stored last.
     sql: "CREATE INDEX messages_by_time ON messages (created_at, id);",
+  },
+  {
+    version: EMPTY_BRIEF_MIGRATION,
+    // Both the routine and its history constrain the status of a run.
+    sql: `
+      PRAGMA defer_foreign_keys = ON;
+      CREATE TABLE check_ins_new (
+        id TEXT PRIMARY KEY,
+        bot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        text TEXT NOT NULL,
+        schedule_json TEXT NOT NULL,
+        target TEXT NOT NULL CHECK (target IN ('new-task', 'one-task')),
+        task_id TEXT,
+        enabled INTEGER NOT NULL,
+        paused_reason TEXT CHECK (paused_reason IN ('person', 'imported', 'bot-removed')),
+        next_run_at INTEGER,
+        last_run_at INTEGER,
+        last_status TEXT CHECK (last_status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'skipped-run-limit',
+          'skipped-empty', 'failed')),
+        last_error TEXT,
+        made_by TEXT NOT NULL CHECK (made_by IN ('person', 'bot', 'import')),
+        source_id TEXT UNIQUE,
+        created_at INTEGER NOT NULL,
+        started_by_task TEXT,
+        chain_depth INTEGER NOT NULL DEFAULT 0,
+        removed_at INTEGER,
+        change_id TEXT,
+        purpose TEXT,
+        reads_json TEXT,
+        deliver_json TEXT,
+        chain_json TEXT,
+        undo_json TEXT,
+        person_id TEXT,
+        allowed TEXT CHECK (allowed IN ('owner', 'manage', 'operate')),
+        asked_for INTEGER NOT NULL DEFAULT 1 CHECK (asked_for IN (0, 1)),
+        week_skipped_slot INTEGER,
+        unproven INTEGER,
+        skipped_daily INTEGER,
+        kept_for TEXT
+      );
+      INSERT INTO check_ins_new SELECT * FROM check_ins ORDER BY rowid;
+      CREATE TABLE check_in_runs_new (
+        id TEXT PRIMARY KEY,
+        check_in_id TEXT NOT NULL REFERENCES check_ins_new (id),
+        slot INTEGER NOT NULL,
+        fired_at INTEGER NOT NULL,
+        task_id TEXT,
+        turn_id TEXT,
+        status TEXT NOT NULL CHECK (status IN ('sent', 'skipped-missed', 'skipped-busy',
+          'skipped-too-soon', 'skipped-no-subscription', 'skipped-away', 'skipped-run-limit',
+          'skipped-empty', 'failed')),
+        reason TEXT
+      );
+      INSERT INTO check_in_runs_new SELECT * FROM check_in_runs ORDER BY rowid;
+      DROP TABLE check_in_runs;
+      DROP TABLE check_ins;
+      ALTER TABLE check_ins_new RENAME TO check_ins;
+      ALTER TABLE check_in_runs_new RENAME TO check_in_runs;
+      CREATE INDEX check_ins_by_bot ON check_ins (bot_id);
+      CREATE INDEX check_in_runs_by_check_in ON check_in_runs (check_in_id);
+    `,
   },
 ];
 

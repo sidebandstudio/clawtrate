@@ -79,6 +79,7 @@ import {
   REPORT_ID_PREFIX,
   type EffectHandler,
   type WorkerOptions,
+  type Preparation,
 } from "../worker.ts";
 import { checkInText, fromBotText, fromOwnTaskText } from "../tools/record.ts";
 import { ownWritten } from "../tools/written.ts";
@@ -131,7 +132,7 @@ import { withQuotes, withRepliedPage } from "./quotes.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../agents/setup.ts";
 import { CANT_ASK_REFUSED, updateToAskLine } from "../devices/roles.ts";
 import { personCanSendAgain, whyNotRunnable } from "./commands.ts";
-import { accountsLeftOut, repliesGiven, willAskForWords } from "./speaker.ts";
+import { accountsLeftOut, repliesGiven, willAskForWords, wordsCount } from "./speaker.ts";
 import { prepareReports } from "../bots/hold-windows.ts";
 import { commandsReported, runsCommand } from "../bots/agent-commands.ts";
 import {
@@ -619,6 +620,11 @@ export interface ToolGrants {
 }
 
 export interface TurnRunner {
+  prepareBrief(
+    botId: string,
+    taskId: string,
+    fire: (ready: boolean) => string | undefined,
+  ): Preparation;
   /** For the record's worker: `turn.start` and the effects of what a person sends during a turn. */
   readonly handlers: Record<string, EffectHandler>;
   /** For the record's worker: what a person sends that puts a turn back to work (`wakes`). */
@@ -3328,7 +3334,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     return held;
   };
 
-  const run = async (turn: Running): Promise<void> => {
+  type Setup = { before: RunSettings; bot: BotSetup | undefined } | { error: unknown };
+  const run = async (turn: Running, setup?: Setup): Promise<void> => {
     const { queuedTask, messages, waiting, attempt } = record.view((state) => ({
       queuedTask: state.task(turn.taskId),
       messages: state.messages(turn.taskId),
@@ -3370,8 +3377,12 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     let bot: BotSetup | undefined;
     for (let tries = 1; ; tries++) {
       const botId = task.botId;
-      const before = record.view((state) => settingsOf(state, task.id, botId));
-      bot = await resolveBot(botId, task.id);
+      if (setup && "error" in setup) throw setup.error;
+      const before = setup
+        ? setup.before
+        : record.view((state) => settingsOf(state, task.id, botId));
+      bot = setup ? setup.bot : await resolveBot(botId, task.id);
+      setup = undefined;
       if (bot === undefined) {
         const missing = record.view((state) => missingFolderLine(state.bot(botId)));
         const line = missing ?? resolveBot.missing?.(botId) ?? "This bot no longer exists.";
@@ -3904,20 +3915,22 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * before the agent had the turn: a retry would start it a second time, so its other errors end
    * the turn instead.
    */
-  const startTurn: EffectHandler = async (effect, rest) => {
-    const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
-    turn.rest = rest;
-    const release = process.platform === "win32" ? await prepareReports() : undefined;
-    try {
-      await run(turn);
-    } catch (error) {
-      if (error instanceof EngineClosingError) throw error;
-      failed(turn, error);
-    } finally {
-      release?.();
-    }
-    return undefined;
-  };
+  const startTurn =
+    (setup?: Setup): EffectHandler =>
+    async (effect, rest) => {
+      const turn = newRunning(String(effect.payload.turnId), effect.taskId ?? "");
+      turn.rest = rest;
+      const release = process.platform === "win32" ? await prepareReports() : undefined;
+      try {
+        await run(turn, setup);
+      } catch (error) {
+        if (error instanceof EngineClosingError) throw error;
+        failed(turn, error);
+      } finally {
+        release?.();
+      }
+      return undefined;
+    };
 
   /** What a bot is told now ahead of `message` in `turnId`, when it answers a question of another turn. */
   const lateNote = ({ answers }: Message, turnId: string): string | undefined => {
@@ -3947,7 +3960,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const steersOver = new Map<string, Payload>();
 
   const handlers: Record<string, EffectHandler> = {
-    "turn.start": startTurn,
+    "turn.start": startTurn(),
 
     async "turn.interrupt"(effect) {
       const turn = runningFor(effect.payload);
@@ -4124,6 +4137,36 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
 
   return {
     handlers,
+    prepareBrief(botId, taskId, fire) {
+      return async (start) => {
+        const before = record.view((state) => settingsOf(state, taskId, botId));
+        let setup: Setup;
+        let ready = false;
+        try {
+          const bot = await resolveBot(botId, taskId);
+          setup = { before, bot };
+          ready =
+            bot !== undefined &&
+            !bot.unread?.length &&
+            agents.has(bot.agent) &&
+            settingsMatch(
+              before,
+              record.view((state) => settingsOf(state, taskId, botId)),
+            ) &&
+            (!resolveBot.current || sameSettings(bot, resolveBot.current(botId)));
+        } catch (error) {
+          setup = { error };
+        }
+        // No wait between deciding the slot and using the setup. A restart or an earlier
+        // message leaves the normal persisted start to resolve afresh.
+        const command = fire(ready);
+        if (
+          command &&
+          record.view((state) => state.bot(botId)?.worksOn === null && !wordsCount(state))
+        )
+          await start(command, startTurn(setup));
+      };
+    },
     wakes: (effect) =>
       effect.kind === "request.respond" || effect.kind === "turn.steer"
         ? String(effect.payload.taskId)
