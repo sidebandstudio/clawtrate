@@ -20,6 +20,8 @@ type Reading = {
   localChoice: UpdateTrack | null;
   working: boolean;
   message: string | null;
+  /** The last action was a restart asked for in the title bar, so Settings opens to say `message`. */
+  fromTitleBar?: boolean;
   /** Clawtrate copies itself to Applications (#5730). */
   moving?: boolean;
 };
@@ -27,8 +29,15 @@ type Reading = {
 type Command =
   | { kind: "check"; track: UpdateTrack; revision: number }
   | { kind: "choose"; track: UpdateTrack }
-  | { kind: "restart"; offerId: string }
+  | { kind: "restart"; offerId: string; fromTitleBar: boolean }
   | { kind: "download"; offerId: string };
+
+/** How long a restart waits for its host to take it. */
+export const RESTART_ANSWER_MS = 30_000;
+
+/** Once that is over: the request can still reach the host, so nothing has failed yet. */
+const NO_ANSWER_YET =
+  "There's been no answer to the restart request yet. Clawtrate may still restart.";
 
 const unanswered = {
   restart: "Couldn't get a reply to the restart request.",
@@ -141,17 +150,39 @@ export class UpdateReading {
       if (command.track === snapshot.selectedTrack) return;
       this.work = null;
       this.choice = command;
-      this.set({ localChoice: command.track, working: false, message: null });
+      this.set({
+        localChoice: command.track,
+        working: false,
+        message: null,
+        fromTitleBar: false,
+      });
     } else {
       if (this.work) return;
       this.work = command;
-      this.set({ working: true, message: null });
+      const fromTitleBar = command.kind === "restart" && command.fromTitleBar;
+      this.set({ working: true, message: null, fromTitleBar });
     }
+    // A host that took the restart publishes at once: only one that did nothing yet is given up on.
+    let givenUp = false;
+    const limit =
+      command.kind === "restart"
+        ? setTimeout(() => {
+            if (this.work !== command || this.value.snapshot?.revision !== snapshot.revision)
+              return;
+            givenUp = true;
+            this.work = null;
+            this.set({ working: false, message: NO_ANSWER_YET });
+          }, RESTART_ANSWER_MS)
+        : undefined;
+    /** Whether this command's answer still says something: a late one takes that message's place. */
+    const heard = () =>
+      (choosing ? this.choice : this.work) === command ||
+      (givenUp && !this.work && this.value.message === NO_ANSWER_YET);
     try {
       let reply: DesktopUpdateReply;
       switch (command.kind) {
         case "restart":
-          reply = await this.host.restart(command.offerId);
+          reply = await this.host.restart(command.offerId, snapshot.revision);
           break;
         case "check":
           reply = await this.host.check(command.track, command.revision);
@@ -163,6 +194,8 @@ export class UpdateReading {
           reply = await this.host.chooseTrack(command.track);
           break;
       }
+      const late = givenUp && heard();
+      if (late) this.set({ message: null });
       this.accept(reply.snapshot);
       const current = this.value.snapshot!;
       // A refused restart whose offer is gone by the reply, with no restart under way instead:
@@ -173,7 +206,7 @@ export class UpdateReading {
         !restartCapability(current) &&
         !handoffLocked(current.state);
       if (
-        (choosing ? this.choice : this.work) !== command ||
+        (!late && !heard()) ||
         current.revision !== reply.snapshot.revision ||
         current.pendingTrack ||
         (current.state.kind !== "not-checked" &&
@@ -197,12 +230,10 @@ export class UpdateReading {
         this.set({ message: "Another update action is in progress." });
       else if (reply.outcome === "invalid") this.set({ message: failure[command.kind] });
     } catch {
-      if (
-        (choosing ? this.choice : this.work) === command &&
-        snapshot.revision === this.value.snapshot?.revision
-      )
+      if (heard() && snapshot.revision === this.value.snapshot?.revision)
         this.set({ message: unanswered[command.kind] });
     } finally {
+      clearTimeout(limit);
       if (choosing && this.choice === command) {
         this.choice = null;
         this.set({ localChoice: null });
@@ -214,7 +245,8 @@ export class UpdateReading {
   }
   check = (track: UpdateTrack, revision: number) => this.send({ kind: "check", track, revision });
   chooseTrack = (track: UpdateTrack) => this.send({ kind: "choose", track });
-  restart = (offerId: string) => this.send({ kind: "restart", offerId });
+  restart = (offerId: string, fromTitleBar = false) =>
+    this.send({ kind: "restart", offerId, fromTitleBar });
   download = (offerId: string) => this.send({ kind: "download", offerId });
   /** A setting, not an update action: it never waits for one, and a refusal leaves it as it was. */
   setBackgroundDownload = (on: boolean) =>

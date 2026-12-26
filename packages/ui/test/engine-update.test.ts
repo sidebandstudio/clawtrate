@@ -15,7 +15,7 @@ import {
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { createEngineUpdates } from "../../engine-client/src/engine-update.ts";
 import { NotAvailable } from "../../engine-client/src/errors.ts";
 import { EngineRefusal } from "../../engine-client/src/requests.ts";
@@ -1024,6 +1024,37 @@ describe("F-790: the title bar's button and the window while it runs", () => {
     expect(await says(reading("Devbox", { engineUpdating: true }))).toBe(
       "Updating Clawtrate on Devbox…",
     );
+    await act(async () => renderer.unmount());
+  });
+
+  it("#385: says why a restart asked for in the title bar didn't happen, each time, once Settings has the keyboard", async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const reading = (over: object) =>
+      ({
+        ...{ snapshot: null, pending: null, engineFailed: false, engineUpdating: false },
+        ...{ computer: { name: "Devbox" }, working: false, message: null, ...over },
+      }) as unknown as Parameters<typeof UpdateAnnouncer>[0]["reading"];
+    let renderer!: ReturnType<typeof create>;
+    const says = async (over: object, ms = 0) => {
+      const element = createElement(UpdateAnnouncer, { reading: reading(over) });
+      await act(async () => {
+        if (renderer) renderer.update(element);
+        else renderer = create(element);
+      });
+      await act(async () => void vi.advanceTimersByTime(ms));
+      return (renderer.toJSON() as Node).children?.join("") ?? "";
+    };
+    const message = "Another update action is in progress.";
+    expect(await says({})).toBe("");
+    for (let asked = 0; asked < 2; asked += 1) {
+      expect(await says({ fromTitleBar: true, working: true }, 1000)).toBe("");
+      expect(await says({ fromTitleBar: true, message })).toBe("");
+      expect(await says({ fromTitleBar: true, message }, 1000)).toBe(message);
+    }
+    // Asked for on the page, which says it itself.
+    expect(await says({ fromTitleBar: false, working: true }, 1000)).toBe("");
+    expect(await says({ fromTitleBar: false, message }, 1000)).toBe("");
     await act(async () => renderer.unmount());
   });
 

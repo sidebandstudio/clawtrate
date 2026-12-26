@@ -1510,7 +1510,9 @@ async function startInterface(): Promise<void> {
       use(await updater.promise, ...args);
   ipcMain.handle(
     "clawtrate:update:restart",
-    withUpdates((updates, id: unknown) => updates.restart(id, () => confirmQuit(true))),
+    withUpdates((updates, id: unknown, seen: unknown) =>
+      updates.askRestart(id, seen, () => confirmQuit(true)),
+    ),
   );
   ipcMain.handle(
     "clawtrate:update:get",

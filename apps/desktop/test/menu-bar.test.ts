@@ -460,7 +460,7 @@ describe("the main process's own part of a quit", () => {
     expect(part('app.on("before-quit", (event)', "\n});")).toContain(
       "const choice = confirmQuit();",
     );
-    expect(main).toContain("updates.restart(id, () => confirmQuit(true))");
+    expect(main).toContain("updates.askRestart(id, seen, () => confirmQuit(true))");
     const move = part("const moveHost =", "\n};");
     // Shutting the Mac down, it asks nothing and moves nothing, and opens nothing after it.
     expect(move).toMatch(

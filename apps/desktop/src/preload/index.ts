@@ -269,9 +269,9 @@ const api: DesktopHostApi = {
         ? invokeUpdateTrack("clawtrate:update:check", track, revision)
         : ipcRenderer.invoke("clawtrate:update:check"),
     chooseTrack: (track) => invokeUpdateTrack("clawtrate:update:track", track),
-    restart: (id) =>
+    restart: (id, revision) =>
       typeof id === "string"
-        ? ipcRenderer.invoke("clawtrate:update:restart", id)
+        ? ipcRenderer.invoke("clawtrate:update:restart", id, Number(revision))
         : ipcRenderer.invoke("clawtrate:update:restart"),
     download: (id) =>
       typeof id === "string"

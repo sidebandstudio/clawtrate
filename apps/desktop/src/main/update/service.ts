@@ -367,6 +367,13 @@ export class DesktopUpdateService {
     return failure ? { failure } : {};
   }
 
+  /** The person's last restart request, and the revision it was answered at; null before that. */
+  private asked: {
+    id: unknown;
+    answer: Promise<DesktopUpdateReply>;
+    until: number | null;
+  } | null = null;
+
   private get restarting() {
     return (
       this.snapshot.state.kind === "preparing" ||
@@ -1043,6 +1050,37 @@ export class DesktopUpdateService {
       downloadFailure("write-failed"),
     );
     return this.reply(this.engine === engine ? "accepted" : "superseded");
+  }
+
+  /**
+   * Restart to Update, as the person asked for it in the window, which had seen revision `seen`.
+   * `confirmQuit` may ask them something, and the window hears no answer until they have chosen, so
+   * a newer revision tells it first that the restart was taken. A request from before that answer,
+   * read only now, is the same one.
+   */
+  askRestart(
+    id: unknown,
+    seen: unknown,
+    confirmQuit: () => "keep" | "stop" | "cancel" | undefined,
+  ): Promise<DesktopUpdateReply> {
+    const last = this.asked;
+    if (last?.id === id && (last.until === null || (typeof seen === "number" && seen < last.until)))
+      return last.answer.then(({ outcome }) => this.reply(outcome));
+    const answer = Promise.resolve()
+      .then(() =>
+        this.restart(id, () => {
+          this.republish();
+          const choice = confirmQuit();
+          if (choice === "cancel") this.republish();
+          return choice;
+        }),
+      )
+      .finally(() => {
+        asked.until = this.snapshot.revision;
+      });
+    const asked: NonNullable<typeof this.asked> = { id, answer, until: null };
+    this.asked = asked;
+    return answer;
   }
 
   /** `ready`: read again just before the update goes to macOS; false leaves it as it was. */

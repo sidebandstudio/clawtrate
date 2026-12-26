@@ -352,6 +352,8 @@ test.describe("1440 dark", () => {
       await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
       await expect(page.locator(".updates-section")).toBeVisible();
       await expect(page.locator(".updates-section")).toContainText(said);
+      // #385: the page came with those words, which a screen reader can skip: this line was there.
+      await expect(page.getByTestId("update-announcer")).toHaveText(said);
     });
 
   test("F-524: an update shows itself in a panel: the version, how far behind, what it adds", async ({
