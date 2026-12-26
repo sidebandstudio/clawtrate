@@ -70,13 +70,34 @@ async function disconnect(page: Page) {
 test.describe("Google on a phone in landscape", () => {
   test.use(contextFor({ name: "landscape", width: 844, height: 390, phone: true }));
 
+  // Only a swipe proves a finger can reach the row. A click can scroll hidden overflow.
+  async function swipe(page: Page, from: number, to: number) {
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      cdp.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x: 422, y }],
+      });
+    await touch("touchStart", from);
+    for (let step = 1; step <= 5; step++) {
+      await touch("touchMove", from + ((to - from) * step) / 5);
+    }
+    await touch("touchEnd");
+    await cdp.detach();
+  }
+
   test("#5506: scrolling Connect Google reaches the Calendar choice", async ({ page }) => {
     await connections(page, "on");
     await connect(page);
     const choices = card(page).getByRole("group", { name: "What to connect" });
-    await choices.evaluate((group) => group.scrollIntoView({ block: "center" }));
+    await expect(card(page)).toBeInViewport({ ratio: 1 });
+    await swipe(page, 335, 55);
+    await expect(google(page)).toBeInViewport({ ratio: 1 });
+    await swipe(page, 55, 335);
     await expect(choices.locator("label").last()).toBeInViewport({ ratio: 1 });
-    await choices.getByRole("checkbox", { name: "Calendar" }).check();
+    const calendar = choices.getByRole("checkbox", { name: "Calendar" });
+    await calendar.tap();
+    await expect(calendar).toBeChecked();
   });
 
   test("#5506: scrolling Manage Google reaches the last account choice and the last access action", async ({
@@ -88,20 +109,35 @@ test.describe("Google on a phone in landscape", () => {
       const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
       clawtrateFixture.setState((state) => {
         const connections = state.connections!;
-        const third = { ...connections.accounts[0]!, id: "third", address: "third@example.com" };
+        const extra = ["three", "four", "five", "six"].map((id) => ({
+          ...connections.accounts[0]!,
+          id,
+          address: `${id}@example.com`,
+        }));
         return {
           ...state,
-          connections: { ...connections, accounts: [...connections.accounts, third] },
+          connections: { ...connections, accounts: [...connections.accounts, ...extra] },
         };
       });
     });
-    await account(page);
-    await page.getByRole("button", { name: "Manage Google" }).click();
+    const shown = await account(page);
+    await shown.getByRole("button", { name: "Switch, desk@example.com" }).tap();
+    const lastAccount = page.getByTestId("connections-accounts").getByRole("button").last();
+    await expect(lastAccount).toHaveText("six@example.com");
+    await expect(page.getByTestId("connections-accounts")).toBeInViewport({ ratio: 1 });
+    await expect(lastAccount).not.toBeInViewport();
+    await swipe(page, 335, 55);
+    await expect(lastAccount).toBeInViewport({ ratio: 1 });
+    await lastAccount.tap();
+    await expect(shown.getByTestId("access-address")).toHaveText("six@example.com");
+
+    await page.getByRole("button", { name: "Manage Google" }).tap();
     const more = page.getByTestId("connections-more");
+    await expect(more).toBeInViewport({ ratio: 1 });
+    await expect(more.getByRole("button", { name: /^Disconnect Google/ })).not.toBeInViewport();
+    for (let i = 0; i < 3; i++) await swipe(page, 335, 55);
     for (const name of ["Add another account", /^Disconnect Google/]) {
       const last = more.getByRole("button", { name });
-      // Scroll the dialog, without letting a click scroll a clipped list for us.
-      await last.evaluate((button) => button.parentElement!.scrollIntoView({ block: "center" }));
       await expect(last).toBeInViewport({ ratio: 1 });
     }
   });

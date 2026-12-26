@@ -77,6 +77,29 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await expect(row(page, "Quartermaster")).toContainText("No access");
       });
 
+      test("#5506: By bot stops showing access as loading when the engine refuses the connection", async ({
+        page,
+      }) => {
+        await byBot(page, "mixed", theme, "&google=mail,calendar");
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as Host;
+          clawtrateFixture.setState(({ connections: _accounts, ...state }) => ({
+            ...state,
+            connection: {
+              ...state.connection,
+              status: "error",
+              retryAt: null,
+              error: {
+                code: "AUTH_TOKEN_MISMATCH",
+                message: "The engine did not take this app's key.",
+                hint: null,
+              },
+            },
+          }));
+        });
+        await expect(row(page, "Pip")).toHaveText("Pip");
+      });
+
       test("#4249: each bot's row says what it can use, and opens a card for each account", async ({
         page,
       }) => {

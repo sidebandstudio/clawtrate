@@ -120,18 +120,22 @@ for (const size of [WIDE, PHONE]) {
         const usage = await openLimits(page, {}, { theme });
         const idle = usage.locator('.u-bot[data-bot="quartermaster"]');
         await expect(idle.locator("small")).toHaveText("Codex");
-        await page.evaluate(() => {
+        const description = "householdlogisticsandcalendarcoordination";
+        await page.evaluate((theme) => {
           const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
           clawtrateFixture.setState((state) => ({
             ...state,
+            bots: state.bots.map((bot) => (bot.id === "quartermaster" ? { ...bot, theme } : bot)),
             accounts: {
               ...state.accounts,
               bindings: state.accounts.bindings.filter(({ botId }) => botId !== "quartermaster"),
             },
           }));
-        });
-        await expect(idle.locator("small")).toHaveText("household logistics");
-        await expect(idle).toHaveAccessibleName(`${LONG}, household logistics, 0. Open its usage.`);
+        }, description);
+        await expect(idle.locator("small")).toHaveText(description);
+        await expect(idle).toHaveAccessibleName(`${LONG}, ${description}, 0. Open its usage.`);
+        const name = idle.locator(".u-bot-name");
+        expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
       });
 
       test(`#4832: a bot with no use in a time not all counted says so, never 0 (${theme}, ${size.name})`, async ({
