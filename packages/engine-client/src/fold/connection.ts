@@ -112,6 +112,7 @@ export function welcomed(
     unknownAccounts: frame.unknownAccounts === true,
     pageRevisions: frame.pageRevisions === true,
     botEdits: frame.botEdits === true,
+    programChanges: frame.programChanges === true,
     ...(frame.askFirst && {
       askFirst: {
         tools: [...frame.askFirst.tools],

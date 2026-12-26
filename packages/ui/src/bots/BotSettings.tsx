@@ -29,6 +29,7 @@ import { BotRules, RulesRow } from "./BotRules.tsx";
 import { hasMacLevel, MAC_LEVEL_WORDS, MacLevelChoice, useMacLevel } from "./MacLevel.tsx";
 import { RunLimit } from "./RunLimit.tsx";
 import { allowedRemoved, askOffer, rulesOffered, rulesSeen } from "./rule-words.ts";
+import { drawnRunsOn } from "./runs-on-words.ts";
 import { RunsOnSheet, SubscriptionRow } from "./RunsOnSubscription.tsx";
 import { WhereItWorks } from "./WorksOn.tsx";
 import { ModelPair, ModelsUnknown, rowFor, useModelList } from "./ModelPair.tsx";
@@ -797,6 +798,7 @@ export function BotSettings({
           botId: bot.id,
           model: nextModel,
           effort: nextEffort,
+          ...(connection.engine && drawnRunsOn(binding)),
           shownEffort: binding.effort,
           stamp: await screenStamp(bridge, shownOn),
         });
@@ -817,6 +819,7 @@ export function BotSettings({
           botId: bot.id,
           ...drawn,
           effort: nextEffort,
+          ...(connection.engine && drawnRunsOn(binding)),
           shownEffort: binding.effort,
           stamp: await screenStamp(bridge, shownOn),
         });

@@ -188,6 +188,8 @@ export type ConnectionState = {
    * False on an engine from before, which is sent the whole list.
    */
   botEdits?: boolean;
+  /** The engine checks the displayed binding and resets chat choices on program changes. */
+  programChanges?: boolean;
   /**
    * What bots can be made to ask about before each use (its welcome's `askFirst`): its own `tools`,
    * by name, and on each agent program its own (`own`), connected ones (`connected`), running
@@ -583,6 +585,10 @@ export type Bot = {
   usedAt?: number;
   /** On the engine, how many archived tasks this bot has; absent when none or unknown. */
   archivedTasks?: number;
+  /** A manager's count of chats with their own model or effort, including archived ones. */
+  taskChoices?: { total: number; effortOnly: number; mark: string };
+  /** How many chats are scheduled to try again when this plan resets, when known. */
+  tasksAtReset?: number;
   /**
    * On the engine, the machine it works on, by `WorkMachine.id`; absent for one that works on the
    * engine's own computer.

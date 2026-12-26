@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { shortAddress, webAddress } from "@clawtrate/core/web-address";
 import { forgetGoogleReadIn } from "../connections/google-models.ts";
@@ -22,6 +23,7 @@ import {
   type RequestAction,
   SETTING_CARD,
   type ShellAsking,
+  type ShellBot,
   type ShellOpenRequest,
   type ShellRoutine,
   type ShellRoutineRun,
@@ -521,22 +523,65 @@ function openRequestsOf(
   return { openRequests: list };
 }
 
-/** Each bot with how many archived tasks it has, omitted when none. */
-export function withArchivedTasks<T extends { id: string }>(
+/** Every saved choice, including one on an archived chat. Fast stays with the chat. */
+const HAS_CHOICE = "(model IS NOT NULL OR effort IS NOT NULL)";
+
+const CHOICE_ROWS = `SELECT bot_id, id, model, effort FROM tasks WHERE ${HAS_CHOICE}`;
+
+/** In task id order on both reads. Ordinary activity in a busy chat leaves the mark alone. */
+function choiceMark(rows: readonly Row[]): string {
+  if (rows.length === 0) return "";
+  const hash = createHash("sha256");
+  for (const { id, model, effort } of rows) hash.update(JSON.stringify([id, model, effort]));
+  return hash.digest("hex").slice(0, 16);
+}
+
+/** The tasks to reset, with the summary the decision checks against the one the person saw. */
+export function tasksWithChoices(db: DatabaseSync, botId: string) {
+  const rows = stmt(db, `${CHOICE_ROWS} AND bot_id = ? ORDER BY id`).all(botId);
+  return {
+    ids: rows.map((row) => String(row.id)),
+    summary: {
+      total: rows.length,
+      effortOnly: rows.filter((row) => row.model === null).length,
+      mark: choiceMark(rows),
+    },
+  };
+}
+
+/** The shell omits archived chats. Count here, before filtering any task for a viewer. */
+export function withTaskCounts<T extends { id: string }>(
   db: DatabaseSync,
   bots: T[],
-): (T & { archivedTasks?: number })[] {
+): (T & Pick<ShellBot, "archivedTasks" | "taskChoices" | "tasksAtReset">)[] {
   const counts = new Map(
-    db
-      .prepare(
-        "SELECT bot_id, COUNT(*) AS archived FROM tasks WHERE archived_at IS NOT NULL GROUP BY bot_id",
-      )
+    stmt(
+      db,
+      `SELECT bot_id, COUNT(archived_at) AS archived,
+        COUNT(*) FILTER (WHERE ${HAS_CHOICE}) AS total,
+        COUNT(*) FILTER (WHERE model IS NULL AND effort IS NOT NULL) AS effort_only,
+        COUNT(*) FILTER (WHERE id IN (SELECT task_id FROM retries WHERE state = 'scheduled')) AS scheduled
+      FROM tasks GROUP BY bot_id`,
+    )
       .all()
-      .map((row) => [String(row.bot_id), Number(row.archived)]),
+      .map((row) => [String(row.bot_id), row]),
+  );
+  const choices = Map.groupBy(stmt(db, `${CHOICE_ROWS} ORDER BY bot_id, id`).all(), (row) =>
+    String(row.bot_id),
   );
   return bots.map((bot) => {
-    const archived = counts.get(bot.id) ?? 0;
-    return archived > 0 ? { ...bot, archivedTasks: archived } : bot;
+    const row = counts.get(bot.id);
+    const archivedTasks = Number(row?.archived ?? 0);
+    return {
+      ...bot,
+      ...(archivedTasks > 0 && { archivedTasks }),
+      taskChoices: {
+        total: Number(row?.total ?? 0),
+        effortOnly: Number(row?.effort_only ?? 0),
+        mark: choiceMark(choices.get(bot.id) ?? []),
+      },
+      tasksAtReset: Number(row?.scheduled ?? 0),
+    };
   });
 }
 

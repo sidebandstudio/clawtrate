@@ -158,6 +158,7 @@
       - dialog "Otto runs on":
         - heading "Otto runs on" [level=2]
         - button "Close"
+        - paragraph: Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.
         - radiogroup "Claude Code":
           - heading "Claude Code" [level=4]
           - list:
@@ -165,11 +166,11 @@
               - radio "Claude Code" [checked]
         - radiogroup "Codex · Uses its default model":
           - heading "Codex · Uses its default model" [level=4]
+          - paragraph: Codex then reads the earlier messages of a chat you continue.
           - paragraph: Codex can't ask before mail's send. Otto won't run until you change that in Rules.
           - list:
             - listitem:
               - radio "Codex"
-        - paragraph: Otto moves from its next task. A task that's running finishes where it started.
       - 'button "Model: Default"': Default
     - region "Routines":
       - button "Routines"

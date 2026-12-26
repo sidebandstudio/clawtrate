@@ -2,8 +2,10 @@
 // they pressed for it (`message.at-reset`): against the engine's record alone, each command
 // committed as the person, the runner or the worker commits it.
 import { randomUUID } from "node:crypto";
+import { realpathSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
 import type { Effect, EngineRecord } from "../src/index.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { retryEffectHandlers } from "../src/turns/retry.ts";
@@ -104,6 +106,106 @@ describe("#5276: a message sent again when the plan resets", () => {
     expect(e.retry(chat)?.state).toBe("scheduled");
     await e.fire(chat);
     expect(e.turns(chat).at(-1)?.status).toBe("queued");
+  });
+
+  it("#5918: switching subscriptions stops a scheduled reset even after restarting and switching back", async () => {
+    for (const same of [false, true]) {
+      const e = engine();
+      const chat = e.stopped();
+      const side = same
+        ? e.ok("subscription.add", {
+            agent: "codex",
+            name: "Side",
+            home: realpathSync(tempDir("side-")),
+          }).receipt.made[0]
+        : "claude";
+      const move = { botId: "ada", subscription: side, ...(same ? {} : { agent: "claude" }) };
+      const shown = (tasksAtReset: number) => ({
+        agent: "codex",
+        subscription: "codex",
+        tasksAtReset,
+      });
+      expect(e.press(chat).error).toBeNull();
+      const count = () =>
+        e
+          .record()
+          .shell()
+          .bots.find((bot) => bot.id === "ada")!.tasksAtReset;
+      expect(count()).toBe(1);
+      expect(e.commit("bot.update", { ...move, runsOnWas: shown(0) }).receipt.error).toBe(
+        "This changed while you were choosing. Choose again.",
+      );
+      expect(e.retry(chat)?.state).toBe("scheduled");
+      const moved = e.ok("bot.update", { ...move, runsOnWas: shown(1) });
+      expect(moved.events.map((event) => event.kind)).toContain(
+        same ? "bot.subscribed" : "bot.set",
+      );
+      expect(e.retry(chat)).toMatchObject({ state: "cancelled", why: "moved" });
+      expect(count()).toBe(0);
+      expect(e.press(chat).status).toBe("refused");
+      e.restart();
+      e.ok("bot.update", { botId: "ada", agent: "codex", subscription: "codex" });
+      await e.fire(chat);
+      await e.fire(chat);
+      expect(e.messages(chat).map((message) => message.id)).toEqual([chat.messageId]);
+      expect(e.retry(chat)?.state).toBe("cancelled");
+    }
+  });
+
+  it("#5918: a reset copy already sent runs once where it begins", async () => {
+    for (const started of [false, true]) {
+      const e = engine();
+      const chat = e.stopped();
+      expect(e.press(chat).error).toBeNull();
+      await e.fire(chat);
+      const copy = e.turns(chat)[1]!;
+      expect(copy).not.toHaveProperty("retryOf");
+      expect(copy.messageId).not.toBe(chat.messageId);
+      expect(
+        e
+          .record()
+          .shell()
+          .bots.find((bot) => bot.id === "ada")!.tasksAtReset,
+      ).toBe(0);
+      if (started) e.ok("turn.begin", { turnId: copy.id, subscriptionId: "codex" });
+      e.ok("bot.update", { botId: "ada", agent: "claude" });
+      if (!started) e.ok("turn.begin", { turnId: copy.id, subscriptionId: "claude" });
+      await e.fire(chat);
+      expect(e.messages(chat).map((message) => message.id)).toEqual([
+        chat.messageId,
+        copy.messageId,
+      ]);
+      expect(e.turns(chat)).toMatchObject([
+        { id: chat.turnId, status: "failed" },
+        { id: copy.id, status: "running", subscriptionId: started ? "codex" : "claude" },
+      ]);
+    }
+  });
+
+  it("#5918: a failure on the last chat rolls back the switch, every choice and the scheduled retry", () => {
+    const e = engine();
+    const chats = [e.stopped(), e.stopped()];
+    for (const { taskId } of chats)
+      e.ok("task.model.set", { taskId, model: "small", effort: "high" });
+    expect(e.press(chats[0]!).error).toBeNull();
+    const saved = () => ({
+      bot: e.record().view((state) => state.bot("ada")),
+      tasks: chats.map(({ taskId }) => e.record().snapshot(taskId)),
+      effects: e.db.prepare("SELECT * FROM effects").all(),
+    });
+    const before = saved();
+    e.db.exec(`CREATE TRIGGER fail_last BEFORE UPDATE OF model ON tasks
+      WHEN NEW.model IS NULL AND NEW.id = (SELECT MAX(id) FROM tasks WHERE bot_id = 'ada')
+      BEGIN SELECT RAISE(ABORT, 'last chat failed'); END`);
+    const seen: string[] = [];
+    const stop = e.record().subscribe((event) => seen.push(event.kind));
+    expect(() => e.commit("bot.update", { botId: "ada", agent: "claude" })).toThrow(
+      "last chat failed",
+    );
+    stop();
+    expect(seen).toEqual([]);
+    expect(saved()).toEqual(before);
+    expect(e.retry(chats[0]!)?.state).toBe("scheduled");
   });
 
   it("#5276: goes once, as a new message of the person's with a turn of its own", async () => {

@@ -114,6 +114,7 @@ type Support = Pick<
   | "proposalReceipts"
   | "botTeamProposals"
   | "botEdits"
+  | "programChanges"
   | "queueSends"
 >;
 
@@ -131,6 +132,12 @@ export function canRepeat(
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)
     return now.replyQuotes === true;
+  if (
+    (kind === "bot.update" || kind === "task.model.set") &&
+    payload.runsOnWas !== undefined &&
+    now.programChanges !== true
+  )
+    return false;
   if (kind === "bot.update" && payload.edit !== undefined) return now.botEdits === true;
   if (
     (kind === "checkin.update" || kind === "checkin.remove") &&

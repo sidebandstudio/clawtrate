@@ -22,6 +22,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { foldAccounts } from "../../engine-client/src/fold/accounts.ts";
+import { botOf } from "../../engine-client/src/fold/shell.ts";
 import { foldUsage } from "../../engine-client/src/fold/usage.ts";
 import { NAME_IN_USE, SUBSCRIPTION_NAME_MAX_CHARS } from "../../engine/src/subscriptions/record.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
@@ -45,6 +46,7 @@ import {
   untilWords,
   usedUpOf,
 } from "../src/bots/runs-on-words.ts";
+import { moveSheet } from "../src/bots/works-on-words.ts";
 import { UsedUp } from "../src/bots/UsedUp.tsx";
 import { engineState } from "../src/bots/words.ts";
 import { HelpProvider } from "../src/help-context.tsx";
@@ -408,20 +410,104 @@ describe("the sheet a bot moves from", () => {
     ]);
     expect(rows[3]![0]).toContain('<span data-tone="warn">12% left, resets in 38 min</span>');
     expect(html).toContain(
-      "Otto moves from its next task. A task that's running finishes where it started.",
+      "Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.",
     );
     // Adding one is Settings' alone: the sheet has no row for it.
     expect(html).not.toContain("Add a subscription");
   });
 
-  it("#2531: the sheet of a bot whose move here hasn't ended doesn't say it moves from its next task", () => {
+  it("#5918: the sheet counts unloaded chats and warns only under a different program", () => {
+    const state = folded();
+    expect(SHELL.tasks).toEqual([]);
+    const shown = (total: number, effortOnly = 0, tasksAtReset = 0) =>
+      sheet({
+        ...state,
+        bots: [
+          botOf({
+            ...SHELL.bots[0]!,
+            taskChoices: { total, effortOnly, mark: total ? "abcd1234abcd1234" : "" },
+            tasksAtReset,
+          }),
+        ],
+      });
+    for (const none of [sheet(state), shown(0)]) {
+      expect(none).not.toContain("own model");
+      expect(none).not.toContain("old plan resets");
+      expect(none).toContain("Codex then reads the earlier messages of a chat you continue.");
+      expect(none.indexOf("from the next message")).toBeLessThan(none.indexOf('role="radio"'));
+    }
+    expect(shown(1)).toContain("1 chat has its own model. It goes back to Otto's.");
+    expect(shown(1, 1)).toContain("1 chat has its own effort. It goes back to Otto's.");
+    expect(shown(2, 1)).toContain(
+      "2 chats have their own model or effort. They go back to Otto's.",
+    );
+    const [same, other] = shown(2).split("Codex · Uses its default model");
+    expect(same).not.toContain("own model");
+    expect(same).not.toContain("then reads");
+    const note = "2 chats have their own model. They go back to Otto's.";
+    expect(other).toContain(note);
+    expect(other!.indexOf(note)).toBeLessThan(other!.indexOf('role="radio"'));
+    expect(shown(0, 0, 1)).toContain(
+      "1 chat is set to try again when the old plan resets. Switching stops that.",
+    );
+    expect(shown(0, 0, 2)).toContain(
+      "2 chats are set to try again when the old plan resets. Switching stops that.",
+    );
+  });
+
+  it("#5918: the shared sheet explains only the final choice, even with a single plan and no current pick", () => {
+    const state = folded();
+    const side = { ...byId(state, "codex:side"), status: "ok" };
+    const accounts = {
+      ...state.accounts,
+      accounts: state.accounts.accounts.map((each) => (each.id === side.id ? side : each)),
+    };
+    const taskChoices = { total: 1, effortOnly: 1, mark: "abcd1234abcd1234" };
+    const bot = { ...BOTS[0]!, taskChoices, tasksAtReset: 1 };
+    const props = { bot, to: null, machines: [], accounts, connection };
+    const pick = (picked: string | null) => moveSheet({ ...props, picked });
+    const next = pick("codex:side");
+    expect(next.lead).toBe(RUNS_ON_WORDS.moves("Otto"));
+    expect(next.states).toEqual([
+      "1 chat is set to try again when the old plan resets. Switching stops that.",
+      "Codex then reads the earlier messages of a chat you continue. 1 chat has its own effort. It goes back to Otto's.",
+    ]);
+    expect(next.runsOnWas).toEqual({
+      provider: "claude",
+      account: "claude:claude",
+      taskChoices,
+      tasksAtReset: 1,
+    });
+    expect(pick("claude:work").states).toEqual([next.states[0]]);
+    expect(pick("claude:work").runsOnWas).not.toHaveProperty("taskChoices");
+    expect(pick("claude:claude").states).toEqual([]);
+    expect(pick(null).states).toEqual([]);
+    const gone = pick("codex:gone");
+    expect(gone.chosen).toBeNull();
+    expect(gone.states).toHaveLength(1);
+    expect(gone.states[0]).not.toContain("then reads");
+    const sole = moveSheet({
+      ...props,
+      bot: { ...bot, needsSubscription: true },
+      picked: undefined,
+      accounts: { ...accounts, accounts: [side] },
+    });
+    expect(sole.chosen).toBe("codex:side");
+    expect(sole.states).toEqual(next.states);
+    const arriving = moveSheet({ ...props, bot: { ...bot, arriving: true }, picked: "codex:side" });
+    expect(arriving.lead).toBe("");
+    expect(arriving.states).toEqual([]);
+  });
+
+  it("#2531: the sheet of a bot whose move here hasn't ended doesn't promise a move", () => {
     const state = folded();
     const bots = state.bots.map((bot) =>
       bot.id === "otto" ? { ...bot, arriving: true as const } : bot,
     );
     const html = sheet({ ...state, bots });
     expect(html).toContain("Otto runs on");
-    expect(html).not.toContain("from its next task");
+    expect(html).not.toContain("from the next message");
+    expect(html).not.toContain("then reads");
   });
 });
 

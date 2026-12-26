@@ -234,6 +234,62 @@ describe("Runs on", () => {
   const press = (node: Instance) =>
     act(async () => (node.props.onClick as (() => void) | undefined)?.());
 
+  it("#5918: the same program has no history warning and a program that needs a choice promises no default", async () => {
+    // Back from another computer on a model this bot cannot use here.
+    const bot = { ...HELD, taskChoices: { total: 1, effortOnly: 1, mark: "abcd1234abcd1234" } };
+    const { drawn, sent, root } = await mounted(
+      bot,
+      createElement(RunsOnSheet, {
+        botId: "otto",
+        botName: "Otto",
+        accounts,
+        connection,
+        admin: true,
+        chosen: false,
+        binding: { ...binding, model: "opencode/free" },
+        announce: () => {},
+        onClose: () => {},
+      }),
+    );
+    expect(drawn()).not.toContain("OpenCode then reads");
+    expect(drawn()).toContain("Kiro then reads");
+    expect(drawn()).not.toContain("Kiro · Uses its default model");
+    expect(drawn()).toContain(KIRO);
+    await press(row(root, "opencode"));
+    expect(sent).toMatchObject([{ type: "changeBotAccount", provider: "opencode" }]);
+    expect(sent[0]).not.toHaveProperty("model", "opencode/free");
+    expect(sent[0]).not.toHaveProperty("runsOnWas.taskChoices");
+  });
+
+  it("#5918: a chat edit at the same count closes a stale Ask before changes question", async () => {
+    const taskChoices = { total: 1, effortOnly: 0, mark: "abcd1234abcd1234" };
+    const bot = { ...OTTO, permissions: "ask" as const, taskChoices };
+    const { root, sent, becomes, drawn } = await sheet(bot);
+    await press(row(root, "kiro"));
+    expect(goOn(root)).toBeDefined();
+    // A shell refresh while this bot is working leaves the same choices on the question.
+    await becomes({ ...bot, usedAt: 10, taskChoices: { ...taskChoices } });
+    expect(goOn(root)).toBeDefined();
+    expect(sent).toEqual([]);
+    await becomes({ ...bot, taskChoices: { ...taskChoices, mark: "abcd1234abcd1235" } });
+    expect(goOn(root)).toBeUndefined();
+    expect(sent).toEqual([]);
+    expect(drawn()).toContain("This changed while you were choosing. Choose again.");
+    await press(row(root, "kiro"));
+    await press(goOn(root)!);
+    expect(sent).toMatchObject([
+      {
+        type: "changeBotAccount",
+        withoutAsking: "kiro",
+        runsOnWas: {
+          provider: "opencode",
+          account: "opencode:opencode",
+          taskChoices: { mark: "abcd1234abcd1235" },
+        },
+      },
+    ]);
+  });
+
   it("#5570: a subscription none of whose models a held bot can have is greyed out, says why and moves nothing", async () => {
     const { root, sent } = await sheet(HELD);
     const kiro = row(root, "kiro");

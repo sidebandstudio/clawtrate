@@ -6,6 +6,14 @@ import type { Payload } from "../types.ts";
 import { BotError } from "./files.ts";
 import type { BotRow } from "./record.ts";
 
+/** Older callers send no binding. A supplied one must still belong to the edited bot. */
+export function matchesRunsOn(row: BotRow | undefined, was: unknown): boolean {
+  if (was === undefined) return true;
+  if (!row || !was || typeof was !== "object") return false;
+  const { agent, subscription } = was as Payload;
+  return agent === row.agent && subscription === row.subscription;
+}
+
 const EDIT_SHAPE =
   "A bot's edit is { rules, askFirst, closedTo, allowed }: what to add and remove, of a list not also given whole.";
 

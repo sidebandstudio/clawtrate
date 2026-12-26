@@ -1092,12 +1092,14 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
                 ...(you !== undefined && old && { membersCantChat: "needs-update" as const }),
               };
             })
-          : bots.map(({ worksOn, allowedOn: _, ...bot }) => ({
-              ...bot,
-              ...(member &&
-                cant({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
-              ...(member && { cantStartMain: true as const }),
-            })),
+          : bots.map(
+              ({ worksOn, allowedOn: _, taskChoices: _choices, tasksAtReset: _reset, ...bot }) => ({
+                ...bot,
+                ...(member &&
+                  cant({ id: bot.id, agent: bot.agent, worksOn }) && { cantChat: true as const }),
+                ...(member && { cantStartMain: true as const }),
+              }),
+            ),
         tasks: chatsFor(
           waitsFor(told, viewer).map(({ waitsFor: machine, teamChat, ...task }) => ({
             ...task,
@@ -3429,6 +3431,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       proposalReceipts: true,
       pageRevisions: true,
       botEdits: true,
+      programChanges: true,
       askFirst: { tools: [...ASK_FIRST_TOOLS], on: ASKS_HELD },
       queueSends: true,
       ...(given.includes("operate") && { handTo: {} }),

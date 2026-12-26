@@ -26,6 +26,7 @@ import {
   sameAllowed,
   TOOLS_MAX,
 } from "@clawtrate/agents";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
 import { forgetBotChat, keepOthersFiles } from "../chat/tables.ts";
 import { botChanged } from "../checkins/state.ts";
 import { forgetCommandsOf } from "./agent-commands.ts";
@@ -34,7 +35,7 @@ import { closedByChange } from "./stop-asking.ts";
 import { leaveBotTeams } from "./teams.ts";
 import { tooOldToAskLine } from "./ask-words.ts";
 import { askRefused, type AskingBot } from "./can-ask.ts";
-import { withEdit } from "./edit.ts";
+import { matchesRunsOn, withEdit } from "./edit.ts";
 import { cancelTaskEffects } from "../effects.ts";
 import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
@@ -1619,6 +1620,8 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       };
       const row = state.bot(botIdOf(command));
       if (row === undefined) return { refused: "That bot does not exist." };
+      const was = payload.runsOnWas as Payload | undefined;
+      if (!matchesRunsOn(row, was)) return { refused: CHANGED_WHILE_CHOOSING };
       // Only Remove: an action gets on the list by a person's "Always allow" alone (`putOnAllowed`).
       const allowing = "allowed" in payload;
       const allowed = allowing ? checkAllowed(payload.allowed, row.allowed) : [];
@@ -1698,6 +1701,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       const on = { agent, subscription: subscription ?? row.subscription, model, worksOn };
       const held = googleChoiceRefused(state, command, row, on);
       if (held !== undefined) return { refused: held };
+      const choices = switching ? state.tasksWithChoices(row.id) : undefined;
+      if (was?.taskChoices !== undefined && !isDeepStrictEqual(was.taskChoices, choices?.summary))
+        return { refused: CHANGED_WHILE_CHOOSING };
+      if (was?.tasksAtReset !== undefined) {
+        const waiting = state
+          .pendingRetries({ botId: row.id })
+          .filter((each) => each.state === "scheduled");
+        if (was.tasksAtReset !== new Set(waiting.map((each) => each.taskId)).size)
+          return { refused: CHANGED_WHILE_CHOOSING };
+      }
       // Rules and the limit live in the record alone: nothing of the bot's files changes with them.
       if (
         Object.keys(change).length === 0 &&
@@ -1740,6 +1753,10 @@ export const BOT_DECIDERS: Record<string, Decider> = {
           kind: "bot.set",
           payload: { botId: row.id, set, ...(chosen !== undefined && { chosen }) },
         });
+      }
+      // A followed chat and a record rebuilt from events both see the reset. Fast stays put.
+      for (const id of choices?.ids ?? []) {
+        events.push({ kind: "task.model.set", taskId: id, payload: { model: null, effort: null } });
       }
       // A card asking to turn it off stands for the setting as it was.
       if ("permissions" in change && change.permissions !== row.permissions)

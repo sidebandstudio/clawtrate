@@ -17,6 +17,7 @@ import {
   gatewayStamp,
   sameStamp,
   type GatewayStamp,
+  type RunsOnWas,
   type HelloStamp,
   type InstructionFile,
   type InstructionRead,
@@ -126,6 +127,19 @@ function runsOn(client: EngineClient, account: string | null, provider: string) 
   const found = client.state.accounts.accounts.find((each) => each.id === account);
   if (found === undefined || found.provider !== agent) throw new Error(ACCOUNT_GONE);
   return { agent, subscription: account.slice(agent.length + 1) };
+}
+
+/** Compare with the last shell here too, even when the engine has no such check. */
+export function runsOnGuard(client: EngineClient, botId: string, was?: RunsOnWas) {
+  if (!was) return {};
+  const { provider, account, ...counts } = was;
+  const bot = client.bot(botId);
+  if (bot?.agent !== provider || account !== `${provider}:${bot.subscription}`)
+    throw new Error(CHANGED_WHILE_CHOOSING);
+  if (client.state.connection.programChanges !== true) return {};
+  return {
+    runsOnWas: { agent: provider, subscription: account.slice(provider.length + 1), ...counts },
+  };
 }
 
 /** A PNG, JPEG or WebP data URL's base64, as the engine takes a picture's bytes. */
@@ -279,14 +293,24 @@ export const BOT_COMMANDS = {
     // A new effort can arrive after the menu was drawn. Older menus didn't send what they showed.
     const { botId, effort, shownEffort = client.bot(botId)?.effort } = command;
     const changed = shownEffort === effort ? {} : { effort };
-    await client.command("bot.update", { botId, model: modelOf(command.model), ...changed });
+    await client.command("bot.update", {
+      botId,
+      model: modelOf(command.model),
+      ...changed,
+      ...runsOnGuard(client, botId, command.runsOnWas),
+    });
   },
   async setBotEffort(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, effort, shownEffort } = command;
     // Held to the effort the menu showed, as the engine has it: one chosen since stays.
     await client
-      .command("bot.update", { botId, effort, effortWas: shownEffort })
+      .command("bot.update", {
+        botId,
+        effort,
+        effortWas: shownEffort,
+        ...runsOnGuard(client, botId, command.runsOnWas),
+      })
       .catch((error: unknown) => {
         if (error instanceof EngineRefusal && error.reason === BOT_EFFORT_CHANGED)
           throw new Error(EFFORT_CHANGED_ELSEWHERE);
@@ -421,12 +445,14 @@ export const BOT_COMMANDS = {
   async changeBotAccount(command, { client }) {
     heldTo(client, command.stamp);
     const { botId, effort, withoutAsking } = command;
+    const guard = runsOnGuard(client, botId, command.runsOnWas);
     const on = runsOn(client, command.account, command.provider);
     const model = modelOf(command.model);
     // With none named, the engine starts the bot on the subscription's own (#2988), as it needs one.
     const starts = model === null && CHOICE_REQUIRED[on.agent];
     await client.command("bot.update", {
       ...{ botId, ...on, effort },
+      ...guard,
       ...(!starts && { model }),
       ...(withoutAsking !== undefined && { withoutAsking }),
     });

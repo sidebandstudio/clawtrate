@@ -2999,6 +2999,10 @@ export interface ShellBot {
   instructionsRev?: number;
   /** How many archived tasks this bot has; present only when at least one. */
   archivedTasks?: number;
+  /** For managers, chats with a model or effort of their own, including archived chats. */
+  taskChoices?: { total: number; effortOnly: number; mark: string };
+  /** For managers, how many chats are still scheduled to try again at reset. */
+  tasksAtReset?: number;
   /**
    * The machine bots work on it works on, by its session's id (`Shell.machines`), to a connection
    * with `manage` alone; not there for one that works on the engine's own computer.
@@ -4744,6 +4748,8 @@ export type ServerFrame =
        * it a changed list whole.
        */
       botEdits?: true;
+      /** Local program changes reset chat choices and can be held to what the app showed. */
+      programChanges?: true;
       /**
        * `bot.update` takes `askFirst`. `tools` are the engine's own a bot can ask about, by name;
        * `on` says for a bot on each agent program whether it can ask about those (`own`), the

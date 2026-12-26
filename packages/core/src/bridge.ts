@@ -175,6 +175,7 @@ import {
 import type {
   AgentAskEnd,
   AskableSubscriptions,
+  Bot,
   BotChange,
   BotChanger,
   BotClosedTo,
@@ -321,6 +322,12 @@ export interface KeptRules {
   hash: string;
   more?: true;
 }
+
+/** The subscription the menu showed, with the counts shown before a move when known. */
+export type RunsOnWas = {
+  provider: string;
+  account: string;
+} & Pick<Bot, "taskChoices" | "tasksAtReset">;
 
 export type BridgeCommand =
   | { type: "connect"; url: string; token?: string | null }
@@ -1306,6 +1313,7 @@ export type BridgeCommand =
   /** A bot's account, model and fallbacks: `stamp` is where its settings were read. */
   | {
       type: "changeBotAccount";
+      runsOnWas?: RunsOnWas;
       botId: string;
       account: string | null;
       provider: string;
@@ -1317,6 +1325,7 @@ export type BridgeCommand =
     }
   | {
       type: "setBotModel";
+      runsOnWas?: RunsOnWas;
       botId: string;
       model: string;
       effort: string | null;
@@ -1356,6 +1365,7 @@ export type BridgeCommand =
    */
   | {
       type: "setBotEffort";
+      runsOnWas?: RunsOnWas;
       botId: string;
       provider: string;
       model: string;
@@ -1694,6 +1704,7 @@ export type BridgeCommand =
    */
   | {
       type: "setTaskModel";
+      runsOnWas?: RunsOnWas;
       task: TaskModelTarget;
       stamp: GatewayStamp;
       patch: TaskModelPatch;
@@ -3769,6 +3780,27 @@ function profileId(value: unknown): string {
   return value;
 }
 
+function runsOnWas(value: unknown): { runsOnWas?: RunsOnWas } {
+  if (value === undefined) return {};
+  const was = asRecord(value);
+  if (!was) throw new Error("invalid subscription");
+  const seen: RunsOnWas = { provider: providerId(was.provider), account: profileId(was.account) };
+  const number = (field: unknown) => count(field, Number.MAX_SAFE_INTEGER, "chat count");
+  if (was.taskChoices !== undefined) {
+    const choices = asRecord(was.taskChoices);
+    const mark = choices?.mark;
+    if (!choices || typeof mark !== "string" || (mark !== "" && !/^[0-9a-f]{16}$/.test(mark)))
+      throw new Error("invalid chat choices");
+    seen.taskChoices = {
+      total: number(choices.total),
+      effortOnly: number(choices.effortOnly),
+      mark,
+    };
+  }
+  if (was.tasksAtReset !== undefined) seen.tasksAtReset = number(was.tasksAtReset);
+  return { runsOnWas: seen };
+}
+
 /** A search's text: trimmed, not empty, within the gateway's limit. Never part of an error. */
 function searchQuery(value: unknown): string {
   if (
@@ -4520,6 +4552,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setBotEffort":
       return {
         type: "setBotEffort",
+        ...runsOnWas(command.runsOnWas),
         botId: botId(command.botId),
         provider: providerId(command.provider),
         // The bot's model as the config names it (an `@q4_k_m` may be its own), as for Allow.
@@ -5068,6 +5101,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "changeBotAccount":
       return {
         type: "changeBotAccount",
+        ...runsOnWas(command.runsOnWas),
         botId: botId(command.botId),
         account:
           command.account === null || command.account === undefined
@@ -5098,6 +5132,7 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "setBotModel":
       return {
         type: "setBotModel",
+        ...runsOnWas(command.runsOnWas),
         botId: botId(command.botId),
         model: modelId(command.model),
         ...(command.shownEffort === undefined
@@ -6010,13 +6045,14 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
       }
       if (Object.keys(patch).length === 0) throw new Error("empty model change");
       const connectedAt: unknown = command.connectedAt;
-      if (connectedAt === undefined) return { type: command.type, task, stamp, patch };
+      const seen = runsOnWas(command.runsOnWas);
+      if (connectedAt === undefined) return { type: command.type, task, stamp, patch, ...seen };
       if (
         connectedAt !== null &&
         !(typeof connectedAt === "number" && Number.isSafeInteger(connectedAt))
       )
         throw new Error("invalid connection");
-      return { type: command.type, task, stamp, patch, connectedAt };
+      return { type: command.type, task, stamp, patch, connectedAt, ...seen };
     }
     case "renameTask":
       if (typeof command.label !== "string" || command.label.length > MAX_TASK_LABEL_CHARS)

@@ -57,6 +57,21 @@ function fern(permissions: "ask" | "full" = "ask") {
   return { record, commit, bot };
 }
 
+it("#5918: declining a program that decides when to ask leaves the chat's choices alone", () => {
+  const { record, commit } = fern();
+  const made = record.commit({
+    id: "chat",
+    kind: "task.create",
+    at: 3,
+    payload: { botId: "bot-1" },
+  });
+  const taskId = made.receipt.made[0]!;
+  expect(commit("task.model.set", { taskId, model: "small", effort: "high" })).toBe("accepted");
+  const before = record.snapshot(taskId);
+  expect(commit("bot.update", { agent: "kiro", subscription: "kiro" })).toBe(ASKS);
+  expect(record.snapshot(taskId)).toEqual(before);
+});
+
 it("#2990: a bot that asks before changes changes to Kiro only with a yes to Kiro, and asks again back on Codex", () => {
   const { commit, bot } = fern();
   const kiro = { agent: "kiro", subscription: "kiro", model: null, effort: null };

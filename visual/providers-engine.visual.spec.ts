@@ -622,24 +622,78 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       );
       await expect(
         sheet.getByText(
-          "Otto moves from its next task. A task that's running finishes where it started.",
+          "Otto uses this from the next message on, also in the chats you already have. What's running now finishes where it started.",
         ),
       ).toBeVisible();
       await expect(sheet.getByText("Add a subscription")).toHaveCount(0);
       await picture(page, `providers-runs-on-sheet-dark-${size.name}.png`);
 
       await keepCommands(page);
-      await sheet.getByRole("radio", { name: /^Claude Code\s·\sWork/ }).click();
+      await sheet.getByRole("radio", { checked: true }).focus();
+      await page.keyboard.press("Tab");
+      await expect(sheet.getByRole("radio", { name: /^Claude Code\s·\sWork/ })).toBeFocused();
+      await page.keyboard.press("Enter");
       await expect(sheet).toHaveCount(0);
       // One press, one write: the subscription chosen, with the bot's model kept.
       expect(await commands(page)).toEqual([
         expect.objectContaining({
           type: "changeBotAccount",
           botId: "otto",
+          runsOnWas: { provider: "claude", account: "claude:claude" },
           account: "claude:work",
           provider: "claude",
           model: "default",
           effort: null,
+        }),
+      ]);
+    });
+
+    test("#5918: a different program explains the affected chats before a single keyboard press", async ({
+      page,
+    }) => {
+      await openFixture(page, PANE);
+      await providers(page);
+      const name = "Otto and the spring catalogue";
+      const taskChoices = { total: 2, effortOnly: 1, mark: "abcd1234abcd1234" };
+      await page.evaluate(
+        ({ name, taskChoices }) => {
+          (window as unknown as Removals).clawtrateFixture.setState((state) => ({
+            ...state,
+            bots: state.bots.map((bot) =>
+              bot.id === "otto" ? { ...bot, name, taskChoices, tasksAtReset: 1 } : bot,
+            ),
+          }));
+        },
+        { name, taskChoices },
+      );
+      await page.getByTestId("bot-settings").locator('[data-bs="subscription"]').click();
+      const sheet = page.getByRole("dialog", { name: `${name} runs on` });
+      const codex = sheet.getByRole("radiogroup", { name: /Codex/ });
+      const change = `2 chats have their own model or effort. They go back to ${name}'s.`;
+      await expect(codex).toHaveAccessibleDescription(
+        `${name} uses this from the next message on, also in the chats you already have. What's running now finishes where it started. ` +
+          "1 chat is set to try again when the old plan resets. Switching stops that. " +
+          `Codex then reads the earlier messages of a chat you continue. ${change}`,
+      );
+      await expect(
+        sheet.getByRole("radiogroup", { name: "Claude Code" }),
+      ).not.toHaveAccessibleDescription(/own model/);
+      const words = codex.getByText(change, { exact: false });
+      await expect(words).toBeVisible();
+      expect(await words.evaluate((line) => line.scrollWidth <= line.clientWidth)).toBe(true);
+      await picture(page, `providers-runs-on-reset-dark-${size.name}.png`);
+      await keepCommands(page);
+      await sheet.locator('[data-account="claude:work"]').focus();
+      await page.keyboard.press("Tab");
+      await expect(codex.locator('[data-account="codex:codex"]')).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(sheet).toHaveCount(0);
+      expect(await commands(page)).toEqual([
+        expect.objectContaining({
+          type: "changeBotAccount",
+          botId: "otto",
+          account: "codex:codex",
+          runsOnWas: { provider: "claude", account: "claude:claude", taskChoices, tasksAtReset: 1 },
         }),
       ]);
     });
@@ -1225,6 +1279,7 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         expect.objectContaining({
           type: "changeBotAccount",
           botId: "otto",
+          runsOnWas: { provider: "claude", account: "claude:claude" },
           account: "claude:work",
           provider: "claude",
           model: "default",

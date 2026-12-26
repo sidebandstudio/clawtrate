@@ -673,7 +673,11 @@ function agentByHome(scripts: Scripts) {
  * A record with bots in folders, a turn runner on `scripts`, and their one worker. A test adds a
  * subscription's scripts once it has made its home.
  */
-function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
+function engine(
+  scripts: Scripts = {},
+  agent?: AgentAdapter,
+  hold?: { resolving?: () => Promise<void>; updated?: () => Promise<number> },
+) {
   const path = recordPath();
   const record = testRecord(path, { newId: randomUUID });
   const root = tempDir("bots-");
@@ -687,7 +691,14 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
   const runner = createTurnRunner({
     record,
     agents,
-    resolveBot,
+    resolveBot: hold?.resolving
+      ? async (id, task) => {
+          const setup = await resolveBot(id, task);
+          await hold.resolving!();
+          return setup;
+        }
+      : resolveBot,
+    ...(hold?.updated && { updated: hold.updated }),
     live: new Live(),
     clock,
     env: { ENGINE_TEST: "yes" },
@@ -727,6 +738,7 @@ function engine(scripts: Scripts = {}, agent?: AgentAdapter) {
     path,
     clock,
     worker,
+    agents,
     opened,
     named,
     scripts,
@@ -744,6 +756,355 @@ const limits = (usedPercent: number, plan?: string): AgentLimits => ({
     { id: "primary", usedPercent, resetsAt: "2026-12-07T20:00:00.000Z", windowMinutes: 300 },
   ],
   ...(plan === undefined ? {} : { plan }),
+});
+
+describe("a chat's choices when its bot moves", () => {
+  const own = { model: "chat-model", effort: "high", fast: false };
+  const follows = { model: null, effort: null, fast: false };
+  const destination = { agent: "opencode", model: "bravo/large", effort: "low" };
+
+  it("#5918: a waiting message reaches OpenCode once while Codex finishes the live answer and steer", async () => {
+    const e = engine();
+    const taskId = await e.bot("Pip");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "bot.update", { botId, fast: true });
+    commit(e.record, "task.model.set", { taskId, ...own });
+    const began = Promise.withResolvers<void>();
+    const joined = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const first = new ScriptedAgent({
+      capabilities: { canSteer: true },
+      turns: [
+        [{ type: "pause", ms: 1 }, { type: "heed", saying: "Also" }, { type: "pause", ms: 2 }, SAY],
+      ],
+      clock: {
+        sleep: async (ms) => {
+          if (ms === 1) return began.resolve();
+          joined.resolve();
+          await release.promise;
+        },
+      },
+    });
+    const next = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["All done."] }]] });
+    e.agents.set("codex", first);
+    e.agents.set("opencode", next);
+    const finishing = e.turn(taskId);
+    await began.promise;
+    commit(e.record, "message.send", { taskId, text: "Add blue" });
+    await joined.promise;
+    const waiting = madeId(
+      commit(e.record, "message.send", { taskId, text: "Draw a map", queue: true }),
+    );
+    const queued = e.record.snapshot(taskId).turns.at(-1)!;
+    expect(queued).toMatchObject({ status: "queued", messageId: waiting });
+    expect(refusal(commit(e.record, "bot.update", { botId, ...destination }))).toBeNull();
+    expect(next.prompts).toEqual([]);
+    release.resolve();
+    await finishing;
+    await e.worker.drain();
+    expect(first.steered).toEqual(["Add blue"]);
+    expect(first.started.map((turn) => turn.choice)).toEqual([own]);
+    expect(next.started.map((turn) => turn.choice)).toEqual([
+      { model: destination.model, effort: "low", fast: false },
+    ]);
+    expect(next.prompts[0]?.match(/Draw a map/g)).toHaveLength(1);
+    const { messages, turns } = e.record.snapshot(taskId);
+    expect(messages.filter((m) => m.role === "person").map((m) => m.text)).toEqual([
+      "Hello",
+      "Add blue",
+      "Draw a map",
+    ]);
+    expect(messages.map((m) => m.text)).toContain("All done.");
+    expect(turns).toMatchObject([
+      { status: "finished", subscriptionId: "codex", model: own.model },
+      {
+        id: queued.id,
+        messageId: waiting,
+        status: "finished",
+        subscriptionId: "opencode",
+        model: destination.model,
+      },
+    ]);
+  });
+
+  it("#5918: a declined steer waits again and a round trip before it starts never revives the old choice", async () => {
+    const e = engine();
+    const taskId = await e.bot("Pip");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "task.model.set", { taskId, ...own });
+    const began = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const old = new ScriptedAgent({
+      capabilities: { canSteer: true },
+      turns: [[{ type: "pause", ms: 1 }, SAY], [SAY]],
+      clock: {
+        sleep: () => {
+          began.resolve();
+          return release.promise;
+        },
+      },
+    });
+    const open = old.openSession.bind(old);
+    vi.spyOn(old, "openSession").mockImplementation(async (input) =>
+      Object.assign(await open(input), { steerTurn: () => Promise.reject(new Error("Not now")) }),
+    );
+    e.agents.set("codex", old);
+    const finishing = e.turn(taskId);
+    await began.promise;
+    const queued = Promise.withResolvers<void>();
+    const stop = e.record.subscribe((event) => {
+      if (event.kind === "turn.queued") queued.resolve();
+    });
+    commit(e.record, "message.send", { taskId, text: "Draw a map" });
+    await queued.promise;
+    stop();
+    expect(refusal(commit(e.record, "bot.update", { botId, ...destination }))).toBeNull();
+    expect(
+      refusal(commit(e.record, "bot.update", { botId, agent: "codex", model: "small" })),
+    ).toBeNull();
+    release.resolve();
+    await finishing;
+    await e.worker.drain();
+    expect(old.started.map((turn) => turn.choice?.model)).toEqual([own.model, "small"]);
+    expect(old.prompts[1]).toContain("Draw a map");
+    expect(e.record.snapshot(taskId).task).toMatchObject(follows);
+  });
+
+  for (const stage of ["resolving", "updated"] as const) {
+    it(`#5918: a switch while waiting for ${stage} settings starts just one prompt on the new program`, async () => {
+      const waiting = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const hold = () => {
+        waiting.resolve();
+        return release.promise;
+      };
+      const e = engine(
+        {},
+        undefined,
+        stage === "resolving"
+          ? { resolving: hold }
+          : {
+              updated: async () => {
+                await hold();
+                return 0;
+              },
+            },
+      );
+      const taskId = await e.bot("Pip");
+      const botId = e.record.snapshot(taskId).task!.botId;
+      const next = new ScriptedAgent({ turns: [[SAY]] });
+      e.agents.set("opencode", next);
+      commit(e.record, "task.model.set", { taskId, ...own });
+      const running = e.turn(taskId);
+      await waiting.promise;
+      expect(refusal(commit(e.record, "bot.update", { botId, ...destination }))).toBeNull();
+      release.resolve();
+      await running;
+      await e.worker.drain();
+      expect(e.opened).toEqual([]);
+      expect(next.started.map((turn) => turn.choice)).toEqual([
+        { model: destination.model, effort: "low", fast: false },
+      ]);
+      expect(e.record.snapshot(taskId).turns).toMatchObject([
+        { status: "finished", subscriptionId: "opencode" },
+      ]);
+    });
+  }
+
+  it("#5918: a message, step, rename and Fast change leave a busy chat's program switch valid", () => {
+    const record = testRecord();
+    const botId = "bot-1";
+    const taskId = madeId(commit(record, "task.create", { botId }));
+    const choose = (patch: Payload) => commit(record, "task.model.set", { taskId, ...patch });
+    const summary = () => record.shell().bots.find((bot) => bot.id === botId)!.taskChoices!;
+    choose(own);
+    const taskChoices = summary();
+    expect(taskChoices).toEqual({
+      total: 1,
+      effortOnly: 0,
+      mark: expect.stringMatching(/^[a-f0-9]{16}$/),
+    });
+    const runsOnWas = { agent: "codex", subscription: "codex", taskChoices };
+    const sent = commit(record, "message.send", { taskId, text: "Draw a map" });
+    const turnId = record.view((state) => state.turnOfMessage(madeId(sent)))!.id;
+    expect(summary()).toEqual(taskChoices);
+    commit(record, "turn.begin", { turnId, subscriptionId: "codex" });
+    const step = commit(record, "turn.item", {
+      turnId,
+      itemId: "step",
+      kind: "command",
+      status: "running",
+      title: "Read the map",
+    });
+    expect(step.events.some((event) => event.kind === "item.changed")).toBe(true);
+    expect(summary()).toEqual(taskChoices);
+    expect(refusal(commit(record, "task.rename", { taskId, title: "Routes" }))).toBeNull();
+    expect(summary()).toEqual(taskChoices);
+    expect(refusal(choose({ fast: true }))).toBeNull();
+    expect(summary()).toEqual(taskChoices);
+    expect(refusal(commit(record, "bot.update", { botId, ...destination, runsOnWas }))).toBeNull();
+    expect(record.snapshot(taskId).task).toMatchObject({ model: null, effort: null, fast: true });
+  });
+
+  it("#5918: changing programs returns every affected chat to the bot in one commit, once", async () => {
+    const e = engine();
+    const model = await e.bot("Pip");
+    const other = await e.bot("Bo");
+    const task = (id: string) => e.record.snapshot(id).task!;
+    const botId = task(model).botId;
+    const main = e.record.view((state) => state.mainTask(botId))!.id;
+    const create = () => madeId(commit(e.record, "task.create", { botId, title: "Map" }));
+    const archived = create(),
+      equal = create(),
+      inherited = create(),
+      speed = create();
+    const choose = (taskId: string, patch: Payload) =>
+      expect(refusal(commit(e.record, "task.model.set", { taskId, ...patch }))).toBeNull();
+    commit(e.record, "bot.update", { botId, model: "small", fast: true });
+    choose(main, own);
+    choose(model, { model: "large", fast: true });
+    choose(archived, { effort: "high" });
+    choose(equal, { model: "small" });
+    choose(speed, { fast: false });
+    choose(other, own);
+    expect(refusal(commit(e.record, "task.archive", { taskId: archived }))).toBeNull();
+    const bot = () => e.record.shell().bots.find((each) => each.id === botId)!;
+    expect(bot()).toMatchObject({ archivedTasks: 1, taskChoices: { total: 4, effortOnly: 1 } });
+    const affected = [main, model, archived, equal].sort();
+    const untouched = [inherited, speed, other].map(task);
+    const before = affected.map(task);
+    const command = {
+      id: randomUUID(),
+      kind: "bot.update",
+      at: 6000,
+      payload: { botId, ...destination },
+    };
+    const seen: number[] = [];
+    const stop = e.record.subscribe((event) => {
+      if (event.kind === "bot.set") seen.push(bot().taskChoices!.total);
+    });
+    const moved = e.record.commit(command);
+    stop();
+    expect(refusal(moved)).toBeNull();
+    expect(seen).toEqual([0]);
+    expect(
+      moved.events
+        .filter((event) => event.kind === "task.model.set")
+        .map(({ taskId, payload }) => ({ taskId, payload })),
+    ).toEqual(affected.map((taskId) => ({ taskId, payload: { model: null, effort: null } })));
+    expect(bot()).toMatchObject({
+      agent: "opencode",
+      archivedTasks: 1,
+      taskChoices: { total: 0, effortOnly: 0, mark: "" },
+    });
+    for (const { id, fast, archivedAt } of before)
+      expect(task(id)).toMatchObject({ model: null, effort: null, fast, archivedAt });
+    expect([inherited, speed, other].map(task)).toEqual(untouched);
+    const next = new ScriptedAgent({ turns: [[SAY]] });
+    e.agents.set("opencode", next);
+    expect(refusal(commit(e.record, "task.restore", { taskId: archived }))).toBeNull();
+    await e.turn(archived);
+    expect(next.started[0]?.choice?.model).toBe(destination.model);
+    choose(main, { effort: "low" });
+    const saved = e.record.snapshot(archived);
+    e.record.close();
+    const again = testRecord(e.path, { newId: randomUUID });
+    expect(again.snapshot(archived)).toEqual(saved);
+    // A new choice and a new retry must both survive the old command arriving again.
+    const sent = commit(again, "message.send", { taskId: main, text: "Read the map" });
+    const turnId = again.view((state) => state.turnOfMessage(madeId(sent)))!.id;
+    commit(again, "turn.begin", { turnId, subscriptionId: "opencode" });
+    commit(again, "turn.end", {
+      turnId,
+      status: "failed",
+      failureKind: "usage-limit",
+      failureMessage: "Used up.",
+      resetsAt: 50_000,
+    });
+    expect(refusal(commit(again, "message.at-reset", { taskId: main, turnId }))).toBeNull();
+    const stored = () => ({
+      sequence: again.shell().sequence,
+      tasks: [...affected, inherited, speed, other].map((id) => again.snapshot(id)),
+      retries: again.view((state) => state.pendingRetries({ botId })),
+    });
+    const beforeReplay = stored();
+    expect(beforeReplay.retries).toMatchObject([{ turnId, state: "scheduled" }]);
+    expect(again.commit(command)).toEqual({ ...moved, committed: false });
+    expect(stored()).toEqual(beforeReplay);
+    expect(again.snapshot(main).task?.effort).toBe("low");
+  });
+
+  it("#5918: only a manager sees how many chats have choices or will try again", async () => {
+    const e = engine();
+    const taskId = await e.bot("Pip");
+    commit(e.record, "task.model.set", { taskId, effort: "high" });
+    const server = await serve(e.record);
+    for (const credential of [MANAGER, OPERATOR]) {
+      const peer = await connect(server.port);
+      peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      expect(await peer.next()).toMatchObject({ t: "welcome", programChanges: true });
+      peer.send({ t: "follow", stream: "shell" });
+      const bots = (await peer.next()).bots as Shell["bots"];
+      const bot = bots.find((each) => each.name === "Pip");
+      expect(bot).toBeDefined();
+      if (credential === MANAGER)
+        expect(bot).toMatchObject({ taskChoices: { total: 1, effortOnly: 1 }, tasksAtReset: 0 });
+      else {
+        expect(bot).not.toHaveProperty("taskChoices");
+        expect(bot).not.toHaveProperty("tasksAtReset");
+      }
+    }
+  });
+
+  it("#5918: another subscription of the same program keeps the chat's model, even after removal", async () => {
+    const e = engine();
+    const work = e.subscription("Work");
+    e.scripts[work.home] = [[SAY]];
+    const taskId = await e.bot("Ada");
+    const botId = e.record.snapshot(taskId).task!.botId;
+    commit(e.record, "task.model.set", { taskId, ...own });
+    const moved = commit(e.record, "bot.update", {
+      botId,
+      agent: "codex",
+      subscription: work.id,
+      model: "bot-model",
+      effort: "low",
+    });
+    expect(refusal(moved)).toBeNull();
+    expect(moved.events.some((event) => event.kind === "task.model.set")).toBe(false);
+    await e.turn(taskId);
+    expect(e.record.snapshot(taskId).turns.at(-1)).toMatchObject({
+      status: "finished",
+      subscriptionId: work.id,
+      model: own.model,
+    });
+    const remove = (moveBotsTo: string) =>
+      commit(e.record, "subscription.remove", { subscriptionId: work.id, moveBotsTo });
+    expect(refusal(remove("claude"))).toBe(
+      "Its bots can move only to another subscription of the same agent.",
+    );
+    expect(refusal(remove("codex"))).toBeNull();
+    expect(e.record.snapshot(taskId).task).toMatchObject(own);
+    expect(e.record.shell().bots.find((each) => each.id === botId)).toMatchObject({
+      subscription: "codex",
+      taskChoices: { total: 1 },
+    });
+  });
+
+  it("#5918: importing a bot again keeps its program and chat choices until a real move", async () => {
+    const e = engine();
+    const bring = (agent: string) =>
+      madeId(commit(e.record, "import.bot", { source: "import-test:notes", name: "Notes", agent }));
+    const botId = bring("codex");
+    await e.worker.drain();
+    const taskId = madeId(commit(e.record, "task.create", { botId }));
+    commit(e.record, "task.model.set", { taskId, ...own });
+    expect(bring("claude")).toBe(botId);
+    expect(e.record.view((state) => state.bot(botId)?.agent)).toBe("codex");
+    expect(e.record.snapshot(taskId).task).toMatchObject(own);
+    expect(refusal(commit(e.record, "bot.update", { botId, agent: "claude" }))).toBeNull();
+    expect(e.record.snapshot(taskId).task).toMatchObject(follows);
+  });
 });
 
 describe("a bot behind a subscription", () => {

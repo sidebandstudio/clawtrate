@@ -1,9 +1,17 @@
 import { graphemes } from "@clawtrate/agents";
+import { CHANGED_WHILE_CHOOSING } from "@clawtrate/core";
+import { matchesRunsOn } from "../bots/edit.ts";
 import { BotError } from "../bots/files.ts";
 import { chatPerson } from "../devices/writes.ts";
 import { checkFast, checkSetting } from "../bots/bot.ts";
 import { googleChoiceRefused } from "../connections/google-models.ts";
-import { closedUnanswered, goneHandoffs, setAside, stopTurn } from "../turns/commands.ts";
+import {
+  closedUnanswered,
+  goneHandoffs,
+  setAside,
+  stopTurn,
+  whyNotRunnable,
+} from "../turns/commands.ts";
 import { cancelled } from "../turns/retry.ts";
 import { senderOf } from "../turns/sender.ts";
 import { REPORT_ID_PREFIX } from "../worker.ts";
@@ -182,6 +190,14 @@ export const TASK_DECIDERS: Record<string, Decider> = {
       throw error;
     }
     if (Object.keys(change).length === 0) return { refused: "Name a model, an effort or fast." };
+    if (payload.runsOnWas !== undefined && ("model" in change || "effort" in change)) {
+      if (!matchesRunsOn(state.bot(task.botId), payload.runsOnWas))
+        return { refused: CHANGED_WHILE_CHOOSING };
+      if (change.model === null) {
+        const why = whyNotRunnable(state, { botId: task.botId, model: null });
+        if (why !== undefined) return { refused: why };
+      }
+    }
     if (Object.entries(change).every(([key, value]) => task[key as keyof Task] === value)) {
       return NOTHING;
     }

@@ -1201,6 +1201,15 @@ export const PROJECT: Record<string, Projector> = {
         accountsClosed: true,
       };
     }),
+  "task.model.set"(record, { payload, sequence, occurredAt }) {
+    if (!record.task) return record;
+    const task = { ...record.task, lastSequence: sequence, updatedAt: occurredAt };
+    const { model, effort, fast } = payload;
+    if (model === null || typeof model === "string") task.model = model;
+    if (effort === null || typeof effort === "string") task.effort = effort;
+    if (fast === null || typeof fast === "boolean") task.fast = fast;
+    return { ...record, task };
+  },
   /** The task and all it held are gone from the engine. */
   "task.deleted": (record) => ({
     ...record,

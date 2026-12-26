@@ -381,6 +381,18 @@ describe("a model that doesn't count where the bot runs now", () => {
     return { select, sent: () => view.sent.filter((each) => each.type === "setTaskModel") };
   };
 
+  it("#5918: model presses in Settings and Details carry the subscription the person saw", async () => {
+    for (const menu of [settings, details]) {
+      const { select, sent } = await menu(stateWith(NEEDED));
+      await act(async () => select.onChoose("bravo/large"));
+      expect(sent()).toMatchObject([
+        {
+          runsOnWas: { provider: "opencode", account: "opencode:opencode" },
+        },
+      ]);
+    }
+  });
+
   it("#5230: is not chosen in the bot's menu, and choosing it saves it", async () => {
     expect((await settings(stateWith(MADE))).select.value).toBe("bravo/large");
     const { select, sent } = await settings(stateWith(NEEDED));

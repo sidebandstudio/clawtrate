@@ -291,6 +291,38 @@ function goneLate(goneIn: number) {
 }
 
 describe("a task's new agent conversation", () => {
+  it("#5918: returning after a run on another program carries history once and leaves both chat choices behind", async () => {
+    const codex = agent("codex", [[say("Blue.")]], { capabilities: RESUMES });
+    const claude = agent("claude", [[say("Green.")]], { capabilities: RESUMES });
+    const e = await engine({ codex: codex.adapter, claude: claude.adapter });
+    const { taskId, botId } = e;
+    await command(e.peer, "task.model.set", {
+      taskId,
+      model: "first",
+      effort: "high",
+      fast: false,
+    });
+    await e.send("Choose a color");
+    await command(e.peer, "bot.update", { botId, agent: "claude" });
+    expect((await e.shown()).task).toMatchObject({ model: null, effort: null, fast: false });
+    await command(e.peer, "task.model.set", { taskId, model: "second" });
+    await e.send("Choose another");
+    await command(e.peer, "bot.update", { botId, agent: "codex" });
+    const back = await e.send("List both");
+    expect(back.task).toMatchObject({ model: null, effort: null, fast: false });
+    expect(back.turns).toMatchObject([
+      { subscriptionId: "codex", model: "first" },
+      { subscriptionId: "claude", model: "second" },
+      { subscriptionId: "codex", status: "finished" },
+    ]);
+    expect(claude.opened[0]).not.toHaveProperty("resumeSessionId");
+    expect(codex.opened[1]).not.toHaveProperty("resumeSessionId");
+    expect(handedIn(claude.prompts[0])?.match(/Choose a color/g)).toHaveLength(1);
+    const handed = handedIn(codex.prompts[1]);
+    for (const words of ["Choose a color", "Choose another"])
+      expect(handed?.split(words)).toHaveLength(2);
+  });
+
   it("F-723: is handed the conversation so far when the bot moves to another agent, the person's newest message last", async () => {
     const codex = agent("codex", [[say("Here is the stats page.")], [say("I added the chart.")]], {
       capabilities: RESUMES,

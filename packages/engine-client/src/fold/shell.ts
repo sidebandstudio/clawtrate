@@ -105,6 +105,8 @@ export function botOf(bot: ShellBot & Partial<BotCheckIns>, avatarUrl: string | 
     ...(bot.usedAt !== undefined && { usedAt: bot.usedAt }),
     ...(bot.checkIns ? { routinesOn: bot.checkIns } : {}),
     ...(bot.archivedTasks ? { archivedTasks: bot.archivedTasks } : {}),
+    ...(bot.taskChoices !== undefined && { taskChoices: bot.taskChoices }),
+    ...(bot.tasksAtReset !== undefined && { tasksAtReset: bot.tasksAtReset }),
     ...(bot.worksOn !== undefined && { worksOn: bot.worksOn }),
     ...(bot.needsSubscription === true && { needsSubscription: true as const }),
     ...(bot.arriving === true && { arriving: true as const }),

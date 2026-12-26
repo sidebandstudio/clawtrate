@@ -569,6 +569,31 @@ describe("a retry checked again when its time comes (B76)", () => {
     });
   });
 
+  it("#5918: a switch removes only a retry's own unstarted turn and a late begin cannot revive it", async () => {
+    for (const started of [false, true]) {
+      const e = retries();
+      const f = e.failed();
+      e.ok("turn.retry.schedule", { turnId: f.turnId });
+      const retry = String((await e.fire(f.turnId))?.events[1]?.payload.turnId);
+      const taskId = String(e.ok("task.create", { botId: "ada" }).events[0]?.taskId);
+      e.ok("message.send", { taskId, text: "Make a map" });
+      if (started) e.ok("turn.begin", { turnId: retry, subscriptionId: "codex" });
+      e.ok("bot.update", { botId: "ada", agent: "claude" });
+      if (started) {
+        expect(e.turnOf(f.taskId, retry)).toMatchObject({
+          status: "running",
+          subscriptionId: "codex",
+        });
+      } else {
+        expect(e.retryOf(f.taskId, f.turnId)).toMatchObject({ state: "cancelled", why: "moved" });
+        expect(e.ok("turn.begin", { turnId: retry, subscriptionId: "claude" }).events).toEqual([]);
+        expect(e.turnOf(f.taskId, retry)).toBeUndefined();
+      }
+      expect(e.record().snapshot(taskId).turns).toMatchObject([{ status: "queued" }]);
+      expect(e.record().snapshot(f.taskId).messages).toHaveLength(1);
+    }
+  });
+
   it("queued, and its bot moved before it began: cancelled at its start, never run on the other", async () => {
     const e = retries();
     const f = e.failed();
