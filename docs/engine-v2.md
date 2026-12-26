@@ -2796,7 +2796,7 @@ Not settled by reading the code. A Windows contributor should check these first:
 
 - `test/codex/process.test.ts` starts `test/codex/fake-codex.mjs` as the program. Windows does not run an `.mjs` file directly, so this test probably fails there.
 - `test/claude/harness.ts` makes a fake `claude`, a `#!/bin/sh` script, and puts its folder on the PATH. On Windows the adapter looks for `claude.exe` or an npm or pnpm launcher, so the Claude adapter tests probably fail there.
-- `packages/engine/test/start.test.ts` checks the `0700` and `0600` modes, which Windows does not enforce. On Windows, `packages/engine/test/bots/bots.test.ts` holds the folder and file open without sharing to deny a read.
+- `packages/engine/test/start.test.ts` checks the `0700` and `0600` modes, which Windows does not enforce. On Windows, `packages/engine/test/bots/bots.windows.test.ts` holds the folder and file open without sharing to deny a read.
 - Many engine and import tests make symbolic links (`symlinkSync`). On Windows that needs Developer Mode or an administrator.
 - The engine and import refuse a file with more than one hard link (`nlink`). The Windows task file tests check this for the engine. Import still needs a Windows check.
 - The lock on a home: the record is opened in SQLite's exclusive locking mode, and a busy or locked error means another engine holds it. The test for a second engine in one home has not run on Windows.

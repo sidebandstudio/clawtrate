@@ -99,7 +99,7 @@ describe("bot folder safety", () => {
     const secret = join(outside, "secret.md");
     renameSync(join(folder, "MEMORY.md"), join(folder, "old-memory.md"));
     symlinkSync(secret, join(folder, "MEMORY.md"));
-    symlinkSync(outside, join(folder, "memory"));
+    symlinkSync(outside, join(folder, "memory"), "junction");
     symlinkSync(secret, join(folder, "picture.png"));
 
     expect(refusal(() => readBotFile(root, id, "MEMORY.md"))).toBe("invalid");
@@ -124,7 +124,7 @@ describe("bot folder safety", () => {
       readFileSync(join(folder, "bot.json"), "utf8").replace('"ada"', '"linked"'),
     );
     const botJson = readFileSync(join(outside, "bot.json"), "utf8");
-    symlinkSync(outside, join(root, "linked"));
+    symlinkSync(outside, join(root, "linked"), "junction");
 
     expect(listBots(root).notBots).toEqual([{ folder: "linked", reason: "invalid" }]);
     expect(refusal(() => readBot(root, "linked"))).toBe("invalid");
@@ -139,7 +139,7 @@ describe("bot folder safety", () => {
 
     // A linked .removed is never moved into, restored from or emptied.
     mkdirSync(join(outside, "ada-1"));
-    symlinkSync(outside, join(root, ".removed"));
+    symlinkSync(outside, join(root, ".removed"), "junction");
     expect(refusal(() => removeBot(root, id))).toBe("invalid");
     expect(readBot(root, id).id).toBe(id);
     expect(refusal(() => restoreBot(root, "ada-1"))).toBe("not-found");
