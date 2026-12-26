@@ -5166,11 +5166,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
+      if (command.type === "otherComputerRead")
+        return { type: command.type, text: command.text, ...byOf(command.by) };
       return {
         type: command.type,
         text: command.text,
         ...byOf(command.by),
-        ...(command.type === "otherComputerRead" || command.homeId === undefined
+        ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
