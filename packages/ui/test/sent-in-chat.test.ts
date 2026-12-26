@@ -199,6 +199,30 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     expect(sentCut(sentList(TASK, null))).toBeNull();
   });
 
+  it("#1540: loading more than the newest 200 files counts each file once, including new arrivals", () => {
+    const files = Array.from({ length: 220 }, (_, at) => file(`note-${at}.txt`, `m${at}`));
+    const items = files.map((each, at) => item(`t${at}`, NOW - 220 + at, [each]));
+    const listed: HandedFileList = {
+      files: files
+        .slice(-MAX_HANDED_FILES)
+        .reverse()
+        .map((each, index) => ({
+          ...each,
+          artifactId: each.artifactId!,
+          seq: 250 - index,
+        })),
+      total: 250,
+    };
+    const list = sentList(transcript(items, true), listed);
+    expect(sentCut(list)).toBe("The newest 200 of 250 files sent in chat are listed here.");
+    const arrived = item("new", NOW, [memo]);
+    for (const loaded of [[], items.slice(-3), items]) {
+      const next = sentList(transcript([...loaded, arrived], true), listed);
+      expect(next.rows[0]!.file).toBe(memo);
+      expect(next.total).toBe(251);
+    }
+  });
+
   it("F-635: a name that looks like markup is drawn as its text", () => {
     const sly = file('<img src=x onerror="alert(1)">.pdf', "m9");
     const drawn = html(sentList(transcript([item("t1", NOW, [sly])]), null));

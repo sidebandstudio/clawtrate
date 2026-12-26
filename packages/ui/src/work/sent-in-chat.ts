@@ -47,10 +47,9 @@ export function sentList(
     }
   }
   const older: SentRow[] = [];
-  let olderTotal = 0;
+  let total = 0;
   if (listed && transcript.hasMore) {
     const ids = new Set(held.map((each) => each.file.artifactId));
-    const known = listed.files.filter((entry) => ids.has(entry.artifactId)).length;
     for (const entry of listed.files)
       if (!ids.has(entry.artifactId))
         older.push(
@@ -65,10 +64,16 @@ export function sentList(
             null,
           ),
         );
-    olderTotal = Math.max(older.length, listed.total - known);
+    // The engine already counted older messages beyond the returned page. Only files
+    // before the first overlap in this newest-first list arrived since that read.
+    const listedIds = new Set(listed.files.map((entry) => entry.artifactId));
+    const first = held.findIndex(
+      ({ file }) => file.artifactId !== null && listedIds.has(file.artifactId),
+    );
+    total = listed.total + (first < 0 ? held.length : first);
   }
   const all = [...held, ...older];
-  return { rows: all.slice(0, MAX_HANDED_FILES), total: held.length + olderTotal };
+  return { rows: all.slice(0, MAX_HANDED_FILES), total: Math.max(total, all.length) };
 }
 
 /** The key of a file's row in the group, for Back to come back to it. */
