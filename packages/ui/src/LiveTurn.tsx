@@ -889,9 +889,14 @@ function RunEndingCard({
   // On the engine, Try again sends the run's own message again, with its links and files, from
   // what the engine holds: what this device still holds of it doesn't matter there.
   const again = connection?.engine === true ? persons : null;
+  const unsaved = run.error?.unsaved === true;
   const resend: Resend | null =
-    elses || runNow ? null : again === null ? planned.resend : { kind: "again", messageId: again };
-  const retry = again === null && !othersChat && !runNow ? planned.retry : null;
+    elses || runNow || unsaved
+      ? null
+      : again === null
+        ? planned.resend
+        : { kind: "again", messageId: again };
+  const retry = again === null && !othersChat && !runNow && !unsaved ? planned.retry : null;
   if (resentAway) return null;
   // The clock alone on the day it failed, however much later it is read.
   const resetTime = run.atReset && untilWords(run.atReset.at, run.endedAt ?? now);

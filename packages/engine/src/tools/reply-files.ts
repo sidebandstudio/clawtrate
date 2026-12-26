@@ -27,13 +27,15 @@ export interface ReplyFiles {
   /**
    * The reply's words with each link to a file in the bot's folder pointing at that file in the
    * task: one the bot already handed in it, or one handed now with `commit`. `before` runs once,
-   * before the first file is handed, so the reply has its place first.
+   * before the first file is handed, so the reply has its place first. `sent` keeps the files it
+   * pointed at, by path: the same reply handed again, as when it could not be written, keeps them.
    */
   hand(
     taskId: string,
     text: string,
     commit: (kind: string, payload: Payload) => CommitResult | undefined,
     before: () => void,
+    sent: Map<string, string>,
   ): string;
 }
 
@@ -73,7 +75,7 @@ export function createReplyFiles(options: {
 }): ReplyFiles {
   const { record, botsRoot, files, sweep } = options;
   return {
-    hand(taskId, text, commit, before) {
+    hand(taskId, text, commit, before, sent) {
       const botId = record.view((state) => state.task(taskId)?.botId);
       if (botId === undefined || !text.includes("](")) return text;
       const folder = join(botsRoot, botId);
@@ -84,13 +86,14 @@ export function createReplyFiles(options: {
         // A folder that isn't there hands nothing; each read below says so.
       }
       // Each file once, by where it is: two links to one file are one file.
-      const byPath = new Map<string, string | null>();
+      const byPath = new Map<string, string | null>(sent);
       const fileOf = (path: string): string | null => {
         const known = byPath.get(path);
         if (known !== undefined) return known;
         let found: string | null = null;
         if (byPath.size < MAX_LINKED_FILES) found = handOne(path);
         byPath.set(path, found);
+        if (found !== null) sent.set(path, found);
         return found;
       };
       let ready = false;
@@ -101,7 +104,12 @@ export function createReplyFiles(options: {
         } catch {
           return null; // Missing, outside the folder, a link, or too large: left as written.
         }
-        const hash = files.hold(bytes);
+        let hash: string;
+        try {
+          hash = files.hold(bytes);
+        } catch {
+          return null; // No room for its copy: the words go all the same, its link as written.
+        }
         try {
           // A file the bot already handed in this task, by its bytes: that one, with no second card.
           const handed = record.view((state) => state.handedFile(taskId, hash));

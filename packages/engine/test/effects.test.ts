@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   ERROR_RETRY_MS,
   MAX_ATTEMPTS,
@@ -8,6 +8,7 @@ import {
   type Effect,
   type EngineRecord,
 } from "../src/index.ts";
+import { NotWrittenError } from "../src/not-written.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "./helpers.ts";
 
 // What a turn reports: the bot's reply, as a command of its own.
@@ -316,6 +317,37 @@ describe("effects", () => {
     expect(calls).toBe(1);
     expect(effectRows(path)).toMatchObject([
       { status: "failed", last_error: "The report failed: No decider for turn.unknown" },
+    ]);
+    await worker.stop();
+  });
+
+  it("#5906: runs again later, with no attempt counted, one that couldn't write what must be there first", async () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    let time = 3000;
+    let calls = 0;
+    const waits: { ms: number; go: () => void }[] = [];
+    const worker = record.startWorker({
+      now: () => time,
+      wait: (ms) => new Promise<void>((go) => waits.push({ ms, go })),
+      handlers: {
+        "turn.start": async () => {
+          if (++calls <= MAX_ATTEMPTS + 1) throw new NotWrittenError(new Error("disk said no"));
+          return undefined;
+        },
+      },
+    });
+    sendMessage(record, withTask(record), "send-1", time);
+    for (let n = 1; n <= MAX_ATTEMPTS + 1; n++) {
+      await vi.waitFor(() => expect(waits).toHaveLength(n));
+      expect(waits[n - 1]!.ms).toBe(ERROR_RETRY_MS);
+      time += ERROR_RETRY_MS;
+      waits[n - 1]!.go();
+    }
+    await worker.drain();
+    expect(calls).toBe(MAX_ATTEMPTS + 2);
+    expect(effectRows(path)).toMatchObject([
+      { status: "succeeded", attempt_count: 1, last_error: null },
     ]);
     await worker.stop();
   });
