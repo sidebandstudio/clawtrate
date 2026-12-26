@@ -288,6 +288,20 @@ for (const size of [WIDE, PHONE]) {
       await expect(reader).toHaveScreenshot(`deck-resized-dark-${size.name}.png`);
 
       if (size.phone) {
+        // A short phone viewport with the controls below the slides, as when typing.
+        await page.setViewportSize({ width: 375, height: 330 });
+        await settle(page);
+        await expect(reader.locator(".pdf-where-row")).toBeInViewport();
+        const short = await shown(page);
+        await expect(last).toBeInViewport({ ratio: 1 });
+        expect(short.focused).toBe(10);
+        expect(short.ring).toBeGreaterThan(0);
+        expect(short.inside).toBeGreaterThanOrEqual(short.ring);
+        const available = (await reader.locator(".pptx-body").boundingBox())!;
+        const slides = (await reader.locator(".pptx-deck").boundingBox())!;
+        expect(slides.height).toBeGreaterThanOrEqual(available.height / 2);
+        await expect(reader.getByRole("group", { name: "Slide 10 of 10" })).toBeInViewport();
+
         await page.setViewportSize({ width: 568, height: 320 });
         await settle(page);
         await expect(last).toHaveAttribute("aria-current", "true");

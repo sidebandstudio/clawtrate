@@ -195,10 +195,28 @@
   pointer-events: none;
 }
 
-/* Leave half the reader for slides, allowing for the number and padding. In a short
-   window keep a 32px preview. Only the picture shrinks, so buttons stay a full step apart. */
+/* Leave half the reader for slides, allowing for the number and padding.
+   Only the picture shrinks, so buttons stay a full step apart. */
 .pptx-strip[data-across] .pptx-thumb-box {
-  max-width: calc(max(32px, 50cqh - 40px) * var(--pptx-aspect));
+  max-width: calc((50cqh - 40px) * var(--pptx-aspect));
+}
+
+/* When a 32px preview and its number no longer fit, put them side by side.
+   Keep enough padding for the focus ring. */
+@container (height < 144px) {
+  .pptx-strip[data-across] .pptx-strip-slides {
+    padding-block: 5px;
+  }
+
+  .pptx-strip[data-across] .pptx-thumb {
+    flex-direction: row;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .pptx-strip[data-across] .pptx-thumb-box {
+    max-width: calc(min(32px, 50cqh - 12px) * var(--pptx-aspect));
+  }
 }
 
 .pptx-thumb-box .pptx-card {
