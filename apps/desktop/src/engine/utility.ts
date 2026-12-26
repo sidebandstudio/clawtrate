@@ -86,12 +86,23 @@ export interface EngineFileNotRemoved {
   type: "file-not-removed";
 }
 
+/** Sent back once no run starts any more, after a `PauseRuns` that is on. */
+export interface RunsPaused {
+  type: "runs-paused";
+}
+
 /** The main process's port, given with the start. */
 export interface MainPort {
   on(event: "message", listener: (event: { data: unknown }) => void): unknown;
   on(event: "close", listener: () => void): unknown;
   postMessage(
-    message: EngineReady | EnginePortTaken | EngineHeld | EngineFileNotRemoved | ComputerRequest,
+    message:
+      | EngineReady
+      | EnginePortTaken
+      | EngineHeld
+      | EngineFileNotRemoved
+      | ComputerRequest
+      | RunsPaused,
   ): void;
   start(): void;
 }
@@ -107,6 +118,12 @@ export interface ParentPort {
 /** Sent on the main process's port to close the engine. */
 export interface EngineStop {
   type: "stop";
+}
+
+/** Sent there for the update about to end the engine: it starts no run while `on` (`pauseRuns`). */
+export interface PauseRuns {
+  type: "pause-runs";
+  on: boolean;
 }
 
 /** The agents a start names; a start that names none, or something else, gets the scripted one. */
@@ -292,7 +309,18 @@ export function serveEngine(
         void engine.then((started) => started.close()).then(resolve, reject);
       };
       main.on("message", ({ data: message }) => {
-        if ((message as Partial<EngineStop> | null)?.type === "stop") stop();
+        const asked = message as Partial<EngineStop | PauseRuns> | null;
+        if (asked?.type === "stop") stop();
+        if (asked?.type !== "pause-runs") return;
+        const on = asked.on === true;
+        // An engine that didn't start is said below.
+        void engine.then(
+          (started) => {
+            started.pauseRuns?.(on);
+            if (on) main.postMessage({ type: "runs-paused" });
+          },
+          () => {},
+        );
       });
       main.on("close", stop);
       main.start();

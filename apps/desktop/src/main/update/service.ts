@@ -49,6 +49,11 @@ export interface UpdateServiceOptions {
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
+  /**
+   * With `true`, resolves once no bot on this computer starts a run, from the last look before the
+   * installer until the app quits for it. With `false`, what waited starts.
+   */
+  pauseRuns?: (on: boolean) => Promise<void>;
   /** Whether installing asks for an administrator's password: then nothing installs by itself. */
   asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
@@ -1051,6 +1056,23 @@ export class DesktopUpdateService {
     confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
     ready?: () => Promise<boolean>,
   ): Promise<DesktopUpdateReply> {
+    const runs = { paused: false };
+    const before = this.handoff;
+    try {
+      return await this.handOver(runs, id, confirmQuit, ready);
+    } finally {
+      // They stay paused only for a quit this handoff asked for: any other end lets them start.
+      const quits = this.handoff !== before && this.handoff!.quitAskedAt !== null;
+      if (runs.paused && !quits) void this.options.pauseRuns!(false);
+    }
+  }
+
+  private async handOver(
+    runs: { paused: boolean },
+    id: unknown,
+    confirmQuit?: () => "keep" | "stop" | "cancel" | undefined,
+    ready?: () => Promise<boolean>,
+  ): Promise<DesktopUpdateReply> {
     const { state, selectedTrack, install, runningVersion } = this.get();
     const engine = this.engine;
     const installer = this.options.installer;
@@ -1089,6 +1111,12 @@ export class DesktopUpdateService {
     if (this.closed) return this.reply("superseded");
     if (refused) return fail(refused);
     if (!this.fileWatch?.current()) return fail("artifact-changed");
+    if (this.options.pauseRuns) {
+      runs.paused = true;
+      await this.options.pauseRuns(true);
+      if (this.closed) return this.reply("superseded");
+      if (!this.fileWatch?.current()) return fail("artifact-changed");
+    }
     if (ready && !(await ready())) {
       if (this.closed) return this.reply("superseded");
       this.pendingInstall = install;

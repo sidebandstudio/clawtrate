@@ -455,6 +455,7 @@ vi.mock("../src/engine/process.ts", async (importOriginal) => {
           recorded.runtimeUse.push("engine.stop");
           await recorded.engineStop;
         },
+        pauseRuns: async (on: boolean) => void recorded.runtimeUse.push(`engine.pauseRuns ${on}`),
       };
     },
   };
@@ -2280,6 +2281,22 @@ describe("quitting with bots on this Mac", () => {
     emit("second-instance", {}, [MAC_APP], "/");
     expect(recorded.calls).toContain("focus");
     expect(recorded.runtimeUse).not.toContain("engine.stop");
+  });
+
+  it("#6079: the updater pauses this Mac's own engine, and a quit the person cancels lets its runs start again", async () => {
+    const updating = vi.spyOn(
+      await import("../src/main/update/build-info.ts"),
+      "startDesktopUpdates",
+    );
+    onTestFinished(() => updating.mockRestore());
+    recorded.tasks = { a: [other] };
+    recorded.ask.mockReturnValue(2);
+    await startWith("darwin", []);
+    const paused = () => recorded.runtimeUse.filter((use) => use.startsWith("engine.pauseRuns"));
+    await updating.mock.calls[0]![0].pauseRuns!(true);
+    expect(paused()).toEqual(["engine.pauseRuns true"]);
+    expect(quit()).toBe(true);
+    expect(paused()).toEqual(["engine.pauseRuns true", "engine.pauseRuns false"]);
   });
 
   it("F-749: Quit and stop counts bots once and asks only once through shutdown", async () => {

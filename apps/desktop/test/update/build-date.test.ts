@@ -317,3 +317,25 @@ it.each([
     }
   },
 );
+
+it("#6079: the updater a build starts gets the pause of this computer's runs", async () => {
+  const { startDesktopUpdates } = await import("../../src/main/update/build-info.ts");
+  const { DesktopUpdateService } = await import("../../src/main/update/service.ts");
+  const start = vi.spyOn(DesktopUpdateService, "start").mockResolvedValue({} as never);
+  try {
+    const pauseRuns = async () => {};
+    await startDesktopUpdates({
+      version: "1.0.0",
+      packaged: true,
+      platform: "win32",
+      arch: "x64",
+      changed() {},
+      store: { get: async () => null, set: async () => {} },
+      downloadDir: "updates",
+      pauseRuns,
+    });
+    expect(start.mock.calls[0]![0].pauseRuns).toBe(pauseRuns);
+  } finally {
+    start.mockRestore();
+  }
+});

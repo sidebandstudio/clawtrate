@@ -52,6 +52,11 @@ export interface WorkerOptions {
 export interface Worker {
   /** Resolves when no effect is pending or running; rejects with a database error that stopped a round. */
   drain(): Promise<void>;
+  /**
+   * From here on starts no effect of these kinds: each stays queued, its lane behind it. The ones
+   * running go on. With none, what waited starts at once.
+   */
+  pause(kinds: readonly string[]): void;
   /** Lets the effects in hand finish, then runs no more. */
   stop(): Promise<void>;
   /** The last database error the worker met; the next wake tries again. */
@@ -133,6 +138,8 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
    * one arms its own wait, so a later deadline never holds an earlier effect back.
    */
   let armedUntil: number | null = null;
+  /** The kinds of effect that aren't started now. */
+  let paused: readonly string[] = [];
 
   const poke = (): void => {
     poked = true;
@@ -260,8 +267,13 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
           raiseLaneError();
           writeMarks();
           let delay = Infinity;
+          let waits = false;
           for (const next of laneHeads(db)) {
             if (busy.has(laneOf(next))) continue;
+            if (paused.includes(next.kind)) {
+              waits = true;
+              continue;
+            }
             const due = next.availableAt - now();
             if (due > 0) delay = Math.min(delay, due);
             else if (hasRoom(next)) {
@@ -282,7 +294,7 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
               });
             }
           }
-          if (busy.size === 0 && armedUntil === null) {
+          if (busy.size === 0 && armedUntil === null && !waits) {
             // Something was queued while this round looked: look again.
             if (poked) continue;
             // Nothing is awaited from here until `running` is false, so no wake falls between.
@@ -319,6 +331,10 @@ export function createWorker(host: WorkerHost, options: WorkerOptions): Worker {
         if (error !== undefined) throw error;
         if (!hasUnsettled(db)) return;
       }
+    },
+    pause(kinds) {
+      paused = kinds;
+      poke();
     },
     async stop() {
       stopped = true;
