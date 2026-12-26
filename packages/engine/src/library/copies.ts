@@ -17,15 +17,7 @@
 //
 // Nothing here fails a run: why a copy isn't as it should be is kept for the bot (`libraryLeftKey`).
 import { randomUUID } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readdirSync,
-  renameSync,
-  rmdirSync,
-  rmSync,
-} from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import {
   asMessage,
@@ -311,7 +303,10 @@ export function createCopies(options: {
 
   /** The engine's links to a skill that left go, unless they lead to another one, as in another case. */
   const unlink = (botId: string, name: string) => {
-    if (!existsSync(join(folderOf(botId), "skills", name))) unlinkSkill(folderOf(botId), name);
+    if (process.platform === "win32") return; // There they stay: `unlinkSkill`.
+    // Only a folder is a skill. A link of that name is none, whatever it leads to.
+    if (entryAt(join(folderOf(botId), "skills", name))?.isDirectory() === true) return;
+    unlinkSkill(folderOf(botId), name);
   };
   const skillsOf = (botId: string): Folder[] => walk(folderOf(botId), ["skills"], true)!;
   const remove = (path: string) => {
@@ -327,8 +322,19 @@ export function createCopies(options: {
     confirmFolders([...skills, ...to]);
     renameSync(join(skills.at(-1)!.path, from), join(to.at(-1)!.path, as));
   };
-  const isArchived = (botId: string, as: string): boolean =>
-    entryAt(join(folderOf(botId), "archive", "skills", as)) !== undefined;
+  /** Whether the bot's archive has `as`. Throws when a folder on the way is a link: nothing goes through it. */
+  const isArchived = (botId: string, as: string): boolean => {
+    const kept = walk(folderOf(botId), ["archive", "skills"], false);
+    return kept !== undefined && entryAt(join(kept.at(-1)!.path, as)) !== undefined;
+  };
+  /** The same, and true when that can't be told: what may be there still is to go back. */
+  const mayBeArchived = (botId: string, as: string): boolean => {
+    try {
+      return isArchived(botId, as);
+    } catch {
+      return true;
+    }
+  };
   const archiveName = (botId: string, name: string, given: readonly string[] = []): string => {
     for (let at = Math.floor(now()); ; at++) {
       const as = `${name}-${at}`;
@@ -439,7 +445,7 @@ export function createCopies(options: {
       (entry) =>
         (copy.on || entry.copy === undefined) &&
         !staysAside(own, entry, copy) &&
-        isArchived(botId, entry.as),
+        mayBeArchived(botId, entry.as),
     );
   /**
    * Looks at every destination before any of them is touched: the first that is `taken`, and with the
@@ -787,6 +793,8 @@ export function createCopies(options: {
       // Nothing of an Undo is done while one of its places is taken. Anything else goes on without.
       const undoing = own.move === "back";
       try {
+        // Nor while its archive can't be looked at, which this throws for.
+        if (undoing) for (const { as } of own.entries) isArchived(botId, as);
         const found = checkReturns(botId, own, copy, isGoing(botId, copy, own));
         if (undoing && found.taken !== undefined) throw new CopyLeft(libraryOwnWaits(found.taken));
         links = found.links;
@@ -1163,7 +1171,7 @@ export function createCopies(options: {
     restore(botId, archived, at, from) {
       const skillId = rows.takenOutAs(botId, archived);
       if (skillId === undefined) return undefined;
-      if (entryAt(join(folderOf(botId), "archive", "skills", archived)) !== undefined) {
+      if (isArchived(botId, archived)) {
         const name = restoreSkill(botsRoot, botId, archived, () => waiting(botId));
         rows.backAsOwn(skillId, botId);
         return name;

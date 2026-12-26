@@ -79,6 +79,7 @@ vi.mock("node:fs", async (original) => {
   const real = await original<typeof fs>();
   const watched = (what: "renameSync" | "rmSync" | "mkdirSync" | "openSync" | "unlinkSync") =>
     ((...args: [string, string]) => {
+      for (const path of what === "renameSync" ? args : [args[0]]) reaching(what, path);
       disk.before?.(what, String(args[0]), String(args[1]));
       const done = (real[what] as (...args: unknown[]) => unknown)(...args);
       if (what === "renameSync") disk.renamed?.();
@@ -89,6 +90,12 @@ vi.mock("node:fs", async (original) => {
     path.startsWith(`${root}/`) &&
     (real.lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true ||
       isLinked(root, join(path, "..")));
+  /** These calls take a link itself, so only one on the way to it counts. */
+  const reaching = (what: string, path: string) => {
+    const { through } = disk;
+    if (through && isLinked(through.root, join(String(path), "..")))
+      through.calls.push(`${what} ${path}`);
+  };
   const following = (what: "statSync" | "existsSync" | "readdirSync") =>
     ((...args: [string]) => {
       const { through } = disk;
@@ -113,10 +120,12 @@ vi.mock("node:fs", async (original) => {
     existsSync: following("existsSync"),
     readdirSync: following("readdirSync"),
     readlinkSync: ((path: string) => {
+      reaching("readlinkSync", path);
       if (path === disk.unread) throw new Error("Not now.");
       return real.readlinkSync(path);
     }) as never,
     lstatSync: ((path: string, how?: { bigint?: boolean }) => {
+      reaching("lstatSync", path);
       const entry = real.lstatSync(path, how as never);
       if (path === disk.ids?.path && how?.bigint) Object.assign(entry, disk.ids);
       return entry;
@@ -1573,13 +1582,13 @@ describe("a bot's own skill of a shared one's name", () => {
       paths,
       own: (place: string) => tree(join(at.folder(), place, "tide")),
       /** The bot's next run on Windows, after `action` if one is given. */
-      next: async (action?: (typeof ACTIONS)[number] | "Rename") => {
+      next: async (action?: (typeof ACTIONS)[number] | "Rename", system = "win32") => {
         const skillId = at.tide.id;
         if (action === "Undo") valueOf(at.call("library.undo", { skillId, botId: "bot-2" }));
         else if (action === "Off") at.off();
         else if (action === "Rename") at.rename("tides");
         else if (action === "Delete") valueOf(at.call("library.delete", { skillId }));
-        vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+        vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
         try {
           await at.library.copies.place("bot-2", `after ${action}`, false);
         } finally {
@@ -1844,6 +1853,121 @@ describe("a bot's own skill of a shared one's name", () => {
         expect(looks, `${action}, ${what}`).toBe(what === "elsewhere" ? 0 : lastLook(action));
         expect(at.why(at.tide.id) === undefined, what).toBe(what === "the shared copy");
       }
+    }
+  });
+
+  it.each(["win32", "linux"])(
+    "#2112: after a rename that was cut short, nothing looks through a link at the shared skill's old name (%s)",
+    async (system) => {
+      onTestFinished(() => void (disk.through = undefined));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const at = setUp();
+      await at.run();
+      at.rename("tides");
+      let cut = 0;
+      for (const home of await stopsOf(at)) {
+        const next = open(home);
+        const old = join(next.folder(), "skills/tide");
+        // The new name is there, and the old one is out of its place.
+        if (existsSync(old) || !existsSync(join(next.folder(), "skills/tides"))) continue;
+        cut += 1;
+        const target = otherSkill();
+        junction(target, old);
+        vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
+        disk.through = { root: next.folder(), calls: [] };
+        await next.library.copies.place("bot-2", "next", false);
+        const { calls } = disk.through;
+        disk.through = undefined;
+        vi.unstubAllGlobals();
+        expect(calls).toEqual([]);
+        expect(next.why(at.tide.id)).toBeUndefined();
+        expect(next.skills()).toEqual({ ...copy("One.", "tides"), tide: "link" });
+        expect(readlinkSync(old)).toBe(target);
+        expect(tree(target)).toEqual({ "SKILL.md": "Other.\n" });
+        // The engine's own links to the old name go with it; on Windows they stay.
+        if (system === "win32") continue;
+        for (const place of PLACES) expect(tree(join(next.folder(), place))).toEqual({});
+      }
+      expect(cut).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(
+    ["win32", "linux"].flatMap((system) => [
+      [system, "archive"],
+      [system, "archive/skills"],
+    ]),
+  )(
+    "#2112: on %s nothing looks through a link at %s, and the bot's own skill there isn't forgotten",
+    async (system, link) => {
+      onTestFinished(() => void (disk.through = undefined));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      for (const action of [...ACTIONS, "Rename"] as const) {
+        const at = await aside(PLACES[0]!);
+        const [archive, kept, target] = [
+          join(at.folder(), link),
+          join(at.home, "kept"),
+          tempDir("other-archive-"),
+        ];
+        const archived = at.archived();
+        for (const path of at.paths) rmSync(path);
+        mkdirSync(join(target, "skills"));
+        renameSync(archive, kept);
+        junction(target, archive);
+        disk.through = { root: at.folder(), calls: [] };
+        await at.next(action, system);
+        // A newer one of that name, which an original that waits keeps out of its own place.
+        // On Windows an Undo does nothing by halves.
+        const whole = system === "win32" && action === "Undo";
+        if (whole) expect(at.skills()).toEqual(copy("One."));
+        else at.put("skills/tide/SKILL.md", main("Newer."));
+        vi.stubGlobal("process", Object.create(process, { platform: { value: system } }));
+        const waiting = () => at.library.copies.waiting("bot-2");
+        await linkBotSkills(join(at.home, "bots"), "bot-2", {}, undefined, waiting);
+        vi.unstubAllGlobals();
+        const { calls } = disk.through;
+        disk.through = undefined;
+        expect(calls, action).toEqual([]);
+        expect(at.why(at.tide.id), action).toBeDefined();
+        expect(tree(target), action).toEqual({});
+        expect(existsSync(at.paths[1]!), action).toBe(true);
+        if (system === "win32") expect(existsSync(at.paths[0]!), action).toBe(false);
+        // With the archive back, so is the skill.
+        rmSync(archive);
+        renameSync(kept, archive);
+        expect(at.archived(), action).toEqual(archived);
+        if (!whole) rmSync(at.shared, { recursive: true });
+        for (const path of at.paths) rmSync(path, { force: true });
+        await at.next(undefined, system);
+        expect(at.why(at.tide.id), action).toBeUndefined();
+        expect(at.own(PLACES[0]!), action).toEqual(OWN);
+        expect(at.archived(), action).toEqual({});
+      }
+    },
+  );
+
+  it("#2112: a removed skill isn't looked for through a link at the archive, and comes back as the bot had it once that is gone", async () => {
+    onTestFinished(() => void (disk.through = undefined));
+    for (const link of ["archive", "archive/skills"]) {
+      const at = setUp();
+      await at.run();
+      at.put("skills/tide/SKILL.md", main("Edited."));
+      const { archived } = valueOf(at.fromApp("bot.skill.remove", { name: "tide" }));
+      const [archive, kept] = [join(at.folder(), link), join(at.home, "kept")];
+      renameSync(archive, kept);
+      junction(tempDir("other-archive-"), archive);
+      disk.through = { root: at.folder(), calls: [] };
+      const answer = at.fromApp("bot.skill.undo", { archived });
+      const { calls } = disk.through;
+      disk.through = undefined;
+      expect(calls, link).toEqual([]);
+      expect(answer, link).toHaveProperty("refused");
+      expect(at.on(at.tide.id), link).toEqual(["bot-1"]);
+      expect(at.skills(), link).toEqual({});
+      rmSync(archive);
+      renameSync(kept, archive);
+      valueOf(at.fromApp("bot.skill.undo", { archived }));
+      expect(at.skills(), link).toEqual(copy("Edited."));
     }
   });
 
