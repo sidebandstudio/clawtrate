@@ -130,7 +130,10 @@ export function lasting(reached: MachineResult): WaitGaveUp | null {
     case "key-not-kept":
       return { why: "key-not-kept" };
     case "sign-in-failed":
-      return { why: "sign-in-failed" };
+      return {
+        why: "sign-in-failed",
+        ...("why" in reached && reached.why === "passphrase" && { passphrase: true }),
+      };
     case "key":
       return { why: "key", found: (reached as KeyResult).found };
     case "ssh-failed":
@@ -839,6 +842,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     ...(machine.gaveUp?.why === "key" &&
       !machine.revoked &&
       state.connection.status !== "connected" && { keyFound: machine.gaveUp.found }),
+    ...(machine.gaveUp?.why === "sign-in-failed" &&
+      machine.gaveUp.passphrase &&
+      !machine.revoked &&
+      state.connection.status !== "connected" && { passphrase: true }),
   });
 
   /** What the windows see: the engine of the machine in use, else the other runtime's. */
@@ -1179,6 +1186,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
           home.ended !== last.ended ||
           home.replaced !== last.replaced ||
           home.keyFound !== last.keyFound ||
+          home.passphrase !== last.passphrase ||
           home.connecting !== last.connecting ||
           home.bots !== last.bots ||
           home.cantMakeBots !== last.cantMakeBots ||
