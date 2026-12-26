@@ -124,6 +124,37 @@ for (const size of [WIDE, PHONE]) {
       await expect(match).toBeInViewport();
     });
 
+    test("#1903: the matching files message and Close comparison are centred below the file names", async ({
+      page,
+    }) => {
+      await openNotes(page);
+      await compareWith(page);
+      await choice(page, 0).click();
+      const message = reader(page).getByTestId("compare-sentence");
+      await expect(message).toHaveText("These two files are the same.");
+      await settle(page);
+      const pane = await page.locator(".work-sections").evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        return {
+          middle: box.left + box.width / 2,
+          bottom: box.bottom - parseFloat(getComputedStyle(el).paddingBottom),
+        };
+      });
+      const sides = (await reader(page).locator(".compare-sides").boundingBox())!;
+      const text = await message.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        const words = range.getBoundingClientRect();
+        return { x: words.x, width: words.width, y: el.getBoundingClientRect().top };
+      });
+      const close = (await reader(page).getByTestId("compare-close").boundingBox())!;
+      for (const box of [text, close])
+        expect(Math.abs(box.x + box.width / 2 - pane.middle)).toBeLessThanOrEqual(1);
+      const above = text.y - (sides.y + sides.height);
+      const below = pane.bottom - (close.y + close.height);
+      expect(Math.abs(above - below)).toBeLessThanOrEqual(1);
+    });
+
     test("F-638: two files that are the same, and two too long to compare, say so and match their baselines", async ({
       page,
     }) => {
