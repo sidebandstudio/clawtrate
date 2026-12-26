@@ -435,7 +435,7 @@ describe("the engine host's attachment store", () => {
     store.release([off]);
     for (const minutes of [10, 20, 30]) {
       now = minutes * 60_000;
-      const asked = { type: "keepAttachments", attachmentIds: [id, off] } as const;
+      const asked = { type: "keepAttachments" as const, attachmentIds: [id, off] };
       expect(await session.apply(asked)).toEqual([off]);
     }
     const { messageId } = await send(session, key, "The notes", [id]);

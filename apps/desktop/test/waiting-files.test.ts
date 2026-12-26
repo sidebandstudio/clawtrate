@@ -1,4 +1,4 @@
-// The files added to a message in the app's window (`waiting-files.ts`): held with no time limit,
+// The files added to a message in the app's window (`windowFiles`): held with no time limit,
 // sent to a real engine as they were added, and gone with the page that added them.
 import { ScriptedAgent } from "@clawtrate/agents";
 import type { AttachmentStore } from "@clawtrate/core";
@@ -9,7 +9,6 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { bot, engine, peer, until } from "../../../packages/engine-client/test/engine.ts";
 import { startHostRuntime } from "../src/host/runtime.ts";
-import { answerWaitingFiles } from "../src/host/waiting-files.ts";
 import { windowRecovery } from "../src/host/window-recovery.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -103,20 +102,4 @@ describe("the files a message waits with in the app's window", () => {
       expect(files.missing([next])).toEqual([]);
     },
   );
-
-  it("#6052: are kept and let go whichever computer is in use, and nothing else is answered so", async () => {
-    const files = await windowFiles();
-    const id = add(files, "notes.txt", "text/plain", NOTES);
-    const elsewhere = (ids: readonly string[]) => !files.belongTo(ids, "another-computer");
-    const here = (ids: readonly string[]) => !files.belongTo(ids, "this-mac");
-    const kept = { type: "keepAttachments", attachmentIds: [id, "lost"] } as const;
-    expect(answerWaitingFiles(kept, files, elsewhere)).toEqual({ answer: ["lost"] });
-    // Of the computer in use, the session lets them go, with what its engine has of them.
-    const release = { type: "releaseAttachments", attachmentIds: [id] } as const;
-    expect(answerWaitingFiles(release, files, here)).toBeUndefined();
-    expect(files.missing([id])).toEqual([]);
-    expect(answerWaitingFiles(release, files, elsewhere)).toEqual({ answer: undefined });
-    expect(files.missing([id])).toEqual([id]);
-    expect(answerWaitingFiles({ type: "retry" }, files, elsewhere)).toBeUndefined();
-  });
 });
