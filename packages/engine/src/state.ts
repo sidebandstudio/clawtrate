@@ -898,7 +898,9 @@ function touchTask(db: DatabaseSync, event: StoredEvent): void {
 
 /**
  * Turn events only a person's command makes: the task they touch is read for them. Not one a Stop of
- * another task's turn made (`stoppedFrom`): that task is left read or unread as it was.
+ * another task's turn made (`stoppedFrom`), nor a program's late answer (`message.answered-late`),
+ * nor what makes room for a message that comes back from its run (`automatic`): that task is left
+ * read or unread as it was.
  */
 const PERSON_TURN_EVENTS = [
   "turn.stopping",
@@ -1121,7 +1123,11 @@ export const PROJECTORS: Record<string, Projector> = {
         TURN_PROJECTORS[kind]?.(db, event);
         // An answer given by what the person allowed for good: nobody was there.
         const nobody = (event.payload.answer as Payload | undefined)?.standing === true;
-        if (typeof event.payload.stoppedFrom !== "string")
+        if (
+          typeof event.payload.stoppedFrom !== "string" &&
+          event.payload.late !== true &&
+          event.payload.automatic !== true
+        )
           markRead(
             db,
             String(event.taskId),

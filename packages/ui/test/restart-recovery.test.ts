@@ -151,6 +151,12 @@ describe("a run the engine stopped when it restarted", () => {
     expect(invoked).toEqual([{ type: "sendAgain", key: KEY, messageId: "m1" }]);
   });
 
+  it("#6093: one whose message went again says the same line, with nothing to send again", async () => {
+    const { renderer } = await mount({ ...stopped(true), sentAgain: true });
+    expect(renderer.root.findAllByProps({ "data-testid": "stop-note" })).toHaveLength(1);
+    expect(renderer.root.findAllByType("button")).toHaveLength(0);
+  });
+
   it("F-755: one with no message of its own here says the same line, with nothing to send again", async () => {
     const { renderer } = await mount({ ...stopped(true), anchorItemId: null });
     const note = renderer.root.findAllByProps({ "data-testid": "stop-note" })[0]!;

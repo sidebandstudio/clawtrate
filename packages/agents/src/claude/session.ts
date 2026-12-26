@@ -40,6 +40,7 @@ import { homeOf } from "../paths.ts";
 import { ruleKind } from "../rules.ts";
 import { OpenWork } from "../settle.ts";
 import { cleanText } from "../text.ts";
+import { Untaken } from "../untaken.ts";
 import { addTokens, NO_TOKENS } from "../usage.ts";
 import { Asks } from "./asks.ts";
 import { engineServer } from "../engine-tools.ts";
@@ -155,6 +156,8 @@ interface Turn {
   readonly messages: SDKUserMessage[];
   /** Uuids of this turn's messages that no result has answered yet, in the order sent. */
   outstanding: string[];
+  /** The steers Claude Code hasn't said it took, by their messages' uuids. */
+  readonly untaken: Untaken;
   /** Claude Code reported a prompt of this turn as queued and has not started it yet. */
   queued: boolean;
   /** Claude Code has taken this turn's prompt, so a stop now reaches the turn. */
@@ -255,6 +258,8 @@ export class ClaudeSession implements AgentSession {
   #missing = false;
   /** Whether the program as it was last started has said anything. */
   #heard = false;
+  /** Claude Code says of each message when it takes it. */
+  #saysTaken = false;
   /** Why the program ended when it had said nothing, while and once it is asked its version. */
   #early: Promise<TurnFailure> | undefined;
   /** What the bot's folder sets up, as last looked at, and as it was when the program started. */
@@ -374,6 +379,7 @@ export class ClaudeSession implements AgentSession {
       id: input.turnId,
       messages: [],
       outstanding: [],
+      untaken: new Untaken(),
       queued: false,
       begun: false,
       stopping: false,
@@ -714,8 +720,14 @@ export class ClaudeSession implements AgentSession {
     if (!turn) throw new Error("no turn is running");
     // Its program has ended, and the turn only waits to hear why: nothing would take this.
     if (this.#early !== undefined) throw new Error("Claude Code has ended");
+    // Sent now, it could run after the Stop.
+    if (turn.stopping) throw new Error("the turn is being stopped");
     this.#input.beforeActing?.();
-    this.#push(turn, { ...this.#message(input), priority: "next" });
+    const message = { ...this.#message(input), priority: "next" as const };
+    const taken = turn.untaken.wait(message.uuid!);
+    this.#push(turn, message);
+    input.written?.();
+    return taken;
   }
 
   /**
@@ -939,6 +951,8 @@ export class ClaudeSession implements AgentSession {
     const stamp = stampOf(message);
     if (stamp.length > 0) this.#answering = this.#owner(stamp);
     const turn = this.#turn;
+    this.#saysTaken ||= saysTaken(message);
+    for (const uuid of stamp) turn?.untaken.took(uuid);
     if (turn && !turn.begun && this.#queued(turn, message)) turn.queued = true;
     if (turn && !turn.begun && this.#took(turn, message)) {
       turn.begun = true;
@@ -1401,11 +1415,11 @@ export class ClaudeSession implements AgentSession {
     });
   }
 
-  /** Ends the turn, if one goes on, with `failure`, and the session. */
+  /** Ends the turn, if one goes on, with `failure`, and the session: all the program said is read. */
   #over(failure: TurnFailure) {
     const turn = this.#turn;
-    if (turn)
-      this.#endTurn(turn, turn.stopping ? { outcome: "stopped" } : { outcome: "failed", failure });
+    const ending: Ending = turn?.stopping ? { outcome: "stopped" } : { outcome: "failed", failure };
+    if (turn) this.#endTurn(turn, ending, true);
     this.#emit({ type: "session", status: "closed" });
   }
 
@@ -1576,7 +1590,7 @@ export class ClaudeSession implements AgentSession {
    */
   #settle(turn: Turn) {
     if (this.#turn !== turn || !turn.answered) return;
-    if (turn.ending.size === 0) return this.#endTurn(turn, { outcome: "stopped" });
+    if (turn.ending.size === 0) return this.#endTurn(turn, { outcome: "stopped" }, true);
     if (!turn.late) return;
     // Not said ended in time: the program is ended, and everything it runs with it; the turn reads
     // stopped, as Claude Code answered for it.
@@ -1589,9 +1603,15 @@ export class ClaudeSession implements AgentSession {
     );
   }
 
-  #endTurn(turn: Turn, ending: Ending) {
+  /** `heard`: Claude Code said all it will of the turn, so a steer it never said it took, it didn't. */
+  #endTurn(turn: Turn, ending: Ending, heard = false) {
     if (this.#turn !== turn) return;
     this.#turn = null;
+    // Of one the SDK hasn't read yet, and from a program that ended with no word at all, it has nothing.
+    const never = heard && (this.#saysTaken || !this.#heard);
+    const unread = (uuid: string) =>
+      turn.messages.some((message) => message.uuid === uuid && this.#prompts.holds(message));
+    turn.untaken.over(ending.outcome === "finished", (uuid) => never || unread(uuid));
     this.#taskNotices = 0;
     this.#endHelpers();
     this.#foregroundEnded();
@@ -1666,6 +1686,10 @@ function isNotFound(result: SDKResultMessage): boolean {
     result.errors.some((error) => error.startsWith(NOT_FOUND))
   );
 }
+
+/** Whether this frame shows that Claude Code says of each message when it takes it. */
+const saysTaken = (message: SDKMessage): boolean =>
+  (message as unknown as Record<string, unknown>).type === "command_lifecycle";
 
 function queuedUuidOf(message: SDKMessage): string | undefined {
   const frame = message as unknown as Record<string, unknown>;

@@ -109,6 +109,9 @@ export function pushKindOf(event: StoredEvent, state: StateView): PushKind | und
   }
   if (kind !== "turn.ended") return undefined;
   if (payload.status === "failed") {
+    // Its message had failed already, and was told of then: only why is known now. Or it never ran
+    // because the person stopped the run it was sent into.
+    if (payload.late === true || payload.byStop === true) return undefined;
     return payload.failureKind === "machine-away" ? "disconnected" : "failed";
   }
   if (payload.status !== "finished") return undefined;
