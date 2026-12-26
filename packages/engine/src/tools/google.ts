@@ -519,7 +519,7 @@ export function calendarAsked(
   // The engine's own time can be another than the person's.
   const events =
     `Events from ${dayAndTime(range.from, change)} to ${dayAndTime(range.to, change)}, ` +
-    `${zoneCity(ownZone())} time.`;
+    `${"UTC"} time.`;
   return read(input.query ? `${events} Only those that match a search.` : events);
 }
 
