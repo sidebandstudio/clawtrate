@@ -2,7 +2,14 @@
 // desktop's engine for any launch that isn't a person's own (`engineAgents`). Each turn plays the
 // script its message picks, so the end-to-end specs choose what the bot does by what they send.
 
-import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import { createHash } from "node:crypto";
+import { closeSync, fstatSync, openSync, readFileSync, writeSync } from "node:fs";
+import {
+  ScriptedAgent,
+  type AgentAdapter,
+  type ScriptStep,
+  type TurnInput,
+} from "@clawtrate/agents";
 import { AGENTS } from "@clawtrate/engine/wire";
 
 /** Long enough that only Stop ends the turn. */
@@ -399,6 +406,48 @@ export function scriptFor(text: string, context = ""): ScriptStep[] {
   return [{ type: "say", pieces: ["Hello", " from", " the", " scripted", " bot."] }];
 }
 
+/** Only the packaged check's note. Its random line reaches the agent through the file alone. */
+function checkNote(turn: TurnInput): ScriptStep | undefined {
+  const [file] = turn.files;
+  if (
+    turn.text !== "Mark the test note as read." ||
+    turn.files.length !== 1 ||
+    file?.name !== "Café notes.txt" ||
+    file.fromBot ||
+    file.inBotFolder
+  )
+    return undefined;
+  return {
+    type: "ask",
+    id: "note",
+    kind: "approval",
+    prompt: "Mark Café notes.txt as read?",
+    action: { kind: "file_change", paths: [file.name] },
+    options: [
+      { id: "accept", label: "Allow" },
+      { id: "decline", label: "Deny" },
+    ],
+    reply(answer) {
+      if (!("optionId" in answer) || !["accept", "decline"].includes(answer.optionId))
+        throw new Error("Expected a decision about the test note.");
+      const allow = answer.optionId === "accept";
+      // Check and edit the same open copy. Nothing in the message supplies a path or a change.
+      const fd = openSync(file.path, allow ? "r+" : "r");
+      try {
+        if (fstatSync(fd).size > 100) throw new Error("Unexpected test note size.");
+        const bytes = readFileSync(fd);
+        if (!/^Clawtrate check [0-9a-f]{24}\r\nCafé\r\n$/.test(bytes.toString()))
+          throw new Error("Unexpected test note.");
+        const hash = createHash("sha256").update(bytes).digest("hex");
+        if (allow) writeSync(fd, "Read.\r\n", bytes.length);
+        return allow ? `I marked the note as read. ${hash}` : `You declined the change. ${hash}`;
+      } finally {
+        closeSync(fd);
+      }
+    },
+  };
+}
+
 const clock = {
   sleep: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref()),
 };
@@ -419,9 +468,10 @@ export function scriptedAgents({ canSteer = false } = {}): Map<string, AgentAdap
       return {
         subscribe: (listener) => session.subscribe(listener),
         startTurn(turn) {
+          const note = checkNote(turn);
           turns.push([
             { type: "tools", tools: SCRIPTED_TOOLS, unheld: [] },
-            ...scriptFor(turn.text, turn.context),
+            ...(note ? [note] : scriptFor(turn.text, turn.context)),
           ]);
           return session.startTurn(turn);
         },

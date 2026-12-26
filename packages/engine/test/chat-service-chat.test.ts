@@ -271,6 +271,7 @@ it("#4187: a link's files are a gibibyte in a day at most, and a message past th
     expect(await service.got(service.deliver(linkId, { files }))).toBe("running");
   /** To the engine so long a step was a sleep, so it signs in again. */
   const later = async (ms: number, signedIn: number) => {
+    service.ahead += ms;
     engine.clock.advance(ms);
     await soon(() => expect(service.signedIn).toHaveLength(signedIn));
     await soon(() => expect(engine.links()?.reachable).toBe(true));

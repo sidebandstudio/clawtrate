@@ -58,6 +58,8 @@ const recorded = vi.hoisted(() => ({
   handlers: new Map<string, Listener>(),
   windows: [] as FakeWindow[],
   menu: [] as MenuItemConstructorOptions[],
+  /** Where the app's own files are: nowhere, unless a test needs one. */
+  appPath: "/app",
   tray: null as MenuItemConstructorOptions[] | null,
   trayCount: "",
   trayCreated: 0,
@@ -187,7 +189,7 @@ vi.mock("electron", () => {
     }
     destroy() {
       this.closed = true;
-      this.listeners.get("closed")!();
+      this.listeners.get("closed")?.();
       emit("window-all-closed");
     }
     hide() {
@@ -257,7 +259,7 @@ vi.mock("electron", () => {
     setAppUserModelId: (id: string) => calls.push(`setAppUserModelId ${id}`),
     setAsDefaultProtocolClient: (scheme: string) =>
       calls.push(`setAsDefaultProtocolClient ${scheme}`),
-    getAppPath: () => "/app",
+    getAppPath: () => recorded.appPath,
     getVersion: () => "1.0.0",
     getSystemLocale: () => "en-US",
     getPath: () => dataDir,
@@ -469,6 +471,7 @@ beforeEach(() => {
   recorded.handlers.clear();
   recorded.windows.length = 0;
   recorded.menu = [];
+  recorded.appPath = "/app";
   recorded.tray = null;
   recorded.trayCount = "";
   recorded.trayCreated = 0;
@@ -1439,6 +1442,33 @@ describe("Clawtrate links at startup", () => {
     expect(fromPage(first), "the closed window").toBeNull();
     expect(fromPage(second)).toEqual(valid(2, "Later"));
   });
+});
+
+it("#5901: a start that takes long shows the small window until the app's own is up, and never quits for it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  let engineReady!: () => void;
+  recorded.engineReady = new Promise<void>((resolve) => (engineReady = resolve));
+  Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+  recorded.packaged = true;
+  recorded.appPath = join(import.meta.dirname, "..");
+  const { SLOW_START_MS } = await import("../src/main/starting-window.ts");
+  await import("../src/main/index.ts");
+  while (recorded.windows.length === 0) await new Promise((resolve) => setImmediate(resolve));
+  const own = recorded.windows[0]!;
+  const shown = own.listeners.get("ready-to-show")!();
+  vi.advanceTimersByTime(SLOW_START_MS);
+  expect(recorded.windows).toHaveLength(2);
+  const small = recorded.windows[1]!;
+  small.listeners.get("ready-to-show")!();
+  expect([own.visible, small.visible]).toEqual([false, true]);
+  // Command-W leaves it: the start would go on unseen.
+  small.close();
+  expect(small.closed).toBe(false);
+  engineReady();
+  await shown;
+  expect([own.visible, small.closed]).toEqual([true, true]);
+  expect(recorded.quits).toBe(0);
 });
 
 /** A quit as Electron begins one, and whether the app held it. */

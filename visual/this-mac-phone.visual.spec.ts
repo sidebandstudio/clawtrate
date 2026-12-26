@@ -519,12 +519,13 @@ test.describe("A phone on the same Wi-Fi, on and not listening, on the Sharing c
         const again = card.getByRole("button", { name: "Try again" });
         await again.click();
         await expect(
-          card.getByText(`Tried again, with the same result. ${UNREADABLE}`),
+          card.getByRole("alert").getByText(`Tried again, with the same result. ${UNREADABLE}`),
         ).toBeVisible();
         await expect(again).toBeFocused();
         await picture(page, `this-mac-phone-sharing-key-tried-again-dark-${size.name}.png`);
         await again.click();
-        await expect(card.getByText("Reachable on your Wi-Fi")).toBeVisible();
+        // The button is gone: the keyboard is on the line that says it is on.
+        await expect(card.getByText("Reachable on your Wi-Fi")).toBeFocused();
       });
     });
 });

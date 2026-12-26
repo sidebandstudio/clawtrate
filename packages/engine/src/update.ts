@@ -29,6 +29,7 @@ import {
   rmdirSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
@@ -78,6 +79,7 @@ import {
   stableProgram,
   type PackagedService,
   type ServiceOptions,
+  type ServiceProcess,
   type ServiceRun,
 } from "./service.ts";
 import {
@@ -134,6 +136,12 @@ export const UPDATE_WAITS = {
   /** The service's engine answering on the new version after its restart, its start finished. */
   up: 60_000,
   /**
+   * The same for an engine whose start may copy or change its record first, while the one process
+   * of that start goes on and has yet to answer (`committed`): it can't answer before that is done,
+   * and a long history takes long. Past it, that process is taken to stand still.
+   */
+  start: 20 * 60_000,
+  /**
    * Then how long it must go on answering from that same start before it is called running: an
    * engine that answers and then ends, or that the system starts again, within it has not come up.
    */
@@ -141,6 +149,15 @@ export const UPDATE_WAITS = {
 };
 /** How often the service's engine is asked for its version while it comes up. */
 const UP_POLL_MS = 500;
+/** How often, past `UPDATE_WAITS.up`, it is also looked whether its process goes on. */
+const START_POLL_MS = 2_000;
+/** How many of those looks in a row may find no word of it before the wait gives up. */
+const START_MISSED = 3;
+/** How often a long wait marks this run's locks as new: well within the age that makes one stale. */
+const RENEW_MS = 60_000;
+/** Said in the service's log where the service manager doesn't tell which process it runs. */
+const PROCESS_UNREAD_LINE =
+  "The update could not read the engine's process from the service manager, so each start has 60 seconds to come up.";
 /** How often it is asked whether turns still run, before its restart. */
 const TURNS_POLL_MS = 2_000;
 /** How many of those asks in a row may go unanswered before the wait gives up. */
@@ -406,6 +423,17 @@ function takeInstallLock(root: string): () => void {
       // Gone, or taken over as stale by an install.
     }
   };
+}
+
+/** Marks the install lock this run holds as made now, so no install takes it over as stale. */
+function renewInstallLock(root: string): void {
+  const lock = join(root, INSTALL_LOCK);
+  try {
+    const at = new Date();
+    if ((lstatSync(lock).mode & 0o7777) === UPDATE_MADE) utimesSync(lock, at, at);
+  } catch {
+    // Not there: nothing to keep.
+  }
 }
 
 /** Whether an update run of `root` goes on: a live process holds its lock. */
@@ -1315,7 +1343,7 @@ async function switchWith(
       running: await switchLive(options, root, service, waits, { from, to, kept, back, pending }),
     };
   }
-  const outcome = await committed(service, to, options, waits, true);
+  const outcome = await committed(service, root, to, options, waits, true);
   if (outcome === "committed") {
     endSwitch(pending);
     return { running: true };
@@ -1372,18 +1400,26 @@ async function switchLive(
  * Restarts the service, unless `restart` is false, and waits until its engine on `version` has
  * committed: open to apps, its mark written (`running` true). An engine closed to apps answers
  * never `ok` (`ClosedControl`), so an updater from before the mark never takes it for one that
- * came up either. Gives `held` at once for an engine that holds the record closed, and `none` at
- * the end of `waits.up`.
+ * came up either. Gives `held` at once for an engine that holds the record closed.
+ *
+ * `none` at the end of `waits.up`, unless the first process the service manager named after the
+ * restart still runs then: a start that ended and was begun again is another process. That one is
+ * waited for while it goes on: `waits.up` from its first answer on, as what kept it from answering
+ * is done by then, and `waits.start` with none. Both are counted in this run's own waits, not by
+ * the clock, so a computer asleep meanwhile has not waited.
  */
 async function committed(
   service: PackagedService,
+  root: string,
   version: string,
   options: UpdateOptions,
-  waits: Pick<typeof UPDATE_WAITS, "up">,
+  waits: Pick<typeof UPDATE_WAITS, "up" | "start">,
   restart: boolean,
 ): Promise<"committed" | "held" | "none"> {
   const clock = options.clock ?? SYSTEM_CLOCK;
+  let before: ServiceProcess = "none";
   if (restart) {
+    before = await service.process();
     try {
       await service.restart();
     } catch {
@@ -1391,15 +1427,50 @@ async function committed(
     }
   }
   const until = clock.now() + waits.up;
-  for (;;) {
-    const answer = await options.ask(service.home).catch(() => undefined);
-    if (answer?.ok === true && answer.version === version && answer.running !== false) {
-      return "committed";
+  let first: number | undefined;
+  let unread = false;
+  let missed = 0;
+  let waited = 0;
+  let longest = waits.start;
+  let answered = false;
+  let renewed = clock.now();
+  const outcome = async (): Promise<"committed" | "held" | "none"> => {
+    for (;;) {
+      const answer = await options.ask(service.home).catch(() => undefined);
+      if (answer?.ok === true && answer.version === version && answer.running !== false) {
+        return "committed";
+      }
+      if (answer?.ok === false && answer.reason === "held") return "held";
+      if (!answered && answer?.version === version) {
+        answered = true;
+        longest = Math.min(longest, waited + waits.up);
+      }
+      const past = clock.now() >= until;
+      if (past && (first === undefined || waited >= longest)) return "none";
+      if (past || first === undefined) {
+        const runs = await service.process();
+        if (runs === "unread") {
+          unread = true;
+          missed += 1;
+        } else {
+          missed = 0;
+          if (first === undefined && runs !== "none" && runs !== before) first = runs;
+        }
+        if (past && (runs === "unread" ? missed >= START_MISSED : runs !== first)) return "none";
+      }
+      if (clock.now() - renewed >= RENEW_MS) {
+        renewed = clock.now();
+        renewLock(root);
+        renewInstallLock(root);
+      }
+      const rest = past ? START_POLL_MS : UP_POLL_MS;
+      await clock.sleep(rest);
+      waited += rest;
     }
-    if (answer?.ok === false && answer.reason === "held") return "held";
-    if (clock.now() >= until) return "none";
-    await clock.sleep(UP_POLL_MS);
-  }
+  };
+  const ended = await outcome();
+  if (unread && first === undefined) service.log(PROCESS_UNREAD_LINE);
+  return ended;
 }
 
 /**
@@ -1439,7 +1510,7 @@ async function goBackFrom(
 ): Promise<{ running: boolean }> {
   const { from, to, kept } = pending;
   sendBack(root, pending);
-  const upAgain = await committed(service, from, options, waits, true);
+  const upAgain = await committed(service, root, from, options, waits, true);
   if (upAgain === "committed" && sameFolder(join(root, CURRENT_LINK), join(root, from))) {
     endSwitch(pending);
     if (kept === undefined) rmSync(join(root, PREVIOUS_LINK), { force: true });
@@ -1457,7 +1528,7 @@ async function goBackFrom(
   }
   // `from` found the record opened by `to` and pointed `current` at it: `to` runs it.
   if (sameFolder(join(root, CURRENT_LINK), join(root, to))) {
-    if ((await committed(service, to, options, waits, false)) === "committed") {
+    if ((await committed(service, root, to, options, waits, false)) === "committed") {
       endSwitch(pending);
       return { running: true };
     }
@@ -1466,7 +1537,7 @@ async function goBackFrom(
   // holds it closed and says why; both versions and the switch are kept.
   pointBack(root, to, from);
   // `to` may have committed just as it was sent back: then it runs, and nothing was put back.
-  if ((await committed(service, to, options, waits, true)) === "committed") {
+  if ((await committed(service, root, to, options, waits, true)) === "committed") {
     endSwitch(pending);
     return { running: true };
   }
@@ -1504,6 +1575,7 @@ async function finishSwitch(
     const answer = await options.ask(service.home).catch(() => undefined);
     const outcome = await committed(
       service,
+      root,
       pending.to,
       options,
       waits,
@@ -1537,7 +1609,10 @@ async function finishSwitch(
   if (on(pending.from)) {
     const answer = await options.ask(service.home).catch(() => undefined);
     const running = answer?.ok === true && answer.version === pending.from;
-    if (running || (await committed(service, pending.from, options, waits, true)) === "committed") {
+    if (
+      running ||
+      (await committed(service, root, pending.from, options, waits, true)) === "committed"
+    ) {
       endSwitch(pending);
       say(`An update to ${pending.to} that did not finish was undone: ${pending.from} is running.`);
       return;
@@ -1545,7 +1620,7 @@ async function finishSwitch(
     // `from` found the record opened by `to` and pointed `current` at it: `to` runs it.
     if (
       on(pending.to) &&
-      (await committed(service, pending.to, options, waits, false)) === "committed"
+      (await committed(service, root, pending.to, options, waits, false)) === "committed"
     ) {
       endSwitch(pending);
       note.ended("updated");

@@ -1,0 +1,15 @@
+- region "Updates":
+  - button "Back to settings": Settings
+  - heading "Updates" [level=3]
+  - heading "Clawtrate on this device" [level=4]
+  - group "Update status":
+    - text: Clawtrate Version 0.1.0 · Clawtrate 0.2.0 is available.
+    - button "Check for updates"
+  - text: Installed for everyone on this PC To update, download the new installer, quit Clawtrate, then run it.
+  - link "Open download page":
+    - /url: https://clawtrate.dev/download/windows/
+  - group: Build details Windows · Stable
+  - status: Clawtrate 0.2.0 is available.
+  - group "Your computers":
+    - heading "Your computers" [level=4]
+    - button "Devbox No newer version yet": Devbox Engine 0.0.9 No newer version yet

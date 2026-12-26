@@ -41,8 +41,9 @@ export const CODE_PATTERN = /^[A-Z2-7]{20}$/;
 export const EXPIRES_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 /**
- * Whether `status` on the box itself says that no engine runs there, and none is starting. False for
- * everything else, SSH that doesn't get in included. `onCheck` and an abort are as in `connect`.
+ * Whether `status` on the box itself says that no engine runs there, none is starting and no update
+ * goes on, whose engine may not answer yet. False for everything else, SSH that doesn't get in
+ * included. `onCheck` and an abort are as in `connect`.
  */
 export async function saysStopped(
   transport: Transport,
@@ -58,7 +59,8 @@ export async function saysStopped(
   );
   answered(status, onCheck);
   const said = isWhole(status) && status.code !== 255 ? lastJsonObject(status.stdout) : null;
-  return said?.running === false && said.starting !== true;
+  const update = said?.lastUpdate as { result?: unknown } | null | undefined;
+  return said?.running === false && said.starting !== true && update?.result !== "running";
 }
 
 /**

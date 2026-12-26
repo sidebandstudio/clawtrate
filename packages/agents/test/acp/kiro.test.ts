@@ -13,9 +13,11 @@ import {
   SignInNeededError,
 } from "../../src/index.ts";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
+import { COPILOT } from "../../src/acp/copilot.ts";
 import type { AcpSession } from "../../src/acp/session.ts";
 import { KIRO, kiroModels, kiroSignedIn } from "../../src/acp/kiro.ts";
-import { acpLaunch } from "../../src/acp/launch.ts";
+import { acpLaunch, findAcpProgram } from "../../src/acp/launch.ts";
+import { OPENCODE } from "../../src/acp/opencode.ts";
 import { spawnProgram } from "../../src/name.ts";
 import { flush, Heard, ManualClock, ScriptedAcp, SESSION } from "./scripted.ts";
 
@@ -475,5 +477,93 @@ describe("Kiro's stand-in program, run for real", () => {
     });
     await expect(opening).rejects.toBeInstanceOf(SignInNeededError);
     await expect(opening).rejects.toThrow("Authentication required");
+  });
+});
+
+describe("Kiro installed on Windows while the engine runs", () => {
+  const LOCAL = "D:\\Local Data";
+  const FOLDER = `${LOCAL}\\Kiro-Cli`;
+  const INSTALLED = `${FOLDER}\\kiro-cli.exe`;
+  /** The engine's own variables, from before the install: its PATH has no Kiro. */
+  const BEFORE = { Path: "D:\\Tools", LocalAppData: LOCAL };
+
+  /** A made-up Windows computer with only these files, whose names match in any case. */
+  const windows = (...files: string[]) => ({
+    platform: "win32" as const,
+    exists: (path: string) => files.some((file) => file.toLowerCase() === path.toLowerCase()),
+  });
+  const find = (env: Record<string, string>, ...files: string[]) =>
+    findAcpProgram(KIRO, env, undefined, windows(...files));
+
+  it("#3056: with no Kiro on the PATH, the one in its installer's folder is found, whatever the letter case, drive or share", async () => {
+    expect(await find(BEFORE)).toBeUndefined();
+    expect(await find(BEFORE, INSTALLED)).toBe(INSTALLED);
+    for (const name of ["LOCALAPPDATA", "localappdata"])
+      expect(await find({ [name]: LOCAL }, INSTALLED), name).toBe(INSTALLED);
+    expect(await find({ LOCALAPPDATA: LOCAL.toUpperCase() }, INSTALLED)).toBe(
+      "D:\\LOCAL DATA\\Kiro-Cli\\kiro-cli.exe",
+    );
+    const share = "\\\\server\\people\\Sam";
+    expect(await find({ LOCALAPPDATA: share }, `${share}\\Kiro-Cli\\kiro-cli.exe`)).toBe(
+      `${share}\\Kiro-Cli\\kiro-cli.exe`,
+    );
+  });
+
+  it("#3056: with no local app data named, the profile's own is looked in", async () => {
+    const program = "E:\\Sam\\AppData\\Local\\Kiro-Cli\\kiro-cli.exe";
+    for (const local of [{}, { LOCALAPPDATA: "" }, { LOCALAPPDATA: " " }])
+      expect(await find({ UserProfile: "E:\\Sam", ...local }, program)).toBe(program);
+    expect(await find({}, program)).toBeUndefined();
+  });
+
+  it("#3056: local app data that names no drive or share is never looked in", async () => {
+    const anywhere = {
+      platform: "win32" as const,
+      exists: (path: string) => /Kiro-Cli/u.test(path),
+    };
+    for (const local of ["Local", ".", "..\\Local", "\\Local", "D:Local", "/Local"])
+      expect(
+        await findAcpProgram(
+          KIRO,
+          { USERPROFILE: "E:\\Sam", LOCALAPPDATA: local },
+          undefined,
+          anywhere,
+        ),
+        local,
+      ).toBeUndefined();
+    expect(await findAcpProgram(KIRO, { USERPROFILE: "Sam" }, undefined, anywhere)).toBeUndefined();
+  });
+
+  it("#3056: only the .exe at that exact place is taken", async () => {
+    const others = [
+      `${FOLDER}\\kiro-cli.cmd`,
+      `${FOLDER}\\kiro-cli.com`,
+      `${FOLDER}\\bin\\kiro-cli.exe`,
+      `${LOCAL}\\kiro-cli.exe`,
+      `${LOCAL}\\Programs\\Kiro-Cli\\kiro-cli.exe`,
+      "C:\\Program Files\\Kiro-Cli\\kiro-cli.exe",
+    ];
+    expect(await find(BEFORE, ...others)).toBeUndefined();
+  });
+
+  it("#3056: a Kiro on the PATH comes first, and an explicit program never falls back", async () => {
+    const first = "D:\\Tools\\kiro-cli.cmd";
+    expect((await find(BEFORE, first, INSTALLED))?.toLowerCase()).toBe(first.toLowerCase());
+    const missing = "D:\\Other\\kiro-cli.exe";
+    expect(await findAcpProgram(KIRO, BEFORE, missing, windows(INSTALLED))).toBeUndefined();
+    expect(await findAcpProgram(KIRO, BEFORE, "kiro-cli", windows(INSTALLED))).toBeUndefined();
+  });
+
+  it("#3056: no other agent is looked for there, and no other system looks there", async () => {
+    const host = windows(INSTALLED, `${FOLDER}\\opencode.exe`, `${FOLDER}\\copilot.exe`);
+    for (const agent of [OPENCODE, COPILOT])
+      expect(await findAcpProgram(agent, BEFORE, undefined, host), agent.name).toBeUndefined();
+    for (const platform of ["darwin", "linux"] as const)
+      expect(
+        await findAcpProgram(KIRO, { PATH: "", LOCALAPPDATA: LOCAL }, undefined, {
+          ...host,
+          platform,
+        }),
+      ).toBeUndefined();
   });
 });

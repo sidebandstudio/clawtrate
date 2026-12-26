@@ -1,12 +1,12 @@
-// An engine that stops answering on a connection that stays open (#2576), for the local owner's
-// client (`liveness`), on a real engine whose frames to the client are held: the engine still takes
-// what the client sends, and nothing it sends back arrives. The client asks with a ping after
-// `PING_AFTER_MS` of silence and every as long again, and lets the socket go after `SILENT_MS` with
-// no frame. A command or call that went is then never sent again, under any id; a socket that
-// closed still sends it again once under its own id, as ever. A person's message is looked for in
-// its task after either (`lost-sends.test.ts`). An ordinary read may go once more to
-// the same engine; a one-shot read never; another engine is sent nothing meant for the old one.
-// A dial after the first welcome is bounded the same way. Every name is made up.
+// An engine that stops answering on a connection that stays open (#2576), for the clients that stay
+// connected, on the Mac and the iPhone (`liveness`), on a real engine whose frames to the client
+// are held: the engine still takes what the client sends, and nothing it sends back arrives. The
+// client asks with a ping after `PING_AFTER_MS` of silence and every as long again, and lets the
+// socket go after `SILENT_MS` with no frame. A command or call that went is then never sent again,
+// under any id; a socket that closed still sends it again once under its own id, as ever. A
+// person's message is looked for in its task after either (`lost-sends.test.ts`). An ordinary read
+// may go once more to the same engine; a one-shot read never; another engine is sent nothing meant
+// for the old one. A dial after the first welcome is bounded the same way. Every name is made up.
 import { WebSocket } from "ws";
 import { describe, expect, it, onTestFinished } from "vitest";
 import {
@@ -150,9 +150,12 @@ describe("an engine that stops answering on an open connection", () => {
     expect(me.client.state.connection.status).toBe("reconnecting");
   });
 
-  it("is never watched without `liveness`: a phone's or a paired device's client is as before", async () => {
+  it("is never watched without `liveness`: a client joining with a code is as before", async () => {
     const { address } = await engine([[{ type: "say", pieces: ["One."] }]]);
-    const me = await peer(address);
+    const owner = await peer(address);
+    await connected(owner.client);
+    const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+    const me = await peer(address, { pair: { code, name: "Pad" } });
     await connected(me.client);
     freeze(me);
     await pass(me, 3 * SILENT_MS);

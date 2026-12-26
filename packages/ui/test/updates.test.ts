@@ -11,6 +11,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { filledUpdate, shownUpdateAction, Updates, showUpdateFooter } from "../src/Updates.tsx";
+import { updateEntry } from "../src/update-entry.ts";
 import { versionLabel } from "../src/version-label.ts";
 import {
   attemptLine,
@@ -319,7 +320,82 @@ it.each(restartFailures)("F-231: explains the installer refusal %s", (reason, li
   const spoken = unavailable.html.match(/role="status">([^<]*)</)?.[1];
   expect(spoken?.split(line)).toHaveLength(2);
 });
-it("#309: only a copy refused for a quote in its folder says to run the new installer by hand", () => {
+it("#5946: an all-users Windows copy opens Updates with the installer page instead of Download or Restart", () => {
+  const install = { kind: "unavailable-in-this-build", reason: "windows-all-users" } as const;
+  const offered = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  for (const state of [snapshot.state, offered, verified]) {
+    const { actions, html } = render(state, { install, backgroundDownload: true });
+    expect(html).toContain("Installed for everyone on this PC");
+    expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+    expect(html).toContain(
+      'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+    );
+    expect(html).not.toMatch(/background-download|Restart to Update|Ready to install/);
+    expect(actions).not.toContain("Download");
+    expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  }
+  const shared = { ...snapshot, state: offered, install };
+  expect(updateEntry(shared)?.press).toBe("updates");
+  expect(filledUpdate(shownUpdateAction(shared, null))).toBe("app");
+  const current = render({ kind: "nothing-newer" }, { install });
+  expect(current.html).toContain("Open download page");
+  expect(current.html).not.toContain('data-variant="primary"');
+  expect(current.actions).toEqual(["Check for updates"]);
+  const personal = render(offered);
+  expect(personal.actions).toEqual(["Download"]);
+  expect(personal.html).not.toContain("Open download page");
+});
+const failedRegistration = {
+  kind: "unavailable-in-this-build",
+  reason: "windows-registration-failed",
+} as const;
+it("#5946: a failed Windows check with an update offers both a retry and the installer", () => {
+  const state = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
+  } as const;
+  const { actions, html } = render(state, { install: failedRegistration });
+  expect(actions).toEqual(["Try again"]);
+  expect(html).not.toContain("update-source-fact");
+  expect(html).toContain(
+    "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet.",
+  );
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+  expect(html).toContain(
+    'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
+  );
+  expect(html).not.toMatch(/Installed for everyone|Restart to Update/);
+  expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+    "Open download page",
+  );
+});
+it("#5946: a failed Windows check without a known update offers a retry alone", () => {
+  for (const state of [
+    snapshot.state,
+    { kind: "nothing-newer" },
+    { kind: "failed", stage: "check", reason: "unreachable" },
+  ] as const) {
+    const { actions, html } = render(state, { install: failedRegistration });
+    expect(actions).toEqual(["Try again"]);
+    expect(html).toContain("Clawtrate couldn't check how it's installed on this PC.");
+    expect(html).not.toMatch(
+      /can't download the update yet|Installed for everyone|Install the update yourself|Open download page/,
+    );
+    expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+      "Try again",
+    );
+  }
+});
+it("#309: a copy refused for a quote in its folder says to run the new installer by hand", () => {
   const steps =
     "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.";
   const failed = render({

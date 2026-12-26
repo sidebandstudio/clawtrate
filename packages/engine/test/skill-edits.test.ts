@@ -7,7 +7,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot } from "../src/bots/index.ts";
 import {
@@ -17,6 +17,7 @@ import {
   skillBackTaken,
   skillTaken,
 } from "../src/bots/skill-edits.ts";
+import * as skills from "../src/bots/skills.ts";
 import { botCallers, botReaders } from "../src/bots/work.ts";
 import { CALL_SCOPES } from "../src/wire/scopes.ts";
 import { testRecord } from "./helpers.ts";
@@ -52,6 +53,33 @@ function setUp() {
 const TIDE = { name: "tide-table", description: "Read the harbour's tide table", text: "Steps." };
 
 describe("a bot's own skills, changed from its settings", () => {
+  it.each(["add", "restore"])(
+    "#2112: %s reports a synchronous linking error to the caller",
+    (action) => {
+      const { call, folder, commandsRev } = setUp();
+      let edit = () => call("bot.skill.add", TIDE);
+      if (action === "restore") {
+        expect(edit()).toEqual({ value: {} });
+        const removed = call("bot.skill.remove", { name: TIDE.name }) as {
+          value: { archived: string };
+        };
+        edit = () => call("bot.skill.undo", removed.value);
+      }
+      const rev = commandsRev();
+      const link = vi.spyOn(skills, "linkSkills").mockImplementationOnce(() => {
+        throw Object.assign(new Error("link failed"), { code: "EACCES" });
+      });
+      try {
+        expect(edit()).toEqual({ refused: "Bot bot-1: EACCES." });
+        expect(link).toHaveBeenCalledOnce();
+        expect(existsSync(join(folder, "skills", TIDE.name, "SKILL.md"))).toBe(true);
+        expect(commandsRev()).toBe(rev);
+      } finally {
+        link.mockRestore();
+      }
+    },
+  );
+
   it("#3651: Add makes skills/<name>/SKILL.md with its name and description, linked where the agents' programs look", () => {
     const { folder, call, read } = setUp();
     expect(call("bot.skill.add", TIDE)).toEqual({ value: {} });

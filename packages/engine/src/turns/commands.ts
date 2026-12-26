@@ -97,7 +97,7 @@ import {
   folderToolsOffText,
   toolsShadowedText,
 } from "../wire/frames.ts";
-import type { BotRow } from "../bots/record.ts";
+import { missingFolderLine, type BotRow } from "../bots/record.ts";
 import { checkedChanges, EVENT_CHANGES_MAX } from "./changes.ts";
 import {
   mayGoAgain,
@@ -1347,6 +1347,7 @@ export function replyRun(
   });
   // A retry waits there: a turn of the reply's own would cancel it. The retry is given it instead.
   if (state.pendingRetries({ taskId: source.id }).length > 0) return late();
+  if (state.bot(source.botId)?.failure === "missing") return late();
   if (whyNotRunnable(state, source) !== undefined) return handoff.gaveUp ? late() : none;
   const answer = cutAtWord(
     replyWords(state.messageBotReply(source.id, turn.taskId)),
@@ -1939,6 +1940,7 @@ export function whyNotRunnable(
 ): string | undefined {
   const bot = state.bot(task.botId);
   if (bot === undefined) return undefined;
+  if (bot.failure === "missing") return "That bot is not ready.";
   if (!isOffered(bot.agent)) return NOT_OFFERED_LINE;
   if (needsSubscription(bot)) return noSubscriptionLine(bot.name);
   if (runsWithoutModel(bot.agent) || task.model !== null) return undefined;
@@ -1976,7 +1978,8 @@ export const whyTaskNotRunnable = (
   of: { taskId: string },
 ): string | undefined => {
   const task = state.task(of.taskId);
-  return task === undefined ? undefined : whyNotRunnable(state, task);
+  if (task === undefined) return undefined;
+  return missingFolderLine(state.bot(task.botId)) ?? whyNotRunnable(state, task);
 };
 
 /** The subscription a turn ran on, as its end repeats it: nothing when that is not known. */
@@ -2701,14 +2704,13 @@ const RUNNER: Record<string, Decider> = {
 
   /**
    * A turn begun on a machine whose link went before its input was given: queued again, to wait
-   * for the machine. It starts again ahead of what was sent after it, at once should the machine be
-   * linked already, so none of those runs first.
+   * for the machine. So is one whose bot's settings changed while it waited for its program's
+   * update, to begin on what they are now. It starts again ahead of what was sent after it, at once
+   * unless its machine isn't linked, so none of those runs first.
    */
   "turn.requeue"(state, command) {
     const turn = state.turn(text(command, "turnId") ?? "");
-    if (turn?.status !== "running" || turn.worksOn === undefined || turn.stopRequested) {
-      return NOTHING;
-    }
+    if (turn?.status !== "running" || turn.stopRequested) return NOTHING;
     if (state.attempt(turn.id)?.phase !== "claimed") return NOTHING;
     const { events, effects } = woken(
       state,

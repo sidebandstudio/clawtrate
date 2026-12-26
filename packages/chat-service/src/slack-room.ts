@@ -651,7 +651,7 @@ export class SlackRoom extends InstallationRoom {
     if (result === "waiting") return this.#showWaiting(link, spot, thread);
     // Settled in Clawtrate, and only a press lets the card itself say so (see "card-gone").
     if (
-      result === "duplicate" &&
+      (result === "duplicate" || result === "let-go") &&
       what.kind === "press" &&
       what.press !== "new-chat" &&
       spot.response

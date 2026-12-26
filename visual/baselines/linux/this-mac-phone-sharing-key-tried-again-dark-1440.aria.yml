@@ -33,7 +33,8 @@
   - text: Connect a phone or computer Makes a setup code to scan or copy.
   - button "Make a code"
   - heading "Sharing" [level=4]
-  - text: Not reachable on your Wi-Fi right now. Tried again, with the same result. Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
+  - text: Not reachable on your Wi-Fi right now.
+  - alert: Tried again, with the same result. Clawtrate can't read the key your devices check. Restart this computer first. If that doesn't help, make a new key; every device then has to be added again.
   - button "Try again"
   - button "Make a new key"
   - button "Turn off sharing…"

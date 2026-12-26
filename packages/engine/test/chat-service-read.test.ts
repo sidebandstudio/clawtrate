@@ -55,11 +55,15 @@ const context = (given: string | undefined) =>
 type Says = Said | Promise<Said> | (() => Said);
 /** A linked channel whose bot may read, unless `on` is false, and says each of `says` in turn. */
 async function reading({
+  ahead = 0,
   on = true,
   ...over
-}: { on?: boolean } & Pick<NonNullable<Parameters<typeof chatEngine>[1]>, "google"> = {}) {
+}: { ahead?: number; on?: boolean } & Pick<
+  NonNullable<Parameters<typeof chatEngine>[1]>,
+  "google"
+> = {}) {
   const service = await chatService();
-  Object.assign(service, { canRead: true, placeName: "general", messages: () => READ });
+  Object.assign(service, { ahead, canRead: true, placeName: "general", messages: () => READ });
   const says: Says[] = [];
   const given: string[] = [];
   const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
@@ -117,6 +121,14 @@ const held = (service: ChatStandIn) => {
   onTestFinished(() => resolve(READ));
   return () => resolve(READ);
 };
+
+it("#5841: a channel is read up to the question by Slack's own time, on a computer whose clock is behind", async () => {
+  const ahead = 90_000;
+  const { asks, engine, linkId, service } = await reading({ ahead });
+  const sentAt = engine.clock.now() + ahead;
+  await asks([ASKS.channel, "Violet."], { sentAt });
+  expect(service.reads()).toMatchObject([{ linkId, before: (sentAt / 1000).toFixed(6) }]);
+});
 
 it("#4187: a question that needs the channel is answered after one read of it, as one run", async () => {
   const { asks, engine, given, linkId, service } = await reading();
