@@ -2197,7 +2197,7 @@ export function Chat({
     const last = runningWords(task, transcript, bot.name, fresh, redact);
     body = (
       <View>
-        <Empty title={W.waitingTitle} body={W.waitingBody} />
+        <Empty title={machine ? `Waiting for ${machine}` : W.waitingTitle} body={W.waitingBody} />
         {last && (
           <RowView
             row={redactRow({ kind: "running", id: "running", ...last }, redact)}

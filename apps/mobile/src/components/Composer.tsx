@@ -52,6 +52,7 @@ import {
   isStopNow,
   parseThreadLinkMarkdown,
   sameStamp,
+  takenBackSend,
   THREAD_LINK_WORDS,
   unansweredSend,
   withThreadLinks,
@@ -99,6 +100,7 @@ import {
   tasksRefusal,
 } from "../../../../packages/ui/src/menu-rows.ts";
 import {
+  backTitle,
   COMPOSER_WORDS as W,
   composerView,
   draftExcerpt,
@@ -280,6 +282,8 @@ export type ComposerNotice = {
   title: string;
   reason: string;
   answer?: { id: string; words: string };
+  /** Of the person's own doing (`takenBackSend`): a plain note, not an error. */
+  quiet?: true;
 };
 
 export function Composer({
@@ -1126,11 +1130,13 @@ export function Composer({
         if (replyTo && chosen) latest.current.onReply?.(replyTo, chosen);
         // Behind one that came back, they follow its words, and its notice says why.
         if (!(error instanceof CameBack)) {
-          if (mounted.current)
+          const quiet = takenBackSend(error);
+          if (mounted.current && !quiet)
             void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
           setNotice({
-            title: taskKey ? W.notSent : W.notStarted,
+            title: backTitle(error, taskKey ? W.notSent : W.notStarted),
             reason: refusalWords(error, redact),
+            ...(quiet && { quiet }),
           });
         }
       }
@@ -1248,9 +1254,14 @@ export function Composer({
       // Not asked of the gateway: back first in the field. Refused, they already are.
       else if (!held.tracked()) {
         held.back();
-        if (mounted.current)
+        const quiet = takenBackSend(error);
+        if (mounted.current && !quiet)
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
-        setNotice({ title: M.notStarted, reason: refusalWords(error, redact) });
+        setNotice({
+          title: backTitle(error, M.notStarted),
+          reason: refusalWords(error, redact),
+          ...(quiet && { quiet }),
+        });
       } else {
         // Its answer didn't come: core checks whether it was made, and the words wait with it, so
         // the line says where they are until it knows (`checking`). Forgotten or dropped since,
@@ -1467,7 +1478,8 @@ export function Composer({
                   flexDirection: "row",
                   alignItems: "flex-start",
                   gap: S["space-2"],
-                  backgroundColor: c["danger-soft"],
+                  backgroundColor:
+                    each.id === "composer" && notice?.quiet ? c["bg-inset"] : c["danger-soft"],
                   borderRadius: S["radius-md"],
                   padding: S["space-3"],
                 }}
