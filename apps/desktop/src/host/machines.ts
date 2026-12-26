@@ -2085,6 +2085,10 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     machine.checkOpen = false;
     machine.keyAsked = 0;
     machine.endAsked = 0;
+    // Its engine ended the session before, so takes nothing more of it: what it holds now says
+    // whether a message still without an answer came (#5762). Another engine can't say.
+    if (machine.revoked && !another && last?.connection.gatewayId === engineId)
+      before.client?.replacedBy(next.holds);
     machine.client = next;
     machine.forward = held;
     // Listened to only now it is the machine's: one that dropped while that was written is said here.
