@@ -1029,7 +1029,7 @@ export function createToolEndpoint(options: ToolEndpointOptions): ToolEndpoint {
           heldToWords(tool, grant.taskId, turnId);
           // From here the call is for one account and the same days, also while a card waits.
           if (grant.work) closedToUnnamed(tool, input, call);
-          input = withTimes(tool.name, withAccount(tool.name, input, call));
+          input = withAccount(tool.name, input, call);
           if (grant.work) {
             await allowedAccounts(tool, input, call, () => {
               heldToWork();
