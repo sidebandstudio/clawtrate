@@ -128,7 +128,7 @@ export async function allowedAccounts(
   if (sends && card()?.status !== "answered" && card()?.status !== "skipped") return;
   if (card() === undefined) {
     // What the call itself has wrong, a yes can't mend.
-    if (tool.refusal?.(input as never, context) !== undefined) return;
+    if (tool.refusal?.(input as never, context) === "") return;
     // The account as the record names it, never as the bot wrote it.
     const { name, named, service } = record.view((state) => ({
       name: state.bot(botId)?.name ?? "Your bot",
