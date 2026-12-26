@@ -39,6 +39,7 @@ import {
 } from "../src/memory/index.ts";
 import type { MemorySource } from "../src/wire/frames.ts";
 import { recordPath, testRecord } from "./helpers.ts";
+import { checkEditedNotes } from "./memory-home.ts";
 
 /** A program holding a notes file open can keep the system from removing it. */
 const held = vi.hoisted(() => ({ path: undefined as string | undefined }));
@@ -379,6 +380,17 @@ describe("memory edge cases", () => {
       expect(restarted.memoryRows().files()).not.toContain(`bot/${id}/memory/tasks/${TASK}.md`);
     },
   );
+
+  it("#6130: a same-size edit to held notes survives restart with the modification time restored", async () => {
+    await checkEditedNotes(async (path, remove) => {
+      held.path = path;
+      try {
+        await remove();
+      } finally {
+        held.path = undefined;
+      }
+    });
+  });
 
   it("#6130: an outside edit after deletion but before the engine handles the event stays", () => {
     const { place, record, botsRoot, id } = setUp();
