@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createSendsGoing } from "../../../apps/desktop/src/main/sends-going.ts";
 import { bot, engine, peer, until, type Peer } from "../../engine-client/test/engine.ts";
 import type { Composer, Notice } from "../src/Composer.tsx";
-import { act, bridgeFor, create, setUpRailWorld, waitUntil } from "./rail-harness.ts";
+import { act, bridgeFor, create, setUpRailWorld, textOf, waitUntil } from "./rail-harness.ts";
 
 setUpRailWorld();
 /** The browser's storage: what outlives the app. */
@@ -59,6 +59,7 @@ async function start(me: Peer) {
   vi.stubGlobal("navigator", { platform, userAgent, language, languages, locks });
   const { BridgeProvider } = await import("../src/bridge.tsx");
   const { Composer: Box } = await import("../src/Composer.tsx");
+  const { MessageProvider, ThreadView } = await import("../src/Messages.tsx");
   const { ThreadLinksContext } = await import("../src/ThreadLink.tsx");
   const { readDraft } = await import("../src/kept-drafts.ts");
   let quits = false;
@@ -107,9 +108,37 @@ async function start(me: Peer) {
       leave: () => act(() => tree.unmount()),
     };
   }
+  /** The thread of the message `messageId` in a chat that is open. */
+  async function thread(botId: string, key: string, messageId: string) {
+    const draftKey = JSON.stringify([gateway, botId, key, messageId]);
+    const transcript = me.client.state.transcripts[key]!;
+    const may = { canOperate: true, connected: true, openThread: none, announce: none };
+    const env = { taskKey: key, transcript, botName: "Ada", ...may };
+    const view = createElement(ThreadView, { draftKey, messageId, onClose: none });
+    const children = createElement(MessageProvider, { env, children: view });
+    let tree!: ReturnType<typeof create>;
+    await act(
+      async () => void (tree = create(createElement(BridgeProvider, { bridge, children }))),
+    );
+    type Field = { onChange(event: unknown): void; onKeyDown(event: unknown): void };
+    const field = () =>
+      tree.root.findAllByProps({ "data-testid": "thread-input" })[0]!.props as unknown as Field;
+    return {
+      words: () => readDraft(draftKey),
+      says: () => tree.root.findAllByProps({ className: "thread-error" }).map(textOf),
+      async send(text: string) {
+        await act(() => field().onChange({ target: { value: text } }));
+        const event = { key: "Enter", preventDefault: none, nativeEvent: {} };
+        await act(async () => field().onKeyDown(event));
+        await waitUntil(() => asked(me, text), `${text} on its way`);
+      },
+      leave: () => act(() => tree.unmount()),
+    };
+  }
   return {
     said,
     chat,
+    thread,
     going,
     /** As `before-quit` does: marked first, then its connections end, while the page still stands. */
     async quit() {
@@ -201,4 +230,58 @@ it("#5864: messages in two chats, on their way as the app quits with an engine t
   await waitUntil(() => sendings().length === 0, "its answer");
   await fernsNow.leave();
   // The app's page is loaded twice, which a busy machine takes its time for.
+}, 40_000);
+
+it("#5864: a reply in a thread and a message, both on their way at the same quit, are each back in their own box", async () => {
+  const line = { dead: false };
+  const first = await engine([[], [], []]);
+  const me = await peer(first.address, { withhold: () => line.dead });
+  const ada = await bot(me, "Ada");
+  const { key } = await me.apply({ type: "newTask", botId: ada, label: "Beds" });
+  const app = await start(me);
+  const beds = await app.chat(ada, key);
+  await beds.send("Which beds are dry?");
+  await waitUntil(() => sendings().length === 0 && inChat(me, key).length === 1, "it in its chat");
+  const root = me.client.record(key)!.messages.find(({ role }) => role === "person")!.id;
+  line.dead = true;
+  await beds.send("Water the beds");
+  const replies = await app.thread(ada, key, root);
+  await replies.send("All four of them");
+  expect(beds.words() + replies.words()).toBe("");
+  expect(sendings()).toHaveLength(2);
+  await app.quit();
+  expect(app.said).toEqual([]);
+  expect(replies.says()).toEqual([]);
+  expect(sendings()).toHaveLength(2);
+  await replies.leave();
+  await beds.leave();
+  await first.close();
+
+  const next = await engine([[], [], [], []], { home: first.home });
+  const later = await peer(next.address);
+  await until(later.client, (state) => state.tasksByBot[ada]?.length);
+  const again = await start(later);
+  const bedsNow = await again.chat(ada, key);
+  await waitUntil(() => sendings().length === 1, "the message");
+  expect(bedsNow.words()).toBe("Water the beds");
+  const repliesNow = await again.thread(ada, key, root);
+  await waitUntil(() => sendings().length === 0, "the reply");
+  expect(repliesNow.words()).toBe("All four of them");
+  expect(bedsNow.words()).toBe("Water the beds");
+  const why = "This message wasn't sent. Clawtrate closed before it went out. It's back here.";
+  expect(repliesNow.says()).toEqual([why]);
+  expect(asked(later, "Water the beds") || asked(later, "All four of them")).toBe(false);
+
+  // Sent again by the person, it is there once, as the reply it was.
+  await repliesNow.send("All four of them");
+  await waitUntil(() => inChat(later, key).length === 2, "the reply in its chat");
+  expect(later.client.record(key)!.messages.filter(({ role }) => role === "person")).toMatchObject([
+    { id: root },
+    { text: "All four of them", replyTo: { messageId: root } },
+  ]);
+  await waitUntil(() => sendings().length === 0, "its answer");
+  expect(repliesNow.words()).toBe("");
+  expect(repliesNow.says()).toEqual([]);
+  await repliesNow.leave();
+  await bedsNow.leave();
 }, 40_000);

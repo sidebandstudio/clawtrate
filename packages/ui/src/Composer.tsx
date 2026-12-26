@@ -494,9 +494,10 @@ export function fieldEscape(
 }
 
 const STILL_IN_COMPOSER = "This message is still in the composer.";
-const UNCONFIRMED = "Couldn't confirm this message.";
+export const UNCONFIRMED = "Couldn't confirm this message.";
+export const TAKEN_BACK = "Message taken back.";
 /** A message on its way as the app ended, back in its box (`kept-sends.ts`). */
-const CAME_BACK = {
+export const CAME_BACK = {
   "not-sent": {
     title: "This message wasn't sent.",
     reason: "Clawtrate closed before it went out. It's back here.",
@@ -2190,7 +2191,7 @@ export function Composer({
           title: unsureSend(error)
             ? UNCONFIRMED
             : takenBackSend(error)
-              ? "Message taken back."
+              ? TAKEN_BACK
               : how === "new-task"
                 ? "Couldn't start a new task."
                 : "Couldn't send this message.",
