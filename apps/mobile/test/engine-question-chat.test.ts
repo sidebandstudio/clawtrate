@@ -1,7 +1,6 @@
 // A bot's question card in a task's chat on iPhone on the engine (#57, #54), rendered over a real
 // engine in this process whose agent answers your first message and asks in your second's turn
-// (fixtures/engine-chat.ts): the
-// composer takes the app's appearance and follows it; a hold on
+// (fixtures/engine-chat.ts): a hold on
 // the bot's message above the card offers that message's actions and leaves the card as it is;
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
@@ -355,12 +354,9 @@ describe("a bot's question card in a chat on the engine", () => {
   });
 
   it("F-704 F-303: Own answer and Answer focus the one composer, which sends to the question", async () => {
-    const { chat, renderer, appearance, runtime, transcript } = await asked();
+    const { chat, renderer, runtime, transcript } = await asked();
     const field = () => one(renderer, "composer-field").props;
     expect(field().placeholder).toBe("Your answer");
-    expect(field().keyboardAppearance).toBe("light");
-    await appearance("dark");
-    expect(field().keyboardAppearance).toBe("dark");
     expect(renderer.root.findAll((node) => node.type === ("TextInput" as never))).toHaveLength(1);
     // With the keyboard down the card shows the question: no bar says it twice (#2805).
     expect(all(renderer, "answer-bar")).toHaveLength(0);

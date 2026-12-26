@@ -72,7 +72,7 @@ export function DeleteBotSheet({
    */
   onStack?: { short: () => void };
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const stack = stacked(useWindowDimensions().fontScale);
   const insets = useScreenInsets();
@@ -327,7 +327,6 @@ export function DeleteBotSheet({
                   autoCapitalize="none"
                   autoCorrect={false}
                   spellCheck={false}
-                  keyboardAppearance={scheme}
                   style={{
                     minHeight: S["tap-min"],
                     paddingHorizontal: S["space-3"],

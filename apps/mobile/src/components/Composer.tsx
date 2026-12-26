@@ -1712,7 +1712,6 @@ export function Composer({
             // Return, on the screen's keyboard or a hardware one, adds a line.
             submitBehavior="newline"
             autoFocus={autoFocus}
-            keyboardAppearance={scheme}
             onFocus={() => {
               setFocused(true);
               // A tucked draft that was sent is over: the next one starts open.

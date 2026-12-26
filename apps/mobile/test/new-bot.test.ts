@@ -509,7 +509,6 @@ describe("New bot on iPhone", () => {
         (node) => typeof node.type === "string" && node.props.testID === "job",
       );
       expect(input.props).toMatchObject({
-        keyboardAppearance: scheme,
         returnKeyType: "done",
         submitBehavior: "blurAndSubmit",
         style: { backgroundColor: theme.c["bg-inset"], color: theme.c.text },
