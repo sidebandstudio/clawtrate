@@ -53,6 +53,7 @@ export function DescribeTeam({
   /** Opens that bot's chat with the description, empty where none was given. */
   onAsk: (botId: string, goal: string) => void;
 }) {
+  const [exampleOnly, setExampleOnly] = useState(false);
   const id = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const key = JSON.stringify(["describe-team", gatewayId]);
@@ -65,6 +66,7 @@ export function DescribeTeam({
     onClose();
   });
   const bot = bots.find((each) => each.id === chosen) ?? bots[0]!;
+  const beforeExample = goal && !exampleOnly ? `${goal}\n\n` : "";
   return (
     <Dialog
       kind="copy"
@@ -117,7 +119,10 @@ export function DescribeTeam({
               value={goal}
               maxLength={MAX_CHARS}
               placeholder={W.hint}
-              onChange={(event) => setGoal(event.target.value)}
+              onChange={(event) => {
+                setExampleOnly(false);
+                setGoal(event.target.value);
+              }}
             />
           </label>
           <div className="sp-team-examples">
@@ -127,8 +132,10 @@ export function DescribeTeam({
                 type="button"
                 className="button"
                 data-size="sm"
+                disabled={beforeExample.length + words.length > MAX_CHARS}
                 onClick={() => {
-                  setGoal(words);
+                  setExampleOnly(beforeExample === "");
+                  setGoal(beforeExample + words);
                   field.current?.focus();
                 }}
               >
