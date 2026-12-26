@@ -405,8 +405,12 @@ let committedPage: {
   /** What a restart would lose of it: no update installs by itself (`IdleFacts.unsent`). */
   unsent: boolean | number;
 } | null = null;
-/** Documents the top frame has committed: a page that reloaded or was replaced is a new one. */
-let pageCommits = 0;
+/**
+ * Documents each web contents' top frame has committed: a page that reloaded or was replaced is a
+ * new one. Another window's page, such as the small one of a long start, says nothing of it.
+ */
+const pageCommits = new WeakMap<WebContents, number>();
+const commitsOf = (contents: WebContents) => pageCommits.get(contents) ?? 0;
 // Commands in transit from the previous chat must never follow a change of focus.
 function originOf({ botHomeId, connection }: ClawtrateState) {
   return JSON.stringify([botHomeId, connection.gatewayId, connection.target, connection.hello]);
@@ -417,17 +421,19 @@ const lastSentState = new WeakMap<WebContents, ClawtrateState>();
 
 /** Follow what a web contents' top frame commits, for `fromAppPage`. */
 function trackPage(contents: WebContents): void {
+  /** The app's page is gone: its wait for a yes ends, as Cancel ends it. No other page has one. */
+  const gone = () => {
+    if (committedPage?.contents === contents) engine?.setup.leave();
+  };
   contents.on("did-navigate", (_event, url) => {
-    pageCommits += 1;
+    pageCommits.set(contents, commitsOf(contents) + 1);
     google.check();
-    // The page that waited for a yes is gone: its wait ends, as Cancel ends it.
-    engine?.setup.leave();
+    gone();
     lastSentState.delete(contents);
     if (documentUrl(url) === APP_DOCUMENT && APP_DOCUMENT !== null)
       committedPage = { contents, frame: contents.mainFrame, computerKeys: false, unsent: false };
     else if (committedPage?.contents === contents) committedPage = null;
   });
-  const gone = () => engine?.setup.leave();
   contents.on("render-process-gone", gone);
   contents.on("destroyed", gone);
 }
@@ -489,8 +495,8 @@ const keyAsks = speechKeyAsks({
  * leaves, and before its answer goes back.
  */
 function stillAppPage(event: Pick<IpcMainInvokeEvent, "sender" | "senderFrame">): () => boolean {
-  const commits = pageCommits;
-  return () => pageCommits === commits && fromAppPage(event);
+  const commits = commitsOf(event.sender);
+  return () => commitsOf(event.sender) === commits && fromAppPage(event);
 }
 
 /**
@@ -765,12 +771,12 @@ function followMenuKeys(win: BrowserWindow): void {
     const page = { sender: contents, senderFrame: contents.mainFrame };
     if (!fromAppPage(page)) return fallback();
 
-    const commits = pageCommits;
+    const commits = commitsOf(contents);
     const open = (point?: unknown) => {
       if (pending !== timer) return;
       clearTimeout(timer);
       pending = undefined;
-      if (commits !== pageCommits || win.isDestroyed() || !fromAppPage(page)) return;
+      if (commits !== commitsOf(contents) || win.isDestroyed() || !fromAppPage(page)) return;
       const at = menuAt(point, contents.getZoomFactor(), win.getContentBounds());
       if (at) menu.popup({ window: win, ...at });
       else fallback();
@@ -1455,12 +1461,12 @@ async function startInterface(): Promise<void> {
   ipcMain.handle(
     "clawtrate:hello",
     async (event): Promise<{ info: HostInfo; state: ClawtrateState; origin: string }> => {
-      const page = pageCommits;
+      const page = commitsOf(event.sender);
       await ready.promise;
       const { client, info } = engine!;
       const state = client.state;
       // A second read mustn't swallow changes still waiting for the window's next batch.
-      if (page === pageCommits && !lastSentState.has(event.sender))
+      if (page === commitsOf(event.sender) && !lastSentState.has(event.sender))
         lastSentState.set(event.sender, state);
       return { info, state, origin: originOf(state) };
     },
