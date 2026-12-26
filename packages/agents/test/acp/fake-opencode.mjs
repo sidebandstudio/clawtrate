@@ -30,7 +30,12 @@ const say = (text) =>
 let status = {};
 let folder;
 // As OpenCode, it is gone at once when its input closes, whatever it was still doing.
-if (!env.FAKE_DEAF || env.FAKE_DEAF === "cancel") process.stdin.on("end", () => process.exit(0));
+// With `FAKE_PUTS_AWAY` it first takes that many milliseconds, as another program does.
+if (!env.FAKE_DEAF || env.FAKE_DEAF === "cancel")
+  process.stdin.on("end", () => {
+    if (env.FAKE_PUTS_AWAY) setTimeout(() => process.exit(0), Number(env.FAKE_PUTS_AWAY));
+    else process.exit(0);
+  });
 if (env.FAKE_PID) appendFileSync(env.FAKE_PID, `${process.pid}\n`);
 /** Whether its conversation was deleted. */
 let deleted = env.FAKE_DELETED !== undefined;

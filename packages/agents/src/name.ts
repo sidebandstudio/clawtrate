@@ -63,8 +63,13 @@ export function stopThenKill(child: {
   }, STOP_KILL_MS).unref();
 }
 
-/** How long the system's own tool has to list or end a program's tree. */
-const TREE_TOOL_MS = 500;
+/** How long `ps` has to list the programs that run. */
+const LIST_MS = 500;
+/**
+ * How long Windows' `taskkill` has to end a program's tree. Cut off, it leaves what the program
+ * started running, so it has the time it can need on a busy computer.
+ */
+const TASKKILL_MS = 5_000;
 
 /**
  * Ends `child` and every program it started, at once: ending it alone leaves those running.
@@ -81,16 +86,16 @@ export function endTree(child: {
   if (!running()) return;
   // One that never started has no number, and nothing under it.
   if (pid === undefined) return void child.kill("SIGKILL");
-  const options = { timeout: TREE_TOOL_MS, windowsHide: true };
   if (process.platform === "win32") {
     const taskkill = join(process.env.SystemRoot ?? "", "System32", "taskkill.exe");
     if (!isAbsolute(taskkill)) return void child.kill("SIGKILL");
+    const options = { timeout: TASKKILL_MS, windowsHide: true };
     execFile(taskkill, ["/PID", String(pid), "/T", "/F"], options, () => {
       if (running()) child.kill("SIGKILL");
     });
     return;
   }
-  execFile("ps", ["-A", "-o", "pid=,ppid="], options, (_, listed) => {
+  execFile("ps", ["-A", "-o", "pid=,ppid="], { timeout: LIST_MS }, (_, listed) => {
     if (!running()) return;
     const programs = [...listed.matchAll(/^ *(\d+) +(\d+) *$/gmu)].map(([, id, by]) => ({
       id: Number(id),

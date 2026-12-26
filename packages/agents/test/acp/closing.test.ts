@@ -2,7 +2,7 @@
 // child process, with a command that has a program of its own. opencode.windows.test.ts has the
 // same on Windows.
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -27,7 +27,12 @@ const TELLS = `data:text/javascript,${encodeURIComponent(
  * A bot in the middle of a command, or idle. A `deaf` one hears nothing: no cancel, no stop, no
  * closed input. With "cancel" it doesn't hear that alone.
  */
-async function bot(deaf: boolean | "cancel", clock?: Clock, text = "runs a command") {
+async function bot(
+  deaf: boolean | "cancel",
+  clock?: Clock,
+  text = "runs a command",
+  more: Record<string, string> = {},
+) {
   const root = tempDir("closing-");
   const commands = () => numbersIn(join(root, "commands"));
   let pid = 0;
@@ -53,6 +58,7 @@ async function bot(deaf: boolean | "cancel", clock?: Clock, text = "runs a comma
       FAKE_PID: join(root, "pid"),
       ENDED: join(root, "ended"),
       ...(deaf && { FAKE_DEAF: String(deaf) }),
+      ...more,
     },
     model: "local/small",
   });
@@ -91,12 +97,43 @@ describe("#3024: closing a session of OpenCode", () => {
     expect(ended()).toBe("0");
   });
 
+  it("#3024: leaves one that needs 1.5 seconds to put its things away to finish", async () => {
+    const { session, heard, pid, ended } = await bot(false, undefined, "hi", {
+      FAKE_PUTS_AWAY: "1500",
+    });
+    await heard.ended("t1");
+    await session.close();
+    await gone([pid]);
+    expect(ended()).toBe("0");
+  });
+
   it("#3024: ends those that hear nothing within the limit, each with its command, several at once", async () => {
     const bots = await Promise.all([bot(true), bot(true), bot(true)]);
     const began = performance.now();
     await Promise.all(bots.map(({ session }) => session.close()));
     expect(performance.now() - began).toBeLessThan(CLOSED_EXIT_MS);
     await gone(bots.flatMap(({ pid, commands }) => [pid, ...commands()]));
+  }, 20_000);
+
+  it("#3024: on Windows, a close doesn't wait for a slow taskkill, which still ends the command", async () => {
+    const { session, pid, commands } = await bot(true);
+    // Windows' own tool, made up: it takes 4 seconds, then ends the program and its command.
+    const root = tempDir("taskkill-");
+    mkdirSync(join(root, "System32"));
+    const text = `#!/bin/sh\nsleep 4\nkill -9 "$2" ${commands().join(" ")}\n`;
+    writeFileSync(join(root, "System32", "taskkill.exe"), text, { mode: 0o700 });
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    vi.stubEnv("SystemRoot", root);
+    Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+    onTestFinished(() => {
+      Object.defineProperty(process, "platform", platform);
+      vi.unstubAllEnvs();
+    });
+    const began = performance.now();
+    await session.close();
+    expect(performance.now() - began).toBeLessThan(CLOSED_EXIT_MS + 1_000);
+    expect(running(pid)).toBe(true);
+    await gone([pid, ...commands()]);
   }, 20_000);
 
   it("#3024: ends one that never answered a Stop while its command can still be found", async () => {

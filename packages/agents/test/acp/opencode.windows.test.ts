@@ -2,6 +2,7 @@
 // itself under the program's name, where a script loaded before anything else runs a made-up
 // OpenCode in it. No real OpenCode, npm or account is there. Every case runs on Windows, and none
 // anywhere else; finding it on made-up files is checked in ../windows-find.test.ts.
+import { spawn } from "node:child_process";
 import {
   copyFileSync,
   existsSync,
@@ -14,7 +15,7 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFailed, onTestFinished, vi } from "vitest";
 import { AcpAdapter } from "../../src/acp/adapter.ts";
 import { findAcpProgram } from "../../src/acp/launch.ts";
 import { OPENCODE } from "../../src/acp/opencode.ts";
@@ -45,6 +46,26 @@ if (env.STAND_IN_STAYS) setInterval(() => {}, 60_000);
 await import(env.STAND_IN_OPENCODE);
 await new Promise(() => {});
 `;
+
+/**
+ * Starts programs as the app does, and writes down what became of each: its command, its exit, a
+ * start that failed and its error output. A case that fails prints that.
+ */
+function watched(): typeof spawn {
+  const began = performance.now();
+  const seen: string[] = [];
+  const note = (what: string) => seen.push(`${Math.round(performance.now() - began)} ms: ${what}`);
+  onTestFailed(() => console.error(["What became of OpenCode:", ...seen].join("\n")));
+  return ((command: string, args: string[], options: object) => {
+    note(`starts ${[command, ...args].join(" ")}`);
+    // Its error output is read here; the app itself lets it go.
+    const child = spawn(command, args, { ...options, stdio: "pipe" });
+    child.on("error", (error) => note(`could not be started or ended: ${error.message}`));
+    child.on("exit", (code, signal) => note(`exited with ${code ?? signal}`));
+    child.stderr.on("data", (chunk) => note(`error output: ${chunk}`));
+    return child;
+  }) as typeof spawn;
+}
 
 type Start = { pid: number; ppid: number; profile?: string };
 
@@ -92,14 +113,18 @@ function installed() {
       await vi.waitFor(() => expect(running(pid)).toBe(false), 10_000);
     }
   });
+  const spawning = watched();
   const open = async (more: Record<string, string>, clock?: ManualClock) => {
-    // With a `start` of the test's own the program isn't asked for its version, which Node
-    // would answer with its own.
-    const start = (launch: Parameters<typeof spawnCodex>[0]) => spawnCodex(launch);
+    // The adapter looks for no program when a test gives it a `start`: this is the one it finds in
+    // the app. With a `start` it also isn't asked for its version, which Node would answer with
+    // its own.
+    const programPath = await findAcpProgram(OPENCODE, env);
+    if (programPath === undefined) throw new Error("The made-up OpenCode was not found");
     const adapter = new AcpAdapter({
       agent: OPENCODE,
       version: "1",
-      start,
+      programPath,
+      start: (launch) => spawnCodex(launch, spawning),
       ...(clock && { clock }),
     });
     const session = await adapter.openSession({
@@ -129,8 +154,9 @@ describe.runIf(process.platform === "win32")(
         expect(starts()).toEqual([{ pid: expect.any(Number), ppid: process.pid }]);
         await session.close();
         expect(running(starts()[0]!.pid)).toBe(false);
-        // Windows removes no folder a running program is in.
-        rmSync(bot, { recursive: true });
+        // Windows removes no folder a running program is in. It tries for a second, as a virus
+        // scanner can be looking at it.
+        rmSync(bot, { recursive: true, maxRetries: 4, retryDelay: 100 });
         expect(existsSync(bot)).toBe(false);
       },
       CASE_MS,
@@ -161,7 +187,8 @@ describe.runIf(process.platform === "win32")(
       "#3024: closing in the middle of a command: an OpenCode %s",
       async (_, more) => {
         const { starts, commands, open } = installed();
-        const { session } = await open(more);
+        // On this clock the close waits for the program's end, however slow the computer is.
+        const { session } = await open(more, new ManualClock());
         await session.startTurn({ turnId: "t1", text: "runs a command", files: [] });
         await vi.waitFor(() => expect(commands()).toHaveLength(2), 20_000);
         await session.close();

@@ -12,8 +12,8 @@ export interface CodexProcess {
   stop(): void;
   /**
    * Lets it end by itself: its input closes once `done` settles, as a program that ends at that
-   * could leave what it is still ending. It has `LEAVE_MS` in all, and `INPUT_CLOSED_MS` after its
-   * input closed; then it is ended with every program it started.
+   * could leave what it is still ending. It has `LEAVE_MS` in all, to put its things away too; then
+   * it is ended with every program it started.
    */
   leave?(done?: Promise<unknown>): void;
   /** Each JSON line of its error output, for a launch that has it read (`CodexLaunch.traces`). */
@@ -66,8 +66,6 @@ export const OUTPUT_CLOSE_WAIT_MS = 2_000;
 
 /** How long a program that is let go has to end by itself (`CodexProcess.leave`). */
 export const LEAVE_MS = 2_000;
-/** How long of that it has at most once its input has closed. */
-const INPUT_CLOSED_MS = 1_000;
 
 export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSpawn): CodexProcess {
   const child = spawn(launch.command, [...launch.args], {
@@ -204,12 +202,8 @@ export function spawnCodex(launch: CodexLaunch, spawn: typeof nodeSpawn = nodeSp
       if (exited || stopped) return;
       if (ended) return reportEnd();
       stopped = true;
-      const endWithin = (ms: number) => void setTimeout(() => endTree(child), ms).unref();
-      endWithin(LEAVE_MS);
-      const closeInput = () => {
-        child.stdin.end();
-        endWithin(INPUT_CLOSED_MS);
-      };
+      setTimeout(() => endTree(child), LEAVE_MS).unref();
+      const closeInput = () => void child.stdin.end();
       done.then(closeInput, closeInput);
     },
     stop() {
