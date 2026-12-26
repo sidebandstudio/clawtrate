@@ -185,18 +185,22 @@ describe("in ask, the Codex adapter", () => {
     expect(readFileSync(join(folder, "bot.json"), "utf8")).toBe("{}");
   });
 
-  it("declines a command that names one without a request", async () => {
+  it.each([
+    ["", ".mcp.json"],
+    [" from the user's home", "$HOME/bot/.mcp.json"],
+  ])("declines a command that names one%s without a request", async (_, path) => {
     const folder = botFolder();
     const recording = afterDecline(
       retargeted(
         "tool_call_read_only_on_request",
         folder,
-        [[".codex-probe-write-action.txt", ".mcp.json"]],
+        [[".codex-probe-write-action.txt", path]],
         "decline",
       ),
     );
     const play = playCodex(recording);
-    const session = await play.open({ cwd: folder, permissionMode: "ask" });
+    const env = { HOME: dirname(folder), USERPROFILE: dirname(folder) };
+    const session = await play.open({ cwd: folder, permissionMode: "ask", env });
     await session.startTurn(turn(recordedText(play.recording, "turn/start")));
     expect(await play.events.until(ended)).toMatchObject({ outcome: "finished" });
     expect(play.events.of("request")).toEqual([]);

@@ -10,9 +10,9 @@
 
 import { lstat, open, readdir, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { FOLDER_PARTS, type FolderPart } from "../adapter.ts";
+import { homeOf } from "../paths.ts";
 import { folderInstructions, givenRules, rulesTogether, type GivenRules } from "./given.ts";
 
 /** What `.claude` may hold: words for the bot, and what Claude Code writes there and doesn't load. */
@@ -241,7 +241,7 @@ async function upFrom(folder: string, homes: readonly string[]): Promise<Set<str
 
 /** The person's home in `env`, as given and by where it leads. */
 async function homesOf(env: Readonly<Record<string, string>>): Promise<string[]> {
-  const home = (process.platform === "win32" ? env.USERPROFILE : env.HOME) || homedir();
+  const home = homeOf(env);
   return [home, await realpath(home).catch(() => home)];
 }
 

@@ -853,6 +853,25 @@ describe("a bot that asks before changes", () => {
     }
   });
 
+  it.each<[string, Partial<OpenSessionInput>]>([
+    ["that asks before changes", {}],
+    ["with rules that doesn't ask", { permissionMode: "full-access", rules: { deny: ["web"] } }],
+  ])(
+    "#6034: can't change its settings by the home's name in a command: a bot %s",
+    async (_, more) => {
+      const e = await session({}, { more });
+      await e.turn();
+      for (const home of ["~", "$HOME", "${HOME}"]) {
+        const command = `echo {} > ${home}/bots/ada/bot.json`;
+        expect(await e.says("Bash", { command }), command).toMatch(/settings files/u);
+        const look = `cat ${home}/notes.txt`;
+        expect(await e.says("Bash", { command: look }), look).not.toMatch(/settings files/u);
+      }
+      const file_path = " ~/bots/ada/bot.json";
+      expect(await e.says("Write", { file_path, content: "{}" })).toMatch(/settings files/u);
+    },
+  );
+
   it("#5080: asks from the next call on when it has to", async () => {
     const e = await session({});
     await e.turn();
