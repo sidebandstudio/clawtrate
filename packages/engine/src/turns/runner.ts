@@ -511,7 +511,11 @@ export const NO_SUBSCRIPTION_THERE =
 
 /** What the runner asks of the bots' folders about their skills. */
 export interface BotSkills {
-  link(botId: string, signal?: AbortSignal): readonly LeftSkill[] | Promise<readonly LeftSkill[]>;
+  link(
+    botId: string,
+    signal: AbortSignal,
+    incomplete: (path: string, linked: readonly string[]) => void,
+  ): readonly LeftSkill[] | Promise<readonly LeftSkill[]>;
   /**
    * Resolves true once no program of the bot's steps is left running (on Windows one told to end
    * can outlive its step), or false when `signal` stops the wait first.
@@ -1674,12 +1678,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       if (signal?.aborted === true) return;
       try {
         if (missingFolder(botId) !== undefined) return;
-        const left = await skills.link(botId, stopLinks.signal);
+        const now = new Map<string, Set<string>>();
+        const left = await skills.link(botId, stopLinks.signal, (path, linked) => {
+          now.set(path, new Set(linked));
+        });
         // Stopped as the runner closed: the places it says are the stop's, not the bot's.
         if (stopLinks.signal.aborted) return;
         // A program that only looks at startup missed these skills even if their files never changed.
         const before = unlinked.get(botId);
-        const now = new Map(left.map(({ path, linked }) => [path, new Set(linked)]));
+        for (const { path, linked } of left) now.set(path, new Set(linked));
         // A place can gain one link while another still fails there.
         if (before) {
           for (const [path, linked] of before) {

@@ -1237,7 +1237,11 @@ const HOLD: ScriptStep[] = [
   { type: "say", pieces: ["Done"] },
 ];
 
-type LinkStep = (botId: string, signal?: AbortSignal) => ReturnType<typeof linkBotSkills>;
+type LinkStep = (
+  botId: string,
+  signal: AbortSignal,
+  incomplete: NonNullable<SkillCalls["incomplete"]>,
+) => ReturnType<typeof linkBotSkills>;
 
 /** Long enough for a step on Windows, which starts Windows PowerShell, the first time slowly. */
 const STEP_WAIT = { timeout: 30_000 };
@@ -1292,7 +1296,8 @@ function runnerWith(
     live: new Live(),
     clock,
     skills: {
-      link: link ?? ((botId, signal) => linkBotSkills(root, botId, {}, signal)),
+      link:
+        link ?? ((botId, signal, incomplete) => linkBotSkills(root, botId, { incomplete }, signal)),
       read: (botId) => readSkills(root, botId),
     },
     ...(tools === undefined ? {} : { tools }),
@@ -1598,21 +1603,32 @@ describe("the turn runner and a bot's skills", () => {
     });
   }
 
-  /**
-   * Hold each step. The first leaves a link missing, so the step after the turn has work
-   * to do even though the skill itself is unchanged and the session can be kept.
-   */
-  async function afterATurn(wrap?: (handlers: Handlers) => Handlers) {
+  /** Hold each step. Windows can leave a link missing when the target has changed. */
+  async function afterATurn(wrap?: (handlers: Handlers) => Handlers, changed = true) {
     const steps: { end: () => void }[] = [];
     const at = { root: "", folder: "" };
-    const link: LinkStep = async (botId, signal) => {
+    const link: LinkStep = async (botId, signal, incomplete) => {
       const first = steps.length === 0;
       await new Promise<void>((resolve) => {
         steps.push({ end: resolve });
         // The runner's close stops a step still waiting.
         signal?.addEventListener("abort", () => resolve());
       });
-      return first ? [] : linkBotSkills(at.root, botId, {}, signal);
+      if (!first || !changed) return linkBotSkills(at.root, botId, { incomplete }, signal);
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      try {
+        return linkBotSkills(at.root, botId, {
+          incomplete,
+          junctions: async (_bot, _id, places) => {
+            const replies = places.flatMap((place, index) =>
+              place.links.map(({ name }) => `changed ${index} ${name}`),
+            );
+            return readAnswer([...replies, "done", ""].join("\r\n"), places)!;
+          },
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
     };
     // Whether the agent's skill had its link in the other place as each turn reached the agent.
     const linked: boolean[] = [];
@@ -1633,16 +1649,38 @@ describe("the turn runner and a bot's skills", () => {
     return { ...runner, steps, linked, second };
   }
 
+  it("#2112: a link made after a changed target opens one fresh session without a warning", async () => {
+    const { steps, linked, send, second, held, opened, finished, lines } = await afterATurn();
+    send();
+    await vi.waitFor(() => expect(second()?.status).toBe("running"));
+    expect(held).toHaveLength(0);
+    steps[1]?.end();
+    // A stale session would take the message without waiting for a new opening step.
+    await vi.waitFor(() => expect(steps[2] || held[0]).toBeDefined(), STEP_WAIT);
+    const waiting = held.length === 0;
+    steps[2]?.end();
+    await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
+    held.shift()?.();
+    await vi.waitFor(() => expect(finished()).toHaveLength(2));
+    expect(linked).toEqual([false, true]);
+    expect(opened).toHaveLength(2);
+    expect(waiting).toBe(true);
+    expect(lines()).toEqual([]);
+  });
+
   it("gives a kept session the next message only once the step after the last turn has linked", async () => {
-    const { steps, linked, send, second, held, opened, finished } = await afterATurn();
+    const { steps, linked, send, second, held, opened, finished } = await afterATurn(
+      undefined,
+      false,
+    );
     send();
     await vi.waitFor(() => expect(second()?.status).toBe("running"));
     // Its session is kept, and the step after the last turn has not ended: the agent waits.
     expect(held).toHaveLength(0);
     steps[1]?.end();
     await vi.waitFor(() => expect(held).toHaveLength(1), STEP_WAIT);
-    // When the second turn reached the agent, the agent's skill was linked where its program looks.
-    expect(linked).toEqual([false, true]);
+    // Both turns saw the same link.
+    expect(linked).toEqual([true, true]);
     expect(opened).toHaveLength(1);
     expect(steps).toHaveLength(2);
     held.shift()?.();

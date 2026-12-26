@@ -79,6 +79,8 @@ export interface LeftSkill {
  * `signal` stops.
  */
 export interface SkillCalls {
+  /** A changed junction target leaves a place incomplete without a warning for the person. */
+  incomplete?(path: string, linked: readonly string[]): void;
   link: (target: string, path: string) => void;
   list: (path: string, max: number) => string[];
   junctions: (
@@ -542,6 +544,9 @@ async function makePlanned(
     }
     if (result === undefined || result.stopped) {
       left.push(placeLeft(top.path, each.place, [...each.linked, ...(result?.made ?? [])]));
+    } else if (result.made.length + result.taken.length < each.lacking.links.length) {
+      // The helper answered every request. Any link neither made nor taken had a changed target.
+      calls.incomplete?.(each.place.join("/"), [...each.linked, ...result.made]);
     }
   });
 }
