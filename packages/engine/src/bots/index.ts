@@ -16,7 +16,7 @@ import {
   type Stats,
 } from "node:fs";
 import { opendir } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { pathFacts, type PathFacts } from "@clawtrate/agents";
 import {
   AGENTS,
@@ -70,7 +70,12 @@ import {
   type ReadResult,
 } from "./files.ts";
 import { canReceive, receiveFiles, type ReceivedFile } from "./received.ts";
-import { JUNCTIONS_END_WAIT_MS, JUNCTIONS_TIMEOUT_MS, junctionsEnded } from "./junctions.ts";
+import {
+  JUNCTIONS_END_WAIT_MS,
+  JUNCTIONS_TIMEOUT_MS,
+  junctionsEnded,
+  makeJunctions,
+} from "./junctions.ts";
 import {
   agentSkillFiles,
   isEngineSkillEntry,
@@ -96,6 +101,7 @@ import {
   type FolderEntry,
   type MemoryScope,
 } from "../wire/frames.ts";
+import { readSkills, skillMarks, skillsChanged, type SkillMarks } from "./learned.ts";
 import { trashFolder, type FolderGone, type TrashPlace } from "./trash.ts";
 import {
   readGivenFiles,
@@ -1274,6 +1280,10 @@ export function listBotFiles(root: string, id: string): BotFileEntry[] {
   });
 }
 
+// A slow helper may outlive its answer. Only removal still needs to wait for its exit.
+const delayedLinks = new Map<string, SkillMarks>();
+const LINK_RETRY_MS = 10 * 60_000;
+
 /**
  * Before a session of the bot opens and after each of its turns: the links its skills need where
  * its agent's program looks, `.claude/skills/` and `.agents/skills/` (see skills.ts). Makes folders
@@ -1289,10 +1299,32 @@ export async function linkBotSkills(
 ): Promise<LeftSkill[]> {
   // A settings or library edit may already be making these links. A turn waits for
   // its helper before listing the skills, up to the helper's normal time limit.
-  if (process.platform === "win32" && signal !== undefined) {
-    const limit = AbortSignal.timeout(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
-    await junctionsEnded(join(root, id), AbortSignal.any([signal, limit]));
-    if (signal.aborted) return [];
+  if (process.platform === "win32") {
+    const key = resolve(root, id).toLowerCase();
+    if (signal !== undefined && !delayedLinks.has(key)) {
+      const limit = AbortSignal.timeout(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
+      await junctionsEnded(join(root, id), AbortSignal.any([signal, limit]));
+      if (signal.aborted) return [];
+    }
+    // Only read the marks if there are links to make. A partial run can have made some
+    // of them, so compare the skills themselves, not the list of links still missing.
+    if (calls?.junctions === undefined) {
+      calls = {
+        ...calls,
+        junctions: async (bot, seen, places, stop) => {
+          const marks = skillMarks(readSkills(root, id));
+          const delayed = delayedLinks.get(key);
+          if (delayed && !skillsChanged(delayed, marks)) return [];
+          delayedLinks.delete(key);
+          return makeJunctions(bot, seen, places, stop, () => {
+            delayedLinks.set(key, marks);
+            setTimeout(() => {
+              if (delayedLinks.get(key) === marks) delayedLinks.delete(key);
+            }, LINK_RETRY_MS).unref();
+          });
+        },
+      };
+    }
   }
   try {
     return await linkNow(root, id, calls, signal);

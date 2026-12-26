@@ -18,7 +18,7 @@ import {
   type Lacking,
   makeJunctions,
 } from "../../src/bots/junctions.ts";
-import { scanPlaces } from "../../src/bots/scan.ts";
+import { SCAN_TIMEOUT_MS, scanPlaces } from "../../src/bots/scan.ts";
 import {
   addSkillFile,
   botCallers,
@@ -27,9 +27,11 @@ import {
   checkBots,
   createBot,
   createBotResolver,
+  createCheckInScheduler,
   createTurnRunner,
   EngineClosingError,
   linkBotSkills,
+  recheckFolder,
   Live,
 } from "../../src/index.ts";
 import { createTask, recordPath, sendMessage, taskIdOf, testRecord } from "../helpers.ts";
@@ -175,7 +177,7 @@ describe("the program that makes a bot's skill junctions", () => {
     },
   );
 
-  it("takes its answer when every link has its outcome", async () => {
+  it("#2112: takes its answer when every link has its outcome", async () => {
     const run = makeJunctions(botFolder(), ID, [PLACE]);
     await answer(last(), ["made 0 alpha", "taken 0 beta", "done"]);
     expect(await run).toEqual([{ made: ["alpha"], taken: ["beta"], stopped: false }]);
@@ -269,7 +271,7 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(await run).toEqual([{ made: [name], taken: [], stopped: false }]);
   });
 
-  it("hands the program each link's target as seen, each folder from the bot's down, and takes changed for one", async () => {
+  it("#2112: hands the program each link's target as seen, each folder from the bot's down, and takes changed for one", async () => {
     const other: Lacking = {
       parts: [".agents", "skills"],
       seen: [null, null],
@@ -299,14 +301,99 @@ describe("the program that makes a bot's skill junctions", () => {
   });
 
   for (const lines of [["done"], ["made 0 alpha", "done"]]) {
-    it(`answers the place as stopped when the program says only ${lines.join(", ")}`, async () => {
+    it(`#2112: answers the place as stopped when the program says only ${lines.join(", ")}`, async () => {
       const run = makeJunctions(botFolder(), ID, [PLACE]);
       await answer(last(), lines);
       expect(await run).toEqual([STOPPED]);
     });
   }
 
-  it("lets a run past its time go after a bounded wait, and starts none in its folder until it ends", async () => {
+  it.each(["ten minutes", "a skill change"])(
+    "#2112: after a timeout only this bot avoids another wait until %s",
+    async (until) => {
+      const root = tempDir("junction-delay-");
+      for (const id of ["one", "two"]) {
+        createBot(root, { id, name: id, agent: "codex" });
+        addSkillFile(root, id, ["skills", "alpha", "SKILL.md"], Buffer.from("# Alpha"));
+      }
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      onTestFinished(() => {
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+      });
+      const first = linkBotSkills(root, "one");
+      const slow = last();
+      vi.advanceTimersByTime(JUNCTIONS_TIMEOUT_MS + JUNCTIONS_END_WAIT_MS);
+      const left = await first;
+      expect(left).toHaveLength(2);
+      const turn = linkBotSkills(root, "one", {}, new AbortController().signal);
+      expect(await settled(turn)).toBe(true);
+      expect(await turn).toEqual(left);
+      end(slow);
+      const count = programs().length;
+      const other = linkBotSkills(root, "two");
+      expect(programs()).toHaveLength(count + 1);
+      await answer(last(), ["made 0 alpha", "made 1 alpha", "done"]);
+      expect(await other).toEqual([]);
+      vi.advanceTimersByTime(9 * 60_000);
+      const edit = linkBotSkills(root, "one");
+      expect(programs()).toHaveLength(count + 1);
+      expect(await edit).toEqual(left);
+      if (until === "ten minutes") vi.advanceTimersByTime(60_000);
+      else addSkillFile(root, "one", ["skills", "alpha", "guide.md"], Buffer.from("New"));
+      const next = linkBotSkills(root, "one");
+      expect(programs()).toHaveLength(count + 2);
+      await answer(last(), ["made 0 alpha", "made 1 alpha", "done"]);
+      expect(await next).toEqual([]);
+    },
+  );
+
+  it("#2112: a one-time routine stays due without repeating a timed-out scan each tick", async () => {
+    const botsRoot = tempDir("junction-once-");
+    const record = testRecord(recordPath(), { botsRoot });
+    const botId = "bot-1";
+    const clock = manualClock();
+    const schedule = { kind: "once", at: 3_600_000 };
+    const payload = { botId, name: "Once", text: "Plan the day.", schedule };
+    const created = record.commit({ id: "once", kind: "checkin.create", payload, at: 0 });
+    expect(created.receipt.error).toBeNull();
+    record.commit({ id: "missing", kind: "bot.folder", payload: { botId, missing: true }, at: 1 });
+    createBot(botsRoot, { id: botId, name: "Bot", agent: "codex", at: 0 });
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    onTestFinished(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+    const scheduler = createCheckInScheduler({
+      record,
+      clock,
+      recheckBot: (id, signal) => recheckFolder(record, botsRoot, id, signal),
+    });
+    const due = () => record.readers()["checkins.due"]!({ now: clock.now() });
+    const count = programs().length;
+    clock.advance(schedule.at);
+    scheduler.tick();
+    expect(programs()).toHaveLength(count + 1);
+    vi.advanceTimersByTime(SCAN_TIMEOUT_MS);
+    expect(last().told).toBe(1);
+    end(last());
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    clock.advance(5000);
+    scheduler.tick();
+    expect(due()).toMatchObject({ value: [{ botId }] });
+    expect(programs()).toHaveLength(count + 1);
+    clock.advance(10 * 60_000);
+    scheduler.tick();
+    expect(programs()).toHaveLength(count + 2);
+    await answer(last(), ["place 0 none", "place 1 none", "done"]);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(due()).toMatchObject({ value: [] });
+    expect(scheduler.lastError).toBeUndefined();
+  });
+
+  it("#2112: lets a run past its time go after a bounded wait, and starts none in its folder until it ends", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const bot = botFolder();
@@ -340,7 +427,7 @@ describe("the program that makes a bot's skill junctions", () => {
     expect((await again)[0]?.stopped).toBe(false);
   });
 
-  it("lets a run its step stopped go after a bounded wait, and what waits for its end stops with its signal", async () => {
+  it("#2112: lets a run its step stopped go after a bounded wait, and what waits for its end stops with its signal", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const bot = botFolder();
@@ -361,7 +448,7 @@ describe("the program that makes a bot's skill junctions", () => {
     expect(await junctionsEnded(bot)).toBe(true);
   });
 
-  it("closes a bot only once its run has ended, and lets the wait go when the engine closes", async () => {
+  it("#2112: closes a bot only once its run has ended, and lets the wait go when the engine closes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     onTestFinished(() => void vi.useRealTimers());
     const parent = tempDir("junction-bots-");

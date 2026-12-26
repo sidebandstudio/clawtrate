@@ -58,6 +58,7 @@ export function createCheckInScheduler(options: {
   let lastError: unknown;
 
   const checking = new Map<string, AbortController>();
+  const retry = new Map<string, number>();
 
   const fire = (due: Due[], now: number): number => {
     let sent = 0;
@@ -100,12 +101,18 @@ export function createCheckInScheduler(options: {
 
   const tick = (): number => {
     const now = clock.now();
+    for (const [slot, at] of retry) if (now >= at) retry.delete(slot);
     const answer = record.readers()["checkins.due"]?.({ now });
     const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
     let sent = 0;
     for (const item of due) {
       const { botId } = item;
       if (checking.has(botId)) continue;
+      // A one-time routine stays due while its folder is missing. Don't start another
+      // Windows scan every five seconds for the same slot. Check again can still recover it.
+      const slot = fireCommandId(item.id, item.nextRunAt);
+      if (retry.has(slot) && record.view((s) => s.bot(botId)?.failure === "missing")) continue;
+      retry.delete(slot);
       try {
         const scan = new AbortController();
         const checked = recheckBot?.(botId, scan.signal);
@@ -120,7 +127,14 @@ export function createCheckInScheduler(options: {
             if (scan.signal.aborted) return;
             checking.delete(botId);
             const ready = due.filter((each) => each.botId === botId);
-            fire(ready, clock.now());
+            const at = clock.now();
+            fire(ready, at);
+            if (record.view((s) => s.bot(botId)?.failure === "missing")) {
+              for (const each of ready) {
+                if (record.view((s) => s.checkIn(each.id)?.schedule.kind === "once"))
+                  retry.set(fireCommandId(each.id, each.nextRunAt), at + 10 * 60_000);
+              }
+            }
           })
           .catch((error: unknown) => {
             if (scan.signal.aborted) return;
@@ -171,6 +185,7 @@ export function createCheckInScheduler(options: {
       cancel = undefined;
       for (const scan of checking.values()) scan.abort();
       checking.clear();
+      retry.clear();
     },
     get lastError() {
       return lastError;
