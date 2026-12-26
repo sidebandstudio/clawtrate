@@ -72,6 +72,29 @@ describe("a connected service's row", () => {
     );
   });
 
+  it("#1903: a failed service call uses the tool's display name only at the start of its summary", () => {
+    const service = { name: "shelf", tool: "get_note" };
+    const error = "get_note: run get_note again.";
+    const failed = call(service, "failed", error);
+    const line = lineOf(failed);
+    expect(line.detail).toBe("get note: run get_note again.");
+    expect(line.title).toContain(line.detail);
+    expect(line.spoken).toContain(line.detail);
+    expect(readableOf(failed).block?.text).toBe(error);
+    expect(failed.text).toBe(error);
+    for (const other of [
+      "get_notes failed.",
+      "get_note_by_id failed.",
+      "get_note-v2 failed.",
+      "get_note.v2 failed.",
+      "get_note/path failed.",
+      "Get_note failed.",
+      "Couldn't run get_note.",
+    ]) {
+      expect(lineOf(call(service, "failed", other)).detail).toBe(other);
+    }
+  });
+
   it("#5725: a long address keeps its end on the line, and is longer once opened", () => {
     const address = `note://${"long/".repeat(30)}last.md`;
     const read = call({ name: "shelf", address }, "completed");

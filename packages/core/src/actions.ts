@@ -1921,6 +1921,13 @@ function wordsOf(call: ActionCall, kind: ActionKind, ctx: ReadingContext): Words
 /** A service's tool by its own name, with only its underscores and hyphens as spaces. */
 const serviceTool = (tool: string): string => tool.replace(/[_-]+/g, " ").trim() || tool;
 
+/** A service may start its error with the tool it called. Leave longer names and paths alone. */
+function serviceFailure(reason: string, tool: string | undefined): string {
+  if (!tool || !reason.startsWith(tool)) return reason;
+  const rest = reason.slice(tool.length);
+  return /^(?:$|[\s:;,!?()]|\.(?:\s|$))/u.test(rest) ? serviceTool(tool) + rest : reason;
+}
+
 /** What a line on a phone holds: a longer address is cut in the middle, so its end stays readable. */
 const LINE_ADDRESS_CHARS = 36;
 
@@ -2212,8 +2219,9 @@ export function lineOf(given: ActionCall, ctx: ReadingContext = EMPTY_CTX): Acti
     // A failure's detail is what went wrong, never a count from a result it did not give.
     // A line holds 120 characters of it; a longer reason ends with an ellipsis, and is kept whole.
     const whole = reasonOf(call) || textReason(call.text);
-    const reason = whole.length > 120 ? `${whole.slice(0, 119).trimEnd()}…` : whole;
-    if (reason !== whole) uncut = whole;
+    const summary = serviceFailure(whole, call.service?.tool);
+    const reason = summary.length > 120 ? `${summary.slice(0, 119).trimEnd()}…` : summary;
+    if (reason !== summary) uncut = whole;
     detail = reason || (info.kind === "command" ? detail : "");
     mono = info.kind === "command" && !reason;
     // The gateway's code, not its words, says why: nothing it has can drive a screen (#1780).
