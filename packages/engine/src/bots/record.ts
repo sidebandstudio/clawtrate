@@ -4,6 +4,7 @@
 // catches the file up, writing the bot as the row has it when it runs; a failed write never changes
 // the row. A new bot is `creating` until its folder is made, a new name or picture shows once it is
 // written, and a change to `bot.json` is counted in `pending` until it is written.
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { isDeepStrictEqual } from "node:util";
@@ -39,6 +40,7 @@ import { settingKey, settingWritten } from "../setting-written.ts";
 import { asksFirstWritten } from "./ask-first.ts";
 import { readMeta, writeMeta } from "../schema.ts";
 import { stmt } from "../statements.ts";
+import { chatRevision } from "../tasks/delete-review.ts";
 import { mainTaskCreated } from "../tasks/main.ts";
 import type {
   Command,
@@ -102,7 +104,7 @@ import {
 } from "../wire/frames.ts";
 import { asMessage, BotError, isDeviceName } from "./files.ts";
 import { checkInstructions, checkSoul, SOUL_IS_JOB } from "./index.ts";
-import { REPORT_ID_PREFIX } from "../worker.ts";
+import { REPORT_ID_PREFIX, reportCommandId } from "../worker.ts";
 import { shownList, type KeptModel } from "../agents/models.ts";
 import {
   forgetGoogleRead,
@@ -239,6 +241,10 @@ export interface BotView {
   arrivingFrom(id: string): string | undefined;
   /** Whether file work queued for the bot has not settled yet. */
   botWorkWaiting(id: string): boolean;
+  /** One confirmation for the bot and every chat that would go with it. */
+  botDeleteRevision(bot: BotRow): string;
+  /** Whether this file operation removed the bot that is still put away. */
+  removedBy(id: string, effectId: string): boolean;
   /** The bots whose file work under way gives them a name: one put back, and one renamed. */
   botNamesComing(): { id: string; name: string }[];
   /** Whether a turn of one of the bot's tasks is queued or running. */
@@ -490,7 +496,11 @@ export const toShellBot = (row: BotRow): ShellBot => {
   };
 };
 
-export function botView(db: DatabaseSync, botsRoot?: string): BotView {
+export function botView(
+  db: DatabaseSync,
+  waiting: StateView["waitingMessages"],
+  botsRoot?: string,
+): BotView {
   /** The message whose line of `kind` is the change `changeId`, and when it was recorded. */
   const changeLine = (kind: string, changeId: string) => {
     // The change's own receipt says when it was recorded: receipts outlive pruned events.
@@ -513,6 +523,33 @@ export function botView(db: DatabaseSync, botsRoot?: string): BotView {
       return row === undefined ? undefined : toBot(row, botsRoot);
     },
     bots: () => listBotRows(db, botsRoot),
+    botDeleteRevision({ id, botSequence, createdAt, name, status }) {
+      const hash = createHash("sha256");
+      hash.update(JSON.stringify([id, botSequence, createdAt, name, status]));
+      // Include empty and settled chats too. Each contributes one fixed-size digest.
+      const chats = db.prepare("SELECT id, archived_at FROM tasks WHERE bot_id = ? ORDER BY id");
+      for (const task of chats.iterate(id)) {
+        const taskId = String(task.id);
+        const at = task.archived_at === null ? null : Number(task.archived_at);
+        hash.update(chatRevision(db, taskId, at, waiting(taskId)));
+      }
+      return hash.digest("hex");
+    },
+    removedBy(id, effectId) {
+      // A successful move names its bot on the report's receipt. Every removal and restore
+      // advances grant_since to its own sequence, even if the clock and folder name repeat.
+      return (
+        stmt(
+          db,
+          `SELECT 1 FROM bots b JOIN receipts r ON r.command_id = ?
+           JOIN effects e ON e.effect_id = ?
+           WHERE b.id = ? AND b.status = 'removed' AND e.kind = 'bot.remove'
+             AND e.status = 'succeeded'
+             AND r.kind = 'bot.settle' AND r.status = 'accepted'
+             AND json_extract(r.made_json, '$[0]') = b.id AND r.result_sequence >= b.grant_since`,
+        ).get(reportCommandId(effectId), effectId, id) !== undefined
+      );
+    },
     arrivingFrom(id) {
       const row = db.prepare(`SELECT source, ${ARRIVING} FROM bots WHERE id = ?`).get(id);
       if (row?.arriving !== 1) return undefined;
@@ -1078,6 +1115,9 @@ function settle(state: StateView, command: Command, newId: () => string): Decisi
   if (make !== undefined && state.message(make.messageId) !== undefined) {
     const undone = { kind: "bot.make.undone", taskId: make.taskId, payload: { makeId } };
     return { events: [{ kind: "bot.settled", payload: patch }, undone], effects: [] };
+  }
+  if (ok && work === "remove" && row.status !== "removed") {
+    return { events: [{ kind: "bot.settled", payload: patch }], effects: [], made: [botId] };
   }
   if (!ok || rename === undefined || bot === undefined) return settled(patch);
   // An undo cannot itself be undone; any other rename keeps the name it replaced.
@@ -1874,11 +1914,16 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.remove": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
+      const bot = state.bot(botId);
+      const { ifRevision } = command.payload;
+      if (ifRevision !== undefined && (!bot || ifRevision !== state.botDeleteRevision(bot))) {
+        return { refused: "This bot has new messages.", refusedKind: "bot-changed" };
+      }
       if (command.payload.stopWork === true) {
-        return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
+        return stoppingRemoval(state, bot, command.at, deletedBy(state, command));
       }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
-      return removal(state.bot(botId), command.at, deletedBy(state, command));
+      return removal(bot, command.at, deletedBy(state, command));
     }),
 
   "bot.restore": (state, command) => decide(() => restoration(state.bot(botIdOf(command)))),
@@ -1886,6 +1931,15 @@ export const BOT_DECIDERS: Record<string, Decider> = {
   "bot.purge": (state, command) =>
     decide(() => {
       const botId = botIdOf(command);
+      const { ifRemoval } = command.payload;
+      if (
+        ifRemoval !== undefined &&
+        (typeof ifRemoval !== "string" ||
+          !state.removedBy(botId, ifRemoval) ||
+          state.botWorkWaiting(botId))
+      ) {
+        return { refused: "This bot has new messages.", refusedKind: "bot-changed" };
+      }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",

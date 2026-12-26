@@ -3433,6 +3433,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       queueSends: true,
       ...(given.includes("operate") && { handTo: {} }),
       botTeams: { proposals: true, open: true },
+      botDeleteGuards: true,
       shellChanges: true,
       // A machine's own bots may be moved here on its link (`move.ts`), while this takes them.
       // One moved here keeps its weekly limit, and arrives with all that limits it.

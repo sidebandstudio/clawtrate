@@ -70,6 +70,7 @@ const kindOf = (kind: unknown): RefusalKind | undefined =>
   kind === "undo-blocked" ||
   kind === "undo-unfinished" ||
   kind === "undo-unknown" ||
+  kind === "bot-changed" ||
   kind === "group-unavailable"
     ? kind
     : undefined;
@@ -107,6 +108,7 @@ type Request = Extract<ClientFrame, { t: "command" | "read" | "call" }>;
 
 type Support = Pick<
   ConnectionState,
+  | "botDeleteGuards"
   | "replyQuotes"
   | "briefs"
   | "briefRoutines"
@@ -127,6 +129,8 @@ export function canRepeat(
   },
   now: Support,
 ): boolean {
+  if (kind === "bot.remove" && payload.ifRevision != null) return now.botDeleteGuards === true;
+  if (kind === "bot.purge" && payload.ifRemoval != null) return now.botDeleteGuards === true;
   // A message asked to wait would steer on an engine that ignores `queue`.
   if (kind === "message.send" && payload.queue === true && now.queueSends !== true) return false;
   if (kind === "message.send" && Array.isArray(payload.quotes) && payload.quotes.length)

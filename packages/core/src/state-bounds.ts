@@ -1623,6 +1623,7 @@ const connection = object<ConnectionState>()({
   replyQuotes: FLAG,
   pushKinds: FLAG,
   botTeams: FLAG,
+  botDeleteGuards: FLAG,
   botTeamProposals: FLAG,
   botTeamOpen: FLAG,
   routineRestore: FLAG,

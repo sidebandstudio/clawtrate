@@ -3489,6 +3489,7 @@ function deleteReview(value: unknown): BotDeleteReview {
   if (!Array.isArray(review.sharedWith) || review.sharedWith.length > MAX_SHARED_NAMES)
     throw new Error("invalid names");
   return {
+    ...(review.revision !== undefined && { revision: id(review.revision, "revision") }),
     nameDigest: nullable(review.nameDigest, (v) => {
       if (typeof v !== "string" || !/^[a-f0-9]{64}$/.test(v)) throw new Error("invalid name");
       return v;

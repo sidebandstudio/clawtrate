@@ -415,6 +415,13 @@ describe("Delete bot…: the result", () => {
     expect(gone).toMatchObject({ title: "Pip is no longer listed on this gateway", check: true });
   });
 
+  it("#5911: Delete bot asks again with the reason the chats were kept", () => {
+    const changed = { kind: "changed", reason: "messages", read: read() } as const;
+    expect(changedLine("Pip", changed, "this computer")).toBe("This bot has new messages.");
+    expect(resultView("Pip", changed, "this computer")).toBeNull();
+    expect(deletedOnClose(changed)).toBe(false);
+  });
+
   it("F-050 F-464: nothing sent says why, over the fresh read", () => {
     expect(
       changedLine("Pip", {

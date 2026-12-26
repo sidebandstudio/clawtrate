@@ -862,7 +862,7 @@ export function stateView(
     ...retryView(db),
     ...runLimitView(db),
     ...weekLimitView(db),
-    ...botView(db, botsRoot),
+    ...botView(db, turns.waitingMessages, botsRoot),
     ...makeView(db),
     ...botTeamView(db),
     ...botTeamChatView(db),

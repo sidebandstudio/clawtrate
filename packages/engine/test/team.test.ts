@@ -2159,6 +2159,7 @@ describe("#3617: what each role may ask for", () => {
       "bot.make.undo",
       "bot.update",
       "bot.picture",
+      "bot.delete.review",
       "bot.remove",
       "bot.restore",
       "bot.purge",

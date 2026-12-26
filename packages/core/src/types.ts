@@ -196,6 +196,8 @@ export type ConnectionState = {
   askFirst?: { tools: string[]; on: Record<string, string[]> };
   /** The engine keeps bot teams (its welcome's `botTeams`). False on an engine from before. */
   botTeams?: boolean;
+  /** The engine checks a bot's chats on removal and the removal receipt on purge. */
+  botDeleteGuards?: boolean;
   /**
    * The engine takes the proposal a bot team was saved from, and writes its receipt with the save
    * (its welcome's `botTeams.proposals`). False on an engine from before, which would make the team

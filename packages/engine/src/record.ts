@@ -118,6 +118,7 @@ const toReceipt = (row: Record<string, unknown>): Receipt => ({
     row.refused_kind === "undo-blocked" ||
     row.refused_kind === "undo-unfinished" ||
     row.refused_kind === "group-unavailable" ||
+    row.refused_kind === "bot-changed" ||
     row.refused_kind === "week-limit"
       ? row.refused_kind
       : null,
@@ -1008,8 +1009,15 @@ export class EngineRecord {
     if (command.kind === "mail.restarted") access.settleSends(db);
     markClientUse(db, command, events);
     for (const effect of decision.effects) {
-      if (effect.kind === "bot.remove") effect.payload.removedBy = command.deviceId ?? "owner";
-      enqueueEffect(db, this.#newId(), command.id, effect, command.at);
+      const effectId = this.#newId();
+      if (effect.kind === "bot.remove") {
+        effect.payload.removedBy = command.deviceId ?? "owner";
+        // A purge names this exact move, including when a lost answer is sent again.
+        if (command.kind === "bot.remove" && command.payload.ifRevision !== undefined) {
+          made.push(effectId);
+        }
+      }
+      enqueueEffect(db, effectId, command.id, effect, command.at);
     }
     settle.run(
       "accepted",

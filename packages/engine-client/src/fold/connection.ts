@@ -93,6 +93,7 @@ export function welcomed(
     replyQuotes: frame.replyQuotes === true,
     pushKinds: frame.pushKinds === true,
     botTeams: frame.botTeams !== undefined,
+    botDeleteGuards: frame.botDeleteGuards === true,
     botTeamProposals: frame.botTeams?.proposals === true,
     botTeamOpen: frame.botTeams?.open === true,
     routineRestore: frame.routineRestore === true,

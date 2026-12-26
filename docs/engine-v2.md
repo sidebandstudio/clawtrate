@@ -2156,6 +2156,8 @@ The `bot-made` line, "‹maker› made ‹bot›.", is said only once the new bo
 
 ### A bot removed while it works
 
+With `botDeleteGuards` in the welcome, Delete bot asks for `bot.delete.review` (scope `manage`) as the question opens. One read gives the bot's identity, the teams it leads and a revision covering the bot and all its chats, including settled ones. The app sends that revision as `ifRevision` on `bot.remove`. The engine checks it again in the write before stopping anything. A change leaves the bot and its work alone. The app reads again on `bot-changed` and asks for a new confirmation.
+
 `bot.remove` `{ botId }` (`manage`) refuses a bot with a turn queued or running: "That bot is working on a task. Stop it first." Import's Undo sends it this way, so it never removes a bot at work. With `stopWork: true` it first stops the bot's own queued and running turns, then removes the bot, all in one commit and after the `manage` check: each turn is stopped as `turn.stop` stops it, so a queued one is cancelled with its message, and the bot's sessions close before its folder moves, as `bot.make.undo` does. It never reaches the runs the bot's `message_bot` calls started. Those are other bots' turns and go on; an explicit `turn.stop` of the bot's turn still reaches them. An engine from before `stopWork` ignores it and refuses a bot at work, so nothing of another bot's is stopped. The app's Delete bot… (`deleteBot`) sends `stopWork: true`.
 
 ### A deleted bot put back
@@ -2181,6 +2183,8 @@ On an engine more people use, the owner is told once of each bot someone else de
 - A new bot that someone else took back (`bot.make.undo`) is among them.
 
 ### A bot deleted for good
+
+A guarded `bot.remove` returns the id of its folder move. The app sends it as `ifRemoval` on `bot.purge`. The engine checks that the move succeeded for this bot and that its receipt covers the current removal. Undo and another removal invalidate the first receipt, even at the same clock time. A pending restore also prevents the purge. Both checks survive event pruning. Older apps can still omit the guards. The app never repeats a guarded request on an engine that lacks the checks.
 
 `bot.purge` moves the removed bot's folder, which can hold the person's own files, into their Trash under the bot's id (`‹id› 2` and on when that name is taken, as Finder names them): on macOS into `~/.Trash` with one rename, on Linux into the freedesktop Trash at `$XDG_DATA_HOME/Trash` (`~/.local/share/Trash` by default) with its `.trashinfo`, only when its `files/` and `info/` are already there; on another system, with no Trash, or when the move fails, it deletes the folder, and `bot.purged` carries `folder`, `trash` or `deleted`, to say which (`bots/trash.ts`).
 

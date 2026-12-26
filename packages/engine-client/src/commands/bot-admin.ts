@@ -20,7 +20,7 @@ import type { BotTeamLeft, ShellBot } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { pictureUrl, type PictureRead } from "../pictures.ts";
-import { EngineRefusal } from "../requests.ts";
+import { EngineRefusal, type Committed } from "../requests.ts";
 import type { Handlers } from "../session.ts";
 import { heldTo, pictureOf, untilBot } from "./bots.ts";
 
@@ -87,12 +87,33 @@ function deleteRead(client: EngineClient, botId: string): BotDeleteRead {
   };
 }
 
-/** The same, with the bot teams it leads, which the engine is asked for. */
+/** The bot's teams and the revision that covers all its chats, from one read. */
 async function withTeams(client: EngineClient, read: BotDeleteRead): Promise<BotDeleteRead> {
-  if (!read.listed || client.state.connection.botTeams !== true) return read;
-  const { teams } = (await client.read("bot.teams", { botId: read.botId })) as {
-    teams: BotTeamLeft[];
-  };
+  if (!read.listed) return read;
+  const { botDeleteGuards, botTeams } = client.state.connection;
+  const { botId } = read;
+  let teams: BotTeamLeft[];
+  if (botDeleteGuards) {
+    const review = (await client.read("bot.delete.review", { botId })) as {
+      teams: BotTeamLeft[];
+      revision: string;
+      name: string;
+      createdAt: number;
+    } | null;
+    if (
+      !review ||
+      !review.revision ||
+      review.createdAt !== read.createdAt ||
+      nameDigestOf(review.name) !== read.nameDigest
+    ) {
+      throw new Error(CHANGED_WHILE_CHOOSING);
+    }
+    read = { ...read, revision: review.revision };
+    teams = review.teams;
+  } else if (botTeams) {
+    ({ teams } = (await client.read("bot.teams", { botId })) as { teams: BotTeamLeft[] });
+  } else return read;
+  heldTo(client, read.stamp);
   const leads = teams.filter((team) => team.leads);
   return { ...read, leads: leads.map(({ name, chats }) => ({ team: name, chats })) };
 }
@@ -133,15 +154,31 @@ async function removal(
   client: EngineClient,
   kind: "bot.remove" | "bot.purge",
   botId: string,
-): Promise<"done" | BotDeleteOutcome> {
+  guard: string | null,
+): Promise<Committed | BotDeleteOutcome> {
   try {
     // The engine stops the bot's own turns, then removes it; one before `stopWork` refuses a bot
     // at work instead, so nothing of another bot's is ever stopped.
-    await client.command(kind, kind === "bot.remove" ? { botId, stopWork: true } : { botId });
-    return "done";
+    // Null is ignored by an older engine. An upgrade in between must refuse that old review.
+    return await client.command(
+      kind,
+      kind === "bot.remove"
+        ? { botId, stopWork: true, ifRevision: guard }
+        : { botId, ifRemoval: guard },
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (error instanceof EngineRefusal) return { kind: "not-sent", message };
+    if (error instanceof EngineRefusal) {
+      if (error.kind === "bot-changed") {
+        const read = deleteRead(client, botId);
+        // Another removal can't confirm this one or clear the drafts of a restored bot.
+        if (kind === "bot.purge" && !read.listed) {
+          return { kind: "unconfirmed", message, deleteFiles: true, listed: null };
+        }
+        return changed(client, read.listed ? "messages" : "gone", read);
+      }
+      if (kind === "bot.remove") return { kind: "not-sent", message };
+    }
     return { kind: "unconfirmed", message, deleteFiles: kind === "bot.purge", listed: null };
   }
 }
@@ -162,9 +199,16 @@ export const BOT_ADMIN_COMMANDS = {
     if (!confirmMatches(command.typed, read.confirm))
       return { kind: "not-sent", message: NOT_CONFIRMED };
 
+    const revision = reviewed.revision ?? null;
+    if (revision !== null && !client.state.connection.botDeleteGuards) {
+      return { kind: "not-sent", message: CHANGED_WHILE_CHOOSING };
+    }
+    if (revision === null && client.state.connection.botDeleteGuards) {
+      return changed(client, "messages", read);
+    }
     const before = client.bot(botId)?.failure ?? null;
-    const removed = await removal(client, "bot.remove", botId);
-    if (removed !== "done") return removed;
+    const removed = await removal(client, "bot.remove", botId, revision);
+    if ("kind" in removed) return removed;
     const left = await untilBot(
       client,
       botId,
@@ -175,14 +219,22 @@ export const BOT_ADMIN_COMMANDS = {
       return { kind: "unconfirmed", message, deleteFiles, listed: true };
     }
     if (!deleteFiles) return answered(false, false);
+    const move = revision === null ? null : removed.made[0];
+    if (
+      !sameStamp(command.stamp, gatewayStamp(client.state.connection)) ||
+      (revision !== null && (!move || !client.state.connection.botDeleteGuards)) ||
+      (revision === null && client.state.connection.botDeleteGuards)
+    ) {
+      return { kind: "unconfirmed", message: CHANGED_WHILE_CHOOSING, deleteFiles, listed: null };
+    }
     // Where its folder went comes in `bot.purged`, before the shell that drops the bot.
     let folder: "trash" | "deleted" | undefined;
     const unpurged = client.onBotPurged((purged) => {
       if (purged.botId === botId) folder = purged.folder;
     });
     try {
-      const purged = await removal(client, "bot.purge", botId);
-      if (purged !== "done") return purged;
+      const purged = await removal(client, "bot.purge", botId, move ?? null);
+      if ("kind" in purged) return purged;
       const gone = await untilBot(
         client,
         botId,
