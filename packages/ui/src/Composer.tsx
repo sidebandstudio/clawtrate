@@ -2475,19 +2475,21 @@ export function Composer({
         (item) => isPersonsOwn(item, transcript.interSession) && returns(item.handedTo?.botId),
       );
       const wentTo = pending ? pending.handTo : item?.handedTo?.botId;
-      const last = (
+      const last =
         pending?.text ??
-        item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n")
-      )?.trim();
+        item?.blocks.flatMap((block) => (block.kind === "text" ? [block.text] : [])).join("\n") ??
+        "";
       const replies = pending ? pending.quotes : item?.quotes;
-      if (last || replies?.length) {
+      if (last.trim() || replies?.length) {
         event.preventDefault();
-        const back = recalled(last ?? "");
-        setText(back.words);
+        // Trailing whitespace can belong to a quoted table's last row.
+        const back = recalled(last);
+        const words = back.words.trim();
+        setText(words);
         setHandTo(wentTo === undefined ? null : goesBackTo(wentTo));
         bringBack(place, back.quotes, replies);
         const field = event.currentTarget;
-        const end = back.words.length;
+        const end = words.length;
         requestAnimationFrame(() => field.setSelectionRange(end, end));
         onAnnounce("Last message back in the field");
         return;
