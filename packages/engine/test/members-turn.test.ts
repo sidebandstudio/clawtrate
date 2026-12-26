@@ -768,6 +768,37 @@ describe("#3617: a message waits behind someone else's turn", () => {
 describe("#3617: a Member's answer to a bot's question", () => {
   const refused = { ok: false, reason: OWNERS_CHAT };
 
+  it.each([false, true])(
+    "#5890: a Member who can't start another run can close a question, but only the added Skip option can do that too (added: %s)",
+    async (skip) => {
+      const option = { id: "decline", label: "Skip", ...(skip && { skip: true as const }) };
+      const claude = playing(
+        [[[{ type: "ask", kind: "question", id: "q", prompt: "Which day?", options: [option] }]]],
+        { ownPermissions: true },
+      );
+      const e = await shared({ claude });
+      await e.send(e.me, "Plan the week");
+      const asks = await e.asked("q");
+      await e.engine.close();
+      const again = await e.enterAll();
+      await again.when((shown) => shown.turns[0]?.status === "stopped");
+      again.theirs(again.sam);
+      const answer = await again.answer(again.sam, asks, { optionId: "decline" });
+      if (skip) {
+        expect(answer).toMatchObject({ ok: true });
+      } else {
+        expect(answer).toMatchObject({ ok: false, reason: CANT_ASK });
+        expect(openIn(await again.when(() => true), "q")).toBeDefined();
+        const ids = { turnId: asks.turnId, requestId: asks.id };
+        expect(await command(again.sam, "request.skip", ids)).toMatchObject({ ok: true });
+      }
+      const shown = await again.when(() => true);
+      expect(shown.requests).toMatchObject([{ id: "q", status: "skipped" }]);
+      expect(shown.turns).toHaveLength(1);
+      expect(shown.messages).toHaveLength(1);
+    },
+  );
+
   it.each(["full", "ask"] as const)(
     "#3617: it is refused in the owner's chat, as a Manager's is, with the bot set to %s",
     async (permissions) => {

@@ -522,6 +522,13 @@ export interface TurnInput {
 
 export type RequestAnswer = { readonly optionId: string } | { readonly text: string };
 
+export interface RequestResponse {
+  readonly requestId: string;
+  readonly answer: RequestAnswer;
+  /** The person closed the card. An option named "decline" alone is still a choice. */
+  readonly skip?: true;
+}
+
 export interface AgentSession {
   /** A new listener first receives the session's current state. Returns the unsubscribe. */
   subscribe(listener: (event: AgentEvent) => void): () => void;
@@ -529,7 +536,7 @@ export interface AgentSession {
   /** Rejects when the adapter's capabilities say it cannot steer. */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void>;
+  respond(input: RequestResponse): Promise<void>;
   close(): Promise<void>;
   /**
    * Asks the running program for its plan's limits, sending nothing to a model. Undefined when it
@@ -643,6 +650,8 @@ export interface WorkItemEvent {
 export interface RequestOption {
   readonly id: string;
   readonly label: string;
+  /** The adapter added this option to close a question without an answer. */
+  readonly skip?: true;
 }
 
 /** `dismissed`: the turn ended before the request was answered. */
@@ -701,6 +710,10 @@ export interface RequestEvent {
   readonly ruleAsked?: true;
   /** A question the program says is answered with a secret, such as a key. */
   readonly secret?: true;
+  /** Whether the question accepts typed words. Omitted when the program takes them by default. */
+  readonly freeText?: boolean;
+  /** Questions in this turn that must be cancelled together share a form id. */
+  readonly formId?: string;
   /**
    * An approval its turn's end closed, so what it asked for never ran. None on one the program
    * took back itself: it may have settled that another way.

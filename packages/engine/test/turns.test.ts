@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import {
+  AcpAdapter,
+  OPENCODE,
   ScriptedAgent,
   type AgentAdapter,
   type AgentEvent,
   type ScriptStep,
 } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { ManualClock, ScriptedAcp } from "../../agents/test/acp/scripted.ts";
 import {
   createTurnRunner,
   Live,
@@ -518,6 +521,99 @@ describe("turns", () => {
       "Second",
     ]);
   });
+
+  it("#5890: after restart only a recorded restriction rules out a typed answer", async () => {
+    for (const detail of [{ freeText: false }, {}]) {
+      const path = recordPath();
+      const question = { type: "ask", kind: "question", prompt: "Go?", options: YES_NO } as const;
+      const before = engine(
+        new ScriptedAgent({ turns: [[{ ...question, id: "q", ...detail }]] }),
+        path,
+      );
+      const taskId = taskIdOf(createTask(before.record));
+      const waiting = asked(before.record, taskId);
+      const turnId = turnOf(send(before.record, taskId));
+      await waiting;
+      before.record.close();
+      const { record, worker } = engine(new ScriptedAgent({ turns: [[]] }), path);
+      const words = command(record, "request.answer", {
+        turnId,
+        requestId: "q",
+        answer: { text: "Later" },
+      });
+      if ("freeText" in detail) {
+        expect(words.receipt.error).toBe("That is not an answer to the question.");
+        answer(record, turnId, "q");
+      }
+      await worker.drain();
+      const given = "freeText" in detail ? { optionId: "yes" } : { text: "Later" };
+      expect(record.snapshot(taskId).requests).toMatchObject([
+        { status: "answered", answer: given },
+      ]);
+    }
+  });
+
+  it.each(["choices", "own words", "several parts"])(
+    "#5890: closing an OpenCode form with %s cancels it once and the next message starts",
+    async (kind) => {
+      const acp = new ScriptedAcp();
+      const adapter = new AcpAdapter({
+        agent: OPENCODE,
+        version: "1",
+        start: () => acp.process,
+        clock: new ManualClock(),
+      });
+      const { record, worker, handled } = engine({
+        kind: "scripted",
+        capabilities: () => adapter.capabilities(),
+        openSession: () =>
+          adapter.openSession({ cwd: "/work", instructions: "", env: {}, model: "local/small" }),
+      });
+      const taskId = taskIdOf(createTask(record));
+      const turnId = turnOf(send(record, taskId));
+      const first = await acp.next("session/prompt");
+      const option = { type: "string", title: "Color", oneOf: [{ const: "red", title: "Red" }] };
+      const own = { type: "string", description: "Type your own answer" };
+      const several = kind === "several parts";
+      const properties = {
+        q0: option,
+        ...(kind === "own words" && { q0_custom: own }),
+        ...(several && { q1: option, q2: option }),
+      };
+      const form = { mode: "form", requestedSchema: { type: "object", properties } };
+      const requestId = several ? "acp:11/2" : "acp:11";
+      const last = several ? "acp:11/3" : requestId;
+      const waiting = until(record, (e) => e.payload.requestId === last);
+      const result = acp.ask("elicitation/create", form, 11);
+      await waiting;
+      if (several) {
+        const given = handled("request.respond");
+        answer(record, turnId, "acp:11/1", "red");
+        await given;
+      }
+      send(record, taskId, "Then this");
+      const sent = handled("request.respond");
+      const skipped = command(record, "request.skip", { turnId, requestId });
+      expect(skipped.events.map((event) => event.payload.requestId)).toEqual(
+        several ? ["acp:11/2", "acp:11/3"] : [requestId],
+      );
+      await sent;
+      expect(acp.answered(11)).toBe(true);
+      expect((await result).result).toEqual({ action: "cancel" });
+      expect(record.snapshot(taskId).requests.map((request) => request.status)).toEqual(
+        several ? ["answered", "skipped", "skipped"] : ["skipped"],
+      );
+      first.answer({ stopReason: "end_turn" });
+      const next = await acp.next("session/prompt");
+      next.answer({ stopReason: "end_turn" });
+      await worker.drain();
+      expect(acp.sent.filter((frame) => frame.id === 11)).toHaveLength(1);
+      expect(record.snapshot(taskId).turns.map((turn) => turn.status)).toEqual([
+        "finished",
+        "finished",
+      ]);
+    },
+  );
 
   it("shows a work item and waits on a question; an answer or a skip carries the turn on", async () => {
     const agent = new ScriptedAgent({

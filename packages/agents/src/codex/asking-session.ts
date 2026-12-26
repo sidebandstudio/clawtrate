@@ -5,7 +5,7 @@
 import type {
   AgentEvent,
   AgentSession,
-  RequestAnswer,
+  RequestResponse,
   SessionEvent,
   SteerInput,
   TurnInput,
@@ -95,7 +95,7 @@ export class AskingSession implements AgentSession {
     else await this.#session.interruptTurn();
   }
 
-  respond(input: { readonly requestId: string; readonly answer: RequestAnswer }): Promise<void> {
+  respond(input: RequestResponse): Promise<void> {
     return this.#session.respond(input);
   }
 

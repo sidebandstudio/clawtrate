@@ -28,6 +28,7 @@ export class OpenAsks {
       prompt: part.prompt,
       options: part.options,
       status: "open",
+      ...(part.kind === "question" && { freeText: part.freeText }),
       ...(part.action === undefined ? {} : { action: part.action }),
       ...(part.secret && { secret: true as const }),
       ...(ask.itemId === undefined ? {} : { itemId: ask.itemId }),
@@ -41,20 +42,25 @@ export class OpenAsks {
   /** The answered event, and Codex's reply once the last part is answered. */
   answer(
     requestId: string,
-    answer: RequestAnswer,
+    answer: RequestAnswer | null,
   ): { readonly event: RequestEvent; readonly reply?: { id: RpcId; result: unknown } } {
     const asked = this.#byEvent.get(requestId);
     if (!asked) throw new Error(`no open request ${requestId}`);
     const index = asked.events.findIndex((event) => event.id === requestId);
     const part = asked.ask.parts[index]!;
     const fits =
-      "optionId" in answer
-        ? part.options.some((option) => option.id === answer.optionId)
-        : part.freeText;
+      answer === null
+        ? part.kind === "question"
+        : "optionId" in answer
+          ? part.options.some((option) => option.id === answer.optionId)
+          : part.freeText;
     if (!fits) throw new Error(`request ${requestId} does not take that answer`);
     this.#byEvent.delete(requestId);
     asked.answers[index] = answer;
-    const event: RequestEvent = { ...asked.events[index]!, status: "answered" };
+    const event: RequestEvent = {
+      ...asked.events[index]!,
+      status: answer === null ? "dismissed" : "answered",
+    };
     if (asked.answers.some((given) => given === undefined)) return { event };
     const result = asked.ask.reply(asked.answers as (RequestAnswer | null)[]);
     return { event, reply: { id: asked.rpcId, result } };
