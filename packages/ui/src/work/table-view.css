@@ -539,11 +539,11 @@
 }
 
 /* With no numeric column, give the message the space left below the table controls. */
-#work-tabpanel-files:not([hidden]):has(.reader-body:not([hidden]) > .table-reader > .chart-none) {
+#work-tabpanel-files:not([hidden]):has(.reader-body:not([hidden]) .table-reader > .chart-none) {
   display: grid;
   min-height: 100%;
 
-  & :is(.artifact-reader, .reader-body, .table-reader) {
+  & :is(.artifact-reader, .reader-body, .xlsx-panel, .table-reader) {
     display: flex;
     flex-direction: column;
     flex: 1 0 auto;
