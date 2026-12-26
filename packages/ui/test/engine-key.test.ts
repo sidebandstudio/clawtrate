@@ -538,9 +538,10 @@ describe("#5752: a key that can't be read is asked for once more before a new on
     };
     const phone = createElement(OtherPhone, { other: { name: "this Mac" }, ask: 0, onAsked() {} });
     const add = createElement(AddPage, { home: "this Mac", homeAtStart: "This Mac", onSsh() {} });
-    for (const [page, asks, answer] of [
-      [phone, "otherComputerPhoneCode", made],
-      [add, "workCode", code],
+    for (const [page, asks, answer, asking] of [
+      // The device's button keeps its words while it asks (#5146).
+      [phone, "otherComputerPhoneCode", made, "Try again"],
+      [add, "workCode", code, "Making a code…"],
     ] as const) {
       const second = later();
       await mount(page, { [asks]: [unreadable, second.promise, answer] }, background);
@@ -548,9 +549,9 @@ describe("#5752: a key that can't be read is asked for once more before a new on
       expect(alerts()).toEqual([KEY_UNREADABLE]);
       expect(choices()).toEqual(["*Try again", "Make a new key"]);
       await press("Try again");
-      expect(choices()).toEqual(["*Making a code…"]);
+      expect(choices()).toEqual([`*${asking}`]);
       expect(alerts()).toEqual([]);
-      await press("Making a code…");
+      await press(asking);
       await second.answer(unreadable);
       expect(asked).toEqual([asks, asks]);
       expect(alerts()).toEqual([AGAIN]);

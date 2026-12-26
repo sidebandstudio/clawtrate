@@ -2208,7 +2208,8 @@ export function OtherPhone({
   const noKey = typeof code === "object" && code?.kind === "no-key" ? code : null;
   // Its key is made again here: from the button that otherwise makes a code when it is gone, and
   // under Try again when it can't be read.
-  const makesKey = noKey !== null && makesKeyHere(bridge.info, connection, botHomes);
+  const keyHere = makesKeyHere(bridge.info, connection, botHomes);
+  const makesKey = noKey !== null && keyHere;
   const unreadable = makesKey && keyUnreadable(noKey);
   const main = useRef<HTMLButtonElement>(null);
   const noMark = typeof code === "object" && code?.kind === "no-mark" ? code : null;
@@ -2216,7 +2217,7 @@ export function OtherPhone({
   // What stopped the last ask on this Mac: the button says Try again until another answer comes.
   const [stop, setStop] = useState<Extract<
     OtherComputerPhoneCode,
-    { kind: "port-taken" | "no-network" }
+    { kind: "port-taken" | "no-network" | "no-key" }
   > | null>(null);
   // A code past its time is no use: Make a code takes its place.
   useEffect(() => {
@@ -2237,7 +2238,13 @@ export function OtherPhone({
     };
     bridge.invoke({ type: "otherComputerPhoneCode" }).then(
       (answer) => {
-        setStop(answer.kind === "port-taken" || answer.kind === "no-network" ? answer : null);
+        setStop(
+          answer.kind === "port-taken" ||
+            answer.kind === "no-network" ||
+            (keyHere && keyUnreadable(answer))
+            ? answer
+            : null,
+        );
         settled(
           answer.kind === "made" || answer.kind === "no-key" || answer.kind === "no-mark"
             ? askedAgain(noKey, answer)
@@ -2276,13 +2283,11 @@ export function OtherPhone({
               aria-disabled={code === "asking" || undefined}
               onClick={makesKey && !unreadable ? () => setAskingKey(true) : make}
             >
-              {code === "asking"
-                ? WIFI_WORDS.making
-                : makesKey && !unreadable
-                  ? KEY_WORDS.make
-                  : stop === null && !unreadable
-                    ? OTHER_WORDS.makeCode
-                    : WIFI_WORDS.tryAgain}
+              {makesKey && !unreadable
+                ? KEY_WORDS.make
+                : stop === null
+                  ? OTHER_WORDS.makeCode
+                  : WIFI_WORDS.tryAgain}
             </button>
           )}
         </div>
