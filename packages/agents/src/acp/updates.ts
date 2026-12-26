@@ -52,6 +52,12 @@ const READ_TITLE = "Read";
 /** A tool call's work item, by its turn and the agent's id for the call. */
 export const toolItemId = (turnId: string, callId: string): string => `${turnId}:tool:${callId}`;
 
+/** A step as it shows: the changes of one that failed were not made. */
+const asEnded = (item: WorkItemEvent): WorkItemEvent =>
+  item.status === "failed" && item.changes
+    ? { ...item, changes: item.changes.map((change) => ({ ...change, applied: false as const })) }
+    : item;
+
 /** A question consumes text as it arrives, without building a transcript of the turn. */
 export type QuestionChunk = (kind: "message" | "thinking", text: string) => void;
 
@@ -172,17 +178,25 @@ export class TurnUpdates {
               : {}),
           ...(fileChanges === undefined ? {} : { changes: fileChanges }),
         };
-        const failedChanges =
-          item.status === "failed" && item.changes
-            ? { changes: item.changes.map((change) => ({ ...change, applied: false as const })) }
-            : {};
-        const shown = { ...item, ...failedChanges };
+        const shown = asEnded(item);
         this.#tools.set(callId, shown);
         return [...events, shown];
       }
       default:
         return [];
     }
+  }
+
+  /** How a call that already shows as running ended, by `update`, and nothing else it says. */
+  endOf(update: Record<string, unknown>): AgentEvent[] {
+    if (update.sessionUpdate !== "tool_call_update") return [];
+    const callId = text(update.toolCallId) ?? "";
+    const known = this.#tools.get(callId);
+    const ended = status(update.status);
+    if (known?.status !== "running" || ended === undefined || ended === "running") return [];
+    const shown = asEnded({ ...known, status: ended });
+    this.#tools.set(callId, shown);
+    return [shown];
   }
 
   /** What the turn's end closes as done: its last message and its thinking. */

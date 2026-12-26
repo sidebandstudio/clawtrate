@@ -451,6 +451,22 @@ describe("a chat whose conversation OpenCode doesn't have", () => {
     expect(said).toContain("The launch is on Friday");
   });
 
+  it.each(["a step", "thinking", "words", "a question"])(
+    "#6070: a message isn't done twice when its run fails, only then says %s, and its conversation is gone",
+    async (late) => {
+      const { peer, pids } = await engineOn(join(tempDir("engine-gone-"), "home"), {
+        startEnv: itsOwn,
+      });
+      const { taskId } = await otto(peer);
+      await sends(peer, taskId, "The launch is on Friday");
+      const end = await sends(peer, taskId, `This chat is deleted and then says ${late}`);
+      expect(end).toMatchObject({ status: "failed" });
+      // No new conversation was begun for it.
+      expect(pids).toHaveLength(1);
+      expect((await chatOf(peer, taskId)).lines).toEqual([]);
+    },
+  );
+
   it.each([
     ["the new one is gone too", 2, ["The launch is on Friday", "This chat is deleted after this"]],
     ["it is the chat's first message", 1, []],
