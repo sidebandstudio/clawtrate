@@ -234,7 +234,7 @@ it("#6056: a listed computer opens Verify even when its check and an earlier Add
       .find((each) => text(each) === MACHINES_WORDS.verify)!
       .props.onClick(),
   );
-  expect(send.mock.calls).toEqual([[{ type: "machineVerify", homeId: "mini-id" }]]);
+  expect(send.mock.calls).toEqual([[{ type: "machineVerify", homeId: "mini-id", key: 1 }]]);
   expect(all("h2").map(text)).toEqual([]);
 });
 
@@ -267,4 +267,39 @@ it("#6056: Try again after an expired Add repeats the listed computer's install,
     [{ type: "machineConnectAgain", homeId: "mini-id", by: THIS_WINDOW }],
   ]);
   expect(send.mock.calls).toEqual([[{ type: "retryBotHome", homeId: "mini-id" }]]);
+});
+
+it("#6056: Verify for a first Add sends its target and the key the prompt showed", async () => {
+  await show({
+    kept: null,
+    run: null,
+    check: { name: "spare", target: "spare.local", key: 11, state: "waiting" },
+  });
+  await act(() =>
+    all("button")
+      .find((each) => text(each) === MACHINES_WORDS.verify)!
+      .props.onClick(),
+  );
+  expect(send.mock.calls).toEqual([[{ type: "machineVerify", target: "spare.local", key: 11 }]]);
+});
+
+it("#6056: Later keeps a live check closed when a second computer takes the prompt and clears", async () => {
+  const machine = installEnded();
+  const first = { name: "studio", id: "studio-id", key: 1, state: "waiting" } as const;
+  const second = { ...machine.check!, state: "waiting" } as const;
+  const list = machine.list!.map((entry) =>
+    entry.id === first.id ? { ...entry, check: first } : entry,
+  );
+  await show({ ...machine, list, check: first });
+  await act(() =>
+    all("button")
+      .find((each) => text(each) === MACHINES_WORDS.later)!
+      .props.onClick(),
+  );
+  await show({ ...machine, list, check: second });
+  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("mini")]);
+  await show({ ...machine, list, check: first });
+  expect(all("h2").map(text)).toEqual([]);
+  await show({ ...machine, list, check: { ...first, key: 3 } });
+  expect(all("h2").map(text)).toEqual([MACHINES_WORDS.checkTitle("studio")]);
 });

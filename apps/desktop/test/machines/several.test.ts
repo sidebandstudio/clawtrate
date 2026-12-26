@@ -903,7 +903,7 @@ describe("#3973: one rule per class, on the buttons' paths", () => {
     expect(runtime.checkLink()).toBeNull();
     const opened: string[] = [];
     await answerMachineCommand(
-      { type: "machineVerify" },
+      { type: "machineVerify", homeId: miniId, key: 1 },
       runtime,
       () => true,
       async (href) => {
@@ -2236,18 +2236,20 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(listed(runtime).box?.check).toMatchObject({ name: "box", id: boxId });
     expect(listed(runtime).mini?.check).toMatchObject({ name: "mini", id: miniId });
     const opened: string[] = [];
-    const verify = (homeId: string) =>
+    const verify = (homeId: string, key: number) =>
       answerMachineCommand(
-        { type: "machineVerify", homeId },
+        { type: "machineVerify", homeId, key },
         runtime,
         () => true,
         async (link) => {
           opened.push(link);
         },
       );
-    await verify(miniId);
+    await verify(miniId, listed(runtime).mini!.check!.key - 1);
+    expect(opened).toEqual([]);
+    await verify(miniId, listed(runtime).mini!.check!.key);
     expect(opened).toEqual([checks.mini.link]);
-    await verify(boxId);
+    await verify(boxId, listed(runtime).box!.check!.key);
     expect(opened).toEqual([checks.mini.link, checks.box.link]);
 
     // mini's Try again: its own try only, and box's check stays as it was.
@@ -2313,6 +2315,67 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
   }
   const windowCheck = (runtime: App) => runtime.client.state.connection.machine?.check;
 
+  it("#6056: a late Verify for a first Add never opens a listed computer's waiting page", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const runtime = await app(await thisMac(), transport, keptFiles());
+    await addMachine(runtime, "box");
+    const { promise: answered, resolve } = Promise.withResolvers<"expired">();
+    onTestFinished(() => resolve("expired"));
+    const link = "https://login.tailscale.com/a/made-up-box";
+    fakes.box.say.check = { link, answered };
+    await fakes.box.drop();
+    await until(runtime.client.store, () => windowCheck(runtime)?.state === "waiting");
+    const first = Promise.withResolvers<"expired">();
+    onTestFinished(() => first.resolve("expired"));
+    const page = "https://login.tailscale.com/a/made-up-mini";
+    fakes.mini.say.check = { link: page, answered: first.promise, at: "true" };
+    await press(runtime, { type: "machineAdd", name: "mini" });
+    await until(runtime.client.store, () => windowCheck(runtime)?.target === "mini");
+    const { target, key } = windowCheck(runtime)!;
+    const verify = { type: "machineVerify", target: target!, key } as const;
+    const opened: string[] = [];
+    const open = async (href: string) => void opened.push(href);
+    await answerMachineCommand({ ...verify, key: key - 1 }, runtime, () => true, open);
+    await answerMachineCommand({ ...verify, target: "other" }, runtime, () => true, open);
+    expect(opened).toEqual([]);
+    await answerMachineCommand(verify, runtime, () => true, open);
+    expect(opened).toEqual([page]);
+    first.resolve("expired");
+    expect((await ended(runtime, "mini")).status).toBe("stopped");
+    expect(runtime.checkLink()).toBe(link);
+    await answerMachineCommand(verify, runtime, () => true, open);
+    expect(opened).toEqual([page]);
+  });
+
+  it("#6056: switching away hides an automatic reconnect whose check ended in use", async () => {
+    const { fakes, transport } = await twoBoxes();
+    const runtime = await app(
+      await thisMac(),
+      transport,
+      keptFiles(),
+      undefined,
+      undefined,
+      [],
+      {},
+      { giveUpMs: 0 },
+    );
+    await addMachine(runtime, "mini");
+    await addMachine(runtime, "box");
+    const homeId = idOf(runtime, "box");
+    fakes.box.say.check = {
+      link: "https://login.tailscale.com/a/made-up-box",
+      answered: Promise.resolve("expired"),
+    };
+    await fakes.box.drop();
+    await until(
+      runtime.client.store,
+      () => windowCheck(runtime)?.state === "ended" && runtime.tries(homeId)?.goOn === false,
+    );
+    await switchTo(runtime, "mini", "Bea");
+    expect(listed(runtime).box?.check).toBeUndefined();
+    expect(windowCheck(runtime)).toBeUndefined();
+  });
+
   it.each([
     ["Install again", "takes the prompt"],
     ["Connect again", "takes the prompt"],
@@ -2371,7 +2434,7 @@ describe("#4082: connect any computer over SSH again from its own page", () => {
     expect(runtime.checkLink()).toBe(link);
     const opened: string[] = [];
     await answerMachineCommand(
-      { type: "machineVerify", homeId: windowCheck(runtime)!.id! },
+      { type: "machineVerify", homeId: windowCheck(runtime)!.id!, key: windowCheck(runtime)!.key },
       runtime,
       () => true,
       async (page) => void opened.push(page),

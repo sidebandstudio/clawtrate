@@ -689,13 +689,21 @@ export function TailscaleCheckProvider({
   const check =
     chosen === null ? machine?.check : machine?.list?.find((each) => each.id === chosen)?.check;
   const [open, setOpen] = useState<MachineCheck | null>(null);
-  const [opened, setOpened] = useState<MachineCheck | null>(null);
+  const [opened, setOpened] = useState<MachineCheck[]>([]);
   // When the check clears, an older ended check can be there again. Close the prompt either way.
   if (open && !sameCheck(open, check)) setOpen(null);
-  if (machine?.check?.state === "waiting" && !sameCheck(opened, machine.check)) {
-    setOpened(machine.check);
+  const waiting = machine?.check;
+  if (waiting?.state === "waiting" && !opened.some((each) => sameCheck(each, waiting))) {
+    // A setup can take the prompt while another computer still waits. Remember both until
+    // their checks clear, so Later on one lasts through a prompt for the other.
+    const held = opened.filter((each) =>
+      machine?.list?.some(
+        (entry) => entry.check?.state === "waiting" && sameCheck(each, entry.check),
+      ),
+    );
+    setOpened([...held, waiting]);
     setChosen(null);
-    setOpen(machine.check);
+    setOpen(waiting);
   }
   // Try again pressed on the prompt while another change runs.
   const { why, turnAway, clear } = useTurnedAway();
@@ -715,7 +723,7 @@ export function TailscaleCheckProvider({
       // tried again on that machine only: added again where an Add asked, which needs no code or
       // key typed before, or paired again if its session there ended.
       again: (check?: MachineCheck) => {
-        setOpened(null);
+        setOpened((before) => before.filter((each) => !sameCheck(each, check)));
         clear();
         const press = (
           command:
@@ -751,7 +759,8 @@ export function TailscaleCheckProvider({
           onVerify={() => {
             void bridge.send({
               type: "machineVerify",
-              ...(check.id === undefined ? {} : { homeId: check.id }),
+              key: check.key,
+              ...(check.id === undefined ? { target: check.target! } : { homeId: check.id }),
             });
             setOpen(null);
           }}

@@ -393,9 +393,9 @@ export type MachinesRuntime = OtherComputerRuntime & {
   /**
    * The page of the Tailscale check the try shown waits on, for the main process to check and open
    * when the person asks; null when none waits. `homeId`: that machine's own check only, while it
-   * is shown. Never shown, kept or logged.
+   * is shown. Verify supplies the check the person saw. Its page is never shown, kept or logged.
    */
-  checkLink(homeId?: string): string | null;
+  checkLink(homeId?: string, expected?: Pick<MachineCheck, "key" | "target">): string | null;
   /** The device a notice of one that joined as this person is about, while that is known here. */
   joinedDevice(id: string): JoinedDevice | null;
 };
@@ -696,7 +696,7 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
   const machines: Machine[] = [];
   /** The machine the latest Add was for, while it isn't kept yet: its run and check are shown. */
   let adding: Machine | null = null;
-  /** The last check that ended on the prompt, until that computer tries again. */
+  /** A setup whose check ended on the prompt can be tried again even away from that computer. */
   let lastEnded: Machine["check"] = null;
   /** The machine an Add or Connect again is setting up, while it runs: its check is the press's. */
   let settingUp: Machine | null = null;
@@ -1773,7 +1773,8 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
         if (machine.check === null || machine.check.key !== key) return;
         const onPrompt = !signal.aborted && checked() === machine;
         machine.check = signal.aborted ? null : { key, link: null, adds };
-        if (onPrompt) lastEnded = machine.check;
+        // A reconnect by itself belongs on the prompt only while that computer is in use.
+        if (onPrompt) lastEnded = machine === settingUp ? machine.check : null;
         // Why an earlier Connect again failed is older than what stopped this Add.
         if (adds && !signal.aborted) machine.failed = null;
         refresh();
@@ -3403,9 +3404,16 @@ export async function withMachines(options: MachinesOptions): Promise<MachinesRu
     isPast: computers.isPast,
     addCode: computers.addCode,
     addKept: computers.addKept,
-    checkLink: (homeId) => {
+    checkLink: (homeId, expected) => {
       const machine = homeId === undefined ? checked() : byId(homeId);
-      return machine !== null && checkShown(machine) ? (machine.check?.link ?? null) : null;
+      if (machine === null || !checkShown(machine)) return null;
+      if (expected) {
+        if (machine.check!.key !== expected.key) return null;
+        // An unlisted Add can have ended while Verify crossed from the window.
+        if (homeId === undefined && (machine.id !== "" || machine.name !== expected.target))
+          return null;
+      }
+      return machine.check!.link;
     },
     joinedDevice: (id) => joins.find(id),
     devicesOn: () => {
