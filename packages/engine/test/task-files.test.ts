@@ -31,6 +31,7 @@ import {
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { readBytes, readPiece, walk, type Folder } from "../src/bots/files.ts";
+import * as helper from "../src/bots/hold-windows.ts";
 import { botPathFacts } from "../src/bots/index.ts";
 import {
   startEngine,
@@ -376,6 +377,48 @@ describe("a task's files", () => {
     ]);
     unlinkSync(file);
     expect(await files(e.peer, taskId)).toMatchObject([{ path, present: false, size: null }]);
+  });
+
+  it("#6068: a file whose check got no answer stays closed until a later check works, and then opens", async () => {
+    const e = await engine();
+    const { botId, folder } = await newBot(e);
+    const taskId = await newTask(e.peer, botId);
+    const away = tempDir("engine-task-files-away-");
+    const secret = "only outside the bot's folder";
+    writeFileSync(join(away, "secret.md"), secret);
+    symlinkSync(away, join(folder, "link"), "junction");
+    for (const name of ["plan.md", "refused.md"]) writeFileSync(join(folder, name), NOTES);
+    e.plan(() => [
+      ["plan.md", "refused.md", "link/secret.md"].map((path) =>
+        changed(path, [{ path, kind: "changed" }]),
+      ),
+    ]);
+    // The native check, on every system: only "refused.md" gets an answer, and it is no.
+    const check = vi
+      .spyOn(helper, "verifyPaths")
+      .mockImplementation(() => (names) => (names[0] === "refused.md" ? false : undefined));
+    onTestFinished(() => check.mockRestore());
+    await turn(e.peer, taskId, 1);
+    const outside = { outside: true, present: false, size: null };
+    const closed = [
+      { path: "secret.md", ...outside },
+      { path: "refused.md", ...outside },
+    ];
+    expect(await read(e.peer, "task.files", { taskId })).toMatchObject({
+      files: closed,
+      unchecked: 1,
+    });
+    check.mockImplementation(() => () => true);
+    expect(await read(e.peer, "task.files", { taskId })).toMatchObject({
+      files: [...closed, { path: "plan.md", outside: false, present: true, size: NOTES.length }],
+    });
+    expect((await readAll(e.peer, taskId, "plan.md", 20)).bytes).toBe(NOTES);
+    // A refusal and a link were answers, so those two stay closed.
+    for (const path of ["refused.md", "link/secret.md"]) {
+      expect(await read(e.peer, "task.files.file", { taskId, path })).toEqual({
+        refused: "That file is not one the task changed.",
+      });
+    }
   });
 
   it("#2111: a page of unchecked files keeps its cursor and the rest of the task stays available", async () => {
