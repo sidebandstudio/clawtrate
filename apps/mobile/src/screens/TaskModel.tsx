@@ -63,6 +63,7 @@ import {
 import { editStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
 import {
+  afterLast,
   liveRead,
   modelChangeFailed,
   modelChangeWords,
@@ -81,7 +82,6 @@ import {
 } from "../presentation/task-model.ts";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import { engineMachine } from "../../../../packages/ui/src/format.ts";
 
 const TOO_OLD = "This gateway is too old to change a chat's model.";
 const FILTER_AT = 12;
@@ -185,22 +185,23 @@ export function TaskModel({
           receipt.patch,
           read,
         );
-        if (!confirmed) throw new Error(unconfirmed(engineMachine(client.store.get().connection)));
+        // The engine's answer is its yes: a reconnect or a newer change may keep the row from showing it.
+        if (!confirmed && !engine) throw new Error(unconfirmed());
+        const mode = confirmed ? (confirmed.fast?.mode ?? null) : (receipt.patch.fastMode ?? null);
         const after = client.store.get().transcripts[key]?.runs ?? [];
         const text = modelChangeWords(
           receipt.patch,
           bot.name,
           receipt.previousEffort,
-          confirmed.effort ?? null,
+          confirmed?.effort ?? null,
           waits && after.some((run) => !before.has(run.id)),
-          confirmed.fast?.mode ?? null,
+          mode,
         );
         rememberModelChange(runtime, target, opened, receipt, text);
         if (shown.current && here())
-          AccessibilityInfo.announceForAccessibilityWithOptions(
-            taskFastAnnouncement(confirmed.fast?.mode),
-            { queue: true },
-          );
+          AccessibilityInfo.announceForAccessibilityWithOptions(taskFastAnnouncement(mode), {
+            queue: true,
+          });
       } else {
         const effort = patch.thinkingLevel !== undefined ? patch.thinkingLevel : task.effort;
         const text = engine
@@ -223,7 +224,8 @@ export function TaskModel({
       const reason = refusalWords(error, redactExcerpt);
       // Nobody sees this page now: the chat, whose messages keep the old model, says it.
       if (!shown.current || !here()) {
-        const receipt = { at: Date.now(), patch, previousEffort: null };
+        const at = afterLast(client.store.get(), target);
+        const receipt = { at, patch, previousEffort: null };
         rememberModelChange(
           runtime,
           target,

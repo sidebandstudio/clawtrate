@@ -281,6 +281,8 @@ it.each([
     await act(async () => answer.reject(error));
     const kept = changesHere(modelChanges(runtime).get(), own as TaskModelTarget, stamp);
     expect(kept.map((change) => change.text)).toEqual([said]);
+    // In the engine's time, just after the last it said of the task.
+    expect(kept[0]!.at).toBe(own.updatedAt! + 1);
   },
 );
 

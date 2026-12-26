@@ -25,6 +25,7 @@ import {
   needsModel,
   subscriptionModels,
 } from "../fold/accounts.ts";
+import { OutcomeUnknownError } from "../errors.ts";
 import type { Handlers } from "../session.ts";
 import { agentOf, heldTo } from "./bots.ts";
 
@@ -157,11 +158,16 @@ export const MODEL_COMMANDS = {
           : model;
     const own = id === null || id === DEFAULT_MODEL || (id === bot.model && !needsModel(bot));
     const before = client.state.tasksByBot[botId]?.find((each) => each.key === key);
-    const { at } = await client.command("task.model.set", {
+    const change = {
       taskId: key,
       ...(model === undefined ? {} : { model: own ? null : id }),
       ...(thinkingLevel === undefined ? {} : { effort: thinkingLevel }),
       ...(fastMode === undefined ? {} : { fast: fastMode }),
+    };
+    const { at } = await client.command("task.model.set", change).catch((error: unknown) => {
+      // Taken, though the connection was lost before the shell showed it.
+      if (error instanceof OutcomeUnknownError && error.made !== undefined) return error;
+      throw error;
     });
     // The engine's time, as its messages': this device's clock may be off, and the chat's line of
     // the change stands by it.

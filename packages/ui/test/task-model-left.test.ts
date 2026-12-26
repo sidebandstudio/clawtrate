@@ -8,12 +8,13 @@ import {
   type ClawtrateState,
   type ConnectionState,
   type Task,
+  type Transcript,
 } from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
-import { changesHere, keptModelChanges } from "../src/task-model.ts";
+import { changesDue, changesHere, keptModelChanges } from "../src/task-model.ts";
 import { TaskModel } from "../src/TaskModel.tsx";
 
 type Instance = {
@@ -54,7 +55,10 @@ const model = (id: string) => ({
   defaultLevel: "low",
 });
 const taskOf = (key: string): Task =>
-  ({ key, botId: "ada", sessionId: key, title: key, inheritedModel: "codex/loam" }) as Task;
+  ({
+    ...{ key, botId: "ada", sessionId: key, title: key, inheritedModel: "codex/loam" },
+    updatedAt: 40,
+  }) as Task;
 
 /** Details open on the task `key`, Clay chosen there, and its answer still to come. */
 async function changing(key: string) {
@@ -67,16 +71,19 @@ async function changing(key: string) {
       tasksRead: { ...STAMP, connectedAt: connection.connectedAt },
     },
     tasksByBot: { ada: [taskOf(key), other] },
+    transcripts: { [key]: { items: [{ timestamp: 60 }, { timestamp: null }] } as Transcript },
   };
   const answer = Promise.withResolvers<unknown>();
   const bridge = {
     getState: () => state,
     subscribe: () => () => {},
     send: () => Promise.resolve(),
-    invoke: (command: { type: string }) =>
+    invoke: (command: { type: string; task: { key: string } }) =>
       command.type === "listTaskModels"
         ? Promise.resolve({ status: "ready", models: [model("loam"), model("clay")] })
-        : answer.promise,
+        : command.task.key === key
+          ? answer.promise
+          : new Promise(() => {}),
   } as unknown as ClawtrateBridge;
   const announced: string[] = [];
   const details = (task: Task, visible = true) =>
@@ -98,31 +105,33 @@ async function changing(key: string) {
   });
   onTestFinished(() => act(() => view.unmount()));
   const select = () => view.root.findAllByProps({ testId: "task-model-select" })[0]!;
-  await act(() => (select().props.onChoose as (value: string) => void)("clay"));
+  const choose = () => act(() => (select().props.onChoose as (value: string) => void)("clay"));
+  await choose();
   expect(select().props.disabled).toBe(true);
   return {
     /** The task Details shows now, or whether its tab is in view. */
     show: (task: Task, visible?: boolean) => act(async () => view.update(details(task, visible))),
     close: () => act(() => view.unmount()),
     refuse: (error: Error) => act(async () => answer.reject(error)),
-    /** The engine took it, and its row says so. */
-    take: () =>
+    choose,
+    /** The engine took it, and its row says so, or never does. */
+    take: (seen = true) =>
       act(async () => {
         const taken = { ...taskOf(key), modelOverride: "codex/clay" };
-        state = { ...state, tasksByBot: { ada: [taken, other] } };
+        if (seen) state = { ...state, tasksByBot: { ada: [taken, other] } };
         answer.resolve({ at: 5, patch: { model: "codex/clay" }, previousEffort: null });
       }),
     /** The grey lines a task's chat has. */
-    lines: (task = taskOf(key)) =>
-      changesHere(keptModelChanges(), { ...task, sessionId: task.key }, STAMP).map(
-        (change) => change.text,
-      ),
+    lines: (task = taskOf(key)) => changesOf(task).map((change) => change.text),
     announced,
     select,
     shown: () => JSON.stringify(view.toJSON()),
     other,
   };
 }
+
+const changesOf = (task: Task) =>
+  changesHere(keptModelChanges(), { ...task, sessionId: task.key }, STAMP);
 
 const REFUSED = new Error("The bot was changed on another device.");
 const SAID = "Couldn't change the model: The bot was changed on another device.";
@@ -173,4 +182,41 @@ it("#1383: an answer that comes while Details shows another task goes to its own
   expect(refused.shown()).not.toContain(SAID);
   await refused.show(taskOf("refused"));
   expect(refused.select().props.disabled).toBe(false);
+});
+
+it("#1383: a refusal that comes while its task is in view again is said there, though another task's change was made meanwhile", async () => {
+  const d = await changing("again");
+  await d.show(d.other);
+  await d.choose();
+  await d.show(taskOf("again"));
+  expect(d.select().props.disabled).toBe(true);
+  await d.refuse(REFUSED);
+  expect(d.shown()).toContain(SAID);
+  expect(d.select().props.disabled).toBe(false);
+  // The other's is still on its way.
+  await d.show(d.other);
+  expect(d.shown()).not.toContain(SAID);
+  expect(d.select().props.disabled).toBe(true);
+});
+
+it("#1383: a change the engine took is said as made, though its row never shows it", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  onTestFinished(() => void vi.useRealTimers());
+  const d = await changing("unseen");
+  await d.take(false);
+  await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)));
+  expect(d.lines()).toEqual(["Model changed to clay · from the next turn"]);
+  expect(d.shown()).not.toContain("Couldn't");
+  expect(d.select().props.disabled).toBe(false);
+});
+
+it("#1383: a refused change stands after the last message, in the engine's time, and holds back none made after it", async () => {
+  const d = await changing("placed");
+  await d.close();
+  await d.refuse(REFUSED);
+  expect(changesOf(taskOf("placed"))[0]!.at).toBe(61);
+  const waiting = [{ at: 90 }, { at: 61 }, { at: 70 }];
+  expect(changesDue(waiting, 70)).toEqual([{ at: 61 }, { at: 70 }]);
+  expect(changesDue(waiting, 80)).toEqual([]);
+  expect(changesDue(waiting, Infinity)).toEqual([{ at: 90 }]);
 });

@@ -33,6 +33,7 @@ import { Select } from "./bots/parts.tsx";
 import { FastSwitch } from "./bots/FastModeSwitch.tsx";
 import { EFFORT_LABEL, levelWord, modelNote, modelsOf, noFastLine } from "./bots/words.ts";
 import {
+  afterLast,
   liveRead,
   modelChangeFailed,
   modelChangeWords,
@@ -176,8 +177,8 @@ export function TaskModel({
   const scope = scopeOf(target, read);
   // A pending choice and its status belong to their scope: drawn only there, and an answer that
   // comes back after it changed settles only its own.
-  const [kept, setStatusIn] = useState<{ scope: string; status: Status } | null>(null);
-  const status: Status = kept?.scope === scope ? kept.status : { kind: "idle" };
+  const [kept, setKept] = useState<ReadonlyMap<string, Status>>(new Map());
+  const status: Status = kept.get(scope) ?? { kind: "idle" };
   // What a person sees here now: null once the pane is closed.
   const shownNow = useRef<{ scope: string; visible: boolean } | null>(null);
   useEffect(() => {
@@ -221,8 +222,7 @@ export function TaskModel({
     if (read === null) return;
     const stamp = { gatewayId: read.gatewayId, target: read.target };
     const mine = scope;
-    const settle = (next: Status) =>
-      setStatusIn((now) => (now?.scope === mine ? { scope: mine, status: next } : now));
+    const settle = (next: Status) => setKept((now) => new Map(now).set(mine, next));
     // A change that didn't go through is said here, or in its chat once this isn't in view.
     const fail = (error: unknown) => {
       if (shownNow.current?.scope === mine && shownNow.current.visible) {
@@ -231,7 +231,7 @@ export function TaskModel({
       }
       settle({ kind: "idle" });
       rememberModelChange({
-        ...{ made: order, target, stamp, at: Date.now() },
+        ...{ made: order, target, stamp, at: afterLast(bridge.getState(), target) },
         text: modelChangeFailed(patch, error, messageOf(error)),
       });
     };
@@ -240,7 +240,7 @@ export function TaskModel({
     const before = new Set((transcript?.runs ?? []).map((run) => run.id));
     // On the engine nothing waits: the change lands at once and the running turn keeps its model.
     const waits = held && !engine;
-    setStatusIn({ scope: mine, status: { kind: "saving", held: waits, patch, order } });
+    settle({ kind: "saving", held: waits, patch, order });
     if (waits) announce(`Held until ${bot.name}'s turn ends`);
     try {
       const receipt = await bridge.invoke({
@@ -252,7 +252,11 @@ export function TaskModel({
       });
       // The row as core read it back after the change, on the same connection, task and session.
       const now = await rowAfter(bridge, target, patch, read);
-      if (!now) return fail(new Error(unconfirmed(engineMachine(connection))));
+      // The engine's answer is its yes: a reconnect or a newer change may keep the row from showing it.
+      if (!now && !engine) return fail(new Error(unconfirmed()));
+      const { thinkingLevel = receipt.previousEffort, fastMode = null } = patch;
+      const effort = now ? (now.effort ?? null) : thinkingLevel;
+      const fast = now ? (now.fast?.mode ?? null) : fastMode;
       const after = bridge.getState().transcripts[target.key]?.runs ?? [];
       const overtaken = held && after.some((run) => !before.has(run.id));
       rememberModelChange({
@@ -265,9 +269,9 @@ export function TaskModel({
           engine && patch.model ? { ...patch, model: nameOf(patch.model) } : patch,
           bot.name,
           receipt.previousEffort,
-          now.effort ?? null,
+          effort,
           overtaken,
-          now.fast?.mode ?? null,
+          fast,
         ),
       });
       settle({ kind: "idle" });
@@ -277,7 +281,7 @@ export function TaskModel({
         patch.model !== undefined
           ? "Model changed for this task"
           : patch.fastMode !== undefined
-            ? taskFastAnnouncement(now.fast?.mode)
+            ? taskFastAnnouncement(fast)
             : `${EFFORT_LABEL} changed for this task`,
       );
     } catch (error) {

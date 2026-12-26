@@ -157,6 +157,29 @@ export function rememberModelChange(change: Omit<ModelChange, "id">): void {
   notify();
 }
 
+/** Takes from `waiting` the changes made by `until`, in their order; one still ahead holds back none. */
+export function changesDue<Change extends { at: number }>(
+  waiting: Change[],
+  until: number,
+): Change[] {
+  const due = waiting.filter((change) => change.at <= until);
+  if (due.length > 0) waiting.splice(0, Infinity, ...waiting.filter((change) => change.at > until));
+  return due;
+}
+
+/**
+ * Just after the last the engine said of the task, in its time: where the line of a change that
+ * didn't go through stands. This device's clock may be off.
+ */
+export function afterLast(
+  state: Pick<ClawtrateState, "tasksByBot" | "transcripts">,
+  target: Pick<TaskModelTarget, "key" | "botId">,
+): number {
+  const row = state.tasksByBot[target.botId]?.find((each) => each.key === target.key);
+  const last = state.transcripts[target.key]?.items.findLast((item) => item.timestamp !== null);
+  return Math.max(row?.updatedAt ?? 0, last?.timestamp ?? 0) + 1;
+}
+
 /** The changes made on this gateway and target, to this task in this session, oldest first. */
 export function changesHere(
   all: readonly ModelChange[],
