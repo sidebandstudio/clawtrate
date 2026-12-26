@@ -153,7 +153,8 @@ export function OutgoingBubble({
     case "sending":
       // One the engine took, whose own message is still to come, waits for nothing.
       if (message.unanswered) break;
-      if (!connected || message.carried === "waiting")
+      if (message.takingBack) caption = <span>Taking it back…</span>;
+      else if (!connected || message.carried === "waiting")
         caption = (
           <>
             <span>Sends when reconnected</span>

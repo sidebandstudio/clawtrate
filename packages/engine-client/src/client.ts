@@ -138,6 +138,8 @@ export const SENDS_ITSELF_MS = 10 * 60_000;
  * asked what became of a message has as long to answer.
  */
 const LAST_LOOK_MS = 30_000;
+/** How long Take back waits for the engine to say whether the message can still come. */
+const TAKE_BACK_MS = 5_000;
 /** How many messages that ended here this client remembers the end of (`ended`). */
 const MAX_ENDS = 64;
 
@@ -147,7 +149,8 @@ export const BACK = {
   unsure: "It may have arrived. Look in the chat before you send it again.",
   newer: "The connection was lost, and there's a newer message in this chat. Yours is back here.",
   lost: "The connection was lost. Your message is back here.",
-  taken: "If it already went out, it's in the chat.",
+  // Its title says it all: only one that can't arrive any more ends so.
+  taken: "",
   chatGone: "This chat was deleted.",
   botGone: "This bot was deleted.",
 } as const;
@@ -185,6 +188,8 @@ type Going = Sent & {
   before: readonly Going[];
   messageId: string | null;
   arrived: boolean;
+  /** The person took it back: it holds back none behind it, whatever its engine can say of it. */
+  byPerson?: true;
   /** Settles once it went or its answer was lost, or with why it came back. */
   done: Promise<unknown>;
   /** While it waits here behind the ones before it: it goes now, or never, with why. */
@@ -390,8 +395,11 @@ export interface EngineClient extends HostClient {
    */
   replacedBy(took: Took): void;
   /**
-   * The person takes back a message on its way: nothing of it goes any more, and it ends as one
-   * given back (`BACK.taken`). False when no such row is on its way here.
+   * The person takes back a message on its way: nothing of it goes any more. One that went out ends
+   * once the engine has closed its id (`settleSend`): as given back (`BACK.taken`), or as sent when
+   * the engine has it already. With no connection, or no answer in 5 seconds, it is given back as
+   * one that may have arrived, and its id is closed on the next connection. Its row says so while the
+   * engine is asked (`OutgoingMessage.takingBack`). False when no such row is on its way here.
    */
   takeBack(taskId: string, rowId: string): boolean;
   /**
@@ -751,8 +759,18 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     string,
     { taskId: string } & Pick<Run, "stopError" | "stopErrorAt" | "stopUnconfirmed">
   >();
+  /** The messages taken back whose ids the engine hasn't closed yet, each with its task. */
+  const takenBack = new Map<string, string>();
+  /** `settleSend` for the message `id` that was taken back, kept to be asked for until it is said. */
+  const closeTaken = async (taskId: string, id: string) => {
+    takenBack.set(id, taskId);
+    const made = await client.settleSend(taskId, id);
+    takenBack.delete(id);
+    return made;
+  };
   /** Nothing on its way is kept: its engine was left, changed or forgotten. */
   const forgetSendings = () => {
+    takenBack.clear();
     const were = [...sendings.values(), ...sendingsNew];
     sendings.clear();
     sendingsNew.clear();
@@ -1038,6 +1056,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
             transcripts,
           };
         });
+        // Ahead of anything the person sends on this connection.
+        for (const [id, taskId] of [...takenBack]) void closeTaken(taskId, id).catch(() => {});
         pictures.restart();
         return;
       }
@@ -2044,9 +2064,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           const kept = sendings.get(id) === going;
           // Gone on its way, or taken away by the person, it holds back none behind it.
           const gone = going.arrived || (kept && answered);
-          const byPerson =
-            error instanceof Withdrawn ||
-            (error instanceof GivenBack && error.kind === "send-taken-back");
+          const byPerson = error instanceof Withdrawn || going.byPerson === true;
           settle(gone || byPerson ? undefined : error);
           // The engine's own message is in the chat: nothing is given back.
           if (going.arrived) throw Object.assign(markUnanswered(error), { arrived: true });
@@ -2101,7 +2119,32 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     takeBack(taskId, rowId) {
       const going = sendings.get(rowId);
       if (going?.taskId !== taskId || (going.wait && going.shown.queue)) return false;
-      going.end(new GivenBack(BACK.taken, "send-taken-back"));
+      const { id, sends } = going.went;
+      let cancel = () => {};
+      const end = (made: string | false | null) => {
+        cancel();
+        if (going.ended) return;
+        if (typeof made === "string") {
+          // It is in the chat, so nothing of it is given back.
+          going.arrived = true;
+          sendings.delete(rowId);
+          show(taskId);
+          going.end(new OutcomeUnknownError());
+        } else if (!going.arrived) {
+          going.byPerson = true;
+          going.end(made === null ? unsure() : new GivenBack(BACK.taken, "send-taken-back"));
+        }
+      };
+      if (sends === 0) end(false);
+      else if (!client.sendsNow()) {
+        takenBack.set(id, taskId);
+        end(null);
+      } else if (!takenBack.has(id)) {
+        going.row = { ...going.row, takingBack: true };
+        show(taskId);
+        cancel = clock.after(TAKE_BACK_MS, () => end(null));
+        void closeTaken(taskId, id).then(end, () => end(null));
+      }
       return true;
     },
     ended: async (id) => ends.get(id),
