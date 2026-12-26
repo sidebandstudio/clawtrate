@@ -1,16 +1,16 @@
 // Touching and holding a message in a task's chat (F-067's reply, F-243, F-283): the system's
 // context menu (#3417), the bubble lifted as its preview, headed by when the message was stored,
-// with Reply, React, Copy and Select Text as presentation/message-actions.ts orders them; React is
-// a submenu of the desktop's reactions (VoiceOver's React, a sheet of them). Under the message,
-// its reactions as small badges with their counts: pressing one adds yours or takes yours away,
-// and a refused one goes back, with the gateway's words. Above a reply, the line naming what it
-// answers, from any device; above the composer, the bar naming the message being replied to, with
-// Clear. Your messages read their ">" lines as block quotes (F-260). VoiceOver has the menu's
-// choices as custom actions on the message. The system opens no menu for a hold the conversation
-// scrolled during; a link in the bubble keeps its own touch and hold, and file rows their presses.
-// A choice acts only where it was made: once the chat has gone or left the front, or one that
-// writes once the connection no longer does or isn't known to be with the gateway the chat was
-// opened on, it does nothing. Copy and Select Text read a shortened message on request. A reply
+// with Reply, React, Copy, Select Text and Make routine as presentation/message-actions.ts orders
+// them; React is a submenu of the desktop's reactions (VoiceOver's React, a sheet of them). Under
+// the message, its reactions as small badges with their counts: pressing one adds yours or takes
+// yours away, and a refused one goes back, with the gateway's words. Above a reply, the line naming
+// what it answers, from any device; above the composer, the bar naming the message being replied
+// to, with Clear. Your messages read their ">" lines as block quotes (F-260). VoiceOver has the
+// menu's choices as custom actions on the message. The system opens no menu for a hold the
+// conversation scrolled during; a link in the bubble keeps its own touch and hold, and file rows
+// their presses. A choice acts only where it was made: once the chat has gone or left the front, or
+// one that writes once the connection no longer does or isn't known to be with the gateway the chat
+// was opened on, it does nothing. Copy and Select Text read a shortened message on request. A reply
 // names the same bubble, with the excerpt the composer already shows.
 import {
   DRAFT_DISCARD_EMOJI,
@@ -55,6 +55,7 @@ import {
   reactionSaid,
   questionQuoteWords,
   replyQuoteWords,
+  routineWords,
   wholeMessageText,
 } from "../../../../packages/ui/src/message-words.ts";
 import { quotedAs } from "../../../../packages/ui/src/whose.ts";
@@ -148,6 +149,8 @@ export type MessageEnv = {
   ) => void;
   select: (messageId: string, text: string, bubbleKey?: string) => void;
   selectIncoming: (itemId: string, text: string) => void;
+  /** Opens the routine editor with your message's words (#5961); absent where none can be made. */
+  makeRoutine?: ((words: string) => void) | undefined;
   /** Show the system's sheet, titled when `title` isn't empty; a choice acts only where opened. */
   sheet: (title: string, choices: SheetChoice[]) => void;
   /** A write may go now, as a sheet's choice that writes would: a reaction's badge pressed. */
@@ -209,11 +212,14 @@ export function useMessageActions({
   covered,
   replies,
   composer,
+  makeRoutine,
 }: {
   taskKey: string;
   transcript: Transcript | undefined;
   botName: string;
   writes: boolean;
+  /** Make routine's, where this person may make a routine for the chat's bot. */
+  makeRoutine?: ((words: string) => void) | undefined;
   /**
    * The composer can show a reply's parent: not while a question's answer bar or Answer holds its
    * top, where a reply would go unseen or be sent as the answer.
@@ -617,7 +623,7 @@ export function useMessageActions({
   const [last] = useState(() => createLast<object>());
   const canReadWhole = sameGateway && connection.status === "connected";
   const drawn = last(
-    [botName, writes, replies, canReadWhole, canQuote, transcript?.reactions, quoted],
+    [botName, writes, replies, canReadWhole, canQuote, transcript?.reactions, quoted, !makeRoutine],
     () => ({}),
   );
   const env = useCurrent<MessageEnv>(
@@ -645,6 +651,7 @@ export function useMessageActions({
           quotePassage,
           select,
           selectIncoming: (id, text) => select(id, text, undefined, true),
+          makeRoutine,
           sheet,
           writable: () => still({ taskKey, stamp: opened }, true),
           shown: () => still({ taskKey, stamp: opened }, false),
@@ -822,11 +829,17 @@ function HeldBubble(props: Held) {
     reactions && Object.hasOwn(reactions, messageId) ? reactions[messageId] : undefined;
   const shown = shownReactions(listed, pending);
   const reacts = env.writes && reactsIn(env.transcript);
+  const item =
+    side === "user" && env.makeRoutine
+      ? env.transcript.items.find((each) => each.role === "user" && each.messageId === messageId)
+      : undefined;
+  const routine = item && routineWords(item);
   const actions = messageActions({
     writes: env.writes,
     reacts: reactsIn(env.transcript),
     replies: env.replies,
     words: bubbleText.trim() !== "",
+    routine: !!routine,
   });
   const text = () => shownSource(bubbleText, redact);
 
@@ -878,7 +891,9 @@ function HeldBubble(props: Held) {
         env.reply({ ...target, sender: redact(target.sender), text: text() || (quote ?? "") });
     } else if (action === "react") chooseReaction();
     else if (action === "copy") env.copy(messageId, bubbleText, bubbleKey);
-    else env.select(messageId, bubbleText, bubbleKey);
+    else if (action === "routine") {
+      if (routine) env.makeRoutine?.(routine);
+    } else env.select(messageId, bubbleText, bubbleKey);
   };
   const menu = messageMenu(messageTime(env.transcript, messageId), actions);
   const context: MenuActions = {

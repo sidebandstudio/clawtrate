@@ -1,10 +1,12 @@
 // What touching and holding a message offers on iPhone (F-067's reply, F-243, F-260, F-283), and
 // what each choice shows: Reply and React where the connection writes and the gateway has them,
-// Reply never on an engine, which keeps no reply's reference, Copy and Select Text always. A reply names one message of the task it is written in; a
-// reaction you chose shows at once and goes back if the gateway refuses it; a line of your
-// message that starts with ">" reads as a block quote, and Add to Chat writes the words it is
-// given that way. The words, the reactions offered and the text a Copy takes are the desktop's
-// (`packages/ui/src/message-words.ts`). Pure, so the unit tests cover it.
+// Reply never on an engine, which keeps no reply's reference, Copy and Select Text always, and
+// Make routine on your own plain message where you may make routines (#5961). A reply names one
+// message of the task it is written in; a reaction you chose shows at once and goes back if the
+// gateway refuses it; a line of your message that starts with ">" reads as a block quote, and Add
+// to Chat writes the words it is given that way. The words, the reactions offered and the text a
+// Copy takes are the desktop's (`packages/ui/src/message-words.ts`). Pure, so the unit tests cover
+// it.
 
 import type { MessageReaction, ReplyReference, Transcript } from "@clawtrate/core";
 import { fullDate } from "../../../../packages/ui/src/format.ts";
@@ -21,6 +23,7 @@ export const MESSAGE_ACTION_WORDS = {
   react: "React",
   copy: "Copy",
   select: "Select Text",
+  routine: "Make Routine",
   reading: "Reading…",
   tryAgain: "Try again",
   copyShown: "Copy shown text",
@@ -37,12 +40,12 @@ export const MESSAGE_ACTION_WORDS = {
 } as const;
 
 /** One choice in a message's menu. */
-export type MessageAction = "reply" | "react" | "copy" | "select";
+export type MessageAction = "reply" | "react" | "copy" | "select" | "routine";
 
 /**
  * A message's menu, in its order: Reply and React only where the connection writes, Reply only
  * where a reply keeps what it answers, React only where the gateway has reactions; Copy and
- * Select Text always, on a connection that only reads too.
+ * Select Text always, on a connection that only reads too; then Make routine where it may.
  */
 export function messageActions(can: {
   writes: boolean;
@@ -51,11 +54,14 @@ export function messageActions(can: {
   replies?: boolean;
   /** It has words to take: a message of files alone has none to copy or select. */
   words?: boolean;
+  /** Your plain message, where you may make a routine from it (`routineWords`). */
+  routine?: boolean;
 }): MessageAction[] {
   const actions: MessageAction[] = [];
   if (can.writes && can.replies !== false) actions.push("reply");
   if (can.writes && can.reacts) actions.push("react");
   if (can.words !== false) actions.push("copy", "select");
+  if (can.routine) actions.push("routine");
   return actions;
 }
 
@@ -64,6 +70,7 @@ const MESSAGE_SYMBOLS: Record<MessageAction, string> = {
   react: "face.smiling",
   copy: "doc.on.doc",
   select: "selection.pin.in.out",
+  routine: "clock",
 };
 
 /**

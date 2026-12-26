@@ -123,6 +123,7 @@ vi.mock("react-native-svg", () => ({ default: "Svg", Circle: "Circle", Path: "Pa
 vi.mock("../src/components/BotFiles.tsx", () => ({ BotFiles: "BotFiles" }));
 vi.mock("../src/components/SentFiles.tsx", () => ({ SentFiles: "SentFiles" }));
 vi.mock("../src/components/Avatar.tsx", () => ({ Avatar: "Avatar" }));
+vi.mock("../src/components/RoutineHarbour.tsx", () => ({ RoutineHarbour: "RoutineHarbour" }));
 vi.mock("../src/components/Strip.tsx", async (load) => ({
   ...(await load<typeof StripModule>()),
   StatusStrip: "StatusStrip",
@@ -376,7 +377,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
     await hold(drawn, yours(drawn));
     expect(sheet()).toEqual({
       title: fullDate(itemOf(chat, "user").timestamp!),
-      choices: ["Reply", "React", "Copy", "Select Text"],
+      choices: ["Reply", "React", "Copy", "Select Text", "Make Routine"],
     });
     await hold(drawn, theirs(drawn));
     expect(sheet()).toEqual({
@@ -697,7 +698,10 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
       { name: "copy", label: "Copy" },
       { name: "select", label: "Select Text" },
     ];
-    expect(yours(drawn).props).toMatchObject({ accessible: true, accessibilityActions: offered });
+    expect(yours(drawn).props).toMatchObject({
+      accessible: true,
+      accessibilityActions: [...offered, { name: "routine", label: "Make Routine" }],
+    });
     // The bot's bubble is not one element: its parts keep their own, links among them.
     expect(theirs(drawn).props.accessible).toBe(false);
     const parts = spokenParts(drawn);
@@ -836,7 +840,7 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
   it("F-243: Select Text on a connection that only reads has Copy and no Add to Chat, and Done closes it", async () => {
     const reading = (state: ClawtrateState): ClawtrateState => ({
       ...state,
-      connection: { ...state.connection, canOperate: false },
+      connection: { ...state.connection, canOperate: false, canManage: false },
     });
     const drawn = await drawEngine(await onEngine(), { state: reading });
     await hold(drawn, yours(drawn));
@@ -1594,5 +1598,86 @@ describe("the answer bar above the composer (#3824)", () => {
       hint: "Wren: check the cache",
       pills: ["quote-cancel", "quote-send", "quote-add"],
     });
+  });
+});
+
+describe("#5961: making a routine from your own message on iPhone", () => {
+  const ASK = "Water the tomatoes and tell me how dry the soil is.";
+  const editor = (drawn: Drawn) => all(drawn, "routine-editor");
+  const typeIn = (drawn: Drawn, testID: string, value: string) =>
+    act(async () => {
+      const node = one(drawn, testID);
+      node.props.text.set(value);
+      node.props.onTextChange(value);
+    });
+  const routinesOn = async (chat: EngineChat) => {
+    await chat.session.apply({ type: "refreshRoutines" });
+    return chat.me.client.state.routines.routines;
+  };
+
+  it("#5961: Make routine is offered on your own plain message, and only where you may make routines", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat);
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).toContain("Make Routine");
+    await hold(drawn, theirs(drawn));
+    expect(sheet().choices).not.toContain("Make Routine");
+    const manages = (canManage: boolean) => (state: ClawtrateState) => ({
+      ...state,
+      connection: { ...state.connection, canManage },
+    });
+    await drawn.update({ state: manages(false) });
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).not.toContain("Make Routine");
+    expect(yours(drawn).props.accessibilityActions).not.toContainEqual(
+      expect.objectContaining({ name: "routine" }),
+    );
+  });
+
+  it("#5961: a message that quotes something has no Make routine", async () => {
+    const chat = await onEngine({ you: `> It is 91% full.\n\n${ASK}` });
+    const drawn = await drawEngine(chat);
+    await hold(drawn, yours(drawn));
+    expect(sheet().choices).toEqual(["Reply", "React", "Copy", "Select Text"]);
+  });
+
+  it("#5961: Make routine opens the routine editor for the chat's bot with the message's words; Cancel leaves the message box and the routines as they were", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat);
+    await type(drawn, "Half a thought");
+    await hold(drawn, yours(drawn));
+    await choose("Make Routine");
+    expect(editor(drawn)).toHaveLength(1);
+    expect(one(drawn, "routine-instruction").props.text.value).toBe(ASK);
+    expect(one(drawn, "routine-name").props.text.value).toBe("");
+    expect(one(drawn, "routine-bot-picker").props.selection).toBe(chat.botId);
+    await press(one(drawn, "routine-editor-cancel"));
+    expect(editor(drawn)).toHaveLength(0);
+    expect(field(drawn).props.value).toBe("Half a thought");
+    expect(drawn.commands.filter(({ type }) => type.includes("Routine"))).toEqual([]);
+    expect(await routinesOn(chat)).toEqual([]);
+  });
+
+  it("#5961: Create makes exactly one routine for the chat's bot and runs nothing", async () => {
+    const chat = await onEngine({ you: ASK });
+    const drawn = await drawEngine(chat);
+    const sends = sentOn(chat).length;
+    await hold(drawn, yours(drawn));
+    await choose("Make Routine");
+    await typeIn(drawn, "routine-name", "Tomato check");
+    await press(one(drawn, "routine-editor-save"));
+    await settle(() => native.announced.includes("Routine created"));
+    expect(editor(drawn)).toHaveLength(0);
+    const created = drawn.commands.filter(({ type }) => type === "createRoutine");
+    expect(created).toHaveLength(1);
+    expect(created[0]).toMatchObject({
+      input: { botId: chat.botId, name: "Tomato check", text: ASK },
+    });
+    const routines = await routinesOn(chat);
+    expect(routines).toHaveLength(1);
+    expect(routines[0]).toMatchObject({ botId: chat.botId, name: "Tomato check", text: ASK });
+    expect(routines[0]!.lastRunAt ?? null).toBeNull();
+    expect(chat.task().status).toBe("done");
+    expect(sentOn(chat)).toHaveLength(sends);
   });
 });

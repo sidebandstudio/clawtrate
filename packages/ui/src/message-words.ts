@@ -43,6 +43,8 @@ export type MessageRef = {
   writerUnknown?: true | undefined;
   /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
   cut?: CutRef | undefined;
+  /** The words Make routine starts a routine from (`routineWords`). */
+  routine?: string | undefined;
 };
 
 /** A message drawn in part: the history item it is in, and its bubble's row, if it has one. */
@@ -91,6 +93,35 @@ export function itemText(item: TranscriptItem): string {
     .map((block) => (block.kind === "text" ? block.text : ""))
     .filter((text) => text.trim())
     .join("\n\n");
+}
+
+export const MAKE_ROUTINE = "Make routine";
+
+/** A line of a block quote, as a pasted quote or an "Ask about this" passage starts. */
+const QUOTED = /^ {0,3}>/m;
+
+/**
+ * The words a new routine can start from (#5961): a message the engine says this person sent
+ * (`directInstruction`), of plain words alone. One that leans on what came with it, its files,
+ * links, quotes, a reply, an answer or a handoff, or that is drawn only in part, has none.
+ */
+export function routineWords(item: TranscriptItem): string | null {
+  if (
+    item.role !== "user" ||
+    item.directInstruction !== true ||
+    item.attachments?.length ||
+    item.pictures?.length ||
+    item.files?.length ||
+    item.links?.length ||
+    item.quotes?.length ||
+    item.replyTo ||
+    item.answers ||
+    item.handedTo ||
+    userCut(item)
+  )
+    return null;
+  const text = itemText(item);
+  return text.trim() === "" || QUOTED.test(text) ? null : text;
 }
 
 /** The chat's key for each bot bubble in a grouped history item. */

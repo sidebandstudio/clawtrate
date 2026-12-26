@@ -1,6 +1,6 @@
 // The routine editor is a page sheet holding a SwiftUI navigation stack: its own bar with Cancel
 // and Save, a grouped form, and the time zones a page pushed inside the sheet. It lives with the
-// Routines page that opens it, so a save goes straight back to that page.
+// page that opens it: the Routines page, where a save goes straight back, or a chat's Make routine.
 
 import {
   changedFields,
@@ -104,8 +104,9 @@ import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
 import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
+/** A new routine may start from a filled form: a message's words (#5961). */
 export type RoutineEditorTarget =
-  | { mode: "new"; botId: string }
+  | { mode: "new"; botId: string; from?: Draft }
   | { mode: "edit"; routine: Routine };
 
 const ANSWER_MS = 30_000;
@@ -227,15 +228,17 @@ export function RoutineEditor({
   const [accepted, setAccepted] = useState(initial);
   const complete = store.omitted === 0;
   const [draft, setDraft] = useState<Draft>(() =>
-    openingDraft(
-      initial,
-      (target.mode === "new" && target.botId) ||
-        (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
-        "main",
-      store.routines,
-      now,
-      complete,
-    ),
+    target.mode === "new" && target.from
+      ? target.from
+      : openingDraft(
+          initial,
+          (target.mode === "new" && target.botId) ||
+            (shown.find((each) => each.isDefault) ?? shown[0])?.id ||
+            "main",
+          store.routines,
+          now,
+          complete,
+        ),
   );
   const [opened] = useState(draft);
   // Bumped when the draft's words are replaced, so the text fields show the new ones.

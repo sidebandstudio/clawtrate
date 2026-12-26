@@ -744,6 +744,7 @@ function itemOf(
     ...(sender === null ? {} : { sender }),
     ...(sender === "check-in" && message.checkInId !== null && { routineId: message.checkInId }),
     ...whoseOf(message),
+    ...(message.directInstruction === true && { directInstruction: true as const }),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),

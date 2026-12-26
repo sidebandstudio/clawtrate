@@ -532,8 +532,15 @@ const SQL_REACTIONS = `SELECT id, reactions_json FROM messages
            WHERE id IN (SELECT value FROM json_each(?)) AND reactions_json IS NOT NULL`;
 const SQL_CHATS_FROM = "SELECT id, person_id FROM tasks WHERE person_id IS NOT NULL";
 // `sent_by`: the person a message is of, also one from Slack or Discord, as its link has it.
+// Old answers and both sides of a handoff also have by_client. Only the receipt proves the send.
 const SQL_WRITERS = `SELECT id, ${WHOSE} AS person_id, person_id AS sent_by, ${PERSON_WROTE} AS wrote,
-             ${UNKNOWN_WORDS} AS unknown, source, line_json
+             ${UNKNOWN_WORDS} AS unknown, source, line_json,
+             CASE WHEN by_client = 1 AND person_id IS NOT NULL THEN EXISTS (
+               SELECT 1 FROM receipts WHERE command_id = messages.command_id AND status = 'accepted'
+                 AND ((kind = 'message.send' AND json_extract(made_json, '$[0]') = messages.id)
+                   OR (kind = 'task.create' AND json_extract(made_json, '$[0]') = messages.task_id
+                     AND json_extract(made_json, '$[1]') = messages.id))
+             ) END AS direct
            FROM messages WHERE id IN (SELECT value FROM json_each(?))`;
 const SQL_MEMBERS_IN = `SELECT ${WHOSE} AS person_id FROM messages WHERE task_id = ?1
              AND ${allowedNow("messages")} = 'operate' AND NOT ${PRESSED}
@@ -795,7 +802,13 @@ export function stateView(
             const owners = person === null ? row.unknown !== 1 : person === owner;
             return [
               String(row.id),
-              { person, sender: wrote ? sender : undefined, owners, ...(moved && { moved }) },
+              {
+                person,
+                sender: wrote ? sender : undefined,
+                owners,
+                directInstruction: row.direct === 1,
+                ...(moved && { moved }),
+              },
             ];
           }),
       );

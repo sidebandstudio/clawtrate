@@ -1268,6 +1268,11 @@ export type TranscriptItem = {
    */
   cantChange?: true;
   /**
+   * On the engine, to its writer alone: a message an accepted send of theirs made
+   * (`directInstruction`). Make routine can start from its words (#5961).
+   */
+  directInstruction?: true;
+  /**
    * On the engine, a system line the screen draws from these fields, in its own words; the item
    * has no blocks. Only the engine sets it, and only for a kind this build draws.
    */

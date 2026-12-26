@@ -16,7 +16,7 @@ import { botCallers, botReaders, createBotResolver } from "../src/bots/work.ts";
 import { unmarkedChanges, unmarkedWrites } from "../src/devices/writes.ts";
 import { createDevices, DEVICE_SESSION_TTL_MS } from "../src/devices/devices.ts";
 import { mayAllow, roleRefusal } from "../src/devices/roles.ts";
-import { ENGINE_PROTOCOL, type EngineRecord } from "../src/index.ts";
+import { ENGINE_PROTOCOL, EVENT_RETENTION_MS, type EngineRecord } from "../src/index.ts";
 import { ONLY_THEIRS } from "../src/chat/work.ts";
 import type { GoogleUse } from "../src/connections/accounts.ts";
 import { localPerson } from "../src/connections/record.ts";
@@ -1148,6 +1148,148 @@ describe("#3617: what each role may ask for", () => {
       const payload = { taskId, text: "Here", files: [await put(from)] };
       expect(await request(by, "command", "message.send", payload)).toMatchObject({ ok: true });
     }
+  });
+
+  const nextSent = async (peer: Peer) => {
+    for (;;) {
+      const { events } = await until(peer, (frame) => frame.t === "task.events");
+      const sent = (events as { kind: string; payload: Frame }[])
+        .filter(({ kind }) => kind === "message.sent")
+        .map(({ payload }) => payload);
+      if (sent.length) return sent;
+    }
+  };
+
+  it("#5961: only the writer sees a direct instruction live, on catch-up and in history", async () => {
+    const e = engine();
+    const { sam, me } = await apps(e);
+    const { made } = e.commit("task.create", { botId: e.ada, text: "Plan" }, MEMBERS).receipt;
+    const [taskId, first, turnId] = made as [string, string, string];
+    const follow = { t: "follow", stream: "task", taskId };
+    for (const peer of [sam, me]) {
+      peer.send(follow);
+      const { messages } = await until(peer, (frame) => frame.t === "task.snapshot");
+      expect((messages as Frame[])[0]!.directInstruction).toBe(peer === sam ? true : undefined);
+    }
+    e.begin(turnId);
+    const steer = e.send(taskId, MEMBERS).messageId;
+    for (const peer of [sam, me]) {
+      const mark = peer === sam ? true : undefined;
+      const [live] = await nextSent(peer);
+      expect(live).toMatchObject({ messageId: steer, status: "steered" });
+      expect(live!.directInstruction).toBe(mark);
+      peer.send({ ...follow, after: 0 });
+      const caught = await nextSent(peer);
+      expect(caught.map((m) => [m.messageId, m.directInstruction])).toEqual([
+        [first, mark],
+        [steer, mark],
+      ]);
+      const { value } = await request(peer, "read", "task.history", {
+        taskId,
+        before: steer,
+        limit: 1,
+      });
+      expect(
+        (value as { messages: Frame[] }).messages.map((m) => [m.id, m.directInstruction]),
+      ).toEqual([[first, mark]]);
+    }
+  });
+
+  it("#5961: unmarking a device refreshes its open chat without dropping older pages", async () => {
+    const e = engine();
+    const { port } = await serve(e.record);
+    const me = await owner(port);
+    const made = await request(me, "call", "device.code.create", {});
+    const { code } = made.value as { code: string };
+    const { peer, id } = await welcomed(port, { pair: { code, name: "Phone" } });
+    await markOwn(me, peer, id!);
+    const { taskId } = e.working(e.ada, OWNERS);
+    peer.send({ t: "follow", stream: "task", taskId });
+    const before = await until(peer, (frame) => frame.t === "task.snapshot");
+    expect(before.messages).toMatchObject([{ directInstruction: true }]);
+
+    const from = peer.texts.length;
+    await markOwn(me, peer, id!, false);
+    await peer.call("device.owner.get");
+    const sent = peer.texts.slice(from).map((text) => JSON.parse(text) as Frame);
+    const after = sent.find((frame) => frame.t === "task.snapshot" && frame.taskId === taskId);
+    expect(after?.messages).toMatchObject([{ text: "Hello" }]);
+    expect((after!.messages as Frame[])[0]).not.toHaveProperty("directInstruction");
+    expect(after?.upToDate).toBe(true);
+  });
+
+  it("#5961: an old answer without its question and both copies of a handoff are never direct instructions", async () => {
+    const e = engine();
+    const { me } = await apps(e, false);
+    const { taskId, turnId, messageId } = e.working(e.ada, OWNERS);
+    const question = {
+      turnId,
+      requestId: "which",
+      kind: "question",
+      prompt: "Which?",
+      options: [],
+      status: "open",
+      secret: true,
+    };
+    e.commit("turn.request", question);
+    const answer = e.commit(
+      "request.answer",
+      { turnId, requestId: question.requestId, answer: { text: "Friday" } },
+      OWNERS,
+    );
+    // Before schema 48 neither the row nor the event identified the question.
+    e.db
+      .prepare("UPDATE messages SET answers_json = NULL WHERE id = ?")
+      .run(answer.receipt.made[0]!);
+    e.db
+      .prepare(
+        "UPDATE events SET payload_json = json_remove(payload_json, '$.answers') WHERE command_id = ? AND kind = 'message.sent'",
+      )
+      .run(answer.receipt.commandId);
+    const hand = e.commit("task.handTo", { taskId, botId: e.bo, text: "Friday" }, OWNERS);
+    const other = hand.events.find(({ kind }) => kind === "task.created")!.taskId!;
+    me.send({ t: "follow", stream: "task", taskId, after: 0 });
+    const sent = await nextSent(me);
+    const here = (await snapshotOf(me, taskId)).messages;
+    const there = (await snapshotOf(me, other)).messages;
+    expect(here[1]).toMatchObject({ commandId: answer.receipt.commandId, text: "Friday" });
+    expect(there[0]).toMatchObject({ commandId: hand.receipt.commandId, text: "Friday" });
+    expect(here[1]).not.toHaveProperty("answers");
+    expect(there[0]).not.toHaveProperty("handedTo");
+    expect(sent[1]).toMatchObject({ byClient: true, text: "Friday" });
+    expect(sent[1]).not.toHaveProperty("answers");
+    expect(sent.map((m) => m.directInstruction)).toEqual([true, undefined, undefined]);
+    expect([...here, ...there].filter((m) => m.directInstruction).map((m) => m.id)).toEqual([
+      messageId,
+    ]);
+  });
+
+  it("#5961: after pruning only a known writer and an exact accepted receipt prove a direct instruction", async () => {
+    const e = engine();
+    const { me, nobody } = await apps(e, false);
+    const taskId = e.chat(e.ada, OWNERS);
+    const send = (text: string, from = OWNERS) =>
+      e.commit("message.send", { taskId, text }, from).receipt;
+    const kept = send("Kept");
+    send("Unmarked", PHONES);
+    const empty = send("Before made ids");
+    const wrong = send("Wrong message");
+    const refused = send("Refused");
+    const { made } = e.commit("call.start", { taskId, speech: "local" }, OWNERS).receipt;
+    e.commit("message.send", { taskId, text: "Spoken", call: { id: made[0] } }, OWNERS);
+    expect(e.record.prune(Date.now() + EVENT_RETENTION_MS + 1)).toBeGreaterThan(0);
+    const replace = e.db.prepare("UPDATE receipts SET made_json = ? WHERE command_id = ?");
+    replace.run("[]", empty.commandId);
+    replace.run(JSON.stringify(kept.made), wrong.commandId);
+    e.db
+      .prepare("UPDATE receipts SET status = 'refused' WHERE command_id = ?")
+      .run(refused.commandId);
+    const marked = async (peer: Peer) =>
+      (await snapshotOf(peer, taskId)).messages
+        .filter((m) => m.directInstruction)
+        .map((m) => m.text);
+    expect(await marked(me)).toEqual(["Kept", "Spoken"]);
+    expect(await marked(nobody)).toEqual([]);
   });
 
   it("#3617: each app is told whose each message is, as it comes and when the chat is read", async () => {

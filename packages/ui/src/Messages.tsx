@@ -37,7 +37,10 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { useBridge, useClawtrateSelector } from "./bridge.tsx";
+import { useBridge, useClawtrateSelector, useClawtrateState } from "./bridge.tsx";
+import { haptic } from "./haptics.ts";
+import { newDraft, type Draft } from "./routines/draft.ts";
+import { Editor } from "./routines/Editor.tsx";
 import { NEAR_BOTTOM_PX, useHoldPlace } from "./hold-place.ts";
 import { pressPlace } from "./press-place.ts";
 import { rowAtEdge } from "./reading-line.ts";
@@ -78,6 +81,7 @@ import {
 } from "./whole-text.tsx";
 import {
   itemText,
+  MAKE_ROUTINE,
   messageOf,
   REACTIONS,
   reactionName,
@@ -114,13 +118,17 @@ type MessageEnv = {
   connected: boolean;
   openThread: (messageId: string, from: HTMLElement | null) => void;
   announce: (text: string) => void;
+  /** The bot a routine made from this person's message is for, where they may (`routineBotOf`). */
+  routineBot?: string | null | undefined;
 };
 
 const MessageContext = createContext<MessageEnv | null>(null);
 // The toolbar and the speaker's name do not depend on the stream of text in this chat.
 // Only quotes and the open thread need the whole transcript.
-type MessageControls = Omit<MessageEnv, "transcript" | "connected"> & {
+type MessageControls = Omit<MessageEnv, "transcript" | "connected" | "routineBot"> & {
   reactions: Transcript["reactions"];
+  /** Opens the routine editor with these words (#5961); absent where no routine can be made. */
+  makeRoutine?: ((words: string) => void) | undefined;
 };
 const ControlsContext = createContext<MessageControls | null>(null);
 const RepliesContext = createContext<ReadonlyMap<string, Replies> | null>(null);
@@ -133,11 +141,40 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
     canReact = canOperate,
     openThread,
     announce,
+    routineBot,
     transcript: { reactions },
   } = env;
+  const bridge = useBridge();
+  const [routine, setRoutine] = useState<Draft | null>(null);
+  const makeRoutine = useMemo(
+    () =>
+      routineBot
+        ? (text: string) => {
+            const { routines } = bridge.getState();
+            const blank = newDraft(
+              routineBot,
+              routines.routines,
+              Date.now(),
+              routines.omitted === 0,
+            );
+            setRoutine({ ...blank, text });
+          }
+        : undefined,
+    [routineBot, bridge],
+  );
+  const closeRoutine = useCallback(() => setRoutine(null), []);
   const controls = useMemo(
-    () => ({ taskKey, botName, canOperate, canReact, openThread, announce, reactions }),
-    [taskKey, botName, canOperate, canReact, openThread, announce, reactions],
+    () => ({
+      taskKey,
+      botName,
+      canOperate,
+      canReact,
+      openThread,
+      announce,
+      reactions,
+      makeRoutine,
+    }),
+    [taskKey, botName, canOperate, canReact, openThread, announce, reactions, makeRoutine],
   );
   // Most chats have no threads. Leave their links asleep as each token arrives.
   const threads = threadsOf(env.transcript);
@@ -148,7 +185,36 @@ export function MessageProvider({ env, children }: { env: MessageEnv; children: 
           {children}
         </RepliesContext.Provider>
       </ControlsContext.Provider>
+      {routine && <RoutineFromMessage draft={routine} onClose={closeRoutine} announce={announce} />}
     </MessageContext.Provider>
+  );
+}
+
+/**
+ * The routine editor as Make routine opens it: a new routine of the chat's bot with the message's
+ * words, which the person names, schedules and creates there. Cancel leaves the chat as it was.
+ */
+function RoutineFromMessage({
+  draft,
+  onClose,
+  announce,
+}: {
+  draft: Draft;
+  onClose: () => void;
+  announce: (text: string) => void;
+}) {
+  const state = useClawtrateState();
+  return (
+    <Editor
+      state={state}
+      target={{ mode: "new", botId: draft.botId, from: draft }}
+      onClose={onClose}
+      onSaved={() => {
+        onClose();
+        haptic("confirm");
+        announce("Routine created");
+      }}
+    />
   );
 }
 
@@ -914,12 +980,17 @@ export function MessageActions({
   const touch =
     typeof document !== "undefined" && document.documentElement.dataset.input === "touch";
   const givers = message && touch ? badgesOf(message, env).filter(({ others }) => others) : [];
+  const { makeRoutine } = env;
+  const forRoutine = message?.routine;
   const moreEntries: MenuEntry[] = [
     ...givers.map((each) => ({ kind: "line" as const, text: reactionName(each, false) })),
     ...(givers.length > 0 ? [{ kind: "rule" as const }] : []),
     ...(message
       ? [
           more("Copy text", () => void copyWhole(message)),
+          ...(forRoutine !== undefined && makeRoutine
+            ? [more(MAKE_ROUTINE, () => makeRoutine(forRoutine))]
+            : []),
           more("Copy message ID", () => void copy(messageId, "message ID")),
         ]
       : []),
