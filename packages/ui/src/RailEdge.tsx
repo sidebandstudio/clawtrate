@@ -11,6 +11,7 @@ import { haptic } from "./haptics.ts";
 import { useElementWidth } from "./layout.ts";
 import { stillMotion, type RailFold } from "./rail-fold.ts";
 import {
+  RAIL_NARROWEST,
   RAIL_PICTURES,
   RAIL_WIDEST,
   railDragStep,
@@ -44,6 +45,8 @@ export const EDGE_WIDTHS = {
  * on. Each step returns the width the shell lays out.
  */
 export type HeldMove = {
+  /** Work would cover the sidebar at this width, ending the drag. */
+  undocks: (width: number) => boolean;
   /** At a press: a move under way is held where it is drawn; that width, or null for none. */
   grab: () => number | null;
   /** A step of the drag to the width asked, with the width laid out now. */
@@ -127,10 +130,7 @@ export function DragEdge({
   const heldRef = useRef(held);
   // The width React has now: letting go of a move held can render a width before the drag ends.
   const widthRef = useRef(width);
-  useLayoutEffect(() => {
-    heldRef.current = held;
-    widthRef.current = width;
-  });
+  const maxRef = useRef(max);
 
   const show = (next: number) => {
     const shell = shellRef.current;
@@ -163,12 +163,13 @@ export function DragEdge({
 
   // A trackpad can send several moves before the next paint. Seeking the fold (and
   // especially crossing its ends) belongs in the same frame as the width write.
-  const follow = () => {
+  const follow = (): boolean => {
     const current = drag.current;
-    if (!current) return;
+    if (!current) return false;
     const move = heldRef.current;
     const next = move ? move.follow(current.asked, current.now) : widthAt(current.asked);
-    if (next === current.now) return;
+    if (move?.undocks(next)) return false;
+    if (next === current.now) return true;
     const crossed = crosses?.(next, current.now) ?? false;
     current.now = next;
     // Across the line into or out of the rail of pictures: a fold, felt as one.
@@ -177,6 +178,7 @@ export function DragEdge({
       onLive?.(next);
     }
     show(next);
+    return true;
   };
 
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
@@ -191,7 +193,7 @@ export function DragEdge({
     if (frame.current) return;
     frame.current = requestAnimationFrame(() => {
       frame.current = 0;
-      follow();
+      if (!follow()) cancel();
     });
   };
 
@@ -203,10 +205,12 @@ export function DragEdge({
       cancelAnimationFrame(frame.current);
       frame.current = 0;
       // A release between frames still lands at the last pointer position.
-      if (keep) follow();
+      if (keep) keep = follow();
     }
     drag.current = null;
     const move = heldRef.current;
+    // Letting go during a fold can land on a wider sidebar than the one drawn.
+    if (move?.undocks(widthAt(current.asked))) keep = false;
     // A move held is let go where the pointer last was.
     if (move && keep) current.now = move.settle(current.asked, current.now);
     else if (move && !keep) {
@@ -247,6 +251,21 @@ export function DragEdge({
       edge.releasePointerCapture(current.pointer);
     }
   };
+
+  useLayoutEffect(() => {
+    heldRef.current = held;
+    const resized = maxRef.current !== max || widthRef.current !== width;
+    widthRef.current = width;
+    maxRef.current = max;
+    const current = drag.current;
+    if (!current || !held) return;
+    if (held.undocks(current.now)) return cancel();
+    // The window can change under a still pointer. Keep the width it asked for so a
+    // wider window gives it back. A fold below the narrowest width has its own layout.
+    if (!resized || current.now < RAIL_NARROWEST || current.asked < RAIL_NARROWEST) return;
+    current.now = widthAt(current.asked);
+    show(current.now);
+  });
 
   // Taken away mid-drag (the pane closed with the keyboard, or turned into a drawer): nothing is
   // kept, and only the live override goes, so the shell is at whatever width it has now.
@@ -348,6 +367,7 @@ export function DragEdge({
 export function RailEdge({
   width,
   windowWidth,
+  undocks,
   shellRef,
   controls,
   fold,
@@ -356,6 +376,7 @@ export function RailEdge({
 }: {
   width: number;
   windowWidth: number | null;
+  undocks: (width: number) => boolean;
   shellRef: RefObject<HTMLElement | null>;
   controls: string;
   fold: RailFold;
@@ -375,6 +396,7 @@ export function RailEdge({
     lay(toward);
   };
   const held: HeldMove = {
+    undocks,
     grab: () => (stillMotion() ? null : fold.grab()),
     follow: (asked, laid) => {
       if (stillMotion()) {

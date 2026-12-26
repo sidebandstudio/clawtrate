@@ -2766,6 +2766,7 @@ export function Shell({
           <RailEdge
             width={railWidth}
             windowWidth={shellWidth}
+            undocks={(next) => panelOpen && !routines && !settingsShown && drawerBeside(next)}
             shellRef={shellRef}
             controls="bots-rail"
             fold={fold}
