@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { isDeepStrictEqual } from "node:util";
 import { folderHolds } from "./retry.ts";
 import { mayGoAgain } from "./recovery.ts";
 import { join, sep } from "node:path";
@@ -298,14 +299,14 @@ export const SETTINGS_CHANGED_LINE = settingsChangedLine(true);
  * effort, speed, permissions and model choice, and the task's own model. Compared before and
  * after a bot is resolved, to tell whether any of them changed meanwhile.
  */
-function settingsOf(state: StateView, taskId: string, botId: string): string {
+function settingsOf(state: StateView, taskId: string, botId: string) {
   const row = state.bot(botId);
   const task = state.task(taskId);
-  if (row === undefined || task === undefined) return "";
+  if (row === undefined || task === undefined) return undefined;
   const named = state.subscription(row.subscription);
   const subscription = named?.agent === row.agent ? row.subscription : row.agent;
   const { agent, model, effort, fast, permissions, modelSubscription, rules, askFirst } = row;
-  return JSON.stringify([
+  return {
     agent,
     subscription,
     model,
@@ -313,10 +314,19 @@ function settingsOf(state: StateView, taskId: string, botId: string): string {
     fast,
     permissions,
     modelSubscription,
-    task.model,
+    taskModel: task.model,
     rules,
     askFirst,
-  ]);
+  };
+}
+
+type RunSettings = ReturnType<typeof settingsOf>;
+
+/** An ordinary run already set to ask can keep asking if that alone was switched off. */
+function settingsMatch(before: RunSettings, now: RunSettings, keepAsking = false): boolean {
+  if (keepAsking && before?.permissions === "ask" && now?.permissions === "full")
+    return isDeepStrictEqual(before, { ...now, permissions: "ask" });
+  return isDeepStrictEqual(before, now);
 }
 
 /** The settings of a bot as the record has them now, as the engine's resolver answers them. */
@@ -834,11 +844,10 @@ const reason = (error: unknown): string => (error instanceof Error ? error.messa
  * or subscription) or its `model` (the bot's or the task's) changed. Any other setting that changed
  * gives no reason of its own.
  */
-function settingsMoved(before: string, after: string): string[] {
-  const read = (said: string): unknown[] => (said === "" ? [] : (JSON.parse(said) as unknown[]));
-  const [was, now] = [read(before), read(after)];
-  const moved = (...at: number[]) => at.some((index) => was[index] !== now[index]);
-  return [...(moved(2, 7) ? ["model"] : []), ...(moved(0, 1) ? ["account"] : [])];
+function settingsMoved(before: RunSettings, after: RunSettings): string[] {
+  const model = before?.model !== after?.model || before?.taskModel !== after?.taskModel;
+  const account = before?.agent !== after?.agent || before?.subscription !== after?.subscription;
+  return [...(model ? ["model"] : []), ...(account ? ["account"] : [])];
 }
 
 /** Whether a restart's attempt of `turn` may still go at `now`: still running, and within its limits. */
@@ -1002,7 +1011,7 @@ interface Begun {
   readonly machine: string | undefined;
   /** A restart put it back, on what it began on: the record's settings then (`resumedOn`). */
   readonly resuming: boolean;
-  readonly resumedOn: string;
+  readonly resumedOn: RunSettings;
   /** What a brief routine's run was frozen by, and is handed by: how its session opens too. */
   readonly briefIds: RunIds;
   /** For a turn that only answers: the text files on its message, which go with it as text. */
@@ -3007,7 +3016,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     );
     opening.add(settled);
     void settled.finally(() => opening.delete(settled));
-    await opened.catch((error: unknown) => {
+    const session = await opened.catch((error: unknown) => {
+      // A refusal from a program the person switched away from no longer applies.
+      if (!closing && !calledOff(turn, task.id) && !canStart()) return undefined;
       // Its program changed since it was asked: nothing of it was started for the turn.
       if (error instanceof CantAnswerOnlyError) throw new LineError(CANT_ONLY_ANSWER);
       if (error instanceof CantAskEveryTimeError)
@@ -3038,6 +3049,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           : undefined;
       throw line === undefined ? error : new SignInLineError(line);
     });
+    if (session === undefined) return undefined;
     // Closed already: the turn waits for the next start.
     if (closing) throw new EngineClosingError();
     if (missingOnOpen !== undefined) {
@@ -3125,7 +3137,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       }
       const fresh = record.view((state) => ({
         task: state.task(task.id),
-        same: settingsOf(state, task.id, botId) === before,
+        same: settingsMatch(before, settingsOf(state, task.id, botId)),
       }));
       // The engine's own resolver's setup, held to the record's settings now as well: one that
       // answered settings the record doesn't hold is never run on.
@@ -3336,7 +3348,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.opening.signal.throwIfAborted();
       if (turn.ended) return;
       // Its bot's settings changed during that wait: it begins again, on what they are now.
-      if (!resuming && settings() !== before) {
+      if (!resuming && !settingsMatch(before, settings())) {
         return waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
       }
       const wanted = turn.asks?.of;
@@ -3356,7 +3368,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       turn.more = begun.more !== undefined;
       checkHome(turn, bot);
       // Check after linking and again once open. A restart keeps its original limits and
-      // settings. Only a different agent or subscription restarts an ordinary turn here.
+      // settings. An ordinary turn can wait again for the new settings.
       const canStart = () => {
         if (resuming && !record.view((state) => stillGoes(state, turn, clock.now()))) {
           checkLimits();
@@ -3367,10 +3379,8 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           machine === undefined && bot.onlyAnswers === undefined && skills !== undefined;
         if (!resuming && !withSkills) return true;
         const now = settings();
-        if (now === resumedOn) return true;
-        const moved = settingsMoved(resumedOn, now);
-        if (!resuming && !moved.includes("account")) return true;
-        if (resuming) endedByRestart(turn, moved);
+        if (settingsMatch(resumedOn, now, !resuming)) return true;
+        if (resuming) endedByRestart(turn, settingsMoved(resumedOn, now));
         else waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
         return false;
       };
