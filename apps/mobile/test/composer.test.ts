@@ -22,6 +22,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { linkedOn } from "../src/engine.ts";
 import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
 import { connected, peer } from "../../../packages/engine-client/test/engine.ts";
 import { CANT_ASK_REFUSED } from "../../../packages/engine/src/devices/roles.ts";
@@ -1204,5 +1205,145 @@ describe("a new task on the engine (F-282)", () => {
     expect(chat.sent("task.create")).toHaveLength(made);
     expect(sentOn(chat)).toEqual([]);
     expect(drawn.created).toEqual([]);
+  });
+
+  /**
+   * The connection in use dies but still looks open: what the phone writes that `drops` picks
+   * reaches nothing, though it is recorded as sent.
+   */
+  function goDead(chat: EngineChat, drops: (frame: Record<string, unknown>) => boolean) {
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    const send = socket.send.bind(socket);
+    socket.send = ((data: string) => {
+      const frame = JSON.parse(data) as Record<string, unknown>;
+      if (drops(frame)) sent.push(frame);
+      else send(data);
+    }) as typeof socket.send;
+    return socket;
+  }
+
+  /** iOS ends the app; the next launch opens New task over what the store kept. */
+  async function relaunch(
+    chat: EngineChat,
+    storage: ReturnType<typeof memoryStorage>,
+    drawn: Drawn,
+  ) {
+    const kept = memoryStorage(Object.fromEntries(storage.data));
+    await act(async () => drawn.renderer.unmount());
+    const next = await peer(chat.address);
+    await connected(next.client);
+    const drafts = createDrafts(kept, next.client.store);
+    const commands: BridgeCommand[] = [];
+    const runtime = chat.runtime({
+      client: linking(next.client),
+      send: (command: BridgeCommand) => {
+        commands.push(command);
+        return next.session.apply(command);
+      },
+      drafts,
+    } as never);
+    const back = await draw(next.client, { newTask: true }, drafts, { runtime, commands });
+    await act(() => drafts.ready);
+    return { back, next };
+  }
+  const RETURNED = "This may already have been sent. Look before you send it again.";
+  /** What New task sent to make its task, with no title, on every connection. */
+  const creates = (chat: EngineChat) =>
+    chat.me.sockets.flatMap(({ sent }) =>
+      sent.filter(
+        (frame) =>
+          frame.kind === "task.create" && (frame.payload as { title?: string }).title === "",
+      ),
+    );
+  /** The phone's client makes a chip's links from its own list (`engine.ts`). */
+  const linking = (client: EngineChat["me"]["client"]) =>
+    Object.assign(client, { linkTasks: (keys: readonly string[]) => linkedOn(client, keys) });
+
+  it("#5864: a new task's first message sent on a connection that died but looked open comes back to New task's box when iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    const tasks = chat.me.client.state.tasksByBot[chat.botId]!.length;
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    expect(field(drawn).props.value).toBe("");
+    const { back, next } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+    expect(texts(back, "composer-returned")).toEqual([RETURNED]);
+    await settle(() => next.client.state.tasksByBot[chat.botId] !== undefined);
+    expect(next.client.state.tasksByBot[chat.botId]).toHaveLength(tasks);
+  });
+
+  it("#5864: a new task made whose first message is lost on a dead connection comes back to New task's box when iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    goDead(chat, (frame) => frame.kind === "message.send");
+    await sendText(drawn, "Start a report");
+    await settle(() => sentOn(chat).length === 1);
+    expect(field(drawn).props.value).toBe("");
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+    expect(texts(back, "composer-returned")).toEqual([RETURNED]);
+  });
+
+  it("#5864: a new task cut off on two connections comes back to New task's box, once, also after iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drawn = await drawOn(
+      chat,
+      { newTask: true },
+      createDrafts(storage, chat.me.client.store),
+    );
+    chat.held.hold(() => true);
+    const first = goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    chat.held.drop();
+    first.terminate();
+    await settle(() => chat.me.client.state.connection.status === "reconnecting");
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(RETRY_FIRST_MS));
+    const second = goDead(chat, (frame) => frame.kind === "task.create");
+    await settle(() => creates(chat).length === 2);
+    second.terminate();
+    await settle(() => field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("Start a report");
+    // Gone once more under its own id, never as a second task.
+    expect(new Set(creates(chat).map((frame) => frame.id)).size).toBe(1);
+    expect(sentOn(chat)).toEqual([]);
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
+  });
+
+  it("#5864: a new task's first message with a linked task comes back to New task's box after 10 minutes on a dead connection, and is there once after iOS ends the app", async () => {
+    const chat = await engineChat([]);
+    const storage = memoryStorage();
+    const drafts = createDrafts(storage, chat.me.client.store);
+    await drafts.ready;
+    linking(chat.me.client);
+    const drawn = await drawOn(chat, { newTask: true }, drafts);
+    const where = draftKey(chat.me.client.state.connection, "new:otto");
+    await act(async () => drafts.set(where, "", null, [chat.key]));
+    chat.held.hold(() => true);
+    goDead(chat, () => true);
+    await sendText(drawn, "Start a report");
+    await settle(() => creates(chat).length === 1);
+    expect((creates(chat)[0]!.payload as { text?: string }).text).toContain("Start a report");
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => field(drawn).props.value !== "");
+    expect(field(drawn).props.value).toBe("Start a report");
+    const { back } = await relaunch(chat, storage, drawn);
+    expect(field(back).props.value).toBe("Start a report");
   });
 });
