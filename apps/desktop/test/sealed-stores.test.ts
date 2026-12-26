@@ -207,3 +207,100 @@ describe.each(stores)("%s", (_, make, kept) => {
     expect(readdirSync(dirname(path))).toEqual(["store"]);
   });
 });
+
+describe("checking the list before removing a device", () => {
+  const kept = { ...computer, engineId: "study" };
+  const pending = async (path: string) => {
+    const queue = sealedComputerStore(path, box().box).cancelled!;
+    const slot = queue.reserve("Study");
+    if ("waiting" in slot) throw new Error("Full too soon");
+    slot.remember({
+      engineId: kept.engineId,
+      key: "A".repeat(43),
+      deviceId: kept.device.id,
+      token: kept.device.token,
+    });
+    await queue.flush();
+  };
+
+  it("#6058: a locked launch protects the device a later write restores from a copy", async () => {
+    const dir = tempDir("kept-");
+    const path = join(dir, "store");
+    await sealedComputerStore(`${path}.unopened-1`, box().box).save(kept);
+    await pending(path);
+    let available = false;
+    const store = sealedComputerStore(path, box(async () => available).box);
+    expect(await store.load()).toBeNull();
+    available = true;
+    let dials = 0;
+    const retry = () =>
+      store.cancelled!.retry(
+        kept.engineId,
+        () => {
+          dials++;
+          throw new Error("Must not remove the saved device");
+        },
+        1000,
+        AbortSignal.timeout(5000),
+      );
+    await retry();
+    expect(dials).toBe(0);
+    expect(await store.save(null)).toBe(true);
+    expect(await store.load()).toEqual({ ...kept, current: false });
+    await retry();
+    expect(dials).toBe(0);
+    expect(readdirSync(dir)).toEqual(["store"]);
+  });
+
+  it.each(["finishes", "is cancelled"])(
+    "#6058: a removal racing the first list decryption waits until it %s",
+    async (end) => {
+      const dir = tempDir("kept-");
+      const path = join(dir, "store");
+      const { box: sealer } = box();
+      await sealedComputerStore(path, sealer).save(kept);
+      await pending(path);
+      const reading = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const removal = Promise.withResolvers<void>();
+      const store = sealedComputerStore(path, {
+        ...sealer,
+        async decrypt(bytes) {
+          const text = await sealer.decrypt(bytes);
+          if ("host" in JSON.parse(text)) {
+            reading.resolve();
+            await release.promise;
+          } else removal.resolve();
+          return text;
+        },
+      });
+      const load = store.load();
+      await reading.promise;
+      const stop = new AbortController();
+      let dials = 0;
+      const retry = store.cancelled!.retry(
+        kept.engineId,
+        () => {
+          dials++;
+          throw new Error("Must not remove the saved device");
+        },
+        1000,
+        stop.signal,
+      );
+      try {
+        await removal.promise;
+        expect(await settlesWithin(retry, STILL_WAITING_MS)).toBe(false);
+        if (end === "is cancelled") {
+          stop.abort();
+          expect(await settlesWithin(retry, STILL_WAITING_MS)).toBe(true);
+        }
+      } finally {
+        release.resolve();
+        await Promise.all([load, retry]);
+      }
+      expect(await load).toEqual(kept);
+      expect(dials).toBe(0);
+      expect(readdirSync(dir).length).toBe(end === "is cancelled" ? 2 : 1);
+    },
+  );
+});

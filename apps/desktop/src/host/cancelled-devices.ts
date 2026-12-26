@@ -94,6 +94,19 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   const held = new Map<string, { computer: string; entry?: Cancelled }>();
   const writes = new Map<string, Promise<void>>();
   let protectedList: (() => Promise<Saved[] | null>) | undefined;
+  // The first list read can be waiting on secure storage long after this connection ends.
+  const savedBeforeRemoval = async (signal: AbortSignal) => {
+    if (!protectedList) return [];
+    if (signal.aborted) return null;
+    const stopped = Promise.withResolvers<null>();
+    const stop = () => stopped.resolve(null);
+    signal.addEventListener("abort", stop, { once: true });
+    try {
+      return await Promise.race([protectedList(), stopped.promise]);
+    } finally {
+      signal.removeEventListener("abort", stop);
+    }
+  };
   const prefix = (engineId: string) => `${basename(path)}.cancelled-${hash(engineId)}-`;
   const file = ({ engineId, deviceId }: Cancelled) => prefix(engineId) + hash(deviceId);
   const at = (name: string) => join(dirname(path), name);
@@ -224,10 +237,10 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
           // A different listener can refuse a live session as an unknown credential.
           const { via } = entry;
           if (!routes.includes(via) || (key !== undefined && entry.key !== key)) continue;
-          const list = await protectedList?.();
-          if (list === null) return;
+          const list = await savedBeforeRemoval(signal);
+          if (signal.aborted || list === null) return;
           if (
-            (list && kept(list, entry)) ||
+            kept(list, entry) ||
             (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true))
           ) {
             if (name === final) await forget(entry);

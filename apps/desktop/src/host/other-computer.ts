@@ -271,7 +271,7 @@ export function sealedListStore<T extends { current: boolean }>(
   // Bound: the entries the file held that couldn't be used, read once at load.
   let aside: unknown[] = [];
   /** The first load takes the list for the run; a later one, such as Try now's, only looks. */
-  let loaded = false;
+  let firstLoad: Promise<boolean> | undefined;
   /** That first load passed over the file, and no write has read it since. */
   let skipped = false;
   // Bound: the computers that file held, none of them this run's; each one saved here drops one.
@@ -355,43 +355,57 @@ export function sealedListStore<T extends { current: boolean }>(
     }
     return found;
   };
+  const readList = async (first: boolean) => {
+    // With no secure storage there is nothing to unseal: kept only while the app runs.
+    if (box === null) return held;
+    // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
+    // can wait on the person. A file there, or one that cannot be looked at, is read as before.
+    if (held === null) {
+      // Only "not found" says no file is there; any other error is no answer, and is read on.
+      const missing = await stat(path).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => error.code === "ENOENT",
+      );
+      // A copy waiting at the first load is there to be tried.
+      if (missing && !(first && (await copies())?.length)) return null;
+    }
+    if (!(await sealed())) {
+      if (first) skipped = true;
+      return held;
+    }
+    const read = await unsealFile();
+    if (first) {
+      aside = read?.aside ?? [];
+      unopened = read === null;
+      restored = await openCopies(read?.kept ?? [], read?.used ?? []);
+    }
+    const [one, ...others] = [...(read?.kept ?? []), ...restored];
+    if (one === undefined) return null;
+    const found = { ...one, ...(others.length === 0 ? {} : { others }) } as Listed<T>;
+    if (first) held = found;
+    return found;
+  };
   return {
-    async load() {
-      const first = !loaded;
-      loaded = true;
-      // With no secure storage there is nothing to unseal: kept only while the app runs.
-      if (box === null) return held;
-      // Nothing held and no file saved: nothing to unseal, so secure storage is not asked, as it
-      // can wait on the person. A file there, or one that cannot be looked at, is read as before.
-      if (held === null) {
-        // Only "not found" says no file is there; any other error is no answer, and is read on.
-        const missing = await stat(path).then(
-          () => false,
-          (error: NodeJS.ErrnoException) => error.code === "ENOENT",
-        );
-        // A copy waiting at the first load is there to be tried.
-        if (missing && !(first && (await copies())?.length)) return null;
-      }
-      if (!(await sealed())) {
-        if (first) skipped = true;
-        return held;
-      }
-      const read = await unsealFile();
-      if (first) {
-        aside = read?.aside ?? [];
-        unopened = read === null;
-        restored = await openCopies(read?.kept ?? [], read?.used ?? []);
-      }
-      const [one, ...others] = [...(read?.kept ?? []), ...restored];
-      if (one === undefined) return null;
-      const found = { ...one, ...(others.length === 0 ? {} : { others }) } as Listed<T>;
-      if (first) held = found;
-      return found;
+    load() {
+      const read = readList(!firstLoad);
+      firstLoad ??= read.then(
+        () => true,
+        () => false,
+      );
+      return read;
     },
     // The background engine retries at startup, before the app has opened the list.
     async beforeRemoval() {
       await writes;
-      if (!loaded) await this.load();
+      if (!firstLoad) await this.load();
+      if (!(await firstLoad)) return null;
+      // A write after a locked launch can still restore devices from copies. Until the
+      // store has accounted for each copy, the primary file alone cannot rule a device out.
+      if (box) {
+        const numbers = await copies();
+        if (!numbers || numbers.some((n) => !opened.some(({ at }) => at === copyAt(n))))
+          return null;
+      }
       if (unopened || skipped) {
         const read = (await sealed()) && (await unsealFile());
         return read ? [...listOf(held), ...read.kept, ...restored] : null;
