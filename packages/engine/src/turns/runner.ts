@@ -1449,7 +1449,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   const ending = new Set<Promise<void>>();
   /** Each bot's last step on its skills, until it has ended: `close()` stops and waits for them. */
   const linking = new Map<string, Promise<void>>();
-  const unlinked = new Map<string, Set<string>>();
+  const unlinked = new Map<string, Map<string, Set<string>>>();
   const stopLinks = new AbortController();
 
   /** By bot: how often its sessions were outdated (`TurnRunner.reopen`). */
@@ -1679,8 +1679,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         if (stopLinks.signal.aborted) return;
         // A program that only looks at startup missed these skills even if their files never changed.
         const before = unlinked.get(botId);
-        const now = new Set(left.map((each) => each.path));
-        if (before && [...before].some((path) => !now.has(path))) reopen(botId);
+        const now = new Map(left.map(({ path, linked }) => [path, new Set(linked)]));
+        // A place can gain one link while another still fails there.
+        if (before) {
+          for (const [path, linked] of before) {
+            const current = now.get(path);
+            if (!current || [...current].some((name) => !linked.has(name))) {
+              reopen(botId);
+              break;
+            }
+          }
+        }
         if (now.size) unlinked.set(botId, now);
         else unlinked.delete(botId);
         sayLeft(turn, botId, left);

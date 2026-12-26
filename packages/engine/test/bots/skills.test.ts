@@ -1393,6 +1393,31 @@ describe("the turn runner and a bot's skills", () => {
     expect(lines()).toHaveLength(1);
   });
 
+  it("#2112: a partial junction repair refreshes the session once while the place stays blocked", async () => {
+    let delivered = false;
+    const link: LinkStep = (id) => {
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      try {
+        return linkBotSkills(dirname(folder), id, {
+          junctions: async (_bot, _id, places) =>
+            places.map(() => ({ made: delivered ? ["alpha"] : [], taken: [], stopped: true })),
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    const { folder, turn, opened, lines } = runnerWith(["alpha", "beta"], link);
+    await turn(() => {
+      expect(lines()).toHaveLength(2);
+      delivered = true;
+    });
+    await turn();
+    expect(opened).toHaveLength(2);
+    await turn();
+    expect(opened).toHaveLength(2);
+    expect(lines()).toHaveLength(2);
+  });
+
   it("#2112: a skill clash with a large file ID is not reported again after an update", async () => {
     const { folder, record, taskId, turn, lines } = runnerWith(["alpha", "beta"]);
     const place = join(folder, ".claude", "skills");

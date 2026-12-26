@@ -69,6 +69,8 @@ export interface LeftSkill {
   name: string | null;
   path: string;
   key: string;
+  /** Working links in a place that still has a warning. Only the runner needs these. */
+  linked?: readonly string[];
 }
 
 /**
@@ -348,13 +350,18 @@ function readTarget(path: string): string | undefined {
 }
 
 /** A place that could not be used, keyed by the deepest entry found on its way. */
-function placeLeft(folder: string, place: readonly string[]): LeftSkill {
+function placeLeft(
+  folder: string,
+  place: readonly string[],
+  linked: readonly string[] = [],
+): LeftSkill {
   const first = seen(join(folder, place[0] as string));
   const found = (first?.isDirectory() ? seen(join(folder, ...place)) : undefined) ?? first;
   return {
     reason: "place",
     name: null,
     path: place.join("/"),
+    ...(linked.length && { linked }),
     key: found === undefined ? "none" : `${keyOf(found)}:${found.mode}`,
   };
 }
@@ -379,6 +386,7 @@ function lacking(
   wanted: ReadonlyMap<string, Source>,
   names: readonly string[],
   left: LeftSkill[],
+  linked: string[],
 ): [string, Source][] {
   const where = place.join("/");
   const byFold = new Map([...wanted.keys()].map((name) => [folded(name), name]));
@@ -395,8 +403,9 @@ function lacking(
     }
     if (entry === undefined) continue; // Gone since it was listed.
     const target = asRead(at, targetOf(name, from));
-    const linked = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
-    if (!linked) inTheWay(left, where, name, entry);
+    const correct = entry.isSymbolicLink() && readlinkSync(join(at, name)) === target;
+    if (correct) linked.push(name);
+    else inTheWay(left, where, name, entry);
   }
   // On a system that ignores case, another case of the name is the same entry: left to its owner.
   return [...wanted].filter(([name]) => !taken.has(folded(name)));
@@ -409,6 +418,7 @@ function linkPlace(
   wanted: ReadonlyMap<string, Source>,
   calls: SkillCalls,
   left: LeftSkill[],
+  linked: string[],
 ): void {
   if (wanted.size === 0) return;
   const folders = makePlace(top, place);
@@ -416,12 +426,13 @@ function linkPlace(
   const listed = namesIn(folders, calls);
   // Past the bound, the place gets no links: what is beyond the names read is not known.
   if (listed.more) throw new BotError("too-large", "too many entries in the place");
-  for (const [name, from] of lacking(place, at, wanted, listed.names, left)) {
+  for (const [name, from] of lacking(place, at, wanted, listed.names, left, linked)) {
     const path = join(at, name);
     try {
       confirmFolders(folders);
       calls.link(targetOf(name, from), path);
       confirmFolders(folders);
+      linked.push(name);
     } catch (error) {
       // Anything else (a refused link, a place that changed) stops the place.
       if (codeOf(error) !== "EEXIST") throw error;
@@ -437,6 +448,7 @@ interface Planned {
   place: readonly string[];
   at: string;
   lacking: Lacking;
+  linked: string[];
   from: ReadonlyMap<string, Source>;
 }
 
@@ -453,6 +465,7 @@ function planPlace(
   seen: (name: string, from: Source) => readonly SeenId[],
   calls: SkillCalls,
   left: LeftSkill[],
+  linked: string[],
 ): Planned | undefined {
   if (wanted.size === 0) return undefined;
   const folders = walkSeen(top, []) as Folder[];
@@ -466,7 +479,7 @@ function planPlace(
   if (folders.length > place.length) {
     const listed = namesIn(folders, calls);
     if (listed.more) throw new BotError("too-large", "too many entries in the place");
-    missing = lacking(place, last(folders), wanted, listed.names, left);
+    missing = lacking(place, last(folders), wanted, listed.names, left, linked);
   }
   if (missing.length === 0) return undefined;
   const seenIds = place.map((_, index) => {
@@ -482,6 +495,7 @@ function planPlace(
     place,
     at: join(top.path, ...place),
     lacking: { parts: place, seen: seenIds, links },
+    linked,
     from: new Map(missing),
   };
 }
@@ -519,10 +533,16 @@ async function makePlanned(
       const path = join(each.at, name);
       const entry = seen(path);
       const target = asRead(each.at, targetOf(name, each.from.get(name) ?? "bot"));
-      if (entry === undefined || (entry.isSymbolicLink() && readTarget(path) === target)) continue;
+      if (entry === undefined) continue;
+      if (entry.isSymbolicLink() && readTarget(path) === target) {
+        each.linked.push(name);
+        continue;
+      }
       inTheWay(left, each.place.join("/"), name, entry);
     }
-    if (result === undefined || result.stopped) left.push(placeLeft(top.path, each.place));
+    if (result === undefined || result.stopped) {
+      left.push(placeLeft(top.path, each.place, [...each.linked, ...(result?.made ?? [])]));
+    }
   });
 }
 
@@ -580,14 +600,15 @@ export function linkSkills(
     for (const name of [...wanted.keys()]) {
       if (waiting.has(folded([...place, name].join("/")))) wanted.delete(name);
     }
+    const linked: string[] = [];
     try {
-      if (process.platform !== "win32") linkPlace(top, place, wanted, calls, left);
+      if (process.platform !== "win32") linkPlace(top, place, wanted, calls, left, linked);
       else {
-        const plan = planPlace(top, place, wanted, seenOf, calls, left);
+        const plan = planPlace(top, place, wanted, seenOf, calls, left, linked);
         if (plan !== undefined) planned.push(plan);
       }
     } catch {
-      left.push(placeLeft(folder, place));
+      left.push(placeLeft(folder, place, linked));
     }
   }
   if (planned.length === 0) return left;
