@@ -340,7 +340,7 @@ it("#6052: a message refused after its chat was deleted leaves no file behind", 
   await at.close();
 });
 
-it("#6052: a file found lost while its message is made ready goes with it, and is back once", async () => {
+it("#6134: a file found lost while its message is made ready goes with it, and is back once", async () => {
   const [engine, host] = [engineId(), hostOf()];
   kept.set(`clawtrate.draft-tasks.engine:${engine}|t1`, JSON.stringify(["t9"]));
   const read = Promise.withResolvers<void>();

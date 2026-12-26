@@ -272,7 +272,7 @@ it("#5864: Delete ends one that waits, and lets go of its files", async () => {
   await at.close();
 });
 
-it("#6052: a file this device has isn't said to be lost there, and goes with Delete", async () => {
+it("#6134: a file this device has isn't said to be lost there, and goes with Delete", async () => {
   const engine = engineId();
   const { info: held, ...plan } = file("a1", "plan.pdf");
   waits(engine, { files: [{ ...plan, info: null, held }] });
