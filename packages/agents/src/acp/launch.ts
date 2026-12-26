@@ -8,7 +8,13 @@ import type {
   PermissionMode,
   ProgramLaunch,
 } from "../adapter.ts";
-import { isProgram, programOnPath } from "../find.ts";
+import {
+  isProgram,
+  launchedProgram,
+  programOnPath,
+  THESE_FILES,
+  type WindowsFiles,
+} from "../find.ts";
 import { resolveOnWindows, THIS_HOST, windowsCommand, type LaunchHost } from "../codex/launch.ts";
 import type { AskedFor, QuestionForm } from "./asks.ts";
 import type { SettingName } from "./config.ts";
@@ -51,6 +57,12 @@ export interface AcpAgent {
   readonly program: string;
   /** What starts the program as an ACP agent on its standard input and output. */
   readonly args: readonly string[];
+  /**
+   * Where the program is below `node_modules`, for one whose npm package is only that program. On
+   * Windows it is then started itself where npm's or pnpm's own launcher leads to it: started
+   * through `cmd.exe`, a stop would end `cmd.exe` alone and leave the program running.
+   */
+  readonly npmProgram?: readonly string[];
   /**
    * npm's own settings for every start of the program, a look's runs too: each variable, unless
    * the environment sets it, in any case, as npm reads its variables.
@@ -352,17 +364,23 @@ export interface FreeLimit {
 
 /**
  * The agent's program: `programPath` alone when it is given, or the first on the session's PATH,
- * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none.
+ * then, on Windows, where its installer puts it (`windowsInstall`); undefined when none. On
+ * Windows, a launcher that only starts the program is followed to it (`npmProgram`). Any other is
+ * started as it is: it can set something up first, or start another program.
  */
 export async function findAcpProgram(
   agent: AcpAgent,
   env: Readonly<Record<string, string>>,
   programPath?: string,
   host: LaunchHost = THIS_HOST,
+  files: WindowsFiles = THESE_FILES,
 ): Promise<string | undefined> {
   if (host.platform === "win32") {
     const resolved = resolveOnWindows(programPath ?? agent.program, env, host);
-    if (host.exists(resolved)) return resolved;
+    if (host.exists(resolved)) {
+      const { npmProgram } = agent;
+      return (npmProgram && (await launchedProgram(resolved, npmProgram, files))) ?? resolved;
+    }
     const installed = programPath === undefined ? agent.windowsInstall?.(env) : undefined;
     return installed !== undefined && host.exists(installed) ? installed : undefined;
   }

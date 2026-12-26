@@ -104,9 +104,9 @@ for (const size of [WIDE, PHONE]) {
         await open(page, "pictures-sent-back", theme);
         await drawn(page, MINE);
         await expect(page.getByTestId("sent-picture")).toHaveCount(4);
-        await expect(page.locator(".sent-picture-loading")).toHaveText(
-          "Loading Your picture: map.png",
-        );
+        await expect(
+          page.locator(".sent-picture-loading").getByText("Loading the picture…"),
+        ).toBeVisible();
         await expect(page.locator('[data-testid="sent-picture"][data-state="failed"]')).toHaveCount(
           1,
         );
@@ -184,7 +184,7 @@ test.describe("sent pictures behaviour", () => {
     expect(media).toEqual([]);
   });
 
-  test("F-557: on another device, a picture read back shows and opens larger; one this Mac no longer keeps says so; a failed read shows after Try again; one on its way is a quiet placeholder", async ({
+  test("F-557 #1903: a sent picture opens larger, says when it's gone, offers Try again on failure and shows a caption while loading", async ({
     page,
   }) => {
     await open(page, "pictures-sent-back", "dark");
@@ -202,7 +202,8 @@ test.describe("sent pictures behaviour", () => {
     const late = turn("and the map");
     await expect(late).toHaveAttribute("data-state", "loading");
     await expect(late).toHaveAttribute("aria-busy", "true");
-    await expect(late).toHaveText("Loading Your picture: map.png");
+    await expect(late).toHaveAccessibleName("Loading your picture: map.png");
+    await expect(late.getByText("Loading the picture…")).toBeVisible();
     await expect(late.locator(".sent-file-note")).toHaveCount(0);
     await failed.getByRole("button", { name: "Try again" }).click();
     await expect(turn("my boarding pass")).toHaveAttribute("data-state", "shown");

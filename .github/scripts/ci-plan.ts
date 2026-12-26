@@ -171,6 +171,9 @@ const DESKTOP_TEST_PATHS = [
   "e2e-packaged/windows-beta/app.ts",
   "e2e-packaged/windows-beta/first-window.ts",
   "e2e-packaged/real-update/verdict.ts",
+  // The update tests read these lines on the screen.
+  "packages/ui/src/Updates.tsx",
+  "packages/ui/src/update-restart.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -253,6 +256,9 @@ export const WINDOWS_PATHS = [
   "packages/agents/test/windows-installs.ts",
   // The stand-in Kiro that kiro-install.windows.test.ts starts by its path.
   "packages/agents/test/acp/fake-kiro.mjs",
+  // The stand-in OpenCode that opencode.windows.test.ts starts by its path, and what it hears.
+  "packages/agents/test/acp/fake-opencode.mjs",
+  "packages/agents/test/acp/scripted.ts",
   "packages/engine/test/windows-attachments.test.ts",
   "packages/engine/test/tunnel-windows.test.ts",
   "packages/engine/test/tailscale-stand-in.ts",

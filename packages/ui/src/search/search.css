@@ -112,7 +112,8 @@
 .s-palette:focus-within .s-head {
   box-shadow: inset 0 -2px 0 var(--accent-line);
 }
-.s-cancel {
+.s-cancel,
+.s-idle {
   display: none;
 }
 
@@ -185,6 +186,16 @@
 }
 .s-status + .s-status {
   padding-top: 2px;
+}
+
+/* Centre a lone no-results line in the space between the field and the footer. */
+.s-body[data-empty] {
+  align-content: safe center;
+  padding-block: 8px;
+  text-align: center;
+}
+.s-body[data-empty] .s-status {
+  padding-block: 4px;
 }
 
 /* A row: 44 px for one line, 60 for two; the active one takes the selected fill. */
@@ -426,6 +437,12 @@
   }
   .s-cancel {
     display: inline-flex;
+  }
+  .s-idle {
+    display: block;
+    margin: auto;
+    padding: 8px 16px;
+    text-align: center;
   }
   .s-foot {
     display: none;

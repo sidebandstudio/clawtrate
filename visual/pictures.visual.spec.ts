@@ -36,10 +36,7 @@ for (const size of [WIDE, PHONE]) {
   for (const theme of THEMES) {
     test.describe(`pictures ${size.name} ${theme}`, () => {
       test.use(contextFor(size, theme));
-      const scenes =
-        size === WIDE
-          ? ["pictures", "pictures-failed", "pictures-message"]
-          : ["pictures", "pictures-message"];
+      const scenes = ["pictures", "pictures-failed", "pictures-message"];
       for (const scene of scenes) {
         test(`F-535: ${scene} matches its baseline`, async ({ page }) => {
           await open(page, scene, theme);
@@ -141,17 +138,43 @@ test.describe("pictures behaviour", () => {
     ]);
   });
 
-  test("F-535: a picture that can't be loaded says why, and Try again shows it", async ({
+  test("F-535 #1903: a failed picture keeps the reason behind the info button and Try again shows it", async ({
     page,
   }) => {
     await open(page, "pictures-failed", "dark");
     const alert = picture(page).getByRole("alert");
-    await expect(alert).toHaveText(
-      "Couldn't show the picture. The gateway refused this picture's download ticket.Try again",
-    );
+    await expect(alert).toHaveCSS("text-align", "left");
+    await expect(alert).toHaveText(/^The picture didn't load\.\s*Try again$/, {
+      useInnerText: true,
+    });
+    const reason = alert.getByText("The gateway refused this picture's download ticket.");
+    await expect(reason).toBeHidden();
+    await alert.getByRole("button", { name: "About this picture" }).click();
+    await expect(reason).toBeVisible();
     await expect(page.getByRole("img", { name: ALT })).toHaveCount(0);
     await alert.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("img", { name: ALT })).toBeVisible();
     expect(await sent(page)).toHaveLength(2);
+  });
+
+  test("#1903: the engine's usual picture error appears once, without an empty explanation", async ({
+    page,
+  }) => {
+    await open(page, "pictures-failed", "dark");
+    const alert = picture(page).getByRole("alert");
+    await expect(alert).toBeVisible();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as {
+        clawtrateFixture: { invoke(command: { type: string }): Promise<unknown> };
+      };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      clawtrateFixture.invoke = async (command) =>
+        command.type === "readChatPicture"
+          ? { status: "failed", message: "The picture didn't load." }
+          : invoke(command);
+    });
+    await alert.getByRole("button", { name: "Try again" }).click();
+    await expect(alert).toHaveText("The picture didn't load.Try again");
+    await expect(alert.getByRole("button")).toHaveCount(1);
   });
 });
