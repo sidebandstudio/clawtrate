@@ -288,6 +288,25 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       });
     }
 
+    test("#5975: over a picture, the question above an answer stands on the same ground as the date", async ({
+      page,
+    }) => {
+      await onScene(page, "answered", "dark");
+      await expect(page.locator(".conversation > .chat-landscape > canvas")).toBeVisible();
+      const ground = (node: Element) => getComputedStyle(node).backgroundColor;
+      const date = await transcript(page).locator(".stamp").first().evaluate(ground);
+      expect(date).not.toBe("rgba(0, 0, 0, 0)");
+      const quote = transcript(page).getByTestId("question-quote").last();
+      expect(await quote.evaluate(ground)).toBe(date);
+      const [line, bubble] = await Promise.all([
+        quote.boundingBox(),
+        transcript(page).locator('.msg[data-role="user"] .bubble').last().boundingBox(),
+      ]);
+      // Three pixels of its ground stand around it.
+      expect(line!.y + line!.height + 3).toBeLessThanOrEqual(bubble!.y);
+      expect(line!.x + line!.width + 3).toBeCloseTo(bubble!.x + bubble!.width, 0);
+    });
+
     test("F-113 F-303: answered: no card, each answer the person's message under its question, which opens whole", async ({
       page,
     }) => {
