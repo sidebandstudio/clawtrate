@@ -33,6 +33,7 @@ import {
   handoffLocked,
   restartCapability,
   refusalLine,
+  WINDOWS_INSTALL_STEPS,
   attemptLine,
   inspectionFailure,
   inspectionFailureDetails,
@@ -105,8 +106,16 @@ type UpdateAction =
   | "Move to Applications"
   | "Quit and open";
 
-function installedForEveryone({ install }: DesktopUpdateSnapshot) {
-  return install.kind === "unavailable-in-this-build" && install.reason === "windows-all-users";
+function registrationFailed({ install }: DesktopUpdateSnapshot) {
+  return (
+    install.kind === "unavailable-in-this-build" && install.reason === "windows-registration-failed"
+  );
+}
+
+function windowsInstaller(s: DesktopUpdateSnapshot, pending: UpdateTrack | null) {
+  if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "windows-all-users")
+    return "everyone";
+  return !pending && s.state.kind === "offered" && registrationFailed(s) ? "retry" : null;
 }
 
 /**
@@ -118,7 +127,7 @@ export function shownUpdateAction(
   pending: UpdateTrack | null,
 ): UpdateAction | null {
   if (!s) return null;
-  if (installedForEveryone(s) && s.state.kind !== "nothing-newer") return "Open download page";
+  if (windowsInstaller(s, pending) && s.state.kind !== "nothing-newer") return "Open download page";
   const move = misplacedLines(s.install)?.button;
   if (move) return move;
   const { action } = updateRow(s, pending);
@@ -151,9 +160,7 @@ function updateRow(
   const { state } = s;
   const source = sourceFor(s);
   const unavailable = capabilityLine(s);
-  const retryRegistration =
-    s.install.kind === "unavailable-in-this-build" &&
-    s.install.reason === "windows-registration-failed";
+  const retryRegistration = registrationFailed(s);
   /** An offered build's version, on the track the check read (F-561). */
   const offered = (version: string) => versionLabel(version, s.selectedTrack);
   if (unavailable || !source) return { line: unavailable ?? capabilities["not-configured"] };
@@ -708,13 +715,17 @@ export function Updates({
   const downloading = !pending && state.kind === "downloading" && state.received < state.expected;
   const notice = preferenceLine(s);
   const capability = restartCapability(s);
+  const installer = windowsInstaller(s, pending);
   const unavailable =
-    s.install.kind === "unavailable-in-this-build" ? refusalLine(s.install.reason) : null;
+    installer === "retry"
+      ? "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet."
+      : s.install.kind === "unavailable-in-this-build"
+        ? refusalLine(s.install.reason)
+        : null;
   // Where this copy can't be updated has a row of its own, there from the first moment.
   const misplaced = misplacedLines(s.install);
-  const everyone = installedForEveryone(s);
   const installNotice =
-    !everyone &&
+    installer !== "everyone" &&
     !misplaced &&
     (source ||
       (state.kind === "failed" &&
@@ -874,11 +885,15 @@ export function Updates({
             </button>
           )}
         </div>
-        {everyone && (
+        {installer && (
           <div className="sp-row update-move">
             <span className="sp-words">
-              <span className="sp-title">Installed for everyone on this PC</span>
-              <small className="sp-line">{unavailable}</small>
+              <span className="sp-title">
+                {installer === "everyone"
+                  ? "Installed for everyone on this PC"
+                  : "Install the update yourself"}
+              </span>
+              <small className="sp-line">{WINDOWS_INSTALL_STEPS}</small>
             </span>
             <a
               className="button"

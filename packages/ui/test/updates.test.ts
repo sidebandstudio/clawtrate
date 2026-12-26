@@ -350,21 +350,50 @@ it("#5946: an all-users Windows copy opens Updates with the installer page inste
   expect(personal.actions).toEqual(["Download"]);
   expect(personal.html).not.toContain("Open download page");
 });
-it("#5946: an unanswered Windows check offers a retry without calling this a shared install", () => {
-  const install = {
-    kind: "unavailable-in-this-build",
-    reason: "windows-registration-failed",
+const failedRegistration = {
+  kind: "unavailable-in-this-build",
+  reason: "windows-registration-failed",
+} as const;
+it("#5946: a failed Windows check with an update offers both a retry and the installer", () => {
+  const state = {
+    kind: "offered",
+    version: "1.1.0",
+    offerId: "shown",
+    releaseDate: "2026-11-01",
   } as const;
-  const offer = render(
-    { kind: "offered", version: "1.1.0", offerId: "shown", releaseDate: "2026-11-01" },
-    { install },
+  const { actions, html } = render(state, { install: failedRegistration });
+  expect(actions).toEqual(["Try again"]);
+  expect(html).not.toContain("update-source-fact");
+  expect(html).toContain(
+    "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet.",
   );
-  expect(offer.actions).toEqual(["Try again"]);
-  expect(offer.html).not.toContain("update-source-fact");
-  expect(offer.html).toContain(
-    "Clawtrate couldn't check whether it's installed for everyone on this PC.",
+  expect(html).toContain("Install the update yourself");
+  expect(html).toContain("To update, download the new installer, quit Clawtrate, then run it.");
+  expect(html).toContain(
+    'href="https://clawtrate.dev/download/windows/" target="_blank" rel="noreferrer noopener">Open download page</a>',
   );
-  expect(offer.html).not.toMatch(/Installed for everyone|Open download page|Restart to Update/);
+  expect(html).not.toMatch(/Installed for everyone|Restart to Update/);
+  expect(html.match(/data-variant="primary"/g)).toHaveLength(1);
+  expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+    "Open download page",
+  );
+});
+it("#5946: a failed Windows check without a known update offers a retry alone", () => {
+  for (const state of [
+    snapshot.state,
+    { kind: "nothing-newer" },
+    { kind: "failed", stage: "check", reason: "unreachable" },
+  ] as const) {
+    const { actions, html } = render(state, { install: failedRegistration });
+    expect(actions).toEqual(["Try again"]);
+    expect(html).toContain("Clawtrate couldn't check how it's installed on this PC.");
+    expect(html).not.toMatch(
+      /can't download the update yet|Installed for everyone|Install the update yourself|Open download page/,
+    );
+    expect(shownUpdateAction({ ...snapshot, state, install: failedRegistration }, null)).toBe(
+      "Try again",
+    );
+  }
 });
 it("#309: a copy refused for a quote in its folder says to run the new installer by hand", () => {
   const steps =

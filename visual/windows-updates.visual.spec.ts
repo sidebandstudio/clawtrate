@@ -49,16 +49,23 @@ for (const size of SIZES.filter((s) => s.name === "1440" || s.phone)) {
       const settings = page.getByTestId("settings");
       await expect(
         settings.getByText(
-          "Clawtrate couldn't check whether it's installed for everyone on this PC.",
+          "Clawtrate couldn't check how it's installed on this PC, so it can't download the update yet.",
           { exact: true },
         ),
       ).toBeVisible();
       const retry = settings.getByRole("button", { name: "Try again", exact: true });
       await expect(retry).toBeVisible();
-      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveCount(0);
+      await expect(
+        settings.getByText("Install the update yourself", { exact: true }),
+      ).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveAttribute(
+        "href",
+        "https://clawtrate.dev/download/windows/",
+      );
       await picture(settings, `windows-updates-retry-${size.name}-dark.png`);
       await retry.click();
       await expect(settings.getByRole("button", { name: "Restart to Update" })).toBeVisible();
+      await expect(settings.getByRole("link", { name: "Open download page" })).toHaveCount(0);
     });
   });
 }
