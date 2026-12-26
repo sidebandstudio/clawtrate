@@ -331,7 +331,13 @@ const isSum = (value: string) =>
   /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/i.test(value) ||
   /^(?:sha\d+|md5)[-:]/i.test(value);
 
-const isShown = (value: string) => value.includes("://") || value.split(/[/=:]+/).some(isSum);
+/** The values in a line, each out of its quotes, its brackets and its name; without addresses. */
+const valuesOf = (line: string): string[] =>
+  line
+    .split(/[\s"'`|,;(){}<>[\]]+/)
+    .filter((each) => !each.includes("://"))
+    .flatMap((each) => each.split("="))
+    .map((each) => withoutEnd(each, ".:"));
 
 type Bar = {
   /** How a value under a secret's name must look to count. */
@@ -408,10 +414,11 @@ function* holdsSecret(end: string, text: string, says: NameSays, test: boolean):
     }
   }
   if (guide) {
-    // One value on its own, in quotes or not; an address or a sum is what a guide shows.
+    // One value on its own; an address or a sum is what a guide shows.
     for (const line of linesOf(text)) {
       yield;
-      if (line.split(/[\s"'`|,;()]+/).some((each) => isRandom(each) && !isShown(each))) return true;
+      if (valuesOf(line).some((each) => isRandom(each) && !each.split(/[/:]+/).some(isSum)))
+        return true;
     }
   }
   const keeps = guide || KEEPS_VALUES.has(end) || large || braced || (yield* isList(text));
@@ -553,7 +560,8 @@ function isCall(text: string, { counts }: Bar): boolean {
   const [, name = "", given = ""] =
     /^(?:await |new )?([A-Za-z_$][\w$.]{0,200})\((.*)$/.exec(text.trim()) ?? [];
   if (name === "" || !name.split(/[._$]/).every(isWord)) return false;
-  if (given !== "" && !/["'`)]/.test(given)) return false;
+  // A password may have brackets: a call has a quote or nothing in them, and nothing stuck to them.
+  if (!/^(?:$|\)|[bfru]?["'`])/.test(given) || /\)[^\s.,:;)\]}[]/.test(given)) return false;
   return !given.split(/["'`,()\s]+/).some(counts);
 }
 
