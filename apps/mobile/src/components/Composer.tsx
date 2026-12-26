@@ -51,7 +51,6 @@ import {
   atMenuRows,
   isStopNow,
   parseThreadLinkMarkdown,
-  refusedWeekLimit,
   sameStamp,
   THREAD_LINK_WORDS,
   unansweredSend,
@@ -1050,6 +1049,8 @@ export function Composer({
           madeFor.set(madeAt, key);
           // A message goes only to a task open in this view; its chat opens it again for itself.
           await send({ type: "openSession", key });
+          // Refused, the task made for it stays, and Send again goes into it: a delete sent by
+          // itself could go again after a reconnect, once someone wrote in it elsewhere.
           try {
             const { body, keys } = linkedBody(token, words, true);
             held.linked(keys, body);
@@ -1061,16 +1062,6 @@ export function Composer({
               attachmentIds,
               ...linksOf(keys),
             });
-          } catch (error) {
-            // Nothing goes past the weekly limit until it changes: the task made for this message
-            // goes too, while nothing else is in it, so leaving New task leaves no empty chat.
-            const task = client.store.get().tasksByBot[bot.id]?.find((each) => each.key === key);
-            if (refusedWeekLimit(error) && task?.noMessages)
-              await send({ type: "deleteTask", key, stamp: pressedOn }).then(
-                () => madeFor.delete(madeAt),
-                () => {},
-              );
-            throw error;
           } finally {
             void send({ type: "closeSession", key }).catch(() => {});
           }
@@ -1101,16 +1092,16 @@ export function Composer({
     } catch (error) {
       const made = makeThenSend ? madeFor.get(madeAt) : undefined;
       // Sent, and no answer came: it stays in the chat, on its way, and isn't given back to be
-      // sent twice. A new task's files went only once its task was made, so that task opens, and
-      // the files `attached.send` gave back to New task's draft don't go a second time.
+      // sent twice, nor are the files `attached.send` gave back to the draft. A new task's files
+      // went only once its task was made, so that task opens.
       // Sent with no answer, the quotes went with it; refused, they come back with the words.
       if (unansweredSend(error) || error instanceof Withdrawn) settleQuotes(true);
       if (unansweredSend(error) && (made !== undefined || !makeThenSend)) {
         settle(true);
         held.release();
+        for (const chip of taken) attached.remove(where, chip.key);
         if (made !== undefined) {
           madeFor.delete(madeAt);
-          for (const chip of taken) attached.remove(where, chip.key);
           onCreated?.(made);
         }
       }
