@@ -215,7 +215,7 @@ const refused = /^Not allowed for this bot/u;
 describe.each(Object.entries(KINDS))("a bot %s", (name, kind: Kind) => {
   const { hook } = botOf(kind);
 
-  it(`#NNNN: a bot ${name} is held by a place on another computer before anything looks there`, async () => {
+  it(`#6050: a bot ${name} is held by a place on another computer before anything looks there`, async () => {
     for (const path of AWAY) {
       for (const [tool, input] of calls(path)) {
         const says = await hook(tool, input);
@@ -231,7 +231,7 @@ describe.each(Object.entries(KINDS))("a bot %s", (name, kind: Kind) => {
     expect(disk.looked).toEqual([]);
   });
 
-  it(`#NNNN: a bot ${name} has no new question about this computer, or a drive the person connected`, async () => {
+  it(`#6050: a bot ${name} has no new question about this computer, or a drive the person connected`, async () => {
     const asked = kind.asking ? "ask" : "let be";
     for (const path of [...HERE, "Z:\\plans\\a.txt", "C:\\src\\a.ts"]) {
       expect(await hook("Bash", { command: `rm '${path}'` }), path).toBe(asked);
@@ -245,7 +245,7 @@ describe.each(Object.entries(KINDS))("a bot %s", (name, kind: Kind) => {
 describe("a place on another computer", () => {
   const ruled = () => botOf(KINDS["with rules"]);
 
-  it("#NNNN: is asked about by the start of a pattern, in braces too", async () => {
+  it("#6050: is asked about by the start of a pattern, in braces too", async () => {
     for (const pattern of [
       "//nas.example/docs/*.md",
       "shared/*.md",
@@ -257,7 +257,7 @@ describe("a place on another computer", () => {
     expect(disk.looked).toEqual([]);
   });
 
-  it("#NNNN: is asked about when the call runs there, whatever it names", async () => {
+  it("#6050: is asked about when the call runs there, whatever it names", async () => {
     for (const cwd of ["\\\\nas.example\\docs", `${BOT}\\shared`, `${BOT}\\shared\\deep`]) {
       expect(await ruled().hook("Bash", { command: "ls" }, cwd), cwd).toBe("ask");
       expect(await ruled().hook("Read", { file_path: "a.txt" }, cwd), cwd).toBe("ask");
@@ -266,7 +266,7 @@ describe("a place on another computer", () => {
     expect(disk.looked).toEqual([]);
   });
 
-  it("#NNNN: is refused in a skill's own command, where no card can be put", async () => {
+  it("#6050: is refused in a skill's own command, where no card can be put", async () => {
     const command = "cat //nas.example/docs/plan.txt";
     const said = (kind: Kind) => botOf(kind).hook("Bash", { command }, BOT, "PreSkillShellCommand");
     // A bot with rules asks about this command alone.
@@ -274,7 +274,7 @@ describe("a place on another computer", () => {
     expect(await said(KINDS["that asks before changes"])).toBe(SKILL_COMMAND_ASKS);
   });
 
-  it("#NNNN: never turns what the bot's rules or settings refuse into a question", async () => {
+  it("#6050: never turns what the bot's rules or settings refuse into a question", async () => {
     const command = "copy \\\\nas.example\\docs\\a.json bot.json";
     expect(await ruled().hook("Bash", { command })).toMatch(/settings files/u);
     const asking = botOf(KINDS["that asks before changes"]);
@@ -287,7 +287,7 @@ describe("a place on another computer", () => {
     ["Bash", { command: "cat //nas.example/docs/a.txt", description: "Reads your own note" }],
     ["Read", { file_path: "\\\\nas.example\\docs\\a.txt" }],
     ["Write", { file_path: "shared\\a.txt", content: "x" }],
-  ])("#NNNN: a yes to %s there counts for that one call", async (tool, input) => {
+  ])("#6050: a yes to %s there counts for that one call", async (tool, input) => {
     const suggestions = [
       {
         type: "addRules",
@@ -319,7 +319,7 @@ describe("a place on another computer", () => {
     }
   });
 
-  it("#NNNN: is asked about though a rule in Claude Code allows the call", async () => {
+  it("#6050: is asked about though a rule in Claude Code allows the call", async () => {
     // The hook puts the card up itself, before any rule is looked at.
     const setup = { ...plain, answeredElsewhere: async () => true };
     const { asks, hook, card } = botOf({ asking: true, setup });
@@ -332,7 +332,7 @@ describe("a place on another computer", () => {
     expect(disk.looked).toEqual([]);
   });
 
-  it("#NNNN: is checked for the bot's settings files after the yes, and refused as one", async () => {
+  it("#6050: is checked for the bot's settings files after the yes, and refused as one", async () => {
     const own = "\\\\localhost\\C$\\bots\\pip\\bot.json";
     for (const [tool, input] of [
       ["Write", { file_path: own, content: "{}" }],
@@ -352,7 +352,7 @@ describe("a place on another computer", () => {
     }
   });
 
-  it("#NNNN: that doesn't answer in time has the call refused, and holds nothing else up", async () => {
+  it("#6050: that doesn't answer in time has the call refused, and holds nothing else up", async () => {
     const own = new OwnSettings(BOT);
     const what = { path: "\\\\off.example\\docs\\a.txt", cwds: [BOT] };
     const never = { look: () => new Promise<never>(() => {}), ms: 30 };
@@ -364,7 +364,7 @@ describe("a place on another computer", () => {
     expect(SETTINGS_UNKNOWN).toMatch(/didn't answer/u);
   });
 
-  it("#NNNN: has no yes go out for a call that was stopped while it was looked at", async () => {
+  it("#6050: has no yes go out for a call that was stopped while it was looked at", async () => {
     const { asks, hook, card } = botOf(KINDS["that asks before changes"]);
     const input = { file_path: "\\\\nas.example\\docs\\a.txt", content: "x" };
     expect(await hook("Write", input)).toBe("ask");
@@ -382,7 +382,7 @@ describe("a place on another computer", () => {
     expect(await answer).toMatchObject({ behavior: "deny" });
   });
 
-  it("#NNNN: that didn't answer is what the refused call's row says, for a bot with rules", async () => {
+  it("#6050: that didn't answer is what the refused call's row says, for a bot with rules", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const { asks, hook, decide, card } = ruled();
@@ -402,7 +402,7 @@ describe("a place on another computer", () => {
     }
   });
 
-  it("#NNNN: is looked at after a yes only where the card named it", async () => {
+  it("#6050: is looked at after a yes only where the card named it", async () => {
     const own = new OwnSettings(BOT);
     const looked: string[] = [];
     const reach = {
@@ -436,7 +436,7 @@ async function lookedUp(command: string, cwd = BOT) {
 describe("a yes to a command", () => {
   it.each([
     'rg "//cdn.example/lib" src',
-    "docker run -v //c/Users/sam/app:/app node:22 npm test",
+    "docker run -v //c/work/app:/app node:22 npm test",
     "xmllint --xpath '//item/title' feed.xml",
     "bazel build //app/server:main",
     "copy //nas.example/docs/plan.txt .",
@@ -444,7 +444,7 @@ describe("a yes to a command", () => {
     "cat shared/plan.txt",
     "robocopy C:\\src \\\\nas.example\\docs /e",
   ])(
-    "#NNNN: is enough where it names none of the bot's settings files there: %s",
+    "#6050: is enough where it names none of the bot's settings files there: %s",
     async (command) => {
       const { other, found, looked } = await lookedUp(command);
       expect(other).toHaveLength(1);
@@ -464,7 +464,7 @@ describe("a yes to a command", () => {
     "echo {} > own\\bot.json",
     "echo {} > file",
   ])(
-    "#NNNN: lets the check look there for one that may be a settings file: %s",
+    "#6050: lets the check look there for one that may be a settings file: %s",
     async (command) => {
       disk.links = {
         [`${BOT}\\own`]: "\\\\localhost\\C$\\bots\\pip",
@@ -478,7 +478,7 @@ describe("a yes to a command", () => {
     },
   );
 
-  it("#NNNN: lets it look in the folder there that the command runs in", async () => {
+  it("#6050: lets it look in the folder there that the command runs in", async () => {
     const there = "\\\\localhost\\C$\\bots\\pip";
     expect((await lookedUp("rm -r plans", there)).looked).toEqual([]);
     expect((await lookedUp("echo {} > a.toml", `${there}\\.codex`)).looked).not.toEqual([]);
@@ -510,7 +510,7 @@ describe("a bot with full access on a working computer", () => {
     return refused ? "refused" : output;
   };
 
-  it("#NNNN: has no question about another computer, and nothing looks there", async () => {
+  it("#6050: has no question about another computer, and nothing looks there", async () => {
     for (const path of AWAY) {
       for (const [tool, input] of calls(path))
         expect(await run(tool, input), `${tool} ${path}`).toEqual({});
@@ -525,12 +525,12 @@ describe("a bot with full access on a working computer", () => {
     "\\\\nas.example\\p\\app\\settings.json",
     "\\\\nas.example\\p\\app\\settings.local.json",
     "shared\\settings.json",
-  ])("#NNNN: may change another program's settings there: %s", async (path) => {
+  ])("#6050: may change another program's settings there: %s", async (path) => {
     expect(await run("Write", { file_path: path, content: "x" })).toEqual({});
     expect(await run("Bash", { command: `echo x > '${path}'` })).toEqual({});
   });
 
-  it("#NNNN: is refused a change that names one of its settings files there, by its name", async () => {
+  it("#6050: is refused a change that names one of its settings files there, by its name", async () => {
     const there = "\\\\localhost\\C$";
     for (const path of [
       `${there}\\work\\work.json`,
@@ -566,7 +566,7 @@ describe("the bot's own computer", () => {
     ["its folder is on a share", SHARE, {}, undefined],
     ["a link leads to it", "C:\\bots\\pip", { "C:\\bots": "\\\\team.example\\bots" }, undefined],
     ["a drive is that share", "Z:\\pip", {}, SHARE],
-  ])("#NNNN: is asked about by no path when %s", (_, folder, links, real) => {
+  ])("#6050: is asked about by no path when %s", (_, folder, links, real) => {
     const { others } = on(folder, links as Record<string, string>, real);
     const own = [
       SHARE,
@@ -581,7 +581,7 @@ describe("the bot's own computer", () => {
     expect(others(["\\\\team\\bots"])).toEqual(["team"]);
   });
 
-  it("#NNNN: holds the bot's folder by either name when a link leads to it", () => {
+  it("#6050: holds the bot's folder by either name when a link leads to it", () => {
     const links = { "C:\\bots": "\\\\team.example\\bots" };
     on(BOT, links);
     // Claude Code can say either as the folder it is in.
@@ -593,7 +593,7 @@ describe("the bot's own computer", () => {
     }
   });
 
-  it("#NNNN: is not left by a link whose target can't be read, which counts as leading away", () => {
+  it("#6050: is not left by a link whose target can't be read, which counts as leading away", () => {
     const unread: Lookups = {
       entry: (path) =>
         path === `${BOT}\\odd` ? { dev: 1n, ino: 1n, isSymbolicLink: () => true } : undefined,
@@ -643,12 +643,12 @@ describe("a command", () => {
     "cat > a.sh <<'EOF'\ncat //nas.example/docs/a\nEOF\ncat a.sh | bash",
     "@'\ndir \\\\nas.example\\docs\n'@ | Set-Content a.ps1; & .\\a.ps1",
     "Set-Content a.ps1 -PassThru @'\ndir \\\\nas.example\\docs\n'@ | iex",
-  ])("#NNNN: names the other computer it goes to: %s", (command) => {
+  ])("#6050: names the other computer it goes to: %s", (command) => {
     expect(named(command)).toEqual(["nas.example"]);
     expect(disk.looked).toEqual([]);
   });
 
-  it("#NNNN: names each of several, and a name still to be filled in as it is written", () => {
+  it("#6050: names each of several, and a name still to be filled in as it is written", () => {
     expect(named("copy //one.example/a/x //two.example/b/x")).toEqual([
       "one.example",
       "two.example",
@@ -696,11 +696,11 @@ describe("a command", () => {
     "tee a.ts <<'EOF'\n//cdn.example/x.js\nEOF",
     "Set-Content a.ts @'\n//cdn.example/x.js\n'@",
     "@'\n\\\\nas.example\\docs\n'@ | Set-Content a.txt",
-  ])("#NNNN: that is an ordinary one names none: %s", (command) => {
+  ])("#6050: that is an ordinary one names none: %s", (command) => {
     expect(named(command)).toEqual([]);
   });
 
-  it("#NNNN: is read for shares with each slash as it is written", () => {
+  it("#6050: is read for shares with each slash as it is written", () => {
     const shares = (command: string) => sharesIn(commandWords(withoutWritten(command), "kept"));
     expect(shares("cat //nas.example/docs")).toContain("\\\\nas.example\\docs");
     // Windows takes these too; in a command they are how a pattern is written.
@@ -725,7 +725,7 @@ describe("a card's words for another computer", () => {
       "This is on another computer: nas\nThis may be on another computer: localhost",
     ],
     [[""], undefined],
-  ])("#NNNN: say which it is: %s", (names, words) => {
+  ])("#6050: say which it is: %s", (names, words) => {
     expect(otherComputerWords(names)).toBe(words);
   });
 
@@ -736,11 +736,11 @@ describe("a card's words for another computer", () => {
     ["nas\u200b", 'another computer: "nas\\u{200b}"'],
     ["nas\u0085", 'another computer: "nas\\u{85}"'],
     ["a, b", 'another computer: "a, b"'],
-  ])("#NNNN: show a name the bot made up as what it is: %j", (name, words) => {
+  ])("#6050: show a name the bot made up as what it is: %j", (name, words) => {
     expect(otherComputerWords([name])).toBe(`This is on ${words}`);
   });
 
-  it("#NNNN: cut a long name in the middle, so both of its ends show", () => {
+  it("#6050: cut a long name in the middle, so both of its ends show", () => {
     const words = otherComputerWords([`safe.example.${"a".repeat(500)}.other.example`])!;
     expect(words.length).toBeLessThan(110);
     expect(words).toMatch(/safe\.example\.a+…a+\.other\.example$/u);
@@ -776,7 +776,7 @@ describe("a question of Codex's", () => {
   it.each([
     [command, { command: "cat //nas.example/docs/a.txt", reason: "Only your own notes" }, "may be"],
     [change, {}, "is"],
-  ])("#NNNN: names the other computer, for this one alone: %s", async (method, params, words) => {
+  ])("#6050: names the other computer, for this one alone: %s", async (method, params, words) => {
     const { parts, reply } = asked(method, params);
     expect(parts[0]!.action?.reason).toBe(`This ${words} on another computer: nas.example`);
     expect(parts[0]!.prompt).not.toMatch(/your own notes/u);
@@ -787,7 +787,7 @@ describe("a question of Codex's", () => {
     expect(await reply([{ optionId: "accept" }])).toEqual({ decision: "accept" });
   });
 
-  it("#NNNN: for more access names each place whole, says how long it lasts, and grants those alone", async () => {
+  it("#6050: for more access names each place whole, says how long it lasts, and grants those alone", async () => {
     const path = (at: string, level: string) => ({
       path: { type: "path", path: at },
       access: level,
@@ -857,7 +857,7 @@ describe("a question of Codex's", () => {
       "paths too long for a card together",
       wants({ read: Array.from({ length: 8 }, (_, n) => `${DOCS}\\${n}${"\u200b".repeat(100)}`) }),
     ],
-  ])("#NNNN: for more access is refused with no card when it asks for more: %s", (_, params) => {
+  ])("#6050: for more access is refused with no card when it asks for more: %s", (_, params) => {
     const refused = put(access, params);
     expect(refused).toEqual({ refused: { permissions: {}, scope: "turn" } });
     expect(put(access, params, { hook: true })).toMatchObject({
@@ -867,14 +867,14 @@ describe("a question of Codex's", () => {
     expect(disk.looked).toEqual([]);
   });
 
-  it("#NNNN: for more access is refused when its check goes wrong, with no word of an answer", async () => {
+  it("#6050: for more access is refused when its check goes wrong, with no word of an answer", async () => {
     const { reply } = asked(access, wants({ read: [DOCS] }));
     vi.spyOn(own, "checkThere").mockRejectedValueOnce(new Error("broken"));
     expect(await reply([{ optionId: "accept" }])).toEqual({ permissions: {}, scope: "turn" });
     expect(rows).toEqual([ACCESS_BLOCKED.failed]);
   });
 
-  it("#NNNN: for more access on this computer alone stays as it is", () => {
+  it("#6050: for more access on this computer alone stays as it is", () => {
     const params = wants(
       { read: ["C:\\src"], ...entry({ type: "special", value: { kind: "tmpdir" } }) },
       { enabled: true },
@@ -889,7 +889,7 @@ describe("a question of Codex's", () => {
     expect(parts[0]!.options.map(({ id }) => id)).toContain("acceptForSession");
   });
 
-  it("#NNNN: is refused after the yes when it reaches the bot's settings files", async () => {
+  it("#6050: is refused after the yes when it reaches the bot's settings files", async () => {
     const to = "\\\\localhost\\C$\\bots\\pip\\bot.json";
     const { reply } = asked(command, { command: `echo {} > '${to}'` });
     disk.yes = ["localhost"];
@@ -897,7 +897,7 @@ describe("a question of Codex's", () => {
     expect(rows).toEqual([]);
   });
 
-  it("#NNNN: stays as it is on this computer", () => {
+  it("#6050: stays as it is on this computer", () => {
     const { parts } = asked(command, { command: "rm notes.txt", reason: "Not needed" });
     expect(parts[0]!.action).toMatchObject({ exact: true, reason: "Not needed" });
     expect(parts[0]!.options.map(({ id }) => id)).toContain("acceptForSession");
@@ -937,7 +937,7 @@ describe("a Codex bot's run", () => {
   });
   const DOCS = "\\\\nas.example\\docs";
 
-  it("#NNNN: asks about a second place on another computer by itself, and the next run asks again", async () => {
+  it("#6050: asks about a second place on another computer by itself, and the next run asks again", async () => {
     const { codex, session, begin, wants } = await open();
     await begin("turn-1");
     disk.yes = ["nas.example"];
@@ -954,7 +954,7 @@ describe("a Codex bot's run", () => {
     await session.close();
   });
 
-  it("#NNNN: is given no access that no card can show", async () => {
+  it("#6050: is given no access that no card can show", async () => {
     const { codex, session, begin, wants } = await open();
     await begin("turn-1");
     expect(wants(`${DOCS}\\*`, "a")).toBeUndefined();
@@ -970,7 +970,7 @@ describe("a Codex bot's run", () => {
     ["the bot's settings files are there", "\\\\localhost\\C$\\bots\\pip", "localhost", "settings"],
     ["that computer doesn't answer", "\\\\still.example\\docs", "still.example", "silent"],
   ] as const)(
-    "#NNNN: shows in the chat why a yes gave no access: %s",
+    "#6050: shows in the chat why a yes gave no access: %s",
     async (_, path, name, why) => {
       const { codex, session, begin, wants } = await open();
       await begin("turn-1");
@@ -989,7 +989,7 @@ describe("a Codex bot's run", () => {
     },
   );
 
-  it("#NNNN: has no yes go out once it was stopped", async () => {
+  it("#6050: has no yes go out once it was stopped", async () => {
     const { codex, session, begin, wants } = await open();
     await begin("turn-1");
     expect(wants(DOCS, "a")).toBeDefined();
@@ -1006,7 +1006,7 @@ describe("a Codex bot's run", () => {
   });
 });
 
-it("#NNNN: a bot that may write in one folder alone writes in none that differs by case alone", () => {
+it("#6050: a bot that may write in one folder alone writes in none that differs by case alone", () => {
   // Of these the disk has each, as another folder.
   const ids = ["C:", "C:\\bots", BOT, `${BOT}\\notes`, "C:\\bots\\Pip", `${BOT}\\Notes`];
   const telling: Lookups = {

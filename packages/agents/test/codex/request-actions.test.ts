@@ -31,7 +31,7 @@ describe("F-721: what a Codex approval asks to do", () => {
   });
 
   it.each(["\n", "\r\n", "\r", "\v", "\f", "\u0085", "\u2028", "\u2029"])(
-    "#NNNN: has Codex's reason in one line, so none of it looks like Clawtrate's own: %j",
+    "#6050: has Codex's reason in one line, so none of it looks like Clawtrate's own: %j",
     (end) => {
       const own = "If you allow this, it lasts until the end of this run.";
       const reason = ["Tidy up", own, "Thanks"].join(end);

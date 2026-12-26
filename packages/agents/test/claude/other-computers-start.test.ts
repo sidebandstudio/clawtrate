@@ -112,7 +112,7 @@ describe("a bot that asks before changes, as it starts", () => {
     ],
     ["a link for .git", {}, { [`${BOT}\\.git`]: AWAY }],
   ])(
-    "#NNNN: doesn't start with its git data on another computer, and nothing looks there: %s",
+    "#6050: doesn't start with its git data on another computer, and nothing looks there: %s",
     async (_, files, links) => {
       expect(await start(files, links)).toBe("git-elsewhere");
       expect(disk.looked).toEqual([]);
@@ -124,14 +124,14 @@ describe("a bot that asks before changes, as it starts", () => {
     ["a link for its settings file", {}, { [`${OWN}\\settings.json`]: `${AWAY}\\s.json` }],
     ["one for its own settings file", {}, { [`${OWN}\\settings.local.json`]: `${AWAY}\\s.json` }],
   ])(
-    "#NNNN: doesn't start with its settings on another computer, and nothing looks there: %s",
+    "#6050: doesn't start with its settings on another computer, and nothing looks there: %s",
     async (_, files, links) => {
       expect(await start(files, links)).toBe("elsewhere");
       expect(disk.looked).toEqual([]);
     },
   );
 
-  it("#NNNN: is told so in words a person can act on", () => {
+  it("#6050: is told so in words a person can act on", () => {
     expect(settingsRefusalText("Pip", "elsewhere")).toBe(
       "Pip's folder takes its settings from another computer, so Clawtrate can't check them. Put them in the bot's own folder, then try again.",
     );
@@ -156,7 +156,7 @@ describe("a bot that asks before changes, as it starts", () => {
       { skillsOut: "all", leftOut: ["a"] },
     ],
   ])(
-    "#NNNN: goes without what is on another computer, and nothing looks there: %s",
+    "#6050: goes without what is on another computer, and nothing looks there: %s",
     async (_, links, without) => {
       const setup = await start({ [`${OWN}\\CLAUDE.md`]: "Be brief." }, links);
       expect(setup).toMatchObject({ without: ["project"], ...without });
@@ -164,7 +164,7 @@ describe("a bot that asks before changes, as it starts", () => {
     },
   );
 
-  it("#NNNN: keeps the skills it has here beside one on another computer", async () => {
+  it("#6050: keeps the skills it has here beside one on another computer", async () => {
     const files = { [`${OWN}\\skills\\menus\\SKILL.md`]: SKILL };
     const setup = await start(files, { [`${OWN}\\skills\\a`]: AWAY });
     expect(setup).toMatchObject({
@@ -174,7 +174,7 @@ describe("a bot that asks before changes, as it starts", () => {
     expect(disk.looked).toEqual([]);
   });
 
-  it("#NNNN: goes without the tool servers in the person's home that are on another computer", async () => {
+  it("#6050: goes without the tool servers in the person's home that are on another computer", async () => {
     const folder = "C:\\Users\\sam\\pip";
     const links = { "C:\\Users\\sam\\.mcp.json": `${AWAY}\\m.json` };
     const setup = await start({ [`${folder}\\bot.json`]: "{}" }, links, folder);
@@ -195,7 +195,7 @@ describe("a bot that asks before changes, as it starts", () => {
     ["behind a link to one", "C:\\bots\\pip", { "C:\\bots": "\\\\team.example\\bots" }],
     // A drive the person connected leads to its share, which the system alone says.
     ["on a connected drive", "Z:\\pip", { "Z:": "\\\\team.example\\bots" }],
-  ])("#NNNN: starts as before with its own folder %s", async (_, folder, links) => {
+  ])("#6050: starts as before with its own folder %s", async (_, folder, links) => {
     disk.own = ["team.example"];
     const real = Object.keys(links).length > 0 ? "\\\\team.example\\bots\\pip" : folder;
     const main = `${real.slice(0, real.lastIndexOf("\\"))}\\main`;

@@ -308,7 +308,7 @@ describe("F-721: what an approval asks to do", () => {
     });
   });
 
-  it("#NNNN: has the description in one line, so none of it looks like Clawtrate's own", async () => {
+  it("#6050: has the description in one line, so none of it looks like Clawtrate's own", async () => {
     const own = "If you allow this, it lasts until the end of this run.";
     for (const end of ["\n", "\r", "\u0085", "\u2028"]) {
       const description = ["Tidy up", own, "Thanks"].join(end);

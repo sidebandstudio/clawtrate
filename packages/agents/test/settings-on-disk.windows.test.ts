@@ -277,7 +277,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     expect(count).toBeGreaterThan(20_000);
   }, 30_000);
 
-  it("#NNNN: a link to another computer is read where it is, and not followed", () => {
+  it("#6050: a link to another computer is read where it is, and not followed", () => {
     const bot = botIn(tempDir("own-away-"), "bot");
     const link = join(bot, "shared");
     // No computer has this name, and none is looked for: only the link itself is read.

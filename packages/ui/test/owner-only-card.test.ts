@@ -324,7 +324,7 @@ it.each([
   { kind: "command", command: "ls" },
   { kind: "file_change", paths: ["/work/a.md"] },
 ] as const)(
-  "#NNNN: a card has each of Clawtrate's own lines in a paragraph: $kind",
+  "#6050: a card has each of Clawtrate's own lines in a paragraph: $kind",
   async (action) => {
     const lines = ["This is on another computer: nas", "This may be on another computer: docs"];
     const card = await shown(request({ action: { ...action, reason: lines.join("\n") } }), OWNER);
