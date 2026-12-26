@@ -298,6 +298,10 @@ export type EngineClientOptions = {
    * that sends no frame at all for `SILENT_MS`, or doesn't welcome a dial made after the first
    * welcome within it, is let go as a drop is, except that no command or call that went is sent
    * again (`silenced`). Off, nothing is watched, as before.
+   *
+   * Where the socket says how much came in (`EngineSocket.received`), any byte counts and not only a
+   * whole frame, so a slow connection in the middle of a big one stays. A dial that ends by itself
+   * (`timed`) is watched only once it is open.
    */
   liveness?: boolean;
   /**
@@ -502,6 +506,11 @@ export interface EngineClient extends HostClient {
    */
   onDevicePaired(listener: (paired: DevicePaired) => void): () => void;
   /**
+   * Called when a socket is let go because nothing came in on it (`liveness`), before the state says
+   * so: whatever it goes through may be dead too. What it returns stops that.
+   */
+  onSilent(listener: () => void): () => void;
+  /**
    * Called with each `bot.purged` the engine sends: a bot deleted for good has gone, with where
    * its folder went, or a copy of a bot that failed has, with why. It comes before the shell that
    * no longer lists the bot, and only to a client that holds `manage`, while it is connected; what
@@ -667,6 +676,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
   let shellSequence = 0;
   const shellListeners = new Set<() => void>();
   const pairedListeners = new Set<(paired: DevicePaired) => void>();
+  const silentListeners = new Set<() => void>();
   const purgedListeners = new Set<(purged: BotPurged) => void>();
   const markEndListeners = new Set<(end: MarkEnd) => void>();
   const markedListeners = new Set<(marked: DeviceMarked) => void>();
@@ -1302,7 +1312,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     stopWatching();
     socket = null;
     ready = false;
-    if (how === "silent") from.close();
+    if (how === "silent") {
+      from.close();
+      for (const listener of [...silentListeners]) listener();
+    }
     if (joinWaiting) return endJoin("closed");
     if (address === null) return;
     if (how === "silent" && wasWelcomed) requests.silenced();
@@ -1328,7 +1341,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
    * than the time left. A look that comes strictly more than `STALL_MS` late means this process
    * stalled: the engine is asked once (once welcomed) and has until `RESUME_MS` from then, when that
    * is later than its deadline, once in a silence. A frame that arrives once a look is due has that
-   * look taken first (`stillWatched`), so the order of the two never changes the outcome.
+   * look taken first (`stillWatched`), so the order of the two never changes the outcome. A look that
+   * finds more bytes than the last one takes them as heard just then.
    */
   function watch(on: EngineSocket) {
     stopWatching();
@@ -1337,13 +1351,24 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     let deadline = elapsed() + SILENT_MS;
     let nextPing = elapsed() + PING_AFTER_MS;
     let extended = false;
+    /** The bytes that had come in at the last look. */
+    let had = 0;
     let cancel = () => {};
     /** When the look waited for now is due. */
     let due = 0;
     /** The look at `at`: whether the socket is still kept. */
     const look = (at: number): boolean => {
       let probe = false;
-      if (at - due > STALL_MS && !extended && at + RESUME_MS > deadline) {
+      const late = at - due > STALL_MS;
+      const has = on.received?.() ?? 0;
+      const opens = on.timed === true && on.readyState !== OPEN;
+      // What came in over a stall may be from before it, and says nothing of now.
+      if (opens || (has > had && !late)) {
+        deadline = at + SILENT_MS;
+        extended = false;
+      }
+      had = has;
+      if (late && !extended && at + RESUME_MS > deadline) {
         deadline = at + RESUME_MS;
         extended = true;
         probe = true;
@@ -1379,6 +1404,7 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     };
     heard = () => {
       const at = elapsed();
+      had = on.received?.() ?? 0;
       deadline = at + SILENT_MS;
       nextPing = at + PING_AFTER_MS;
       extended = false;
@@ -2275,6 +2301,10 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
     onDevicePaired(listener) {
       pairedListeners.add(listener);
       return () => pairedListeners.delete(listener);
+    },
+    onSilent(listener) {
+      silentListeners.add(listener);
+      return () => silentListeners.delete(listener);
     },
     onBotPurged(listener) {
       purgedListeners.add(listener);

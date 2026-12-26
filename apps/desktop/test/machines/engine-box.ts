@@ -75,6 +75,7 @@ export const stampOf = ({ connection: { gatewayId, target } }: ClawtrateState) =
 export async function socketInFront(port: number) {
   const socketPath = join(tempDir("f-"), "e.sock");
   const open = new Set<Socket>();
+  let frozen = false;
   const server = createServer((local) => {
     const remote = dial(port, "127.0.0.1");
     const end = () => {
@@ -88,7 +89,8 @@ export async function socketInFront(port: number) {
         end();
       });
     }
-    local.pipe(remote).pipe(local);
+    if (frozen) local.pause();
+    else local.pipe(remote).pipe(local);
   });
   await new Promise<void>((resolve) => server.listen(socketPath, resolve));
   let closed: Promise<void> | null = null;
@@ -98,7 +100,16 @@ export async function socketInFront(port: number) {
       server.close(() => resolve());
     }));
   onTestFinished(close);
-  return { socketPath, close };
+  /** Nothing passes any more, either way, and nothing is closed: the network is gone. */
+  const freeze = () => {
+    frozen = true;
+    for (const socket of open) socket.unpipe().pause();
+  };
+  /** Its open connections end, and it still takes new ones. */
+  const cut = () => {
+    for (const socket of open) socket.destroy();
+  };
+  return { socketPath, close, freeze, cut };
 }
 
 /**
@@ -485,6 +496,8 @@ export type Say = {
   owner?: EngineClient;
   /** The port each forward leads to, in place of its engine's. */
   leadsTo?: number;
+  /** A forward the app ended is gone only once this settles, as when `ssh` is slow to end. */
+  endsLate?: Promise<void>;
   /** As on Windows: each forward is dialled by a stream of its own, and nothing is held. */
   streams?: boolean;
   /** How long each such stream signs in before it leads anywhere, with nothing said meanwhile. */
@@ -781,6 +794,7 @@ export function boxTransport(box: Awaited<ReturnType<typeof engineBox>>, say: Sa
         close: async () => {
           calls.push("close");
           await front.close();
+          await say.endsLate;
           end(answer({ code: null }));
         },
       };
