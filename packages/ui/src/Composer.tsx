@@ -563,7 +563,7 @@ export const CAME_BACK = {
 /** The same, or why it came back while its page was loaded again, as said in the page that sent it. */
 export const whyCameBack = (became: Exclude<Became, { found: "sent" }>) =>
   became.found === "taken-back"
-    ? { title: TAKEN_BACK, reason: became.reason }
+    ? { title: TAKEN_BACK, reason: became.reason || null }
     : became.found === "not-sent" && became.reason !== undefined
       ? { title: COULDNT_SEND, reason: became.reason }
       : CAME_BACK[became.found];
@@ -885,6 +885,13 @@ export function Composer({
   // The question that what is typed now is the secret answer to. Words put back say themselves
   // whether they were one, whatever is asked by then.
   const secretNow = useRef<string | null>(null);
+  /** What this field held as a secret answer: what Undo brings back of that is one again. */
+  const wereSecret = useRef(new Map<string, { answers: string; mixed?: true }>());
+  useLayoutEffect(() => {
+    const answers = secretAnswerTo(draftKey);
+    if (answers !== null)
+      wereSecret.current.set(text, { answers, ...(isMixed(draftKey) && { mixed: true }) });
+  }, [text, draftKey]);
   /** Where the field's selection starts, and in which words: what is typed next replaces that. */
   const selected = useRef<{ from: number; of: string } | null>(null);
   // The question that words in the box answer now, by the id "Queue" goes by; null for none.
@@ -1933,8 +1940,10 @@ export function Composer({
         return submitting.current || tookOut.current !== null;
       };
       // `/theme` at the very start of the box, with nothing else to send, where the engine can
-      // ask a question: never a message. Anywhere else it is sent as any message is.
+      // ask a question: never a message. Anywhere else it is sent as any message is. A secret answer
+      // may begin like it.
       const theme =
+        !isSecretDraft(home) &&
         files.length === 0 &&
         tokens.length === 0 &&
         quotes.length === 0 &&
@@ -2361,7 +2370,7 @@ export function Composer({
           (error instanceof Error ? error.message : String(error));
         const said = cut
           ? CAME_BACK.unsure
-          : { title: refusedTitle(error, how === "new-task"), reason };
+          : { title: refusedTitle(error, how === "new-task"), reason: reason || null };
         const inBox = putBack(said, back);
         send.settle(!inBox);
         if (!inBox) return;
@@ -3803,8 +3812,11 @@ export function Composer({
                 const caret = event.target.selectionStart ?? value.length;
                 const over = selected.current?.of === text ? selected.current.from : null;
                 selected.current = null;
+                const how = (event.nativeEvent as InputEvent | undefined)?.inputType;
                 setText(value, {
                   answers: secretNow.current,
+                  // Undo or Redo.
+                  ...(how?.startsWith("history") && wereSecret.current.get(value)),
                   at: over !== null && over <= caret ? { from: over, to: caret } : undefined,
                 });
                 watchCaret(value, caret);
@@ -4216,11 +4228,13 @@ export function ShelfRow({
   const label = going
     ? message.unanswered
       ? "Send unconfirmed"
-      : message.carried === "waiting"
-        ? "Sends when reconnected"
-        : message.carried === "again"
-          ? "Sending again…"
-          : "Sending"
+      : message.takingBack
+        ? "Taking it back…"
+        : message.carried === "waiting"
+          ? "Sends when reconnected"
+          : message.carried === "again"
+            ? "Sending again…"
+            : "Sending"
     : held
       ? "Held until you answer"
       : (wait?.label ?? "Sends when it's done");
@@ -4293,7 +4307,7 @@ export function ShelfRow({
           Tell it now
         </button>
       )}
-      {going && message.carried === "waiting" && (
+      {going && message.carried === "waiting" && !message.takingBack && (
         <button
           type="button"
           className="button"

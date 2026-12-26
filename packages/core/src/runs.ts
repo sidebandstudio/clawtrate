@@ -1014,6 +1014,11 @@ export type OutgoingMessage = {
    */
   carried?: "waiting" | "again";
   /**
+   * With `onItsWay`: the person took it back, and the engine is asked whether it can still come.
+   * Nothing can be done to it until that is said, or no answer came in time.
+   */
+  takingBack?: true;
+  /**
    * The gateway refused the marker that says it comes from Clawtrate (`send-marker.ts`), so it
    * went without it; sent again, it goes the same way, as the gateway took it.
    */

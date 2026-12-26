@@ -89,6 +89,9 @@ const queued = (text: string) =>
     ...{ messageId: "m2", role: "person", text, ordinal: 2, startsTurn: "u2" },
   });
 
+/** What the engine says of the subscriptions a theme can be asked of; null where it takes no `/theme`. */
+let askable: { subscriptions: string[] } | null = null;
+
 let boxes = 0;
 /**
  * One composer over the question of `record`. What it sends is refused once `refuse` is called.
@@ -111,7 +114,8 @@ async function box(
   const state = { ...initialState, connection } as unknown as ClawtrateState;
   let refuse = (_: Error) => {};
   const bridge = {
-    ...{ getState: () => state, subscribe: () => () => {}, info: { kind: "desktop" } },
+    ...{ getState: () => state, subscribe: () => () => {} },
+    info: { kind: "desktop", ...(askable && { engine: true }) },
     speech: scriptedSpeech([{ after: 0, event: { kind: "ready" } }], {
       onFinish: () => [{ after: 0, event: { kind: "words", text: KEY, final: true } }],
     }),
@@ -121,6 +125,7 @@ async function box(
         return Promise.resolve(
           command.keys.map((key) => ({ link: { gateway: "e1", key }, title: "" })),
         );
+      if (type === "listAskableSubscriptions") return Promise.resolve(askable);
       if (type === "takeBackMessage") return Promise.resolve({ text: takenBack, attachments: [] });
       if (type !== "answerQuestion" && type !== "sendMessage" && type !== "createTask")
         return Promise.resolve(type === "listArchived" ? { tasks: [], more: false } : null);
@@ -223,6 +228,14 @@ async function box(
     value: () => field().value,
     type: (value: string) =>
       act(() => field().onChange({ target: { value, selectionStart: value.length } })),
+    /** ⌘Z, after which the field holds `value`. */
+    undo: (value: string) =>
+      act(() =>
+        field().onChange({
+          target: { value, selectionStart: value.length },
+          nativeEvent: { inputType: "historyUndo" },
+        }),
+      ),
     /** Typed or pasted over all that is in the box. */
     async typeOver(value: string) {
       await this.selectAll();
@@ -442,6 +455,54 @@ it("#4124: a message queued beside an open question for a secret is kept until i
   await on.end();
   expect([draft(), sends()]).toEqual(["", expect.stringContaining("Water the beds")]);
   expect(kept()).not.toContain(KEY);
+});
+
+it("#4124: a secret answer that begins like a command goes to its question", async () => {
+  askable = { subscriptions: ["claude"] };
+  try {
+    for (const answer of [`/theme ${KEY}`, `/${KEY} beds`]) {
+      const on = await box(asked(true));
+      await on.type(answer);
+      await on.send();
+      expect(on.sent()).toMatchObject([{ type: "answerQuestion", questionId: "u1:q1" }]);
+      expect(on.value()).toBe("");
+      await on.refuse();
+      expect(on.value()).toBe(answer);
+      expect(kept()).not.toContain(KEY);
+      await on.end();
+    }
+  } finally {
+    askable = null;
+  }
+});
+
+it("#4124: a secret answer that Undo brings back is one again, also once its question has closed", async () => {
+  for (const next of [[], [again(false)], [again(true)]]) {
+    const record = asked(true);
+    const on = await box(record);
+    for (const text of ["made", KEY, ""]) await on.type(text);
+    await on.show(applyEvents(record, [elsewhere, ...next]));
+    for (const text of [KEY, "made"]) {
+      await on.undo(text);
+      expect([on.value(), on.says(), kept()]).toEqual([text, CLOSED, ""]);
+      for (const keys of KEYS) await on.send(keys);
+      expect(on.sent()).toEqual([]);
+    }
+    await on.end();
+  }
+});
+
+it("#4124: a message that Undo brings back beside an earlier secret answer is a message", async () => {
+  const record = asked(true);
+  const on = await box(record);
+  for (const text of [KEY, ""]) await on.type(text);
+  await on.show(applyEvents(record, [elsewhere]));
+  for (const text of [BEGUN, ""]) await on.type(text);
+  await on.undo(BEGUN);
+  expect([on.value(), on.says(), draft()]).toEqual([BEGUN, null, BEGUN]);
+  await on.send();
+  expect(on.sent()).toMatchObject([{ type: "sendMessage", text: BEGUN }]);
+  await on.end();
 });
 
 it("#4124: a secret answer typed while the computer can't be reached is one too", async () => {

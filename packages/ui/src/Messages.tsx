@@ -1475,7 +1475,8 @@ export function ThreadView({
         : takenBackSend(failure)
           ? TAKEN_BACK
           : "Couldn't send this reply:";
-      putBack(pressed, body, refused ? null : cut ? CAME_BACK.unsure : { title, reason });
+      const said = cut ? CAME_BACK.unsure : { title, reason: reason || null };
+      putBack(pressed, body, refused ? null : said);
       if (refused) setAtLimit({ refused, reason });
     } finally {
       kept?.settled();

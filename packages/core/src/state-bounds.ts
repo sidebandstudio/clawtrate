@@ -835,6 +835,7 @@ export const OUTGOING: Bound = object<OutgoingMessage>()({
   unanswered: FLAG,
   onItsWay: FLAG,
   carried: ENUM,
+  takingBack: FLAG,
   unmarked: FLAG,
   gatewayId: ID,
   from: person,
