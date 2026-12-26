@@ -74,6 +74,57 @@ describe("F-636: a range of cells", () => {
     expect(tableOf(copied, "\t").rows).toEqual(awkward);
   });
 
+  it('#1514: copying a single column quotes empty cells as "" so each keeps its row', () => {
+    const down = (cells: string[][]) => ({
+      anchor: { row: 0, column: 0 },
+      focus: { row: cells.length - 1, column: 0 },
+    });
+    // Alone, first, between, last and every one; a cell holding two quotes stays apart from an
+    // empty one.
+    const cases: [string[], string][] = [
+      [[""], '""'],
+      [["", "b"], '""\nb'],
+      [["a", "", "b"], 'a\n""\nb'],
+      [["a", ""], 'a\n""'],
+      [["", ""], '""\n""'],
+      [['""', ""], '""""""\n""'],
+    ];
+    for (const [values, text] of cases) {
+      const cells = values.map((cell) => [cell]);
+      const copied = rangeText(cells, down(cells));
+      expect(copied).toBe(text);
+      // A row for each cell, none lost.
+      expect(tableOf(copied, "\t").rows).toEqual(cells);
+    }
+    // In the order shown: sorted high to low, the empty cell last.
+    const climb = column("climb_m");
+    const sorted = sortRows(rows, { column: climb, direction: "descending" });
+    expect(
+      rangeText(sorted, { anchor: { row: 9, column: climb }, focus: { row: 11, column: climb } }),
+    ).toBe('-120\n-300\n""');
+    const note = column("note");
+    expect(
+      rangeText(rows, { anchor: { row: 3, column: note }, focus: { row: 1, column: note } }),
+    ).toBe('Muddy after rain\n""\nBest view');
+  });
+
+  it("#1514: empty cells beside others and columns without empty cells copy unchanged", () => {
+    const cells = [
+      ["a", ""],
+      ["", "b"],
+      ["", ""],
+    ];
+    const copied = rangeText(cells, {
+      anchor: { row: 0, column: 0 },
+      focus: { row: 2, column: 1 },
+    });
+    expect(copied).toBe("a\t\n\tb\n\t");
+    expect(tableOf(copied, "\t").rows).toEqual(cells);
+    expect(
+      rangeText([["a"], ["b"]], { anchor: { row: 0, column: 0 }, focus: { row: 1, column: 0 } }),
+    ).toBe("a\nb");
+  });
+
   it("F-636: a cell is copied as it stands: a formula is not worked out, spaces are kept", () => {
     const cells = [["=SUM(C2:C6)", "+1", "-2", "@here", "  spaced  "]];
     expect(rangeText(cells, { anchor: { row: 0, column: 0 }, focus: { row: 0, column: 4 } })).toBe(
