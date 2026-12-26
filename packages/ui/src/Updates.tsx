@@ -224,8 +224,12 @@ function updateRow(
         action: "Check for updates",
       };
     case "verified":
-      if (s.install.kind === "unavailable-in-this-build" && s.install.reason === "artifact-changed")
-        return { line: refusalLine(s.install.reason), action: "Check for updates" };
+      if (s.install.kind === "unavailable-in-this-build") {
+        if (s.install.reason === "artifact-changed")
+          return { line: refusalLine(s.install.reason), action: "Check for updates" };
+        if (s.install.reason === "inspection-failed")
+          return { line: `Clawtrate ${offered(state.version)} was downloaded.` };
+      }
       if (restartCapability(s))
         return {
           line: `Clawtrate ${offered(state.version)} is downloaded and checked. Ready to install.`,
