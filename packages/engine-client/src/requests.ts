@@ -110,6 +110,7 @@ type Support = Pick<
   | "replyQuotes"
   | "briefs"
   | "briefRoutines"
+  | "skipEmptyBriefs"
   | "routineGuards"
   | "proposalReceipts"
   | "botTeamProposals"
@@ -147,15 +148,13 @@ export function canRepeat(
   const { purpose, reads, deliver, taskId } = payload;
   if (purpose !== "brief" && reads === undefined && deliver === undefined) return true;
   if (now.briefs !== true) return false;
+  const delivery = typeof deliver === "object" && deliver !== null ? deliver : null;
+  if (delivery && "skipEmpty" in delivery && now.skipEmptyBriefs === undefined) return false;
   if (now.briefRoutines === true) return true;
   if (taskId !== undefined) return false;
   // Older engines can keep a delivery choice without honouring it. A retry must not lose
   // the promise that this brief stays off the phone.
-  const quiet =
-    typeof deliver === "object" &&
-    deliver !== null &&
-    "phone" in deliver &&
-    deliver.phone === false;
+  const quiet = delivery && "phone" in delivery && delivery.phone === false;
   return !quiet || sentWithBriefRoutines === false;
 }
 

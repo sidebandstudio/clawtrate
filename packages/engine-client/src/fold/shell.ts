@@ -528,6 +528,8 @@ export function foldShell(
   const tunnel = owner && full ? tunnelOf(full) : lookedTunnel(shell.tunnel);
   const sameTunnel = JSON.stringify(tunnel) === JSON.stringify(state.connection.tunnel);
   const ownersDevice = shell.ownersDevice === true;
+  const skipEmptyBriefs =
+    state.connection.skipEmptyBriefs === undefined ? undefined : shell.skipEmptyBriefs === true;
   const makesNone = shell.cantMakeBots === true;
   const cantSetTurnLimit = shell.cantSetTurnLimit === true;
   const cantRunComputer = shell.cantRunComputer === true;
@@ -544,6 +546,7 @@ export function foldShell(
     cantRunComputer === (state.connection.cantRunComputer === true) &&
     ownersAlone === (state.connection.ownersAlone === true) &&
     onlyReads === didOnlyRead &&
+    skipEmptyBriefs === state.connection.skipEmptyBriefs &&
     canManage === state.connection.canManage;
   const people = showsPeople ? shell.people : undefined;
   // The Google accounts, to the engine's owner alone.
@@ -617,6 +620,7 @@ export function foldShell(
             ...(lan && { lan }),
             ...(tunnel && { tunnel }),
             ...(ownersDevice && { ownersDevice }),
+            ...(skipEmptyBriefs !== undefined && { skipEmptyBriefs }),
             ...(cantSetTurnLimit && { cantSetTurnLimit }),
             ...(cantRunComputer && { cantRunComputer }),
             ...(ownersAlone && { ownersAlone }),

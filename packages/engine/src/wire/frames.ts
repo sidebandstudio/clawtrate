@@ -4231,6 +4231,8 @@ export interface Shell {
    * engine takes from it. Absent on their own app, which holds `owner`.
    */
   ownersDevice?: true;
+  /** Whether a local brief can skip an empty check with the current sources. */
+  skipEmptyBriefs?: true;
   /**
    * With a team, to a connection whose role may not set the turn limit (`settings.set`): its app
    * shows the limit and who may change it. Absent for everyone else, and from an older engine.
@@ -4727,6 +4729,8 @@ export type ServerFrame =
       briefs?: true;
       /** Brief routines can stay in a chosen chat and respect `deliver.phone: false`. */
       briefRoutines?: true;
+      /** Understands deliver.skipEmpty. The shell says whether it can be offered now. */
+      skipEmptyBriefs?: true;
       /**
        * `checkin.create` and `checkin.update` take a `proposal`, the card of a proposed brief they
        * were pressed on, and write its receipt on its line or refuse whole. An engine without it

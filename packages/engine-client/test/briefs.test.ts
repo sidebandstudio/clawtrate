@@ -155,6 +155,68 @@ describe("#3365: a brief routine through the session, on an engine that keeps br
     });
   });
 
+  it("#5962: a shared engine stops offering empty checks but lets the owner turn them off", async () => {
+    const { address } = await engine([], { people: true });
+    const owner = await peer(address, { people: true });
+    await until(owner.client, (state) => state.people !== undefined);
+    expect(owner.client.state.connection.skipEmptyBriefs).toBe(true);
+    const botId = await bot(owner);
+    const input = briefRoutine(botId);
+    const made = await owner.apply({
+      type: "createBriefRoutine",
+      input: { ...input, deliver: { ...input.deliver, skipEmpty: true } },
+      stamp: stamp(owner.client),
+    });
+    if (made.status !== "saved") throw new Error("Expected a saved brief");
+    const { code } = (await owner.client.call("person.invite", {
+      name: "Robin",
+      role: "member",
+    })) as { code: string };
+    const other = await peer(address, { pair: { code, name: "Phone" }, people: true });
+    await until(other.client, (state) => state.connection.status === "connected");
+    const again = await peer(address, { people: true });
+    await until(again.client, (state) => state.routines.status === "loaded");
+    expect(again.client.state.connection.skipEmptyBriefs).toBe(false);
+    await until(owner.client, (state) => state.connection.skipEmptyBriefs === false);
+    expect(
+      await again.apply({
+        type: "updateBriefRoutine",
+        id: made.routine.id,
+        edit: { deliver: { ...input.deliver, skipEmpty: false } },
+        stamp: stamp(again.client),
+      }),
+    ).toMatchObject({ status: "saved" });
+  });
+
+  it("#5962: phone-only and schedule-only edits preserve the opt-in until an explicit false", async () => {
+    const { me, wren } = await setUp();
+    const deliver = { chat: true, phone: true, skipEmpty: true } as const;
+    const made = await me.apply({
+      type: "createBriefRoutine",
+      input: { ...briefRoutine(wren), deliver },
+      stamp: stamp(me.client),
+    });
+    if (made.status !== "saved") throw new Error("Expected a saved brief");
+    const { id } = made.routine;
+    expect(listed(me.client.state, id)?.deliver).toEqual(deliver);
+    const phoneOff = { chat: true, phone: false } as const;
+    const optedIn = { ...phoneOff, skipEmpty: true };
+    for (const [edit, expected] of [
+      [{ deliver: phoneOff }, optedIn],
+      [{ schedule: { ...WEEKDAYS, expr: "0 8 * * 1-5" } }, optedIn],
+      [{ deliver: { ...phoneOff, skipEmpty: false } }, phoneOff],
+    ] as const) {
+      const result = await me.apply({
+        type: "updateBriefRoutine",
+        id,
+        edit,
+        stamp: stamp(me.client),
+      });
+      expect(result.status).toBe("saved");
+      expect(listed(me.client.state, id)?.deliver).toEqual(expected);
+    }
+  });
+
   it("#3365: an ordinary edit of a brief routine's time sends no brief field, and what it reads stays", async () => {
     const { me, wren } = await setUp();
     const made = await me.apply({
@@ -515,6 +577,8 @@ describe("#3558: a brief routine that names its chat", () => {
   }
 
   for (const [choice, next, repeat] of [
+    ["skip empty", "current", true],
+    ["skip empty", "no skip empty", false],
     ["named chat", "current", true],
     ["named chat", "briefs only", false],
     ["phone off", "briefs only", false],
@@ -523,13 +587,19 @@ describe("#3558: a brief routine that names its chat", () => {
     ["unnamed chat", "briefs only", true],
     ["unnamed chat", "no briefs", false],
   ] as const) {
-    it(`#3558: after a drop, ${choice} on an engine with ${next} support is ${repeat ? "retried once" : "left unconfirmed"}`, async () => {
+    const issue = choice === "skip empty" ? "#5962" : "#3558";
+    it(`${issue}: after a drop, ${choice} on an engine with ${next} support is ${repeat ? "retried once" : "left unconfirmed"}`, async () => {
       let dropped = false;
       let held = false;
       const { me, wren } = await setUp({
         reshape(frame) {
           if (frame.t !== "welcome") return;
-          if ((!dropped && choice !== "legacy phone off") || next === "current")
+          if (dropped && next === "no skip empty") delete frame.skipEmptyBriefs;
+          if (
+            (!dropped && choice !== "legacy phone off") ||
+            next === "current" ||
+            next === "no skip empty"
+          )
             frame.briefRoutines = true;
           else delete frame.briefRoutines;
           if (dropped && next === "no briefs") delete frame.briefs;
@@ -560,6 +630,9 @@ describe("#3558: a brief routine that names its chat", () => {
             input: {
               ...input,
               ...(choice === "named chat" && { taskId }),
+              ...(choice === "skip empty" && {
+                deliver: { ...input.deliver, skipEmpty: true as const },
+              }),
               ...((choice === "phone off" || choice === "legacy phone off") && { deliver: off }),
             },
             stamp: stampNow,

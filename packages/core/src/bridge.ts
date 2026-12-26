@@ -4016,9 +4016,13 @@ function proposalPress(value: unknown): ProposalPress {
 
 /** Where a brief goes as a command gives it: its bot's chat always, the phone or not. */
 function briefDelivery(value: unknown): BriefDelivery {
-  const { chat, phone, ...rest } = record(value, "brief delivery");
+  const { chat, phone, skipEmpty, ...rest } = record(value, "brief delivery");
   if (chat !== true || Object.keys(rest).length > 0) throw new Error("invalid brief delivery");
-  return { chat: true, phone: flag(phone) };
+  return {
+    chat: true,
+    phone: flag(phone),
+    ...(skipEmpty !== undefined && { skipEmpty: flag(skipEmpty) }),
+  };
 }
 
 function routineFields(value: Record<string, unknown>): RoutineFields {

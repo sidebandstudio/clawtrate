@@ -154,6 +154,7 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-too-soon": "too-soon",
   "skipped-no-subscription": "no-subscription",
   "skipped-away": "away",
+  "skipped-empty": "empty",
   "skipped-run-limit": "run-limit",
 };
 /** The daily, the weekly and the plan's limit skip under one status, told apart by the engine's own sentence. */
@@ -212,11 +213,22 @@ const waitOf = (turn: Turn): { waitsFor?: string } =>
   turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor };
 
 /** A brief's purpose, reads and delivery, as `checkin.get` gave them; none for any other. */
-function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "deliver"> {
+function briefFieldsOf(
+  checkIn: CheckIn,
+): Pick<Routine, "purpose" | "reads" | "deliver" | "madeBy"> {
   const { purpose, reads, deliver } = checkIn;
   if (purpose !== "brief" || reads === undefined || deliver === undefined) return {};
   const kinds = reads.flatMap(({ kind }) => (BRIEF_READS.includes(kind) ? [{ kind }] : []));
-  return { purpose, reads: kinds, deliver: { chat: true, phone: deliver.phone === true } };
+  return {
+    purpose,
+    ...(checkIn.madeBy === "person" && { madeBy: "person" }),
+    reads: kinds,
+    deliver: {
+      chat: true,
+      phone: deliver.phone === true,
+      ...(deliver.skipEmpty === true && { skipEmpty: true }),
+    },
+  };
 }
 
 /** A check-in as a routine, with the turn its last run started. */
@@ -535,8 +547,10 @@ const EVERY_FIELD = ["name", "text", "schedule", "target", "delivery"] as const;
  * The client, once its engine has said it keeps briefs (`ConnectionState.briefs`): any other is
  * sent nothing of one, as it would make a plain routine of it.
  */
-function briefing(client: EngineClient): EngineClient {
-  if (client.state.connection.briefs !== true) throw new NotAvailable();
+function briefing(client: EngineClient, deliver?: BriefDelivery): EngineClient {
+  const { briefs, skipEmptyBriefs } = client.state.connection;
+  if (briefs !== true || (deliver?.skipEmpty !== undefined && skipEmptyBriefs === undefined))
+    throw new NotAvailable();
   return client;
 }
 
@@ -763,7 +777,7 @@ export const ROUTINE_COMMANDS = {
   // it goes. Its runs never go anywhere but its task: the chat it names, only to an engine that
   // takes one (`briefRoutines`); any other would ignore it, so it is left out.
   async createBriefRoutine(command, { client }) {
-    briefing(client);
+    briefing(client, command.input.deliver);
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     // A press on a proposal's card goes only to an engine that writes its receipt with it.
@@ -795,7 +809,7 @@ export const ROUTINE_COMMANDS = {
   },
   // Only the fields the edit gives are sent: the engine keeps the rest, a brief's reads included.
   async updateBriefRoutine(command, { client }) {
-    briefing(client);
+    briefing(client, command.edit.deliver);
     const held = notSent(client, command.stamp, "canManage");
     if (held !== null) return held;
     // A press on a proposal's card goes only to an engine that writes its receipt with it.

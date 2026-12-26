@@ -58,6 +58,67 @@ test("#3604: a brief asked for in a chat is repeated there: one brief routine th
   expect(paused.routines[0]!.enabled).toBe(false);
 });
 
+test("#5962: Skip empty briefs starts off, survives phone and schedule edits and can be turned off", async ({
+  page,
+}) => {
+  const edits: unknown[] = [];
+  await page.routeWebSocket(/\/bridge(\?|$)/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((message) => {
+      const { command } = JSON.parse(String(message)) as BridgeClientMessage;
+      if (command.type === "updateBriefRoutine") edits.push(command.edit);
+      server.send(message);
+    });
+  });
+  const botId = await seedBot(url(), "Plover");
+  await seedTask(url(), botId, "Morning catch-up");
+  await openTask(page, url(), "Plover", "Morning catch-up");
+  const field = page.getByTestId("composer-input");
+  await field.fill("Write me a brief");
+  await field.press("Enter");
+  const transcript = page.getByTestId("transcript");
+  await expect(transcript.getByRole("article", { name: ASKED_BRIEF_TITLE })).toBeVisible();
+  const repeat = transcript.getByTestId("message").getByTestId("repeat");
+  await repeat.getByRole("button", { name: "Repeat this brief" }).click();
+  const card = repeat.getByTestId("repeat-card");
+  await expect(card.getByText("This chat", { exact: true })).toBeVisible();
+  const skip = card.getByRole("button", { name: "Skip empty briefs" });
+  await expect(skip).toBeVisible();
+  await expect(skip).toHaveAttribute("aria-pressed", "false");
+  await skip.click();
+  await card.getByRole("button", { name: "Turn on" }).click();
+  const edit = repeat.getByTestId("repeat-on").getByRole("button", { name: "Edit" });
+  const save = card.getByRole("button", { name: "Save" });
+  await edit.click();
+  await expect(skip).toHaveAttribute("aria-pressed", "true");
+  const phone = card.getByRole("button", { name: "Phone notification" });
+  await phone.click();
+  await save.click();
+  await expect(repeat).toContainText("Saved “Plover's brief”");
+  await repeat.getByRole("button", { name: "Undo" }).click();
+  await expect
+    .poll(() => edits)
+    .toEqual([{ deliver: { chat: true, phone: false } }, { deliver: { chat: true, phone: true } }]);
+  await edit.click();
+  await expect(phone).toHaveAttribute("aria-pressed", "true");
+  await phone.click();
+  await save.click();
+  await edit.click();
+  await expect(skip).toHaveAttribute("aria-pressed", "true");
+  const changed = await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }));
+  expect(changed.routines[0]!.deliver).toEqual({ chat: true, phone: false, skipEmpty: true });
+  await card.getByRole("button", { name: "Saturday" }).click();
+  await save.click();
+  await edit.click();
+  await expect(skip).toHaveAttribute("aria-pressed", "true");
+  await skip.click();
+  await save.click();
+  await edit.click();
+  await expect(skip).toHaveAttribute("aria-pressed", "false");
+  const kept = await seedCommand<BotRoutines>(url(), () => ({ type: "readBotRoutines", botId }));
+  expect(kept.routines[0]!.deliver).toEqual({ chat: true, phone: false });
+});
+
 test("#3606: Undo of Turn on leaves a later edit in place on the engine", async () => {
   const botId = await seedBot(url(), "Warbler");
   const made = await seedCommand<RoutineWrite>(url(), (stamp) => ({

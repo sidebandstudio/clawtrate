@@ -93,6 +93,32 @@ test("#3807: a proposal the brief already matches is still a card to check, and 
   ]);
 });
 
+test("#5962: a proposal cannot save a change to a hidden delivery choice", async ({ page }) => {
+  const botId = await seedBot(url(), "Sanderling");
+  const chat = await seedTask(url(), botId, "Mornings");
+  const routine = await briefIn(botId, chat);
+  await openTask(page, url(), "Sanderling", "Mornings");
+  await send(page, PROPOSE_ASK);
+  const card = page.getByTestId("proposal").getByTestId("repeat-card");
+  const save = card.getByRole("button", { name: "Save change" });
+  await expect(save).toBeDisabled();
+  const changed = await seedCommand<RoutineWrite>(url(), (stamp) => ({
+    type: "updateBriefRoutine",
+    id: routine.id,
+    ifChange: routine.change,
+    stamp,
+    edit: { deliver: { chat: true, phone: false, skipEmpty: true } },
+  }));
+  expect(changed.status).toBe("saved");
+  await expect(card.getByTestId("proposal-now")).toContainText("Sanderling's brief is scheduled");
+  await expect(card.getByTestId("proposal-quiet")).toContainText("Clawtrate may skip the brief.");
+  await expect(save).toBeDisabled();
+  await card.getByLabel("Time", { exact: true }).fill("08:15");
+  await save.click();
+  await expect(page.getByTestId("proposal-changed")).toBeVisible();
+  expect((await routinesOf(botId))[0]?.deliver?.skipEmpty).toBe(true);
+});
+
 test("#3807: an edit of the brief from elsewhere never stands as the card's receipt; the card's own save does", async ({
   page,
 }) => {

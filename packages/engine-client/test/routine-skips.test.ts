@@ -51,6 +51,33 @@ describe("#3537: why a run was skipped", () => {
     }
   });
 
+  it("#5962: an empty brief keeps its chat and the skipped run carries only the recorded reason", () => {
+    const status = "skipped-empty";
+    const reason = "No updates.";
+    const brief = routineOf({
+      ...checkIn,
+      taskId: "chat",
+      purpose: "brief",
+      reads: [{ kind: "overnight" }],
+      deliver: { chat: true, phone: false, skipEmpty: true },
+      lastStatus: status,
+      lastError: reason,
+    });
+    expect(brief).toMatchObject({
+      lastStatus: "skipped",
+      lastSkip: "empty",
+      sharedSessionKey: "chat",
+      deliver: { chat: true, phone: false, skipEmpty: true },
+    });
+    expect(runOf({ ...run, status, reason })).toMatchObject({
+      status: "skipped",
+      skip: "empty",
+      error: reason,
+      sessionKey: null,
+    });
+    expect(runOf({ ...run, status: "skipped-busy", reason }).skip).toBe("busy");
+  });
+
   it("#4319: a routine and its run skipped for the bot's daily run limit say so", () => {
     const status = "skipped-run-limit";
     const reason = "Its bot had used its 20 runs for the day.";

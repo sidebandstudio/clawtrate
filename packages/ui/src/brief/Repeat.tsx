@@ -88,6 +88,21 @@ type CreateAnswer =
   | { error: string; under?: string; asked?: Choice; id?: string; close?: boolean; retry?: boolean }
   | { listed: true; retry?: boolean };
 
+function beforeEdit(routine: Routine, edit: BriefRoutineEdit): BriefRoutineEdit {
+  const { schedule, deliver } = routine;
+  return {
+    ...(edit.schedule && { schedule }),
+    ...(edit.deliver &&
+      deliver && {
+        deliver: {
+          chat: true,
+          phone: deliver.phone,
+          ...(edit.deliver.skipEmpty !== undefined && { skipEmpty: deliver.skipEmpty ?? false }),
+        },
+      }),
+  };
+}
+
 type Creation = {
   opening: OpenCard;
   commandId?: string;
@@ -164,12 +179,15 @@ function onLine(routine: Routine, bot: string, now: number): { lead: string; res
       ? ""
       : ` Next: ${dayWords(routine.nextRunAt, now, tz).replace(/^./u, (c) => c.toUpperCase())}.`;
   const cadence = cadenceWords(routine);
+  const lead = routine.deliver?.skipEmpty
+    ? `${bot}'s brief is scheduled`
+    : `${bot} sends this brief`;
   const at = cadence.indexOf(" at ");
   // A schedule with no time of day ("every 2 hours") has no zone to name.
   if (at < 0 || routine.schedule.kind !== "cron")
-    return { lead: `${bot} sends this brief ${cadence}`, rest: `.${next}` };
+    return { lead: `${lead} ${cadence}`, rest: `.${next}` };
   return {
-    lead: `${bot} sends this brief ${cadence.slice(0, at)}`,
+    lead: `${lead} ${cadence.slice(0, at)}`,
     rest: `${cadence.slice(at)} ${zoneCity(tz)}.${next}`,
   };
 }
@@ -288,10 +306,7 @@ async function createBrief(
       if (made.change !== made.id) return { made, change: null };
       return same ? { made, change: made.change } : { listed: true, retry: true };
     }
-    const back: BriefRoutineEdit = {
-      ...(edit.schedule ? { schedule: made.schedule } : {}),
-      ...(edit.deliver && made.deliver ? { deliver: made.deliver } : {}),
-    };
+    const back = beforeEdit(made, edit);
     if (!owns()) return { listed: true };
     let result: RoutineWrite;
     try {
@@ -552,7 +567,7 @@ export type CardProposal = {
   title: string;
   confirm: string;
   lead?: ReactNode;
-  rows: ReactNode;
+  rows: (maySkip: boolean) => ReactNode;
   onCancel: () => void;
 };
 
@@ -595,7 +610,16 @@ export function RepeatCard({
   onTurnOff: () => void;
   proposal?: CardProposal;
 }) {
-  const [choice, setChoice] = useState(start);
+  const [picked, setChoice] = useState(start);
+  const bot = bots.find((each) => each.id === picked.botId);
+  const eligible = env.connection.skipEmptyBriefs && bot !== undefined && bot.worksOn === undefined;
+  // A proposal never edits this choice. Its target can change while the card is open.
+  const choice = {
+    ...picked,
+    skipEmpty: proposal
+      ? start.skipEmpty
+      : picked.skipEmpty && (eligible || editing?.deliver?.skipEmpty === true),
+  };
   const ids = useId();
   const head = useRef<HTMLHeadingElement>(null);
   // The card opens below the brief's end: all of it comes into view at once, then its title takes
@@ -622,7 +646,18 @@ export function RepeatCard({
       ? nextRuns(draft, now)[0]
       : undefined;
   const away = !env.connected;
-  const botName = bots.find((each) => each.id === choice.botId)?.name ?? "This bot";
+  const botName = bot?.name ?? "This bot";
+  const canSkip =
+    !proposal &&
+    env.connection.skipEmptyBriefs !== undefined &&
+    env.connection.canManage &&
+    !env.othersChat &&
+    (eligible || editing?.deliver?.skipEmpty) &&
+    (!editing ||
+      (editing.madeBy === "person" &&
+        editing.target === "other" &&
+        editing.schedule.kind === "cron" &&
+        !editing.cantReword));
   // This chat only for the brief's own bot: another bot's briefs go to that bot's chat.
   const here = editing
     ? editing.sharedSessionKey === env.taskKey
@@ -758,7 +793,30 @@ export function RepeatCard({
           />
         </div>
       </div>
-      {proposal?.rows}
+      {canSkip && (
+        <div className="rrepeat-field">
+          <span className="rrepeat-label">Quiet days</span>
+          <div>
+            <button
+              type="button"
+              className="rrepeat-chip"
+              aria-pressed={choice.skipEmpty}
+              data-on={choice.skipEmpty || undefined}
+              disabled={held}
+              aria-describedby={`${ids}-skip`}
+              onClick={() => set({ skipEmpty: !choice.skipEmpty })}
+            >
+              Skip empty briefs
+            </button>
+            <p className="rrepeat-label" id={`${ids}-skip`}>
+              {eligible
+                ? "Clawtrate still runs the first brief and any it can't check."
+                : "Clawtrate can't check every source here, so each brief still runs."}
+            </p>
+          </div>
+        </div>
+      )}
+      {proposal?.rows(choice.skipEmpty && eligible === true)}
       <footer className="rrepeat-foot">
         {/* A paused brief sends nothing, so it names no next brief. A proposal names only the time
             the engine recorded: before its write, only where the brief goes. */}
@@ -773,7 +831,7 @@ export function RepeatCard({
             `From ${botName} to ${where}.`
           ) : (
             <>
-              {editing ? "Next brief " : "First brief "}
+              {editing ? (choice.skipEmpty ? "Next check " : "Next brief ") : "First brief "}
               <b>
                 {dayWords(first, now, tz)} at {clockIn(first, tz)} {zoneCity(tz)}
               </b>
@@ -1118,6 +1176,8 @@ function RepeatHere({
       return said;
     if (!choice) return null;
     const schedule = changesFrom(routine, choice, now).schedule !== undefined;
+    if ((routine.deliver?.skipEmpty ?? false) !== choice.skipEmpty)
+      return "It's on, but the choice to skip empty briefs wasn't saved.";
     const phone = (routine.deliver?.phone ?? false) !== choice.phone;
     return schedule && phone
       ? NOT_SAVED.both
@@ -1241,10 +1301,11 @@ function RepeatHere({
     const tz = made.schedule.tz ?? viewerZone();
     const days = cadenceWords(made).replace(/ at .*$/u, "");
     const elsewhere = made.sharedSessionKey === env.taskKey ? "" : ` in ${name}'s chat`;
+    const next = made.deliver?.skipEmpty ? "Next check" : "Next brief";
     const text =
       made.nextRunAt === null
         ? `Repeats ${days}${elsewhere}.`
-        : `Repeats ${days}. Next brief ${dayWords(made.nextRunAt, Date.now(), tz)} at ${clockIn(made.nextRunAt, tz)}${elsewhere}.`;
+        : `Repeats ${days}. ${next} ${dayWords(made.nextRunAt, Date.now(), tz)} at ${clockIn(made.nextRunAt, tz)}${elsewhere}.`;
     savedNotice(made, change, text, (ifChange) =>
       back ? void putBack(made.id, back, ifChange) : void remove(made, ifChange),
     );
@@ -1353,10 +1414,7 @@ function RepeatHere({
     if (!Object.keys(changes).length) return;
     const ifChange = target.change;
     if (!canGuard || !ifChange) return;
-    const back: BriefRoutineEdit = {
-      ...(changes.schedule ? { schedule: target.schedule } : {}),
-      ...(changes.deliver && target.deliver ? { deliver: target.deliver } : {}),
-    };
+    const back = beforeEdit(target, changes);
     const saved = await write("save", () =>
       env.invoke({
         type: "updateBriefRoutine",
@@ -1472,6 +1530,7 @@ function RepeatHere({
     time: wallTime(sentAt ?? now, zone ?? viewerZone()),
     tz: zone ?? "auto",
     phone: true,
+    skipEmpty: false,
   };
   const tz = routine?.schedule.tz ?? viewerZone();
   // The last run, by the record, since this brief: skipped as missed while the machine was away, or

@@ -19,6 +19,7 @@ import {
 } from "./computer-requests.ts";
 import { computerNames } from "./computer-names.ts";
 import type { DirectRequest } from "./bots/work.ts";
+import { canSkipEmptyBriefs } from "./briefs/state.ts";
 import type { ListedCheckIn, ShownCheckIn } from "./checkins/state.ts";
 import {
   createDevices,
@@ -1142,6 +1143,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           answersJoins(connection) && { joining: { letIn: letsIn(connection), ...joins } }),
         ...(updates?.waits() === true && { updateWaits: true as const }),
         ...(isOwnersDevice(connection) && { ownersDevice: true as const }),
+        ...(managing && record.view(canSkipEmptyBriefs) && { skipEmptyBriefs: true as const }),
         ...(!setsTurnLimit(connection) && { cantSetTurnLimit: true as const }),
         ...(!runsComputer(viewer.standing) && { cantRunComputer: true as const }),
         ...(!doesOwners(viewer.standing) && { ownersAlone: true as const }),
@@ -3424,6 +3426,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
       ...(callsOn && { calls: true as const }),
       briefs: true,
       briefRoutines: true,
+      skipEmptyBriefs: true,
       routineGuards: true,
       checksBots: true,
       proposalReceipts: true,

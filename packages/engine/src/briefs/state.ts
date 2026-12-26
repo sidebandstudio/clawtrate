@@ -15,12 +15,7 @@ import { clockTime, lineZone } from "../checkins/commands.ts";
 import { nextRun, type Schedule } from "../checkins/schedule.ts";
 import { listedPrompt } from "../devices/accounts.ts";
 import { waitingFor } from "../devices/waits.ts";
-import {
-  allKeptFrom,
-  cantBeGiven,
-  googleReadAll,
-  passNamedReads,
-} from "../connections/google-models.ts";
+import { allKeptFrom, cantBeGiven, passNamedReads } from "../connections/google-models.ts";
 import type { EngineRecord } from "../record.ts";
 import type { ToolContext } from "../tools/tool.ts";
 import { turnAsks, wordsCount } from "../turns/speaker.ts";
@@ -743,6 +738,10 @@ const toHandoff = (row: Row): BriefHandoff => ({
   read: JSON.parse(String(row.read_json)) as BriefSummary,
 });
 
+// With work from others or private account reads, an empty list can mean work was withheld.
+export const canSkipEmptyBriefs = (state: StateView) =>
+  !wordsCount(state) && !state.googleReadAll().length;
+
 export interface BriefView {
   /** What the turn was handed for a brief; undefined for a turn handed none. */
   briefHandoff(turnId: string): BriefHandoff | undefined;
@@ -758,11 +757,10 @@ export const briefView = (db: DatabaseSync): BriefView => ({
         !checkIn.reads?.length ||
         (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-empty") ||
         this.bot(checkIn.botId)?.worksOn !== null ||
-        wordsCount(this) ||
+        !canSkipEmptyBriefs(this) ||
         this.task(checkIn.taskId)?.archivedAt !== null ||
         this.activeTurns(checkIn.taskId).length ||
-        this.pendingRetries({ taskId: checkIn.taskId }).length ||
-        googleReadAll(db).length
+        this.pendingRetries({ taskId: checkIn.taskId }).length
       )
         return false;
       const last = this.lastSentRun(checkIn.id);
