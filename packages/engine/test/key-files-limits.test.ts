@@ -2,10 +2,10 @@
 // meanwhile. Each case runs on a thread of its own that is stopped when it takes too long, so one
 // that never ends fails here too.
 import { Worker } from "node:worker_threads";
-import { deflateRawSync, gzipSync, zstdCompressSync } from "node:zlib";
+import { gzipSync, zstdCompressSync } from "node:zlib";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { keyKindOf } from "../src/key-files/index.ts";
-import { keyBlock, madeUp, tarOf, zipOf } from "./key-files-made-up.ts";
+import { keyBlock, madeUp, tarOf, zipOf, zipOfOne } from "./key-files-made-up.ts";
 
 const MB = 1024 * 1024;
 const kind = (path: string, content: string | Buffer) =>
@@ -36,18 +36,9 @@ const json = (value: unknown) => JSON.stringify(value);
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const text = (bytes: number) => Buffer.alloc(bytes, "row,1,2,3\n");
 
-/** A zip archive whose list names one packed file `count` times. */
-function repeated(count: number, name: string, whole: Buffer): Buffer {
-  const packed = deflateRawSync(whole);
-  const one = zipOf({ [name]: whole });
-  const head = one.subarray(0, 30 + name.length + packed.length);
-  const entry = one.subarray(head.length, head.length + 46 + name.length);
-  const end = Buffer.from(one.subarray(-22));
-  end.writeUInt16LE(count, 8);
-  end.writeUInt16LE(count, 10);
-  end.writeUInt32LE(entry.length * count, 12);
-  return Buffer.concat([head, ...Array.from({ length: count }, () => entry), end]);
-}
+/** A zip archive of `count` files, each `whole`. */
+const many = (count: number, whole: string | Buffer, end = "txt") =>
+  zipOf(Object.fromEntries(Array.from({ length: count }, (_, at) => [`${at}.${end}`, whole])));
 
 /** `file` in an archive in an archive, `times` over. */
 const nested = (times: number, file: Buffer, name = "a.txt"): Buffer =>
@@ -78,15 +69,16 @@ describe("the key check ends on every file", () => {
     [
       "archives in an archive, full of files",
       "a.zip",
-      () => repeated(1000, "a.zip", repeated(1000, "a.txt", Buffer.from("Hi\n"))),
+      () => many(10, many(1000, "Hi\n"), "zip"),
       "unreadable",
     ],
     [
       "archives in an archive, full of text",
       "a.zip",
-      () => repeated(1000, "a.zip", repeated(10, "a.txt", text(MB))),
+      () => many(10, many(10, text(MB)), "zip"),
       "unreadable",
     ],
+    ["an archive whose files are all the same bytes", "a.zip", () => zipOfOne(5000, 7 * MB), "unreadable"],
     ["lists in lists", "a.json", () => "[".repeat(500_000) + "]".repeat(500_000), undefined],
   ])("#2112: %s", async (_what, name, make, says) => {
     expect(await kindInTime(name, make())).toBe(says);
@@ -115,6 +107,29 @@ describe("the key check ends on every file", () => {
     done = true;
     expect(turns).toBeGreaterThan(2);
   });
+
+  it.each(["zip", "tar"])("#2112: other work goes on between the files of a %s archive", async (end) => {
+    // Its last file can't be read, so none of them is looked at, only unpacked.
+    const names = Array.from({ length: 100 }, (_, at) => `${at}.txt`);
+    const zip = many(names.length, "Hi\n");
+    zip.writeUInt16LE(1, zip.lastIndexOf(Buffer.from([0x50, 0x4b, 1, 2])) + 8);
+    const tar = tarOf([...names.map((name) => ({ name })), { name: "a", size: "-1000" }]);
+    // A clock on which each look takes a while.
+    const now = performance.now.bind(performance);
+    let ahead = 0;
+    performance.now = () => now() + (ahead += 20);
+    onTestFinished(() => void Reflect.deleteProperty(performance, "now"));
+    let turns = 0;
+    let done = false;
+    const other = () => {
+      turns += 1;
+      if (!done) setImmediate(other);
+    };
+    setImmediate(other);
+    expect(await kind(`a.${end}`, end === "zip" ? zip : tar)).toBe("unreadable");
+    done = true;
+    expect(turns).toBeGreaterThan(90);
+  });
 });
 
 describe("what is packed is checked up to a limit", () => {
@@ -133,8 +148,17 @@ describe("what is packed is checked up to a limit", () => {
     expect(await kind("a.csv.gz", gzipSync(text(33 * MB)))).toBe("unreadable");
   });
 
+  it("#2112: a file that is larger packed than unpacked counts as large as it is packed", async () => {
+    const inner = zipOfOne(1, 11 * MB);
+    expect(await kind("a.zip", inner)).toBeUndefined();
+    expect(await kind("a.zip", zipOf({ "a.zip": inner }))).toBeUndefined();
+    // 22 MB as they come out of the archive, and as much again as each is unpacked.
+    const two = zipOf({ "a.zip": inner, "b.zip": inner });
+    expect(await kind("a.zip", two)).toBe("unreadable");
+  });
+
   it("#2112: 5,000 files are unpacked, all archives together, and no more", async () => {
-    const files = (count: number) => repeated(count, "a.txt", Buffer.from("Hi\n"));
+    const files = (count: number) => many(count, "Hi\n");
     expect(await kind("a.zip", files(5000))).toBeUndefined();
     expect(await kind("a.zip", files(5001))).toBe("unreadable");
     const two = zipOf({ "a.zip": files(2600), "b.zip": files(2600) });

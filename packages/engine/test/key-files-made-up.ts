@@ -73,6 +73,35 @@ export function zipOf(files: Record<string, string | Buffer>): Buffer {
   return Buffer.concat([...bodies, ...list, end]);
 }
 
+/**
+ * A zip archive with a list of `count` files that all lead to the same packed bytes, which are
+ * `size` long and unpack to nothing.
+ */
+export function zipOfOne(count: number, size: number): Buffer {
+  // Empty blocks, four in five bytes, and one that says it is the last.
+  const block = Buffer.from([0x02, 0x08, 0x20, 0x80, 0x00]);
+  const packed = Buffer.concat([Buffer.alloc(size - (size % 5), block), Buffer.from([0x03, 0x00])]);
+  const head = Buffer.alloc(31);
+  head.writeUInt32LE(0x04034b50, 0);
+  head.writeUInt16LE(8, 8);
+  head.writeUInt32LE(packed.length, 18);
+  head.writeUInt16LE(1, 26);
+  head.write("a", 30);
+  const entry = Buffer.alloc(47);
+  entry.writeUInt32LE(0x02014b50, 0);
+  entry.writeUInt16LE(8, 10);
+  entry.writeUInt32LE(packed.length, 20);
+  entry.writeUInt16LE(1, 28);
+  entry.write("a", 46);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);
+  end.writeUInt16LE(count, 8);
+  end.writeUInt16LE(count, 10);
+  end.writeUInt32LE(entry.length * count, 12);
+  end.writeUInt32LE(head.length + packed.length, 16);
+  return Buffer.concat([head, packed, Buffer.alloc(entry.length * count, entry), end]);
+}
+
 /** One entry of a tar archive; its size as `body` has it, or as `size` says. */
 export type TarEntry = { name: string; body?: string; type?: string; size?: string };
 

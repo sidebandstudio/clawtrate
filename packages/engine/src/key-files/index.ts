@@ -6,8 +6,16 @@
 // A file can hold anything, so the check gives way to the engine's other work as it goes, and ends
 // on a file it can't finish. That needs each step to be short: text is read a stretch at a time, and
 // no pattern here may try the same letters in more than one way.
-import { roomToUnpack, unpack, type Room } from "./archives.ts";
-import { endOf, nameSays, namesKey, namesSecret, ownName, type KeyKind } from "./names.ts";
+import { roomToUnpack, unpack, type Room, type Steps } from "./archives.ts";
+import {
+  endOf,
+  nameSays,
+  namesKey,
+  namesSecret,
+  ownName,
+  type KeyKind,
+  type NameSays,
+} from "./names.ts";
 
 export type { KeyKind } from "./names.ts";
 
@@ -20,13 +28,11 @@ const WORK_MS = 10;
 const MAX_WORK_MS = 10_000;
 
 type Found = KeyKind | undefined;
-/** Work that can be put down at each `yield`. */
-type Steps<T> = Generator<undefined, T>;
 
 /** The kind of key file the names on the way to a file make it, `parts` ending with its own. */
 export function keyKindByName(parts: readonly string[]): Found {
   const says = nameSays(parts);
-  return says === "hint" || says === "plain" ? undefined : says;
+  return says === "hint" || says === "guide" || says === "plain" ? undefined : says;
 }
 
 /**
@@ -58,10 +64,10 @@ export async function keyKindOf(parts: readonly string[], bytes: Uint8Array): Pr
 function* kindOf(parts: readonly string[], bytes: Buffer, depth: number, room: Room): Steps<Found> {
   yield;
   const says = nameSays(parts);
-  if (says !== "hint" && says !== "plain") return says;
+  if (says !== "hint" && says !== "guide" && says !== "plain") return says;
   if (bytes.length === 0) return undefined;
   const name = parts.at(-1) ?? "";
-  const packed = unpack(name, bytes, room);
+  const packed = yield* unpack(name, bytes, room);
   if (packed === "unreadable" || (packed !== undefined && depth === MAX_DEPTH)) return "unreadable";
   if (packed !== undefined) {
     for (const file of packed) {
@@ -73,9 +79,8 @@ function* kindOf(parts: readonly string[], bytes: Buffer, depth: number, room: R
   }
   const format = formatOf(bytes);
   if (format !== undefined) return format;
-  const hint = says === "hint";
   const text = textOf(bytes);
-  if (text !== undefined) return yield* kindOfText(name, text, hint, isTest(parts));
+  if (text !== undefined) return yield* kindOfText(name, text, says, isTest(parts));
   // Not text: what can be read in it, its letters two bytes wide or one.
   const seen = bytes.toString("latin1").replaceAll("\0", "");
   if (seen.startsWith("SQLite format 3") && (yield* keepsSignIns(seen))) return "sign-ins";
@@ -85,7 +90,7 @@ function* kindOf(parts: readonly string[], bytes: Buffer, depth: number, room: R
     yield;
     if (SIGN_IN_BINARY.test(piece)) return "secret";
   }
-  return hint && !isMedia(seen) ? "secret" : undefined;
+  return says !== "plain" && !isMedia(seen) ? "secret" : undefined;
 }
 
 /** Text a stretch at a time, cut at a line's end where there is one, each running on into the next. */
@@ -186,7 +191,9 @@ const MAX_PEM_CHARS = 8000;
 const WRAPPED_PEM = /LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}/g;
 const OTHER_KEYS = /^---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----|AGE-SECRET-KEY-1[0-9A-Z]{50}/m;
 const TOKENS =
-  /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{18,}|xox[abeoprs]-[\w-]{20,}|xapp-[\w-]{20,}|sk-(?:ant-|proj-|or-|svcacct-)[\w-]{20,}|sk-[A-Za-z0-9]{32,}|[rs]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,}|AIza[\w-]{35}|ya29\.[\w-]{20,}|GOCSPX-[\w-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[\w-]{40,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|do[opr]_v1_[a-f0-9]{60,}|\d{8,10}:AA[\w-]{33})(?![\w-])/g;
+  /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{18,}|xox[abeoprs]-[\w-]{20,}|xapp-[\w-]{20,}|sk-(?:ant-|proj-|or-|svcacct-)[\w-]{20,}|sk-[A-Za-z0-9]{32,}|[rs]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,}|AIza[\w-]{35}|ya29\.[\w-]{20,}|GOCSPX-[\w-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[\w-]{40,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|do[opr]_v1_[a-f0-9]{60,}|ntn_[A-Za-z0-9]{40,}|lin_api_[A-Za-z0-9]{40,}|\d{8,10}:AA[\w-]{33})(?![\w-])/g;
+/** Discord's for a bot: the bot's own number in base64, then two more parts. */
+const BOT_TOKENS = /\b([MNO][\w-]{22,27})\.[\w-]{6}\.[\w-]{27,40}(?![\w-])/g;
 const WEBHOOKS =
   /\bhooks\.slack\.com\/services\/T\w+\/B\w+\/(\w{20,})|\bdiscord(?:app)?\.com\/api\/webhooks\/\d+\/([\w-]{50,})/g;
 
@@ -214,6 +221,9 @@ function kindOfPiece(text: string): Found {
       return "private-key";
   for (const [token] of text.matchAll(TOKENS))
     if (distinct(token.replace(/^[a-z]+[-_]/, "")) >= 10 && !isPlaceholder(token)) return "secret";
+  for (const [token, id = ""] of text.matchAll(BOT_TOKENS))
+    if (/^\d{17,20}$/.test(Buffer.from(id, "base64").toString("latin1")) && distinct(token) >= 10)
+      return "secret";
   for (const [, slack, discord] of text.matchAll(WEBHOOKS))
     if (distinct(slack ?? discord ?? "") >= 10) return "secret";
   return undefined;
@@ -235,7 +245,7 @@ const PLACEHOLDER =
   /example|placeholder|change[-_ ]?me|redacted|replace[-_ ]|xxx|\*{3}|\.{3}|\u2026|[<>]|\$\{|\{\{|\$\(|%\w+%|(?:^|[-_ ])(?:your|insert|paste|todo|goes|here)(?:$|[-_ ])/i;
 /** Says where the value is kept, not what it is. */
 const REFERENCE =
-  /^(?:\$\w+$|process\.env|import\.meta|os\.|getenv|(?:env|file|op|vault|secretref|keychain|ref|var|exec|keyring):)/i;
+  /^(?:\$\w+$|process\.env|import\.meta|os\.|getenv|(?:env|file|op|vault|arn|secretref|keychain|ref|var|exec|keyring):)/i;
 /** The signature of the token that jwt.io and many guides show. */
 const SHOWN_JWT = "SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c";
 
@@ -321,6 +331,8 @@ const isSum = (value: string) =>
   /^(?:[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{96}|[0-9a-f]{128})$/i.test(value) ||
   /^(?:sha\d+|md5)[-:]/i.test(value);
 
+const isShown = (value: string) => value.includes("://") || value.split(/[/=:]+/).some(isSum);
+
 type Bar = {
   /** How a value under a secret's name must look to count. */
   counts: (value: string) => boolean;
@@ -350,7 +362,7 @@ const KEEPS_VALUES = new Set(
   ),
 );
 
-function* kindOfText(name: string, text: string, hint: boolean, test: boolean): Steps<Found> {
+function* kindOfText(name: string, text: string, says: NameSays, test: boolean): Steps<Found> {
   const key = yield* kindOfKeyText(text);
   if (key !== undefined) return key;
   for (const piece of piecesOf(text)) {
@@ -358,10 +370,12 @@ function* kindOfText(name: string, text: string, hint: boolean, test: boolean): 
     if (isKnownStore(piece)) return "sign-ins";
   }
   const end = endOf(ownName(name.replace(/\.(?:example|sample|template|dist)$/i, "")));
-  return (yield* holdsSecret(end, text, hint, test)) ? "secret" : undefined;
+  return (yield* holdsSecret(end, text, says, test)) ? "secret" : undefined;
 }
 
-function* holdsSecret(end: string, text: string, hint: boolean, test: boolean): Steps<boolean> {
+function* holdsSecret(end: string, text: string, says: NameSays, test: boolean): Steps<boolean> {
+  const hint = says !== "plain";
+  const guide = says === "guide";
   const bar = { counts: test ? hasLongRun : isReal, hint };
   const inText = { counts: test ? hasLongRun : isKeyInText, hint: false };
   const large = text.length > MAX_PARSED_BYTES;
@@ -393,13 +407,22 @@ function* holdsSecret(end: string, text: string, hint: boolean, test: boolean): 
       if (line.split(/\s+/).some((each) => isRandom(each) && !isSum(each))) return true;
     }
   }
-  const keeps = KEEPS_VALUES.has(end) || large || braced || (yield* isList(text));
+  if (guide) {
+    // One value on its own, in quotes or not; an address or a sum is what a guide shows.
+    for (const line of linesOf(text)) {
+      yield;
+      if (line.split(/[\s"'`|,;()]+/).some((each) => isRandom(each) && !isShown(each))) return true;
+    }
+  }
+  const keeps = guide || KEEPS_VALUES.has(end) || large || braced || (yield* isList(text));
   for (const piece of piecesOf(text)) {
     yield;
-    if (pairsHoldSecret(piece, keeps ? bar : inText)) return true;
+    // Among sign-ins, a guide's marks around a name or a value are looked past.
+    if (pairsHoldSecret(guide ? piece.replace(/\*\*|`/g, "") : piece, keeps ? bar : inText))
+      return true;
     if (textHoldsSecret(piece, inText)) return true;
     // `curl -u sam:password`, which a guide shows with a password that is none.
-    const signsIn = /^(?:md|mdx|markdown|rst)$/.test(end) ? inText.counts : bar.counts;
+    const signsIn = !guide && /^(?:md|mdx|markdown|rst)$/.test(end) ? inText.counts : bar.counts;
     for (const [, password = ""] of piece.matchAll(USER_AND_PASSWORD))
       if (signsIn(password)) return true;
   }
@@ -525,8 +548,18 @@ const written = (text: string) => {
   return withoutEnd(comment < 0 ? value : value.slice(0, comment).trimEnd(), ",;");
 };
 
+/** Whether a value, not in quotes, is what a program asks for: `env("API_KEY")`, with no key in it. */
+function isCall(text: string, { counts }: Bar): boolean {
+  const [, name = "", given = ""] =
+    /^(?:await |new )?([A-Za-z_$][\w$.]{0,200})\((.*)$/.exec(text.trim()) ?? [];
+  if (name === "" || !name.split(/[._$]/).every(isWord)) return false;
+  if (given !== "" && !/["'`)]/.test(given)) return false;
+  return !given.split(/["'`,()\s]+/).some(counts);
+}
+
 function pairsHoldSecret(text: string, bar: Bar): boolean {
   for (const [, name = "", rest = ""] of text.matchAll(PAIR)) {
+    if (isCall(rest, bar)) continue;
     const value = written(rest);
     if (isSecretPair(name, value, bar)) return true;
     // `//registry.example/:_authToken=...`: the name goes on behind the first sign.

@@ -4,7 +4,14 @@ import { gunzipSync, inflateRawSync, zstdDecompressSync } from "node:zlib";
 
 export type Packed = { name: string; bytes: Buffer };
 
-/** What is left to unpack for one file that is checked, all the archives inside it together. */
+/** Work that can be put down at each `yield`. */
+export type Steps<T> = Generator<undefined, T>;
+type Files = Packed[] | "unreadable";
+
+/**
+ * What is left to unpack for one file that is checked, all the archives inside it together. A packed
+ * file takes as much as it is large, packed or unpacked, whichever is more.
+ */
 export type Room = { bytes: number; files: number };
 
 export const roomToUnpack = (): Room => ({ bytes: 32 * 1024 * 1024, files: 5000 });
@@ -30,15 +37,11 @@ const isOther = (bytes: Buffer) =>
 /**
  * What `bytes`, the file `name`, has packed in it, taken from `room`; undefined when it is no
  * archive, and "unreadable" for one that is locked, damaged, more than there is room for or of a
- * kind not unpacked here.
+ * kind not unpacked here. It can be put down before each file.
  */
-export function unpack(
-  name: string,
-  bytes: Buffer,
-  room: Room,
-): Packed[] | "unreadable" | undefined {
+export function* unpack(name: string, bytes: Buffer, room: Room): Steps<Files | undefined> {
   try {
-    const files = open(name, bytes, room);
+    const files = yield* open(name, bytes, room);
     if (typeof files !== "object") return files;
     return room.files < 0 || files.some((file) => file.name.length > MAX_NAME_CHARS)
       ? "unreadable"
@@ -49,13 +52,13 @@ export function unpack(
 }
 
 /** As `unpack`; throws on a damaged archive and on one with more in it than there is room for. */
-function open(name: string, bytes: Buffer, room: Room): Packed[] | "unreadable" | undefined {
+function* open(name: string, bytes: Buffer, room: Room): Steps<Files | undefined> {
   if (startsWith(bytes, 0x50, 0x4b, 0x03, 0x04) || startsWith(bytes, 0x50, 0x4b, 0x05, 0x06))
-    return unzip(bytes, room);
-  if (isTar(bytes)) return untar(bytes, room);
+    return yield* unzip(bytes, room);
+  if (isTar(bytes)) return yield* untar(bytes, room);
   const inner = name.replace(/\.(?:gz|zst|gzip)$/i, "").replace(/\.tgz$/i, ".tar");
   const one = (whole: Buffer) => {
-    room.bytes -= whole.length;
+    room.bytes -= Math.max(bytes.length, whole.length);
     room.files -= 1;
     return [{ name: inner, bytes: whole }];
   };
@@ -68,8 +71,11 @@ function open(name: string, bytes: Buffer, room: Room): Packed[] | "unreadable" 
 /** The most the next file may unpack to: a program that unpacks takes no limit of nothing. */
 const atMost = (room: Room) => Math.max(1, room.bytes);
 
-/** By the list at the archive's end, as a program that opens it reads it. Throws on a damaged one. */
-function unzip(bytes: Buffer, room: Room): Packed[] | "unreadable" {
+/**
+ * By the list at the archive's end, as a program that opens it reads it. Throws on a damaged one.
+ * Its files together are never larger packed than the archive: a list that says so is no real one.
+ */
+function* unzip(bytes: Buffer, room: Room): Steps<Files> {
   const end = bytes.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (end < 0) return "unreadable";
   const count = bytes.readUInt16LE(end + 10);
@@ -77,7 +83,9 @@ function unzip(bytes: Buffer, room: Room): Packed[] | "unreadable" {
   if (room.files < 0) return "unreadable";
   const files: Packed[] = [];
   let at = bytes.readUInt32LE(end + 16);
+  let left = bytes.length;
   for (let index = 0; index < count; index += 1) {
+    yield;
     if (bytes.readUInt32LE(at) !== 0x02014b50) return "unreadable";
     const locked = (bytes.readUInt16LE(at + 8) & 1) === 1;
     const method = bytes.readUInt16LE(at + 10);
@@ -90,22 +98,24 @@ function unzip(bytes: Buffer, room: Room): Packed[] | "unreadable" {
     if (locked || (method !== 0 && method !== 8)) return "unreadable";
     if (bytes.readUInt32LE(header) !== 0x04034b50) return "unreadable";
     const start = header + 30 + bytes.readUInt16LE(header + 26) + bytes.readUInt16LE(header + 28);
-    if (start + packed > bytes.length) return "unreadable";
+    left -= packed;
+    if (left < 0 || packed > room.bytes || start + packed > bytes.length) return "unreadable";
     const body = bytes.subarray(start, start + packed);
     const whole = method === 0 ? body : inflateRawSync(body, { maxOutputLength: atMost(room) });
-    room.bytes -= whole.length;
+    room.bytes -= Math.max(packed, whole.length);
     if (room.bytes < 0) return "unreadable";
     files.push({ name, bytes: whole });
   }
   return files;
 }
 
-function untar(bytes: Buffer, room: Room): Packed[] | "unreadable" {
+function* untar(bytes: Buffer, room: Room): Steps<Files> {
   const files: Packed[] = [];
   const text = (from: number, length: number) =>
     bytes.toString("utf8", from, from + length).replace(/\0[\s\S]*$/, "");
   let long: string | undefined;
   for (let at = 0; at + 512 <= bytes.length && bytes[at] !== 0;) {
+    yield;
     const size = Number.parseInt(text(at + 124, 12).trim() || "0", 8);
     room.files -= 1;
     if (!Number.isSafeInteger(size) || size < 0 || room.files < 0) return "unreadable";

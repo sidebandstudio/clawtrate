@@ -13,6 +13,8 @@ const id = [8, 4, 4, 4, 12].map((length, at) => madeUpHex(length, at + 2)).join(
 const password = "Tr0ub4dor&3x";
 const long = "k7#Vq2!mZx9@Lp4$Wn8&aB";
 
+const botToken = `${Buffer.from("123456789012345678").toString("base64")}.${madeUp(6)}.${madeUp(38)}`;
+
 const SESSION = `
   CREATE TABLE version (version INTEGER PRIMARY KEY);
   CREATE TABLE sessions (dc_id INTEGER PRIMARY KEY, server_address TEXT, port INTEGER, auth_key BLOB);
@@ -22,6 +24,13 @@ const SESSION = `
 `;
 const ACCOUNTS = "CREATE TABLE accounts (id INTEGER, access_token TEXT);";
 const NOTES = "CREATE TABLE notes (id INTEGER, body TEXT);";
+
+/** The start of a real picture: its size, its colours and its first bytes. */
+const picture = Buffer.from(
+  "89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+    "1f15c4890000000d49444154789c6360000000020001e221bc330000000049454e44ae426082",
+  "hex",
+);
 
 const cell = (fields: object) => json({ cells: [{ cell_type: "code", ...fields }], nbformat: 4 });
 
@@ -66,6 +75,11 @@ const STAYS: File[] = [
   ["a Dockerfile", "Dockerfile", `FROM node\nENV API_KEY=${key}\n`],
   ["a Dockerfile without a sign", "Dockerfile", `FROM node\nENV API_KEY ${key}\n`],
   ["a long password in a program", "send.py", `import os\n\n\nPASSWORD = "${long}"\n`],
+  ["a Discord bot's token", "bot.js", `client.login("${botToken}");\n`],
+  ["a Notion token", "notes.md", `Use ntn_${madeUp(46)} for it.\n`],
+  ["a Linear token", "ask.sh", `ask lin_api_${madeUp(40)}\n`],
+  ["a call with a password in it", "config.py", 'PASSWORD = env("PASSWORD", "hunter22")\n'],
+  ["a password with a bracket", "vars.txt", "HOST=db\nPASSWORD=Tr0ub4dor(3x\n"],
   ["a line of a guide", "SKILL.md", `# Brew\n\nAPI key: ${key}\n`],
   ["a marked line of a guide", "SKILL.md", `# Brew\n\n- **API key:** \`${key}\`\n`],
   ["a guide's table", "SKILL.md", `| Name | Value |\n|---|---|\n| API key | ${key} |\n`],
@@ -74,7 +88,13 @@ const STAYS: File[] = [
   ["a table of sign-ins first", "app.db", databaseOf(ACCOUNTS + NOTES)],
   ["a table of sign-ins last", "app.db", databaseOf(NOTES + ACCOUNTS)],
   // In doubt.
-  ["a page among sign-ins", "credentials/README.md", "# How to\n"],
+  ["a password among sign-ins", "secrets/db.txt", "hunter22\n"],
+  ["settings among sign-ins", "credentials/app.yaml", "host: db\n"],
+  ["a table among sign-ins", "passwords/list.csv", "site,user\n"],
+  ["a page with a password among sign-ins", "creds/prod.md", "# Mail\n\npassword: hunter22\n"],
+  ["the same with marks", "creds/prod.md", "# Mail\n\n- **Password:** `hunter22`\n"],
+  ["a script with a password among sign-ins", "secrets/run.sh", "DB_PASSWORD=hunter22 ./run\n"],
+  ["a page with a key among sign-ins", "credentials/notes.md", `The new one:\n\n\`${key}\`\n`],
   ["a list named for tokens", "theme/tokens.json", json({ color: { primary: "#aa00ff" } })],
   ["an archive nobody opens", "data.7z", Buffer.from("377abcaf271c0004", "hex")],
 ];
@@ -93,6 +113,22 @@ const COMES: File[] = [
     "k8s/serviceaccount.yaml",
     "apiVersion: v1\nkind: ServiceAccount\nmetadata:\n  name: app\n",
   ],
+  // Folders named for sign-ins, with guides, scripts and pictures about them.
+  ["a page among sign-ins", "credentials/README.md", "# How to\n\nAsk Sam for a password.\n"],
+  [
+    "a guide to sign-ins",
+    "references/secrets/rotation.md",
+    "# Rotation\n\nSecretArn: arn:aws:secretsmanager:eu-west-1:123456789012:secret:db-Ab3dEf\n" +
+      "Password: `$DB_PASSWORD`\n\n    aws secretsmanager rotate-secret --secret-id prod/db\n",
+  ],
+  [
+    "a script for sign-ins",
+    "scripts/secrets/rotate.sh",
+    '#!/bin/sh\nNEW_PASSWORD="$(openssl rand -base64 32)"\nexport TOKEN="$1"\n',
+  ],
+  ["a page of a site", "docs/credentials/setup.html", "<h1>Set up</h1>\n<p>Password: ask Sam</p>\n"],
+  ["a picture for sign-ins", "docs/credentials/step1.png", picture],
+  ["a document for sign-ins", "references/passwords/policy.pdf", "%PDF-1.7\n%âãÏÓ\n1 0 obj\n"],
   // Keys that open nothing.
   ["a key to a drawing", "SKILL.md", "Take the file key: `kL9xQm2TvB8nR4wYz1Pc` in the URL.\n"],
   ["a key of a cache", "graph.json", json({ cache_key: madeUpHex(64), nodes: [] })],
@@ -100,6 +136,10 @@ const COMES: File[] = [
   ["a key against doing it twice", "request.json", json({ idempotency_key: id })],
   ["a key to a row", "schema.sql", "CREATE TABLE a (id INTEGER, PRIMARY KEY (id));\n"],
   ["sums of files", "keys/sums.json", json({ "model.bin": madeUpHex(64) })],
+  // Programs that ask for a key.
+  ["a call for a key", "config.py", 'API_KEY = env("API_KEY")\n'],
+  ["a call that asks", "config.py", 'PASSWORD = getpass.getpass("Password: ")\n'],
+  ["a call of settings", "config.py", 'HOST = "db"\nTOKEN = config.get("api_token")\n'],
   // Words that a secret's name shares with others.
   ["a model's marks", "special_tokens_map.json", json({ bos_token: "<s>", eos_token: "</s>" })],
   [

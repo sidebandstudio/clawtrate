@@ -17,7 +17,7 @@ import { DECOY, makeHome, treeHash, write } from "../../import/test/make-home.ts
 import { makeHermesHome } from "../../import/test/hermes/make-hermes-home.ts";
 import { AGENT_TABLES } from "../../import/test/openclaw-tables.ts";
 import { startEngine, type ImportFrom, type ImportRow } from "../src/index.ts";
-import { databaseOf, keyBlock, madeUp, zipOf } from "./key-files-made-up.ts";
+import { databaseOf, keyBlock, madeUp, zipOf, zipOfOne } from "./key-files-made-up.ts";
 import { owner, SECRET } from "./socket.ts";
 
 // What another program does to the home while it is copied: once the home was read, and just
@@ -308,6 +308,19 @@ describe("a skill's file that can't be checked", () => {
     const row = await bringOver();
     expect(left(row)).toEqual(["skillsUnchecked workspace/skills/brew"]);
     expect(readdirSync(skills(row)).sort()).toEqual(["notes", "weather"]);
+  });
+
+  it("#2112: an archive whose files are all the same bytes is named, and the engine answers meanwhile", async () => {
+    const data = zipOfOne(5000, 7 * 1024 * 1024);
+    const { brew, start, result, ended, copied } = await withBrew({ "data.zip": data });
+    const importId = await start();
+    await vi.waitFor(() => expect(opened).toContain(join(brew, "data.zip")), 10_000);
+    const asked = performance.now();
+    expect((await result(importId)).bots).toBeDefined();
+    expect(performance.now() - asked).toBeLessThan(2000);
+    const row = await ended(importId);
+    expect(left(row)).toEqual(["skillFilesUnchecked workspace/skills/brew/data.zip"]);
+    expect(copied(row)).toEqual(["SKILL.md"]);
   });
 
   /** A list that takes the check a while: a million short lines. */
