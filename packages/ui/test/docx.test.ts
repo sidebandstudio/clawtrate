@@ -13,10 +13,11 @@ import {
   type ChatFile,
 } from "@clawtrate/core";
 import { deflateRawSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bodyOf, typeWords } from "../src/work/artifact.ts";
 import { contentPhase } from "../src/work/ArtifactReader.tsx";
 import { readDocxPhase } from "../src/work/docx/DocxBody.tsx";
+import { wordCover } from "../src/work/docx/DocxCover.tsx";
 import {
   formatNumber,
   readDocx,
@@ -36,8 +37,10 @@ import {
   longDocx,
   para,
   picture,
+  pngHeader,
   reportDocx,
   run,
+  trailContactsDocx,
   zip,
 } from "./docx-fixtures.ts";
 
@@ -279,7 +282,7 @@ describe("a Word document read into plain kinds", () => {
     );
   });
 
-  it("F-650: a link opens only an http, https or mailto address", () => {
+  it("F-650: a link accepts only an http, https or mailto address", () => {
     expect(safeHref("https://trails.example/a b")).toBeNull();
     expect(safeHref("https://trails.example/map")).toBe("https://trails.example/map");
     expect(safeHref("mailto:?subject=Ridge%20loop")).toBe("mailto:?subject=Ridge%20loop");
@@ -290,6 +293,42 @@ describe("a Word document read into plain kinds", () => {
       "media/a.png",
     ])
       expect(safeHref(target)).toBeNull();
+  });
+
+  it("#1517: Word shows the email address beside its label as plain text", async () => {
+    const doc = await readDocx(trailContactsDocx());
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "Trail contacts",
+      "Trail crew (crew@trails.example)",
+      "Map updates go to the crew.",
+    ]);
+    expect(inlinesOf(doc.blocks).find((each) => each.kind === "link")?.href).toBeNull();
+  });
+
+  it("#1517: an email label split across styled runs or pages shows the address once", async () => {
+    const type = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink";
+    const mail = (label: string) => para(`<w:hyperlink r:id="mail">${label}</w:hyperlink>`);
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body:
+            mail(run("crew", ["b"]) + run("@trails.example")) +
+            mail(run("MAILTO:crew@trails.example")) +
+            mail(run("Trail") + '<w:r><w:br w:type="page"/></w:r>' + run(" crew")),
+          rels: [["mail", type, "MAILTO:crew@trails.example", true]],
+        }),
+      ),
+    );
+    const links = inlinesOf(doc.blocks).filter((each) => each.kind === "link");
+    expect(links.every((link) => link.href === null)).toBe(true);
+    expect(links[0]?.content[0]).toMatchObject({ text: "crew", marks: { bold: true } });
+    expect(doc.blocks.map((block) => textOf([block]))).toEqual([
+      "crew@trails.example",
+      "MAILTO:crew@trails.example",
+      "Trail",
+      "",
+      " crew (crew@trails.example)",
+    ]);
   });
 
   it("F-650: a link that carries a user name or password opens nothing", () => {
@@ -478,6 +517,46 @@ describe("a Word document's zip, bounded", () => {
     // A stored entry that isn't the size it says isn't read either.
     const stored = zip([{ name: "a", data: "abcdef", declaredSize: 3 }]);
     await expect(openZip(stored).read("a")).rejects.toThrow(ZipRefused);
+  });
+
+  it("#1517: Word accepts 100 megapixels and omits larger or unreadable pictures", async () => {
+    const limit = pngHeader(10_000, 10_000);
+    const doc = await readDocx(
+      zip(
+        docxFiles({
+          body: para(
+            [1, 2, 3, 4, 5].map((n) => picture(`rPic${n}`, "Map", 20, 20)).join("") + run("End"),
+          ),
+          media: {
+            "limit.png": limit,
+            "over.png": pngHeader(10_001, 10_000),
+            "empty.png": pngHeader(0, 1),
+            "short.png": limit.slice(0, 23),
+            "small.png": PNG,
+          },
+        }),
+      ),
+    );
+    expect(doc.pictures.map((each) => each && each.bytes)).toEqual([limit, null, null, null, PNG]);
+    expect(doc.left).toEqual(["other-pictures"]);
+    expect(textOf(doc.blocks)).toBe("End");
+    expect(doc.cut).toBe(false);
+  });
+
+  it("#1517: the Library cover never decodes an oversized Word picture", async () => {
+    const decode = vi.fn().mockRejectedValue(new Error("No canvas"));
+    vi.stubGlobal("createImageBitmap", decode);
+    try {
+      const cover = (bytes: Uint8Array) =>
+        wordCover(bytes, new AbortController().signal, (data) => readDocx(data));
+      const face = await cover(trailContactsDocx());
+      expect(face?.doc.pictures).toEqual([null]);
+      expect(decode).not.toHaveBeenCalled();
+      await cover(reportDocx(PNG));
+      expect(decode).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("F-650: a picture over its own bound is not drawn, and the document still is", async () => {
