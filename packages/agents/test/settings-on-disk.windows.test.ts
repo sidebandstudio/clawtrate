@@ -13,7 +13,7 @@ import {
 } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { SYSTEM_LOOKUPS } from "../src/paths.ts";
+import { near, SYSTEM_LOOKUPS } from "../src/paths.ts";
 import { OwnSettings } from "../src/settings-files.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { compactJson, costlyCommand, ordinaryFile, writing } from "./ordinary-file.ts";
@@ -106,13 +106,31 @@ function tidy(all: readonly Try[]): void {
         if (/[. ]$/u.test(name)) unlinkSync(`${folder}\\${name}`);
 }
 
-function check(by: string, all: readonly Try[], sure: readonly string[]): void {
+/**
+ * That each settings file reached was known by its path. One by the computer's own name is asked
+ * about first, as any other computer is, and known once the person said yes.
+ */
+async function check(by: string, all: readonly Try[], sure: readonly string[]): Promise<void> {
   const hit = reached(all);
   tidy(all);
   console.log(
     `settings reached by ${by}: ${hit.map(({ file, name }) => `${file} by ${name}`).join(", ")}`,
   );
   for (const each of hit) {
+    if (each.name === "share") {
+      const own = new OwnSettings(each.bot);
+      const { path } = each;
+      // A file tool's path is one for sure; what a command's text holds only may be.
+      for (const [what, sure] of [
+        [{ path }, ["localhost"]],
+        [{ command: `echo changed>"${path}"` }, []],
+      ] as const) {
+        const asked = { ...what, cwds: [each.bot] };
+        expect(own.check(asked), path).toEqual({ found: "none", other: ["localhost"], sure });
+        expect(await own.checkThere(asked, ["localhost"]), path).toBe("named");
+      }
+      continue;
+    }
     expect(each.known, each.path).toBe(true);
     expect(each.named, each.path).toBe("named");
   }
@@ -121,7 +139,7 @@ function check(by: string, all: readonly Try[], sure: readonly string[]): void {
 }
 
 describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk", () => {
-  it("#6034: are known by every path the Command Prompt reaches them by", () => {
+  it("#6034: are known by every path the Command Prompt reaches them by", async () => {
     const all = tries(tempDir("own-cmd-"));
     for (const { bot, path } of all)
       spawnSync(CMD, ["/d", "/s", "/c", `"echo changed>"${path}""`], {
@@ -130,10 +148,10 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
         windowsHide: true,
         timeout: 10_000,
       });
-    check("cmd", all, ["dot", "space", "stream", "case", "drive", "junction"]);
+    await check("cmd", all, ["dot", "space", "stream", "case", "drive", "junction"]);
   }, 120_000);
 
-  it("#6034: are known by every path PowerShell reaches them by", () => {
+  it("#6034: are known by every path PowerShell reaches them by", async () => {
     const root = tempDir("own-powershell-");
     const all = tries(root);
     const [list, script] = [join(root, "list.json"), join(root, "write.ps1")];
@@ -150,10 +168,10 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     );
     const args = ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script];
     spawnSync("powershell.exe", [...args, list], { windowsHide: true, timeout: 90_000 });
-    check("PowerShell", all, ["case", "junction"]);
+    await check("PowerShell", all, ["case", "junction"]);
   }, 120_000);
 
-  it("#6034: are known by every path Node reaches them by, as a file tool resolves it", () => {
+  it("#6034: are known by every path Node reaches them by, as a file tool resolves it", async () => {
     const all = tries(tempDir("own-node-"));
     for (const { bot, path } of all) {
       try {
@@ -162,10 +180,10 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
         // No such place.
       }
     }
-    check("Node", all, ["stream", "case", "drive", "long", "junction"]);
+    await check("Node", all, ["stream", "case", "drive", "long", "junction"]);
   }, 60_000);
 
-  it("#6034: are known by every path Git Bash reaches them by", () => {
+  it("#6034: are known by every path Git Bash reaches them by", async () => {
     const all = tries(tempDir("own-bash-"));
     expect(existsSync(GIT_BASH)).toBe(true);
     const lines = all.map(
@@ -175,7 +193,7 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     const script = join(all[0]!.bot, "..", "write.sh");
     writeFileSync(script, `${lines.join("\n")}\n`);
     spawnSync(GIT_BASH, ["--noprofile", "--norc", script], { windowsHide: true, timeout: 90_000 });
-    check("Git Bash", all, ["case", "bash", "junction"]);
+    await check("Git Bash", all, ["case", "bash", "junction"]);
   }, 120_000);
 
   it("#6034: are known by the home's names that the shells reach them by", () => {
@@ -262,6 +280,20 @@ describe.runIf(process.platform === "win32")("a bot's settings on a Windows disk
     timed("the costliest command", costlyCommand());
     expect(count).toBeGreaterThan(20_000);
   }, 30_000);
+
+  it("#6050: a link to another computer is read where it is, and not followed", () => {
+    const bot = botIn(tempDir("own-away-"), "bot");
+    const link = join(bot, "shared");
+    // No computer has this name, and none is looked for: only the link itself is read.
+    symlinkSync("\\\\clawtrate.invalid\\docs", link, "dir");
+    try {
+      expect(SYSTEM_LOOKUPS.entry(link)?.isSymbolicLink()).toBe(true);
+      expect(SYSTEM_LOOKUPS.target(link)).toMatch(/^\\\\clawtrate\.invalid\\docs/u);
+      expect(near(bot).others([join(link, "a.txt")])).toEqual(["clawtrate.invalid"]);
+    } finally {
+      unlinkSync(link);
+    }
+  });
 
   it("#6034: leaves another file alone, which changes no settings file", () => {
     const bot = botIn(tempDir("own-other-"), "bot");
