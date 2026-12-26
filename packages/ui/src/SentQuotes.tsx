@@ -12,6 +12,7 @@ import {
 import { useState, type ReactNode } from "react";
 import { ChevronIcon, CloseIcon } from "./icons.tsx";
 import type { HeldQuote } from "./quotes.ts";
+import { shownText } from "./work/chart.ts";
 
 export const QUOTE_WORDS = {
   list: "Quoted",
@@ -28,6 +29,10 @@ export const QUOTE_WORDS = {
   command: "This command doesn't take quotes. Remove the command or the quotes to send it.",
   tooLong: "This message is too long to send. Shorten it or remove a quote.",
 } as const;
+
+/** Show direction controls in quoted cells as the table does, without changing the message. */
+const passageText = (where: string | null, text: string) =>
+  where && /^(?:sheet |rows? \d|\d+ rows?\b)/.test(where) ? shownText(text) : text;
 
 /** The passages waiting to be sent, each with its item, where in it, its first words and Remove. */
 export function QuoteChips({
@@ -65,7 +70,7 @@ export function QuoteChips({
             >
               <b>{quote.title}</b>
               {quote.where && <span title={quote.where}>{quote.where}</span>}
-              <q>{firstWords(quote.text)}</q>
+              <q>{passageText(quote.where, firstWords(quote.text))}</q>
               <button
                 type="button"
                 className="chip-remove"
@@ -179,7 +184,7 @@ export function QuotedText({ text, words }: { text: string; words: (rest: string
                   .join(" · ")}
               </p>
               <p className="sent-quote-text" data-code={fromCode(quote.where) || undefined}>
-                {quote.text}
+                {passageText(quote.where, quote.text)}
               </p>
             </blockquote>
           ))}

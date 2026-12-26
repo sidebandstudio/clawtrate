@@ -38,7 +38,7 @@ import {
   type CellRange,
 } from "./table-copy.ts";
 import { filterRows, nextSort, NO_ROWS, rowCount, sortRows, type Sort } from "./table-order.ts";
-import { columnKinds, firstChoice, type ChartChoice } from "./chart.ts";
+import { columnKinds, firstChoice, shownText, type ChartChoice } from "./chart.ts";
 import { TableChart } from "./TableChart.tsx";
 import { AskCells, cellsQuote, KeptRange } from "./cells-quote.ts";
 import { ASK_WORDS } from "./ask-about-this.tsx";
@@ -743,7 +743,7 @@ export function TableView({
                             reorder();
                           }}
                         >
-                          <span>{cell}</span>
+                          <span>{shownText(cell)}</span>
                           {way === "ascending" ? (
                             <ArrowUpIcon />
                           ) : way === "descending" ? (
@@ -769,7 +769,7 @@ export function TableView({
                           tabIndex={here.row === row && here.column === column ? 0 : -1}
                           onFocus={() => setActive({ row, column })}
                         >
-                          {cell}
+                          {shownText(cell)}
                         </td>
                       );
                     })}

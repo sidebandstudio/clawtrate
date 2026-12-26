@@ -311,6 +311,35 @@ for (const theme of ["dark", "light"] as const)
       });
     });
 
+for (const size of [WIDE, PHONE])
+  test.describe(`quoting cells, dark, ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1593: the table, quote chip and sent passage show direction controls as codes", async ({
+      page,
+    }) => {
+      await open(page, "dark");
+      const csv = "Item\u200F,ID\nTrail,\u202E123\n";
+      await serveFile(page, Buffer.from(csv).toString("base64"), "text/csv");
+      await show(page);
+      await expect(reader(page).locator('[data-head="0"]')).toHaveText("Item⟨U+200F⟩");
+      const id = cell(page, 0, 1);
+      await expect(id).toHaveText("⟨U+202E⟩123");
+      await id.click();
+      await reader(page).getByTestId("ask-about-cells").click();
+      await expect(chips(page).locator("q")).toHaveText("ID ⟨U+202E⟩123");
+      await field(page).fill("Which trail is this?");
+      await page.keyboard.press("Enter");
+      const sent = page.getByTestId("outgoing").last().locator(".sent-quote-text");
+      await expect(sent).toHaveText("ID\n⟨U+202E⟩123");
+      const message = await page.evaluate(() => {
+        const w = window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } };
+        return w.clawtrateFixture.sent.find((command) => command.type === "sendMessage")?.text;
+      });
+      expect(message).toContain("> ID\n> \u202E123\n");
+    });
+  });
+
 test.describe("asking about a file, its rules", () => {
   test.use(contextFor(WIDE, "dark"));
 
