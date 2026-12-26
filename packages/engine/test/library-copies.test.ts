@@ -22,6 +22,7 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { createBot, linkBotSkills, readBotFile, removeBot, restoreBot } from "../src/bots/index.ts";
 import { learnedSkills, readSkills } from "../src/bots/learned.ts";
 import { NO_REMOVED_SKILL, skillBackTaken } from "../src/bots/skill-edits.ts";
+import * as skills from "../src/bots/skills.ts";
 import { botCallers } from "../src/bots/work.ts";
 import { createTurnRunner, Live, startEngine } from "../src/index.ts";
 import {
@@ -779,6 +780,23 @@ describe("a shared skill in the folder of each bot it is on for", () => {
     await at.run();
     expect(at.skills()["tide/SKILL.md"]).toBe("Mine.\n");
     expect(at.row(at.tide.id)).toBeUndefined();
+  });
+
+  it("#2112: if a restored shared skill disappears during linking, the next run puts it back", async () => {
+    const at = setUp();
+    await at.run();
+    const removed = valueOf(at.fromApp("bot.skill.remove", { name: "tide" }));
+    const link = vi.spyOn(skills, "linkSkills").mockImplementationOnce(() => {
+      rmSync(join(at.folder(), "skills", "tide"), { recursive: true });
+      throw Object.assign(new Error("Skill missing"), { code: "ENOENT" });
+    });
+    onTestFinished(() => void link.mockRestore());
+    expect(at.fromApp("bot.skill.undo", removed)).toEqual({ value: { name: "tide" } });
+    expect(link).toHaveBeenCalledOnce();
+    expect(at.row(at.tide.id)?.version_id ?? null).toBeNull();
+    await at.run();
+    expect(at.skills()).toEqual(copy("One."));
+    expect(at.row(at.tide.id)?.version_id).toBe(at.tide.version);
   });
 
   it("#4321: a skill shared again from a bot that still has the deleted one: its folder is the new one's, with what is changed in it, its Remove and its Undo", async () => {

@@ -6,10 +6,11 @@ import { join } from "node:path";
 import type { HookInput } from "@anthropic-ai/claude-agent-sdk";
 import { describe, expect, it } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { Asks } from "../src/claude/asks.ts";
+import { Asks, blockedBy } from "../src/claude/asks.ts";
 import type { AgentEvent } from "../src/index.ts";
 import { ruleRefusal } from "../src/rule-check.ts";
 import type { BotRules } from "../src/rules.ts";
+import { numberTable, ordinaryFile, writing } from "./ordinary-file.ts";
 
 /** A bot's folder with a habit log, a notes folder, and links and a second name leading out. */
 function botFolder() {
@@ -158,6 +159,62 @@ describe("#3548: Claude Code's hook holds a bot's rules", () => {
     ).toEqual(denied("Not allowed for this bot: using mail."));
     expect(await says("ListMcpResourcesTool", { server: "docs" })).toEqual({});
     expect(await says("ReadMcpResourceTool", { ...read, server: "docs" })).toEqual({});
+  });
+
+  it("#6034: refuses a command too long to check, and says to split it up", async () => {
+    const { folder } = botFolder();
+    const asks = new Asks(() => {}, false, undefined, folder, undefined, { deny: ["web"] });
+    // From a folder below the bot's own: each word is looked up from both.
+    const says = (tool: string, command: string) =>
+      asks.beforeTool("turn-1", hook(join(folder, "notes"), tool, { command }));
+    const reason = "Not allowed for this bot: a command too long to check. Split it up.";
+    expect(await says("Bash", `echo ${"x".repeat(20_000)}`)).toEqual(denied(reason));
+    const blocked = asks.blocked("toolu_1");
+    expect(blocked?.what).toBe("a command too long to check");
+    expect(blockedBy({ deny: ["web"] }, blocked?.rule)).toEqual(blocked);
+    for (const text of [ordinaryFile(12 * 1024), numberTable(12 * 1024)])
+      for (const [tool, command] of writing("out.txt", text))
+        expect(await says(tool, command), tool).toEqual({});
+  }, 30_000);
+
+  it("#6034: runs a command too long to check for a bot without rules that doesn't ask", async () => {
+    const { folder } = botFolder();
+    const asks = new Asks(() => {}, false, undefined, folder);
+    const command = `echo ${"x".repeat(20_000)}`;
+    expect(await asks.beforeTool("turn-1", hook(folder, "Bash", { command }))).toEqual({});
+  });
+
+  it("#6034: puts a long command to the person where each command asks", async () => {
+    const { folder } = botFolder();
+    const askFirst = ["shell"];
+    const asks = new Asks(
+      ...([() => {}, false, undefined, folder, undefined, { deny: ["web"] }] as const),
+      ...([undefined, false, false, askFirst] as const),
+    );
+    const command = `echo ${"x".repeat(20_000)}`;
+    expect(await asks.beforeTool("turn-1", hook(folder, "Bash", { command }))).toMatchObject({
+      hookSpecificOutput: { permissionDecision: "ask" },
+    });
+  });
+
+  it("#6034: takes a file tool's path without the spaces and line ends around it", async () => {
+    const { folder } = botFolder();
+    const says = async (rules: BotRules, path: string) => {
+      const asks = new Asks(() => {}, false, undefined, folder, undefined, rules);
+      const said = await asks.beforeTool("turn-1", hook(folder, "Write", { file_path: path }));
+      return "hookSpecificOutput" in said ? "refused" : "let be";
+    };
+    const free: BotRules = { deny: ["web"] };
+    for (const path of ["bot.json", join(folder, "bot.json"), ".claude/settings.json"])
+      for (const spaced of [` ${path}`, `${path}\n`, `\t${path} `])
+        expect(await says(free, spaced), JSON.stringify(spaced)).toBe("refused");
+    expect(await says(free, " plan.md")).toBe("let be");
+    const whole: BotRules = { deny: [], writeOnly: ["."] };
+    const outside = join(folder, "..", "elsewhere.txt");
+    for (const path of [` ${outside}`, `\n${outside}`, " ../elsewhere.txt", "~/x", " ~/x", "~"])
+      expect(await says(whole, path), JSON.stringify(path)).toBe("refused");
+    for (const path of [" plan.md", "~plan.md", `${join(folder, "plan.md")}\n`])
+      expect(await says(whole, path), JSON.stringify(path)).toBe("let be");
   });
 
   it("#5080: leaves the resources of every server to a bot without rules", async () => {
