@@ -14,6 +14,8 @@ import type { ChatFile, Transcript, TranscriptItem } from "@clawtrate/core";
 import { useClawtrateState } from "../bridge.tsx";
 import { HandedNote, handedNote, useHandedText, type HandedRead } from "../HandedPreview.tsx";
 import { CloseIcon, DownloadIcon, EditIcon, ExpandIcon, EyeIcon, RefreshIcon } from "../icons.tsx";
+import { draftScopeOf } from "../legacy-drafts.ts";
+import { pressedIn } from "../reading-line.ts";
 import { useLiveFrame } from "./live-frame.ts";
 import { useOnScreen } from "./PageFrame.tsx";
 import {
@@ -265,8 +267,14 @@ export function PageSurface({
       const data = event.data;
       if (!frame?.contentWindow || event.source !== frame.contentWindow || !data?.clawtratePage)
         return;
+      if (typeof data.pressed === "boolean") {
+        pressedIn(frame, data.pressed);
+        return;
+      }
       if (data.listening) {
         started = false;
+        // What was pressed in the page before is gone.
+        pressedIn(frame, false);
         // A new start of the page: where the last one drew its parts says nothing of this one.
         mark({ pinned: new Map(), lost: new Set() });
         open();
@@ -407,6 +415,7 @@ export function InteractivePage(props: { taskKey: string; file: ChatFile } & Pag
   return (
     <PageSheet
       {...props}
+      home={`${draftScopeOf(connection) ?? ""}|${taskKey}`}
       file={offered.at(-1) ?? file}
       earlier={offered.slice(0, -1)}
       first={id}
@@ -474,6 +483,7 @@ const wayBack = (drawn: Drawn) =>
 
 function PageSheet({
   taskKey,
+  home,
   file,
   earlier,
   first,
@@ -483,6 +493,8 @@ function PageSheet({
   ...tools
 }: {
   taskKey: string;
+  /** The engine and the task its notes are kept by. */
+  home: string;
   /** The version asked for: the latest that didn't fail, of the page that begins with `first`. */
   file: ChatFile;
   /** Those before it that didn't fail, oldest first: the last that can be read stands in for it. */
@@ -767,6 +779,7 @@ function PageSheet({
                 disabled={drawn === null}
                 aria-label={expanded ? "Close expanded page" : "Expand page"}
                 title={expanded ? "Close" : "Expand"}
+                data-closes-larger={expanded ? "" : undefined}
                 onClick={() => setExpanded(!expanded)}
               >
                 {expanded ? <CloseIcon aria-hidden="true" /> : <ExpandIcon aria-hidden="true" />}
@@ -835,7 +848,7 @@ function PageSheet({
                           } else if (version !== null) {
                             const { box, ...part } = report.pointed;
                             setHover(null);
-                            pickPart(version, part);
+                            pickPart(version, part, home);
                             // Where it is until the frame says so itself, as it does for each pin.
                             const open = draftOf(version);
                             if (open?.part.id === part.id && open.part.at?.start === part.at?.start)

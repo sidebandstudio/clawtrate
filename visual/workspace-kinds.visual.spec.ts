@@ -292,6 +292,23 @@ test.describe("workspace kinds behaviour", () => {
     await expect(reader(page).locator(".code-view")).toContainText("<script>");
   });
 
+  test("#1459: a workspace drawing this device can't draw is its text under a line that says so, with Find", async ({
+    page,
+  }) => {
+    await openData(page);
+    await show(page, "usage.svg", ".reader-svg img");
+    const picture = await drawing(page);
+    await expect(findButton(page)).toHaveCount(0);
+    await picture.evaluate((img) => img.dispatchEvent(new Event("error")));
+    await expect(reader(page).getByTestId("artifact-source-only")).toHaveText(
+      "This picture couldn't be drawn.",
+    );
+    await expect(reader(page).locator(".code-view")).toContainText("<svg");
+    await expect(reader(page).locator(".reader-svg")).toHaveCount(0);
+    await expect(views(page)).toHaveCount(0);
+    await expect(findButton(page)).toBeVisible();
+  });
+
   test("F-637: a workspace page is drawn in the handed-over fence: an empty sandbox, nothing run, nothing loaded", async ({
     page,
   }) => {

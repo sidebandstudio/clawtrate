@@ -16,12 +16,19 @@ import {
 } from "@clawtrate/core";
 import { randomToken } from "../crypto.ts";
 import { cardText, discordTime, PRIVATE, toDiscordText } from "../discord.ts";
-import { cardId, outcome, pressOf, wait, type Link } from "../installation-room.ts";
+import { cardId, isOver, outcome, pressOf, SAID, wait, type Link } from "../installation-room.ts";
 import { KEEP_MS, MINUTE } from "../room.ts";
 import type { Delivered, Parts, RoomHost } from "../room.ts";
 import { record, stableId, type CallAnswer } from "../slack.ts";
 import { failedLine, LINES } from "../words.ts";
-import { CONTENT_MAX, snowflake, type Button, type Heard, type ListenerCall } from "./protocol.ts";
+import {
+  CONTENT_MAX,
+  snowflake,
+  type Button,
+  type Deleted,
+  type Heard,
+  type ListenerCall,
+} from "./protocol.ts";
 
 /** A quick engine's own answer comes first, so nothing shows "working" that isn't. */
 const QUICK_MS = 250;
@@ -35,7 +42,7 @@ const MAX_THREADS = 500;
 /** Discord knows a nonce again for "a few minutes". After this nobody asks for it any more. */
 const NONCE_MS = 3 * MINUTE;
 
-type Shows = "working" | "waiting" | "away";
+type Shows = "working" | "waiting" | "held" | "away";
 /** What the app posted in a thread and takes away or changes later. */
 interface Posted {
   linkId: string;
@@ -51,6 +58,8 @@ interface Line extends Posted {
   shows: Shows | "done";
   /** In the person's direct conversation, where a line that is over just goes. */
   direct: boolean;
+  /** An answer was posted there under it, so it can't end as one with none. */
+  posted?: boolean;
 }
 /** The line of an answer that waits for its person. */
 interface Card extends Posted {
@@ -64,21 +73,23 @@ interface Card extends Posted {
   /** Its line says that there is no answer. One that is posted from Clawtrate still takes it away. */
   over?: boolean;
 }
-/** A line that still has to say that there is no answer, or to go. */
-interface Untold extends Posted {
-  at: number;
+/** The last of a line: it goes, or says that the computer can't be reached, or that no answer comes. */
+interface Last {
   remove?: true;
+  away?: true;
+}
+/** A line that still has to have its last. */
+interface Untold extends Posted, Last {
+  at: number;
 }
 /** A thread the app answers in, and the channel it stands in, or itself when that isn't known. */
 interface Thread {
   placeId: string;
   at: number;
 }
-interface Offer {
-  linkId: string;
-  thread: string;
+/** The line that offers a new chat, in the person's direct conversation. */
+interface Offer extends Posted {
   at: number;
-  message: string;
 }
 
 /** What `DiscordRoom` lends of itself. */
@@ -107,6 +118,7 @@ export interface Pressed {
 
 const lineKey = (linkId: string, thread: string) => `line:${linkId}:${thread}`;
 const cardKey = (card: string) => `card:${card}`;
+const offerKey = (card: string) => `offer:${card}`;
 const threadKey = (thread: string) => `thread:${thread}`;
 /** Whether a link may answer in a thread: the thread's own does, and its channel's. */
 const isOf = (link: Link, id: string, { placeId }: Thread) =>
@@ -151,18 +163,27 @@ export class Mentions {
 
   // --- In --------------------------------------------------------------------------------------
 
+  #knownAt({ channel, server }: Deleted): Thread | undefined {
+    return server === null ? undefined : this.#kept.get<Thread>(threadKey(channel));
+  }
+  /** Whose link a message is for. A thread's own comes before its channel's, as for a command. */
+  linkOf(message: Deleted): Link | undefined {
+    const { user, channel, server } = message;
+    const known = this.#knownAt(message);
+    const link =
+      this.#room.link(server === null ? user : channel, user) ??
+      (known && this.#room.link(known.placeId, user));
+    return link && (server === null || link.workspaceId === server) ? link : undefined;
+  }
+
   /** Taken once this returns; the work goes on after. `full`: everybody's day is used up. */
   heard(message: Heard, full: boolean): void {
     const { id, user, channel, server } = message;
     const room = this.#room;
-    const known = server === null ? undefined : this.#kept.get<Thread>(threadKey(channel));
-    // A thread's own link comes before its channel's, as it does for a command there.
-    const link =
-      room.link(server === null ? user : channel, user) ??
-      (known && room.link(known.placeId, user));
-    const theirs = link && (server === null || link.workspaceId === server);
+    const known = this.#knownAt(message);
+    const link = this.linkOf(message);
     // Nothing is kept of someone without a link, not even that they were here.
-    if (!theirs) return room.host.background(this.#stranger(message));
+    if (!link) return room.host.background(this.#stranger(message));
     const came = room.taken(user, id, full);
     if (came === "new") room.host.background(this.#take(link, message, known));
     else if (came !== "before" && room.tellUsedUp(user, came)) {
@@ -204,10 +225,8 @@ export class Mentions {
     this.#keepThread(thread, known?.placeId ?? link.placeId);
     const says = (content: string) =>
       this.#room.turn(lane(linkId, thread), () => this.#say(linkId, thread, content));
-    /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
-    const no = (line: (bot: string) => string, shared = LINES.serverCouldnt()) =>
-      says(server === null ? line(bot) : shared);
-    if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES) return no(LINES.tooLong);
+    if (utf8Length(message.text) > CHAT_TEXT_MAX_BYTES)
+      return says(server === null ? LINES.tooLong(bot) : LINES.serverCouldnt());
 
     const { quoted } = message;
     const only = (quoted?.files ?? []).map(({ id, filename }): ChatServiceFile => {
@@ -236,34 +255,55 @@ export class Mentions {
     const { answer, quick } = await this.#room.turn(lane(linkId, thread), async () => {
       const answer = this.#room.hand(link, delivery);
       const quick = await Promise.race([answer, wait(QUICK_MS).then(() => null)]);
-      if (quick === null || quick === "running") await this.#newLine(link, thread, "working");
+      if (quick === null || quick === "running" || quick === "held")
+        await this.#newLine(link, thread, "working");
       else if (quick === "waiting") await this.#newLine(link, thread, "waiting");
       return { answer, quick };
     });
     if (quick === "waiting") return;
     const result = quick ?? (await answer);
-    if (result === "running") return;
-    if (result === "not-linked") this.#room.drop(link);
-    // The engine had it before, or answered it by itself.
-    if (result === "duplicate")
-      return void (
-        quick === null &&
-        (await this.#room.turn(lane(linkId, thread), () => this.#clear(linkId, thread)))
-      );
-    if (result === "waiting")
-      return this.#room.turn(lane(linkId, thread), () => this.#newLine(link, thread, "waiting"));
-    return no(
-      {
-        refused: LINES.refused,
-        full: LINES.busy,
-        gone: LINES.gone,
-        "not-linked": LINES.gone,
-        away: LINES.unreachable,
-        silent: LINES.unreachable,
-        spent: LINES.today,
-      }[result],
-      result === "refused" || result === "gone" ? LINES.serverNot(named(user)) : undefined,
+    // Of one that waits for its computer the engine's room tells more (`held`).
+    if (result === "running" || result === "held") return;
+    await this.#room.turn(lane(linkId, thread), () =>
+      this.#came(link, thread, result, quick === null),
     );
+  }
+  /** What came of a question that isn't running. `signed`: a line stands there that says it works. */
+  async #came(
+    link: Link,
+    thread: string,
+    result: Exclude<Delivered, "running" | "held">,
+    signed: boolean,
+  ): Promise<void> {
+    const { linkId } = link;
+    if (result === "not-linked") this.#room.drop(link);
+    if (result === "ended") return this.done(link, thread);
+    // Its person deleted it, or the engine had it before or answered it by itself.
+    if (isOver(result)) return signed ? this.#clear(linkId, thread) : undefined;
+    if (result === "waiting") return this.#newLine(link, thread, "waiting");
+    const key = lineKey(linkId, thread);
+    const line = this.#kept.get<Line>(key);
+    if ((result !== "away" && result !== "silent") || !line)
+      return this.#say(linkId, thread, this.#no(link, result));
+    // In its place, and until it gets there: the listener may be away too.
+    this.#kept.delete(key);
+    await this.#lastly(line, { away: true });
+  }
+  /** In a server, "see why in Clawtrate" is only for what the engine surely answered itself. */
+  #no({ audience, face, senderId }: Link, result: keyof typeof SAID): string {
+    if (audience === "private") return SAID[result](face.name);
+    // Its person ended it by a change of their own: before others that reads as their Stop does.
+    if (result === "changed") return LINES.noAnswer();
+    return result === "refused" || result === "gone"
+      ? LINES.serverNot(named(senderId))
+      : LINES.serverCouldnt();
+  }
+  /** More of a question that waits for its computer. A server is told of nothing but the end. */
+  async held(link: Link, thread: string, now: Delivered): Promise<void> {
+    if (!this.goesTo(link, thread)) return;
+    if (now !== "running" && now !== "held") return this.#came(link, thread, now, true);
+    const waits = now === "held" && link.audience === "private";
+    await this.#turnTo(link, thread, waits ? "held" : "working");
   }
 
   #keepThread(thread: string, placeId: string): void {
@@ -316,8 +356,7 @@ export class Mentions {
     }
     const link = linkOf((one) => one.linkId === card.linkId);
     if (!link) return "ended";
-    // Its line already says that there was no answer. The answer itself is still in Clawtrate.
-    if (card.over && press !== "dont") return "over";
+    // One whose line says that there was no answer too: only the engine knows whether it still waits.
     const message = record(action.message)?.id;
     const heeded = () => {
       if (press === "see") {
@@ -339,7 +378,7 @@ export class Mentions {
   #text(link: Link, shows: Shows): string {
     if (link.audience === "private") return LINES[shows](link.face.name);
     if (shows === "waiting") return LINES.serverWaiting(named(link.senderId));
-    return shows === "working" ? LINES.serverWorking() : LINES.serverAway();
+    return shows === "away" ? LINES.serverAway() : LINES.serverWorking();
   }
 
   #words(link: Link, thread: string, shows: Shows): Words {
@@ -359,7 +398,12 @@ export class Mentions {
    * Posts what is changed or taken away later. It is kept before the post leaves, so it is found
    * again also when nobody here hears what Discord answers.
    */
-  async #post(key: string, one: Line | Card, link: Link, words: Words): Promise<CallAnswer> {
+  async #post(
+    key: string,
+    one: Line | Card | Offer,
+    link: Link,
+    words: Words,
+  ): Promise<CallAnswer> {
     const now = this.#now();
     const before = this.#open(one);
     const asked = before ?? { nonce: randomToken(12), at: now };
@@ -388,14 +432,14 @@ export class Mentions {
   }
   #keepId(key: string, answer: CallAnswer): void {
     const message = idOf(answer);
-    const newest = message !== null && this.#kept.get<Line | Card>(key);
+    const newest = message !== null && this.#kept.get<Line | Card | Offer>(key);
     if (!newest) return;
     const { asked: _, ...rest } = newest;
     this.#kept.put(key, { ...rest, message });
   }
   /** Asks which message something that goes on standing there is, if nobody said it yet. */
   async #learn(key: string, link: Link | null = null, words?: Words): Promise<void> {
-    const one = this.#kept.get<Line | Card>(key);
+    const one = this.#kept.get<Line | Card | Offer>(key);
     const asked = one && this.#open(one);
     if (!asked) return;
     this.#room.plan(this.#now() + MINUTE);
@@ -418,7 +462,7 @@ export class Mentions {
     await this.#remove(line);
   }
   async #remove(one: Posted): Promise<void> {
-    await this.#lastly(one, true);
+    await this.#lastly(one, { remove: true });
   }
   /** `key`: where it is kept on, as a late post still takes it away. */
   async #noAnswer(one: Posted, key?: string): Promise<void> {
@@ -426,14 +470,17 @@ export class Mentions {
     await this.#lastly((key !== undefined && this.#kept.get<Card>(key)) || one);
   }
   /** The last that is done to a line. */
-  async #lastly(one: Posted, remove?: true): Promise<void> {
+  async #lastly(one: Posted, { remove, away }: Last = {}): Promise<void> {
     const { linkId, thread, message } = one;
-    if (message === null) return this.#findLast(one, remove);
+    const last = { ...(remove && { remove }), ...(away && { away }) };
+    if (message === null) return this.#findLast(one, last);
     const key = untoldKey(one);
     const before = this.#kept.get<Untold>(key);
     const at = { channel: thread, message };
+    const link = away && this.#room.links().find((link) => link.linkId === linkId);
+    const content = link ? this.#no(link, "away") : LINES.noAnswer();
     const answer = await this.#call(
-      remove ? { call: "remove", ...at } : { call: "edit", ...at, content: LINES.noAnswer() },
+      remove ? { call: "remove", ...at } : { call: "edit", ...at, content },
     );
     if (answer.ok || (answer.ok === false && answer.why !== "slow-down")) {
       if (before) this.#kept.delete(key);
@@ -449,26 +496,26 @@ export class Mentions {
         thread,
         message,
         at: since,
-        ...(remove && { remove }),
+        ...last,
       } satisfies Untold);
     this.#room.plan(now + Math.max(MINUTE, now - since));
   }
   /** The same for one whose message nobody said yet. It is kept until that is known. */
-  async #findLast(one: Posted, remove?: true): Promise<void> {
+  async #findLast(one: Posted, last: Last): Promise<void> {
     const { linkId, thread } = one;
     const key = untoldKey(one);
     const asked = this.#open(one);
     if (!asked) return void (one.asked && this.#kept.delete(key));
     const now = this.#now();
     const untold: Untold = { linkId, thread, message: null, asked, at: now };
-    this.#kept.put(key, { ...untold, ...(remove && { remove }) } satisfies Untold);
+    this.#kept.put(key, { ...untold, ...last } satisfies Untold);
     this.#room.plan(now + MINUTE);
     const answer = await this.#ask({ thread, asked }, null);
     const message = idOf(answer);
     // Nobody took it, or nobody knows: it is asked for again.
     if (message === null && (answer.ok !== false || answer.why === "slow-down")) return;
     this.#kept.delete(key);
-    if (message !== null) await this.#lastly({ linkId, thread, message }, remove);
+    if (message !== null) await this.#lastly({ linkId, thread, message }, last);
   }
 
   // --- Out -------------------------------------------------------------------------------------
@@ -527,23 +574,25 @@ export class Mentions {
         }
         if (what.text.length > CONTENT_MAX) return failed("too-long");
         const button = { press: "new-chat", id: what.card } as const;
-        const post = { call: "post", channel: thread, content: what.text, button } as const;
-        const answer = await this.#call(post, link);
-        const message = answer.ok ? idOf(answer) : null;
-        if (message !== null) {
-          const offer: Offer = { linkId, thread, at: this.#now(), message };
-          this.#kept.put(`offer:${what.card}`, offer);
-          this.#room.plan(offer.at + KEEP_MS);
-        }
-        return outcome(answer);
+        const offer: Offer = { linkId, thread, at: this.#now(), message: null };
+        const words = { content: what.text, button };
+        return outcome(await this.#post(offerKey(what.card), offer, link, words));
       }
       case "card-gone": {
         if (!cardId(what.card)) return failed("refused");
         if (shared) return this.gone(what);
-        const offer = this.#kept.get<Offer>(`offer:${what.card}`);
+        const key = offerKey(what.card);
+        // Its message may still be unknown. Asked for, it is found, or made to be changed at once.
+        await this.#learn(key);
+        const offer = this.#kept.get<Offer>(key);
         if (!offer) return failed("too-late");
-        this.#kept.delete(`offer:${what.card}`);
-        const at = { channel: offer.thread, message: offer.message };
+        this.#kept.delete(key);
+        const { message } = offer;
+        if (message === null) {
+          await this.#remove(offer);
+          return failed("too-late");
+        }
+        const at = { channel: offer.thread, message };
         return outcome(
           await this.#call(
             typeof what.text === "string" && what.text.trim() !== ""
@@ -600,7 +649,7 @@ export class Mentions {
     const line = this.#kept.get<Line>(key);
     if (line?.shows === shows) return;
     if (!line || line.message === null) return this.#newLine(link, thread, shows);
-    this.#kept.put(key, { ...line, shows, at: this.#now() } satisfies Line);
+    this.#kept.put(key, { ...line, shows, at: this.#now(), posted: false } satisfies Line);
     const words = this.#words(link, thread, shows);
     if (await this.#edit(link, thread, line.message, words)) return;
     this.#kept.delete(key);
@@ -610,6 +659,8 @@ export class Mentions {
   /** Something of the bot's went to everyone there, so its line has done its work. */
   async posted({ linkId, audience }: Link, thread: string): Promise<void> {
     if (audience === "private") return this.#clear(linkId, thread);
+    const line = this.#kept.get<Line>(lineKey(linkId, thread));
+    if (line) this.#kept.put(lineKey(linkId, thread), { ...line, posted: true } satisfies Line);
     for (const [key, card] of this.#kept.list<Card>("card:")) {
       if (card.linkId !== linkId || card.thread !== thread) continue;
       // Settled before it was posted: this post is what became of it.
@@ -673,6 +724,7 @@ export class Mentions {
     for (const [key, { linkId, at }] of this.#kept.list<Offer>("offer:"))
       if (!links.some((link) => link.linkId === linkId) || at + KEEP_MS <= now)
         this.#kept.delete(key);
+      else this.#room.plan(at + KEEP_MS);
     const untold = this.#kept.list<Untold>("untold:");
     await Promise.all([
       ...[...lanes].map(([name, work]) => this.#room.turn(name, work)),
@@ -681,7 +733,7 @@ export class Mentions {
           // It may have had them while this waited its turn.
           const one = this.#kept.get<Untold>(key);
           if (one && one.at + KEEP_MS <= now) this.#kept.delete(key);
-          else if (one) await this.#lastly(one, one.remove);
+          else if (one) await this.#lastly(one, one);
         }),
       ),
     ]);
@@ -724,7 +776,7 @@ export class Mentions {
         if (line.message === null) last.push(() => this.#learn(key, linked, words));
       } else {
         this.#kept.delete(key);
-        last.push(() => (line.direct ? this.#remove(line) : this.#noAnswer(line)));
+        last.push(() => (line.direct || line.posted ? this.#remove(line) : this.#noAnswer(line)));
       }
     }
     if (next < Infinity) this.#room.plan(Math.max(next, now + 1_000));
@@ -740,8 +792,11 @@ const readyWords = (link: Link, id: string): Words => ({
 });
 const idOf = (answer: CallAnswer): string | null =>
   answer.ok && snowflake(answer.value.id) ? answer.value.id : null;
-/** Stop while it works. What waits is in Clawtrate, where only its person has a way to it. */
+/**
+ * Stop while it works or waits for its computer. What waits for its person is in Clawtrate, where
+ * only they have a way to it.
+ */
 const buttonOf = ({ audience }: Link, thread: string, shows: Shows): Button | undefined => {
-  if (shows === "working") return { press: "stop", id: thread };
+  if (shows === "working" || shows === "held") return { press: "stop", id: thread };
   return shows === "waiting" && audience === "private" ? { press: "open" } : undefined;
 };

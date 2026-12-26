@@ -35,6 +35,7 @@ import {
   spawnAwayProgram,
   type AwayChild,
 } from "../src/agents/setup.ts";
+import type { WindowsPrograms } from "../src/agents/windows-sign-in.ts";
 import {
   AWAY_SIGN_IN_LIMIT_MS,
   ENGINE_PROTOCOL,
@@ -236,7 +237,7 @@ async function ask(peer: Peer, kind: string, payload: Frame = {}) {
 }
 
 /** An engine's server with its agents' work, the owner following its shell, and devices to pair. */
-async function awayEngine(options: { codex?: boolean } = {}) {
+async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms } = {}) {
   const folder = realpathSync(tempDir("away-path-"));
   const cwd = realpathSync(tempDir("away-home-"));
   const path = recordPath();
@@ -245,6 +246,8 @@ async function awayEngine(options: { codex?: boolean } = {}) {
   const claude = claudeLooks();
   const codex = codexServer();
   const awayChildren: AwayChild[] = [];
+  /** Each line of a sign-in's output the address check was given, and what it took of it. */
+  const offered: { line: string; taken: string | undefined }[] = [];
   const agents = new Map<string, AgentAdapter>([
     ["claude", claude.adapter],
     ...(options.codex === false
@@ -263,11 +266,17 @@ async function awayEngine(options: { codex?: boolean } = {}) {
         throw new Error("not this way");
       },
       startAway: (launch, pick) => {
-        const child = spawnAwayProgram(launch, pick);
+        const child = spawnAwayProgram(launch, (line) => {
+          const taken = pick(line);
+          offered.push({ line, taken });
+          return taken;
+        });
         awayChildren.push(child);
         return child;
       },
-      platform: "darwin",
+      ...(options.windows === undefined
+        ? { platform: "darwin" as const }
+        : { platform: "win32" as const, windows: options.windows }),
       home: realpathSync(tempDir("away-person-")),
       canRun: () => true,
     },
@@ -306,7 +315,7 @@ async function awayEngine(options: { codex?: boolean } = {}) {
   };
   return {
     ...{ folder, cwd, path, record, clock, claude, codex, work, server, me, entry, device },
-    ...{ awayChildren, shellAgents, watch },
+    ...{ awayChildren, offered, shellAgents, watch },
   };
 }
 
@@ -427,6 +436,63 @@ describe("the away starter", () => {
     expect(started.write("again\n")).toBe(false);
     await settle();
     expect(written.join("")).toBe(`${PASTED}\n`);
+  });
+});
+
+describe("on a Windows engine", () => {
+  it("#2108: the owner's own app is offered Sign in, a paired device is not, and its sign-in by code is refused as before", async () => {
+    const program = "C:\\Users\\someone\\.local\\bin\\claude.exe";
+    const engine = await awayEngine({
+      codex: false,
+      windows: {
+        find: async (agent, env) => (agent === "claude" ? { path: program, env } : undefined),
+        realpath: async (path) => path,
+      },
+    });
+    claudeScript(engine.folder, []);
+    await engine.work.lookAll();
+    /** The Claude Code row of the next shell `peer` is sent. */
+    const shellRow = async (peer: Peer) => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t !== "shell") continue;
+        return (frame.agents as ShellAgent[]).find((row) => row.agent === "claude");
+      }
+    };
+    const me = await owner(engine.server.port);
+    me.send({ t: "follow", stream: "shell" });
+    expect(await shellRow(me)).toMatchObject({ state: "not-signed-in", canSignIn: true });
+    const phone = await engine.device();
+    phone.peer.send({ t: "follow", stream: "shell" });
+    expect(await shellRow(phone.peer)).toMatchObject({ state: "not-signed-in", canSignIn: false });
+    expect(await ask(phone.peer, "agent.sign-in.away", { agent: "claude" })).toEqual({
+      value: { result: "failed", reason: "not-supported" },
+    });
+    expect(engine.awayChildren).toEqual([]);
+  });
+
+  it("#2108: a look asked for answers each app as its shell shows it: Sign in for the owner's own app, none for a paired device", async () => {
+    const program = "C:\\Users\\someone\\.local\\bin\\claude.exe";
+    const engine = await awayEngine({
+      codex: false,
+      windows: {
+        find: async (agent, env) => (agent === "claude" ? { path: program, env } : undefined),
+        realpath: async (path) => path,
+      },
+    });
+    claudeScript(engine.folder, []);
+    const claudeRow = (answer: { value?: unknown }) =>
+      (answer.value as { agents: ShellAgent[] }).agents.find((row) => row.agent === "claude");
+    const me = await owner(engine.server.port);
+    expect(claudeRow(await ask(me, "agents.look", { fresh: true }))).toMatchObject({
+      state: "not-signed-in",
+      canSignIn: true,
+    });
+    const phone = await engine.device();
+    expect(claudeRow(await ask(phone.peer, "agents.look", { fresh: true }))).toMatchObject({
+      state: "not-signed-in",
+      canSignIn: false,
+    });
   });
 });
 
@@ -667,11 +733,17 @@ describe("Claude Code's sign-in from another computer", () => {
 
   it("is ended when no address comes in time, or the address is on another host", async () => {
     const engine = await awayEngine();
-    claudeScript(engine.folder, ["Opening…", "https://claude.ai.evil.example/oauth"]);
+    const elsewhere = "https://claude.ai.evil.example/oauth";
+    claudeScript(engine.folder, ["Opening…", elsewhere]);
     const phone = await engine.device();
     const answer = ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
-    await until(() => expect(engine.awayChildren).toHaveLength(1));
-    await settle();
+    // The address on another host is read, and not taken, before the time is up.
+    await until(() =>
+      expect(engine.offered).toEqual([
+        { line: "Opening…", taken: undefined },
+        { line: elsewhere, taken: undefined },
+      ]),
+    );
     engine.clock.advance(SIGN_IN_ADDRESS_WAIT_MS);
     expect(await answer).toEqual({ value: { result: "failed", reason: "no-address" } });
     expect(await engine.awayChildren[0]!.exited).toMatchObject({ signal: "SIGTERM" });
@@ -774,7 +846,7 @@ describe("Codex's sign-in from another computer", () => {
     expect(engine.codex.state.deviceStops).toBe(1);
     expect(engine.entry("codex")).toMatchObject({ signingIn: false, lastSignIn: null });
 
-    void ask(phone.peer, "agent.sign-in.away", { agent: "codex" });
+    void ask(phone.peer, "agent.sign-in.away", { agent: "codex" }).catch(() => {});
     await until(() => expect(engine.codex.devices).toHaveLength(2));
     await engine.work.close();
     expect(engine.codex.state.deviceStops).toBe(2);

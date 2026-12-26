@@ -42,6 +42,7 @@ import {
   createSameView,
   isMessagedStep,
   messagedCards,
+  messagedKey,
   messagedView,
   rawToCopy,
   receivedView,
@@ -266,6 +267,16 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     expect(isMessagedStep({ ...step, toolName: "read" } as Step)).toBe(false);
   });
 
+  it("#5781 #5802: a card reads Raw of its own run's call, and keeps its open state by its run and call", () => {
+    expect(viewOf(sent({ status: "ok", reply: "Yes." })).raw).toMatchObject({
+      kind: "call",
+      stepId: "tool:c1",
+      runId: "run-s",
+    });
+    const key = (runId: string) => messagedKey({ kind: "messaged", callId: "c1", runId });
+    expect(key("run-s")).not.toBe(key("run-t"));
+  });
+
   it("F-122: folded, the card says Messaged, the recipient, the message's first line and the state, starting at Call started; its name is the line in full; every word scrubbed", () => {
     const started = viewOf(sent(null));
     expect(started).toMatchObject({
@@ -418,7 +429,7 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
       timestamp: AT,
     };
     const run = (state: Run["state"]) =>
-      ({ id: "run-x", state, outcomeKnown: true, error: null }) as unknown as Run;
+      ({ id: "run-x", state, outcomeKnown: true, error: null, pendingCards: [] }) as unknown as Run;
     const env = { ...ENV, bot: MARLOW };
     const working = receivedView(message, run("running"), env);
     expect(working).toMatchObject({
@@ -451,6 +462,39 @@ describe("a message between bots, as its card says it on iPhone (#58)", () => {
     const line = receivedView(message, undefined, env);
     expect(line).toMatchObject({ verb: "Message from", state: null, first: "", open: null });
     expect(line.spoken).toBe("Message from Otto");
+  });
+
+  it("#3617: the card of a message whose run waits for someone else says whom, in its state and its note; one that waits for you reads as before", () => {
+    const message: InterSessionMessage = {
+      itemId: "i1:0",
+      text: "Please check the route",
+      sourceSessionKey: "agent:otto:plans",
+      sourceTool: "sessions_send",
+      senderLabel: null,
+      senderAgentId: null,
+      timestamp: AT,
+    };
+    const waiting = run("run-x", {
+      state: "waiting",
+      pendingCards: [{ kind: "question", id: "q1", since: AT }],
+    });
+    const asked = (you: object, canAnswer?: object[]) => ({
+      ...ENV,
+      bot: MARLOW,
+      questions: [{ id: "q1", runId: "run-x", status: "pending", you, canAnswer } as never],
+    });
+    const robins = asked({ answer: false, decline: false, team: true }, [{ name: "Robin" }]);
+    expect(receivedView(message, waiting, robins)).toMatchObject({
+      state: { word: "Waiting for Robin" },
+      spoken: "Message from Otto: Please check the route Waiting for Robin.",
+      back: { text: "Marlow is waiting for Robin." },
+    });
+    const yours = asked({ answer: true, decline: true, team: true });
+    expect(receivedView(message, waiting, yours)).toMatchObject({
+      state: { word: "Waiting for you" },
+      spoken: "Message from Otto: Please check the route Waiting for you.",
+      back: { text: "Marlow asked you a question below." },
+    });
   });
 
   it("F-440: Copy raw copies Raw as it shows, under its labels, scrubbed: the call, its arguments, its result and its ids", () => {
@@ -776,7 +820,7 @@ async function chatOn(history: Earlier, botId = "otto") {
   return { client, task: task(botId, key, "Plans") };
 }
 
-const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn() };
+const scroll = { scrollTo: vi.fn(), scrollToEnd: vi.fn(), cancelScroll: vi.fn() };
 const createNodeMock = (element: ReactElement) => (element.type === "ScrollView" ? scroll : null);
 
 type Screen = {
@@ -1076,13 +1120,40 @@ describe("a message between bots in a task's chat on iPhone (#58)", () => {
     expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(true);
     scroll.scrollToEnd.mockClear();
     scroll.scrollTo.mockClear();
+    scroll.cancelScroll.mockClear();
     await press(card(drawn, "Messaged Marlow"));
     expect(one(drawn, "transcript").props.maintainScrollAtEnd).toBe(false);
+    // The list's own following of the end stops too, or it would go to the end once this closes.
+    expect(scroll.cancelScroll).toHaveBeenCalledTimes(1);
     await grows(drawn, 1500);
     expect(scroll.scrollToEnd).not.toHaveBeenCalled();
     expect(scroll.scrollTo).not.toHaveBeenCalled();
     client.stop();
   });
+
+  it.each([
+    { where: "13 points above the end", y: 0, follows: false },
+    { where: "at the end", y: 13, follows: true },
+  ])(
+    "F-121: closed again $where, the chat stays where it was and follows the end only from there",
+    async ({ y, follows }) => {
+      const { client, task: shown } = await chatOn(SENT);
+      const drawn = await draw(client, shown, OTTO);
+      await settle(() => all(drawn, "messaged-card").length === 2);
+      // The reader's own drag, to a chat 13 points taller than the screen.
+      await act(async () => one(drawn, "transcript").props.onScrollBeginDrag());
+      await scrolled(drawn, y, 713);
+      await act(async () => one(drawn, "transcript").props.onScrollEndDrag());
+      await press(card(drawn, "Messaged Marlow"));
+      await grows(drawn, 900);
+      await press(card(drawn, "Messaged Marlow"));
+      await grows(drawn, 713);
+      expect(one(drawn, "transcript").props.maintainScrollAtEndThreshold).toBe(
+        follows ? 96 / 700 : 0,
+      );
+      client.stop();
+    },
+  );
 
   it("F-124: Open in Marlow names Marlow's task and the run the message started; for a task this phone doesn't list the card says so and offers nothing", async () => {
     const { client, task: shown } = await chatOn(SENT);
@@ -1295,11 +1366,8 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
       endedAt: at,
       ...fields,
     });
-  /**
-   * In Marlow's task: a person's run a stop cut off, then Otto's message, whose run fails. The
-   * message is a row of yours, or of the bot's own, as a gateway kept it (OpenClaw 2026.10.6).
-   */
-  const endings = (role: "user" | "assistant"): Earlier => ({
+  /** In Marlow's task: a person's run a stop cut off, then Otto's message, whose run fails. */
+  const endings: Earlier = {
     items: [
       said("user", "u0:0", "Look at the map", {
         timestamp: AT,
@@ -1311,17 +1379,11 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
         runId: "run-a",
         messageId: "a0",
       }),
-      role === "user"
-        ? said("user", "i1:2", "Please check the route", {
-            timestamp: AT + 2000,
-            messageId: "i1",
-            idempotencyKey: "run-x:user",
-          })
-        : said("assistant", "i1:2", [words("Please check the route", "i1")], {
-            timestamp: AT + 2000,
-            messageId: "i1",
-            runless: true,
-          }),
+      said("user", "i1:2", "Please check the route", {
+        timestamp: AT + 2000,
+        messageId: "i1",
+        idempotencyKey: "run-x:user",
+      }),
       said("assistant", "a1:3", [words(ERROR, "a1")], {
         timestamp: AT + 3000,
         runId: "run-x",
@@ -1337,31 +1399,23 @@ describe("where the cards meet how a run ended, on iPhone (#55, #58, #818)", () 
         errorItemId: "a1:3",
       }),
     ],
-    interSession: [
-      {
-        ...from("i1:2", "Please check the route", "agent:otto:plans", "Otto", AT + 2000),
-        ...(role === "assistant" && { runId: "run-x" }),
-      },
-    ],
-  });
+    interSession: [from("i1:2", "Please check the route", "agent:otto:plans", "Otto", AT + 2000)],
+  };
 
-  it.each(["user", "assistant"] as const)(
-    "F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message (a %s row) ends above its card, its stop's note saying its reply was cut off, and the run the message started ends under it, its error row left to its card",
-    async (role) => {
-      const { client, task: shown } = await chatOn(endings(role), "marlow");
-      const rows = rowsOf(shown, client, "Marlow");
-      expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
-        "user:u0:0",
-        "bot:a0:1:t0",
-        "ending:ending:run-a",
-        "received:i1:2",
-        "turn-error:turn-error:run-x",
-      ]);
-      // The message is its card, whatever its run did; the failure is said once, by its card.
-      expect(rows.filter((row) => JSON.stringify(row).includes(ERROR))).toHaveLength(1);
-      client.stop();
-    },
-  );
+  it("F-102 F-125 F-433: each run's ending goes to its own run: the run before a bot's message ends above its card, its stop's note saying its reply was cut off, and the run the message started ends under it, its error row left to its card", async () => {
+    const { client, task: shown } = await chatOn(endings, "marlow");
+    const rows = rowsOf(shown, client, "Marlow");
+    expect(rows.map((row) => `${row.kind}:${row.id}`)).toEqual([
+      "user:u0:0",
+      "bot:a0:1:t0",
+      "ending:ending:run-a",
+      "received:i1:2",
+      "turn-error:turn-error:run-x",
+    ]);
+    // The message is its card, whatever its run did; the failure is said once, by its card.
+    expect(rows.filter((row) => JSON.stringify(row).includes(ERROR))).toHaveLength(1);
+    client.stop();
+  });
 
   it.each([
     ["after its call", false],

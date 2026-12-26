@@ -14,7 +14,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "../settings/parts.tsx";
-import { AbilityRows, AccessEnd, useLanding, type SendChoice } from "./AccountPage.tsx";
+import { AbilityRows, AccessEnd, ModelLine, useLanding, type SendChoice } from "./AccountPage.tsx";
 import { BY_WORDS, heldAccounts } from "./bot-words.ts";
 import { GoogleMark } from "./parts.tsx";
 import { PlaceName, type ServicePlace } from "./ServiceLinks.tsx";
@@ -65,6 +65,9 @@ export function BotPage({
             {whoElse}
           </p>
         )}
+        {accounts?.some((account) => accountState(account, offer) === null) && (
+          <ModelLine bot={bot} />
+        )}
         {accounts?.map((account) => (
           <BotOnAccount
             key={account.id}
@@ -109,8 +112,8 @@ export function BotPage({
                   key={place.key}
                   icon={<ServiceMark service={place.service} size={20} />}
                   tile
-                  title={<PlaceName service={place.service} workspace={place.workspace} />}
-                  line={place.workspace}
+                  title={<PlaceName service={place.service} where={place.where} />}
+                  line={place.where}
                   onOpen={() => onPlace(place)}
                 />
               ))}

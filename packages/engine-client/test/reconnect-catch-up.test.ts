@@ -71,13 +71,14 @@ const snapshot = {
 };
 
 /** A client on a socket made here, its clock at `now`. */
-function setUp() {
+function setUp(extra?: { cacheClosedTasks?: number }) {
   let now = 100;
   let socket: EngineSocket & { onopen?: () => void; onmessage?: (e: { data: string }) => void };
   const sent: Record<string, unknown>[] = [];
   const client = createEngineClient({
     credential: "example",
     reconnect: false,
+    ...extra,
     clock: { now: () => now, after: () => () => {} },
     open: () =>
       (socket = {
@@ -269,5 +270,94 @@ describe("a followed task after the engine connection comes back", () => {
     await it.connect("ws://engine.invalid/other");
     expect(it.client.state.connection.gatewayId).toBeNull();
     expect(it.client.state.bots).toEqual([]);
+  });
+
+  it("#5524: reuses a cached task record across unfollow and follow with an incremental after cursor", async () => {
+    const it = setUp({ cacheClosedTasks: 4 });
+    const message = {
+      id: "m0",
+      taskId: "t1",
+      role: "person",
+      text: "Hello",
+      status: "whole",
+      turnId: null,
+      createdAt: 4,
+      ordinal: 1,
+      commandId: null,
+      replyToId: null,
+      file: null,
+      line: null,
+      reactions: [],
+      files: [],
+      links: [],
+    };
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    it.client.follow("t1");
+    it.give({ ...snapshot, messages: [message] });
+    expect(it.inSync()).toBe(true);
+
+    // Closing the task drops it from state.transcripts, then reopening shows the cached record
+    // immediately as behind until the incremental follow answers.
+    it.client.unfollow("t1");
+    expect(it.client.state.transcripts.t1).toBeUndefined();
+
+    it.client.follow("t1");
+    expect(it.client.state.transcripts.t1?.status).toBe("ready");
+    expect(it.client.state.transcripts.t1?.behind).toBe(true);
+    expect(it.inSync()).toBe(false);
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1", after: 3 });
+
+    it.give({ t: "task.events", taskId: "t1", events: [] });
+    expect(it.inSync()).toBe(true);
+  });
+
+  it("#5524: ignores the task record cache on reload, disconnect, bot purge, and holds", async () => {
+    const it = setUp({ cacheClosedTasks: 4 });
+    const makeMessage = (id: string, commandId: string | null) => ({
+      id,
+      taskId: "t1",
+      role: "person",
+      text: "Hi",
+      status: "whole",
+      turnId: null,
+      createdAt: 5,
+      ordinal: 1,
+      commandId,
+      replyToId: null,
+      file: null,
+      line: null,
+      reactions: [],
+      files: [],
+      links: [],
+    });
+    await it.connect();
+    it.welcome("engine-1");
+    it.give(shell);
+    it.client.follow("t1");
+    it.give({ ...snapshot, messages: [makeMessage("m0", null)] });
+    it.client.unfollow("t1");
+
+    // `holds` must not resolve from a cached record before the engine answers.
+    const held = it.client.holds("t1", "cmd-1");
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+    it.give({
+      ...snapshot,
+      messages: [makeMessage("m1", "cmd-1")],
+    });
+    expect(await held).toBe(true);
+
+    // A purged bot evicts its cached task records.
+    it.give({ t: "bot.purged", botId: "ada" });
+    it.client.follow("t1");
+    expect(it.client.state.transcripts.t1?.status).toBe("loading");
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
+    it.give({ ...snapshot, messages: [makeMessage("m1", "cmd-1")] });
+
+    // `reload` forces a full snapshot even while followed.
+    it.client.reload("t1");
+    expect(it.client.state.transcripts.t1?.status).toBe("loading");
+    expect(it.lastFollow()).toEqual({ t: "follow", stream: "task", taskId: "t1" });
   });
 });

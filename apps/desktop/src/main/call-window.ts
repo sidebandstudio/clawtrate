@@ -336,5 +336,5 @@ export function bindCall(
       if (!contents.isDestroyed()) contents.send("clawtrate:call-offered", on);
     });
   };
-  return { stop, stopSample, recheck };
+  return { stop, stopSample, recheck, going: () => call !== undefined };
 }

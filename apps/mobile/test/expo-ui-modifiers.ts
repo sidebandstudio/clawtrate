@@ -31,6 +31,7 @@ export const lineLimit = modifier("lineLimit");
 export const listRowBackground = modifier("listRowBackground");
 export const listRowInsets = modifier("listRowInsets");
 export const listStyle = modifier("listStyle");
+export const multilineTextAlignment = modifier("multilineTextAlignment");
 export const navigationBarTitleDisplayMode = modifier("navigationBarTitleDisplayMode");
 export const navigationTitle = modifier("navigationTitle");
 export const onAppear = modifier("onAppear");

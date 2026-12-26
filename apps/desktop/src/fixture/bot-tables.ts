@@ -40,6 +40,49 @@ export function tableRows(start: number): Exchange[] {
   ];
 }
 
+/** A short log as tab-separated text, for the copy that names it TSV (#1514). Made up. */
+export const WATER_LOG = [
+  "stop\tlitres\tnote",
+  "Lake car park\t40\tTap by the gate",
+  "Ridge top\t0\tNone; carry it up",
+  "Creek\t12\tFilter it first",
+  "",
+].join("\n");
+
+const WATER = "artifact_managed_media_a7b8c9d0-e1f2-4a3b-c4d5-e6f7a8b9c0d1";
+
+/** The tab-separated scene's later answer. */
+export function waterRows(start: number): Exchange[] {
+  return [
+    {
+      ask: "Where is there water?",
+      at: start + 120 * SECOND,
+      turn: "run-files-3",
+      reply: "Here is the water log.",
+      repliedAt: start + 122 * SECOND,
+      files: [
+        {
+          id: WATER,
+          name: "water-log.tsv",
+          type: "text/tab-separated-values",
+          size: WATER_LOG.length,
+        },
+      ],
+    },
+  ];
+}
+
+/** The water log's bytes as the host hands them over. */
+export function waterAnswer(artifactId: string): ChatFileRead | null {
+  if (artifactId !== WATER) return null;
+  return {
+    status: "content",
+    mimeType: "text/tab-separated-values",
+    bytes: WATER_LOG.length,
+    transfer: { id: null, chunks: 1, data: btoa(WATER_LOG) },
+  };
+}
+
 /** The words of the cited scene's answer: they name the log's row 5, Ridge top. */
 export const CITED_ANSWER = "Row 5 has the hardest climb, up to Ridge top.";
 

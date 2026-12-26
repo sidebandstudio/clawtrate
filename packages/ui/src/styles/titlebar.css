@@ -326,6 +326,10 @@ button.brand {
   text-align: center;
 }
 
+.update-panel .engine-update[data-scene]:only-child .b-disclosure > summary {
+  margin-inline: auto;
+}
+
 .update-panel .engine-update[data-scene]:only-child .settings-actions {
   justify-content: center;
 }
@@ -373,6 +377,15 @@ button.brand {
   margin: 0;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+/* Why Clawtrate must move first, over its longer button. */
+.update-panel-foot:has(> .update-panel-move) {
+  flex-wrap: wrap;
+}
+
+.update-panel-move {
+  flex-basis: 100%;
 }
 
 .update-panel .engine-update {

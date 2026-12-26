@@ -95,6 +95,81 @@ describe("how Claude Code is started", () => {
     expect(options.hooks?.PreSkillShellCommand?.[0]?.hooks).toContain(beforeTool);
   });
 
+  it.each([
+    {
+      what: "with Ask first on",
+      more: { permissionMode: "full-access", askFirst: ["web"] },
+    },
+    {
+      what: "kept to the bot's folder",
+      more: { permissionMode: "ask", asksEveryTime: true, ownFolderOnly: true },
+    },
+  ] as const)(
+    "#4187 #5080: $what, a hook that throws stops the call: WebFetch doesn't run",
+    async (each) => {
+      const beforeTool = async (): Promise<never> => {
+        throw new Error("The hook failed.");
+      };
+      const options = queryOptions({ ...INPUT, ...each.more }, "/bin/claude", {
+        ...callbacks,
+        beforeTool,
+      });
+      const input = {
+        hook_event_name: "PreToolUse",
+        session_id: "s",
+        transcript_path: "/nowhere",
+        cwd: INPUT.cwd,
+        tool_name: "WebFetch",
+        tool_input: { url: "https://example.com/menu", prompt: "What is on it?" },
+        tool_use_id: "tool-1",
+      } as const;
+      // Claude Code before a call, as the SDK has `onFailure`: a hook that fails lets the call run
+      // unless its matcher says "block".
+      const runs = async (event: "PreToolUse" | "PreSkillShellCommand") => {
+        for (const { matcher, hooks, onFailure } of options.hooks?.[event] ?? []) {
+          if (matcher !== undefined && !new RegExp(matcher, "u").test(input.tool_name)) continue;
+          for (const hook of hooks) {
+            const signal = new AbortController().signal;
+            const failed = await hook(input, "tool-1", { signal }).then(
+              () => false,
+              () => true,
+            );
+            if (failed && onFailure === "block") return false;
+          }
+        }
+        return true;
+      };
+      expect(await runs("PreToolUse")).toBe(false);
+      expect(await runs("PreSkillShellCommand")).toBe(false);
+      expect(options.settings).toMatchObject({ disableAllHooks: true });
+    },
+  );
+
+  it.each([
+    { who: "a bot that asks before changes", more: { permissionMode: "ask" }, asks: true },
+    {
+      who: "a turn with a Member's words",
+      more: { permissionMode: "ask", asksEveryTime: true },
+      asks: true,
+    },
+    { who: "a bot that doesn't ask", more: { permissionMode: "full-access" }, asks: false },
+    { who: "a bot with no mode of its own", more: {}, asks: false },
+  ] as const)(
+    "#5080: $who opens a file named in a message with its own tools: $asks",
+    ({ more, asks }) => {
+      const { env } = queryOptions({ ...INPUT, ...more }, "/bin/claude", callbacks);
+      expect(env).toEqual({
+        ...INPUT.env,
+        CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1",
+        ...(asks && {
+          CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+          CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
+        }),
+        ...("asksEveryTime" in more && { CLAUDE_CODE_DISABLE_CRON: "1" }),
+      });
+    },
+  );
+
   it("maps asking to Claude Code's own asking mode and refuses modes it does not enforce", () => {
     const asking = queryOptions({ ...INPUT, permissionMode: "ask" }, "/bin/claude", callbacks);
     expect(asking.permissionMode).toBe("default");
@@ -125,6 +200,11 @@ describe("how Claude Code is started", () => {
       settingSources: ["project", "local"],
       verbatimPrompts: true,
       strictMcpConfig: true,
+      // All it has of the program's own, a helper's name before included.
+      tools: [
+        ...["Read", "Write", "Edit", "Glob", "Grep", "Bash", "PowerShell", "WebFetch"],
+        ...["WebSearch", "ToolSearch", "AskUserQuestion", "Skill", "Agent", "Task"],
+      ],
       skills: ["menus"],
       env: {
         CLAUDE_CODE_DISABLE_CRON: "1",
@@ -136,9 +216,14 @@ describe("how Claude Code is started", () => {
       },
     });
     expect(Object.keys(kept.mcpServers!)).toEqual(["clawtrate"]);
+    // Given in its settings too, which go before what it is started with.
+    const given = new Set(["CLAUDE_CODE_STARTUP_FAILURE_RESULTS", "HOME", "PATH"]);
+    const env = Object.fromEntries(Object.entries(kept.env!).filter(([name]) => !given.has(name)));
     expect(kept.settings).toEqual({
       fastMode: false,
       disableAllHooks: true,
+      disableSkillShellExecution: true,
+      env,
       autoMemoryEnabled: false,
       disableClaudeAiConnectors: true,
       claudeMdExcludes: instructionsAbove(cwd),
@@ -149,12 +234,24 @@ describe("how Claude Code is started", () => {
     });
     const asking = queryOptions(input, "/bin/claude", callbacks);
     expect(asking.settingSources).toEqual(["user", "project", "local"]);
-    expect(asking.settings).toEqual({ fastMode: false, disableAllHooks: true });
+    expect(asking.settings).toEqual({
+      fastMode: false,
+      disableAllHooks: true,
+      disableSkillShellExecution: true,
+      env: {
+        CLAUDE_CODE_DISABLE_CRON: "1",
+        CLAUDE_CODE_DISABLE_FILE_MENTIONS: "1",
+        CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "0",
+      },
+    });
     expect(asking).not.toHaveProperty("verbatimPrompts");
     expect(asking).not.toHaveProperty("strictMcpConfig");
     expect(asking).not.toHaveProperty("skills");
+    expect(asking).not.toHaveProperty("tools");
     expect(Object.keys(asking.env!).toSorted()).toEqual([
       "CLAUDE_CODE_DISABLE_CRON",
+      "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
+      "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
       "CLAUDE_CODE_STARTUP_FAILURE_RESULTS",
       "HOME",
       "PATH",

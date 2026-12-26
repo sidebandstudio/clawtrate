@@ -1,4 +1,4 @@
-- dialog "Engine update":
-  - group "Engine update":
-    - status: Couldn't update the engine. Couldn't reach the update server.
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Couldn't update Clawtrate on Devbox. Couldn't reach the update server.
     - button "Try again"

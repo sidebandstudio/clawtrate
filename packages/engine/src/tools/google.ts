@@ -1,28 +1,48 @@
-// A bot's use of a connected Google account. Each call names the account, and the engine checks
-// this bot's grant for that capability on it at the moment of use, before each request to Google.
-// Every attempt, allowed or refused, goes in the account's access history, which keeps no content;
-// one on an account that isn't connected goes in a history of its own, without what the bot called
-// it. For a bot that asks before changes, a switch that is on is the yes for reading, and a
-// call it has no access for is refused before any card. Nothing here sends mail: `send_gmail`
-// (google-send.ts) asks the person first. A run tried again after a usage limit saves no draft the
-// runs before it saved already, and no run saves again one Gmail never confirmed in it or in those,
-// until the person has spoken since.
+// A bot's use of a connected Google account. Each call is for one account, the one it names or the
+// only one open to the bot for that (`withAccount`), and the engine checks this bot's grant for
+// that capability on it at the moment of use, before each request to Google. Every attempt, allowed
+// or refused, goes in the account's access history, which keeps no content; one on an account that
+// isn't connected goes in a history of its own, without what the bot called it. For a bot that asks
+// before changes, a switch that is on is the yes for reading, and a call it has no access for is
+// refused before any card. Nothing here sends mail: `send_gmail` (google-send.ts) asks the person
+// first. A run tried again after a usage limit saves no draft the runs before it saved already, and
+// no run saves again one Gmail never confirmed in it or in those, until the person has spoken since.
 import { z } from "zod";
 import { KeychainUnavailable, type GoogleUse } from "../connections/accounts.ts";
+import { googleDay, MAX_CALENDAR_READS } from "../connections/log.ts";
+import { RUNS_ELSEWHERE, runsMayUseGoogle } from "../connections/google-models.ts";
 import type { GrantUse } from "../connections/record.ts";
 import {
   draftMessage,
+  GoogleDayUsedUp,
   GoogleRefused,
   MAX_ADDRESSES,
   MAX_EVENTS,
   MAX_MESSAGES,
 } from "../connections/google-api.ts";
+import { ACCOUNT_TOOLS } from "../devices/accounts.ts";
 import type { EngineRecord } from "../record.ts";
 import type { StateView } from "../types.ts";
-import type { ConnectionCapability } from "../wire/frames.ts";
+import type { ConnectionCapability, DraftSave } from "../wire/frames.ts";
+import { ownZone } from "../turns/run-limit.ts";
 import { allFromConnector } from "../turns/speaker.ts";
 import { MAX_TOOL_RESULT_CHARS } from "./limits.ts";
-import { elsewhere, hasAccess, notTheirs, sendGmail, WHERE, wordsMay } from "./google-send.ts";
+import {
+  askable,
+  elsewhere,
+  hasAccess,
+  heldFor,
+  modelRefused,
+  modelRefuses,
+  notTheirs,
+  openFor,
+  readRefused,
+  sendGmail,
+  WHERE,
+  within,
+  wordsMay,
+  written,
+} from "./google-send.ts";
 import {
   askedIn,
   askId,
@@ -67,6 +87,8 @@ const DAY_MS = 86_400_000;
 
 type Why =
   | Exclude<GrantUse, "allow">
+  | "model"
+  | "runs-elsewhere"
   | "changed"
   | "changed-after-draft"
   | "asks"
@@ -83,9 +105,20 @@ class Blocked extends Error {
   }
 }
 
-function refusal(why: Exclude<Why, "off">, ability: Ability, address: string): string {
+/** The account has had the day's calendar reads, so this one never went. */
+class ReadsUsedUp extends Error {}
+
+/** When the day Google counts by ends, on this computer's clock: `3:00 AM`. */
+const nextGoogleDay = (): string =>
+  new Date(googleDay(Date.now()).to)
+    .toLocaleTimeString("en-US", { timeZone: ownZone(), hour: "numeric", minute: "2-digit" })
+    .replace(/\s/gu, " ");
+
+function refusal(why: Exclude<Why, "off" | "model">, ability: Ability, address: string): string {
   const what = ABILITY[ability];
   switch (why) {
+    case "runs-elsewhere":
+      return RUNS_ELSEWHERE;
     case "ask":
       return `The owner set ${address} to ask before you ${what}. Clawtrate can't ask yet, so this was refused.`;
     case "stale":
@@ -136,10 +169,12 @@ const told = (
   ability: Ability,
   named: string,
   began = false,
-): string =>
-  why === "off" || (why === "someone-else" && !began)
+): string => {
+  if (why === "model") return modelRefused(context);
+  return why === "off" || (why === "someone-else" && !began)
     ? usable(context, ability)
     : refusal(why, ability, named);
+};
 
 /**
  * Why the bot may not use the account now, for every word in the call's turn and in the running one,
@@ -153,13 +188,18 @@ function blockedNow(
   connectionId: string,
   began = false,
 ): Why | undefined {
+  if (modelRefuses(context) !== undefined) return "model";
   if (!began && (context.noAccess || !hasAccess(context, connectionId, ability))) return "off";
   // The words before the grant.
   if (!wordsMay(context, connectionId)) return "someone-else";
   // A confirmed disconnect under way stops the account here, as its record does.
   if (use.stopping(connectionId)) return "disconnected";
   const why = context.record.view((s) => s.grantUse(connectionId, context.botId, ability, began));
-  return why === "allow" ? undefined : why;
+  if (why !== "allow") return why;
+  const reads = ability !== "draft";
+  return reads && !context.record.view((state) => runsMayUseGoogle(state, context.botId))
+    ? "runs-elsewhere"
+    : undefined;
 }
 
 /**
@@ -175,6 +215,13 @@ const needsCard = (
     const connector = state.connector(connectionId);
     return allFromConnector(state, taskId, turnId, connector) ? undefined : "asks";
   });
+
+/**
+ * `Tool.mustAsk` of a tool that only reads: on an engine several people use, each read asks,
+ * whatever its bot is set to. Real work asks by the account's own card (`allowedAccounts`).
+ */
+const asksOfSeveral = (_: unknown, { record, work }: ToolContext): boolean =>
+  work !== true && record.view((state) => state.severalPeople());
 
 const connectionOf = ({ record }: ToolContext, address: string) =>
   record.view((state) => {
@@ -245,9 +292,11 @@ async function using(
   const check = () => {
     const why = blockedNow(context, use, ability, connectionId, began);
     if (why !== undefined) throw new Blocked(why);
-    // With no card, what `Tool.allowed` looked at still has to hold.
+    // With no card, what `Tool.allowed` or `Tool.mustAsk` looked at still has to hold.
     const card = context.unasked && needsCard(context, connectionId);
     if (card) throw new Blocked(card);
+    if (ability !== "draft" && context.unheld && asksOfSeveral(undefined, context))
+      throw new Blocked("several-people");
     if (record.view((state) => state.grantSince(connectionId, botId, ability)) !== since)
       throw new Blocked("changed");
     if (ability !== "draft" && connectedAt() !== signedIn) throw new Blocked("connected-again");
@@ -262,6 +311,13 @@ async function using(
       throw error instanceof KeychainUnavailable ? error : new GoogleRefused(-1);
     });
     check();
+    // The bot and this chat are marked before anything is asked of Google, whatever comes back.
+    if (
+      ability === "calendar-read" &&
+      !record.countCalendarRead(connectionId, botId, context.taskId)
+    )
+      throw new ReadsUsedUp();
+    if (ability === "read") record.markGmailRead(botId, context.taskId);
     sent = token;
     return token;
   };
@@ -298,18 +354,22 @@ async function using(
     if (error instanceof Blocked && began && (error.why === "off" || error.why === "ask"))
       error = new Blocked("changed");
     // Once a draft request may have reached Gmail, any hold says a draft may be saved there.
-    if (error instanceof Blocked && ability === "draft" && sent !== undefined)
+    const drafted = ability === "draft" && sent !== undefined;
+    if (error instanceof Blocked && error.why !== "model" && drafted)
       error = new Blocked(
         error.why === "someone-else" ? "someone-else-after-draft" : "changed-after-draft",
       );
     const blocked = error instanceof Blocked;
     finish(
-      blocked && !began
+      (blocked && !began) || error instanceof ReadsUsedUp
         ? { outcome: "blocked", count: 0, itemIds: [], atOnce: true }
         : { outcome: blocked ? "blocked" : "failed", count: 0, itemIds: [] },
     );
     if (error instanceof Blocked) {
-      const maybe = error.why === "changed-after-draft" || error.why === "someone-else-after-draft";
+      const maybe =
+        error.why === "changed-after-draft" ||
+        error.why === "someone-else-after-draft" ||
+        (error.why === "model" && drafted);
       throw new ToolRefusal(
         told(context, error.why, ability, named, began),
         maybe ? { title: to } : {},
@@ -318,6 +378,14 @@ async function using(
     if (error instanceof KeychainUnavailable)
       return refuse(
         `Clawtrate can't read the sign-in for ${named} from the Keychain right now. Try again later, and tell the owner if it keeps failing.`,
+      );
+    if (error instanceof ReadsUsedUp)
+      return refuse(
+        `Your bots have read this calendar ${MAX_CALENDAR_READS} times today, the most Clawtrate allows. They can read it again at ${nextGoogleDay()}.`,
+      );
+    if (error instanceof GoogleDayUsedUp)
+      return refuse(
+        `Google's daily limit for Clawtrate is used up. Your bots can read your calendar again at ${nextGoogleDay()}.`,
       );
     const status = error instanceof GoogleRefused ? error.status : 0;
     // Only a status from 400 to 499 is Gmail's no. Any other end after the request went, a lost
@@ -351,11 +419,8 @@ function fitted<T>(fields: Record<string, unknown>, key: string, items: T[]): st
   return text();
 }
 
-const account = z
-  .string()
-  .min(3)
-  .max(254)
-  .describe("The address of the connected Google account to use.");
+/** The tool server gives every call its account (`withAccount`), so no tool gets one without. */
+const account = z.string().min(3).max(254);
 
 const instant = (value: string | undefined, fallback: number): string | undefined => {
   if (value === undefined) return new Date(fallback).toISOString();
@@ -383,6 +448,7 @@ const readCalendar = (use: GoogleUse) =>
     },
     refusal: refusedFirst(use, "calendar-read"),
     allowed: switchedOn(use, "calendar-read"),
+    mustAsk: asksOfSeveral,
     run({ account: address, event_id, from, to, query, max }, context) {
       const start = instant(from, Date.now());
       const end = start === undefined ? undefined : instant(to, Date.parse(start) + 7 * DAY_MS);
@@ -398,11 +464,11 @@ const readCalendar = (use: GoogleUse) =>
         async (access, named) => {
           const { signal } = context;
           if (event_id !== undefined) {
-            const event = await use.api.event(await access(), event_id, signal);
+            const event = await use.api.event(access, event_id, signal);
             return { text: JSON.stringify({ account: named, event }), count: 1 };
           }
           const range = { from: start!, to: end!, query, max: max ?? MAX_EVENTS };
-          const events = await use.api.events(await access(), range, signal);
+          const events = await use.api.events(access, range, signal);
           return { text: fitted({ account: named }, "events", events), count: events.length };
         },
         invalid,
@@ -438,6 +504,7 @@ const readGmail = (use: GoogleUse) =>
     },
     refusal: refusedFirst(use, "read"),
     allowed: switchedOn(use, "read"),
+    mustAsk: asksOfSeveral,
     run({ account: address, message_id, query, max }, context) {
       return using(context, use, "read", address, async (access, named) => {
         const { signal } = context;
@@ -482,6 +549,34 @@ interface DraftWords {
   body: string;
 }
 
+/** The draft as its card shows it and as it is saved: nothing in it that is never drawn (`written`). */
+function draftOf(from: string, input: DraftWords): DraftSave {
+  const { bcc: _none, ...draft } = written(from, input);
+  return draft;
+}
+
+/** What is wrong with a draft's own words; undefined for one that can be saved. */
+const cantSave = (input: DraftWords): string | undefined =>
+  draftMessage(draftOf(input.account, input)) === undefined
+    ? `Each address must be a plain address, such as name@example.com, with at most ${MAX_ADDRESSES} in To and Cc together.`
+    : undefined;
+
+/**
+ * The draft a call of `tool` would save, for its card, with the account it would be on by the
+ * engine's own id and address; undefined for another tool, or an account the engine doesn't know.
+ */
+export function draftAsked(
+  state: StateView,
+  tool: string,
+  input: Record<string, unknown>,
+): { draft: DraftSave; connectionId: string } | undefined {
+  if (tool !== DRAFT_TOOL) return undefined;
+  const words = input as unknown as DraftWords;
+  const found = state.connectionFor(words.account.trim());
+  const connection = found && state.connection(found.id);
+  return connection && { draft: draftOf(connection.address, words), connectionId: connection.id };
+}
+
 /** The id Gmail's answer to the draft that went under `id` is kept by: a yes or a no. */
 const answerId = (id: string) => `${id}:answer`;
 
@@ -506,8 +601,9 @@ function saveDraft(use: GoogleUse) {
    * The account the call names, and what makes two drafts of the task the same one: the account,
    * To, Cc, the subject and the text, to the character and in order.
    */
-  const wordsOf = (context: ToolContext, { account, to, cc = [], subject, body }: DraftWords) => {
-    const connection = connectionOf(context, account);
+  const wordsOf = (context: ToolContext, input: DraftWords) => {
+    const connection = connectionOf(context, input.account);
+    const { to, cc, subject, body } = draftOf(input.account, input);
     const same = [connection?.id, to, cc, subject, body];
     return { connection, same, key: JSON.stringify([context.taskId, same]) };
   };
@@ -547,7 +643,7 @@ function saveDraft(use: GoogleUse) {
       subject: z.string().max(300).describe("The subject."),
       body: z.string().max(20_000).describe("The text of the message."),
     },
-    refusal: refusedFirst(use, "draft"),
+    refusal: (input, context) => cantSave(input) ?? refusedFirst(use, "draft")(input, context),
     // While the same draft is still with Gmail nothing is known yet, so the call is asked about.
     doneBefore(input, context) {
       const { connection, same, key } = wordsOf(context, input);
@@ -559,12 +655,9 @@ function saveDraft(use: GoogleUse) {
       );
     },
     async run(input, context) {
-      const { account: address, to, cc, subject, body } = input;
-      const raw = draftMessage({ to, cc, subject, body });
-      const invalid =
-        raw === undefined
-          ? "Each address must be a plain address, such as name@example.com."
-          : undefined;
+      const { account: address, to, cc } = input;
+      const raw = draftMessage(draftOf(address, input));
+      const invalid = cantSave(input);
       const title = draftedTo([...to, ...(cc ?? [])]);
       const done = (named: string) =>
         `Saved a draft on ${named}. It is not sent. The owner can review and send it in Gmail.`;
@@ -617,19 +710,47 @@ function saveDraft(use: GoogleUse) {
   });
 }
 
-/** Each tool that uses a connected account, by its name, with what it uses the account for. */
-export const ACCOUNT_TOOLS: Readonly<Record<string, ConnectionCapability>> = {
-  read_calendar: "calendar-read",
-  read_gmail: "read",
-  [DRAFT_TOOL]: "draft",
-  send_gmail: "send",
-};
+/** What a call of the tool uses an account for; undefined for any other tool. */
+export const usedFor = (tool: string): Ability | "send" | undefined =>
+  Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
+
+/**
+ * A call's input with the account it is for. A call may leave the account out: with one open to the
+ * bot for this that its words may use, it is for that one, settled here before any card and never
+ * another later. With several the bot is asked to name one, and with none it is told so. Where none
+ * is open or its words may use none, a single one the bot has access to is still the one meant: the
+ * tool then says why not, and never which. On a model that may use no account, that is said first,
+ * before any is looked for or named.
+ */
+export function withAccount(
+  tool: string,
+  input: Record<string, unknown>,
+  context: ToolContext,
+): Record<string, unknown> {
+  const capability = usedFor(tool);
+  const closed = capability === undefined ? undefined : modelRefuses(context);
+  if (closed !== undefined) {
+    refusedAccess(context.record, context.botId, tool, input);
+    return refuse(closed);
+  }
+  if (capability === undefined || input.account !== undefined) return input;
+  const { held, theirs, usable: open } = within(context, capability);
+  const meant = [open, theirs, held].find((accounts) => accounts.length > 0) ?? [];
+  // First, as a card says the first text a call has.
+  if (meant.length === 1) return { account: meant[0]!.address, ...input };
+  // Asked which of several, it was refused none of them.
+  if (open.length === 0 || readRefused(context) !== undefined)
+    refusedAccess(context.record, context.botId, tool, input);
+  return refuse(capability === "send" ? askable(context) : usable(context, capability));
+}
 
 /**
  * A row in the access history of the account a call of `tool` names, for a call refused before it
  * began, by the bot's rules or before its card: the bot, what the call would use the account for,
  * and `blocked`, never anything the call holds. One that names no account the engine knows goes in
- * the history of those. A call of another tool has none to go in.
+ * the history of those. One that left the account out was a try on each account open to the bot for
+ * this, else on each it has access to, else on each one connected. A call of another tool has none
+ * to go in.
  */
 export function refusedAccess(
   record: EngineRecord,
@@ -637,14 +758,27 @@ export function refusedAccess(
   tool: string,
   input: unknown,
 ): void {
-  const capability = Object.hasOwn(ACCOUNT_TOOLS, tool) ? ACCOUNT_TOOLS[tool] : undefined;
+  const capability = usedFor(tool);
   const named = typeof input === "object" && input !== null ? Reflect.get(input, "account") : null;
-  if (capability === undefined || typeof named !== "string") return;
-  const found = record.view((state) => state.connectionFor(named.trim()));
+  if (capability === undefined || (typeof named !== "string" && named !== undefined)) return;
+  const tried = (): readonly { id: string }[] => {
+    if (named !== undefined) {
+      const found = record.view((state) => state.connectionFor(named.trim()));
+      return found ? [found] : [];
+    }
+    const open = openFor({ record, botId }, capability);
+    if (open.length > 0) return open;
+    const held = heldFor({ record, botId }, capability);
+    if (held.length > 0) return held;
+    return record.view((state) => state.connections()).filter((each) => each.state === "connected");
+  };
   try {
-    if (!found) return record.logUnknownAccount(botId, capability);
-    const finish = record.beginConnectionAccess({ connectionId: found.id, botId, capability });
-    finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
+    const accounts = tried();
+    if (accounts.length === 0) return record.logUnknownAccount(botId, capability);
+    for (const { id } of accounts) {
+      const finish = record.beginConnectionAccess({ connectionId: id, botId, capability });
+      finish({ outcome: "blocked", count: 0, itemIds: [], atOnce: true });
+    }
   } catch {
     // A bot removed meanwhile has no row to keep. The call is refused all the same.
   }
@@ -654,20 +788,27 @@ export function refusedAccess(
 const usesIt = (context: ToolContext, connectionId: string, capability: ConnectionCapability) =>
   hasAccess(context, connectionId, capability) && wordsMay(context, connectionId);
 
+/** The account as the bot is told of it: a call may leave it out (`withAccount`). */
+const offered = account
+  .optional()
+  .describe(
+    "The address of the connected Google account to use. Leave it out unless the person named one " +
+      "or you were told which to choose from: the account open to you is found for you. Never guess it.",
+  );
+
 /**
  * The tool, held to what its turn read (`turn-reads.ts`). An address the engine doesn't know, one
  * the bot has no access to and one these words may not use are refused by the tool itself.
  */
 const heldToReads = (tool: Tool, capability: ConnectionCapability): Tool => ({
   ...tool,
+  input: { ...tool.input, account: offered },
   ...(tool.refusal && {
     refusal(input, context) {
       const found = connectionOf(context, (input as { account: string }).account);
       if (found !== undefined && usesIt(context, found.id, capability)) {
-        const use = context.turnReads?.use(context);
-        if (use !== undefined && "refused" in use) return use.refused;
-        // Only looked at: nothing is used yet.
-        use?.end(false);
+        const refused = readRefused(context);
+        if (refused !== undefined) return refused;
       }
       return tool.refusal!(input, context);
     },

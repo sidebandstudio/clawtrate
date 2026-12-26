@@ -2,6 +2,7 @@
 - region "About you":
   - button "Back to General": General
   - heading "About you" [level=3]
+  - button "Add fact"
   - paragraph: Shared with every bot that uses your profile.
   - list:
     - listitem:
@@ -14,6 +15,6 @@
       - text: You · Fri
       - button "Edit"
       - button "Forget"
-  - button "Add something about you": Add
+  - paragraph: A detail meant for just one bot belongs in its own memory.
   - status
 - status

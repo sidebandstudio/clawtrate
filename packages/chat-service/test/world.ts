@@ -24,20 +24,23 @@ export const FACE = {
 };
 export const APP = "900000000000000001";
 export const TEAM = "T0TEAM";
+export const TEAM_NAME = "Canary Team";
 export const ANA = "U0ANA";
 
 export async function createWorld({
   origin = ORIGIN,
+  reads,
   ...more
-}: { listenerKey?: string; origin?: string } = {}) {
+}: { listenerKey?: string; origin?: string; reads?: true } = {}) {
   const folder = mkdtempSync(join(tmpdir(), "chat-service-"));
   const discord = createDiscordStandIn();
   const slack = createSlackStandIn(discord.fetch);
   const lines: string[] = [];
   let shift = 0;
+  let still: number | undefined;
   // Each look at the clock is a millisecond after the one before, as on a slow machine, so what two
   // of them decide between comes out the same on every one.
-  const now = () => Date.now() + (shift += 1);
+  const now = () => (still ?? Date.now()) + (shift += 1);
   let host: NodeHost;
   const start = async (seal = 7) => {
     host = await startNodeHost({
@@ -49,6 +52,7 @@ export async function createWorld({
           clientId: "stand-in-client",
           clientSecret: "stand-in-client-secret",
           signingSecret: SIGNING_SECRET,
+          ...(reads && { reads }),
         },
         discord: {
           applicationId: APP,
@@ -60,6 +64,7 @@ export async function createWorld({
       fetch: slack.fetch,
       now,
       log: (line) => lines.push(line),
+      pressMs: () => world.pressMs,
     });
   };
   await start();
@@ -68,12 +73,25 @@ export async function createWorld({
   let stamp = 1_700_000_000;
 
   const world = {
+    /** How long a press waits for its engine, in place of the real time. */
+    pressMs: undefined as number | undefined,
     slack,
     discord,
     lines,
     now,
     /** Moves the clock; nothing waits. */
     pass: (ms: number) => void (shift += ms),
+    /** From now on only `pass` moves it, so what a slow machine takes for a step doesn't count. */
+    still: () => void (still = Date.now()),
+    /** What the store has of the questions that wait for their computer. */
+    waiting: (): Record<string, unknown>[] =>
+      host
+        .inRooms()
+        .split("\n")
+        .flatMap((row) => {
+          const { key, value } = JSON.parse(row || "{}") as { key?: string; value: string };
+          return key === "held" ? (JSON.parse(value) as Record<string, unknown>[]) : [];
+        }),
     get host() {
       return host;
     },
@@ -95,7 +113,7 @@ export async function createWorld({
       return made;
     },
     /** A person in Slack says yes: what Slack sends their browser back with. */
-    approve(user = ANA, team = TEAM, name = "Team", token = `xoxb-${team}`) {
+    approve(user = ANA, team = TEAM, name = TEAM_NAME, token = `xoxb-${team}`) {
       const code = `slack-code-${slack.codes.size}-${Math.random().toString(36).slice(2)}`;
       slack.codes.set(code, { team, name, user, token });
       return code;

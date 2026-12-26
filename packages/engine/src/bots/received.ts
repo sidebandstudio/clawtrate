@@ -1,8 +1,9 @@
-// The files another bot sent with a message, as the bot that got them has them: a copy of each in
-// `received/` in its own folder. A copy never takes the place of a file: a name that is taken gets
-// a number. The names an agent's program reads as a bot's instructions count as taken, always.
+// The files another bot sent with a message, or a person sent to a bot on another machine, as the
+// bot that got them has them: a copy of each in `received/` in its own folder. A copy never takes
+// the place of a file: a name that is taken gets a number. The names an agent's program reads as a
+// bot's instructions count as taken, always.
 import { constants, copyFileSync, existsSync, linkSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fitName, nameParts, safeFileName } from "../safe-file-name.ts";
 import {
   codeOf,
@@ -13,6 +14,7 @@ import {
   readSteadyBytes,
   seeFolder,
   walk,
+  writeNewFile,
 } from "./files.ts";
 import { foldedName } from "./references.ts";
 
@@ -45,13 +47,13 @@ export function receivedName(name: string, n: number): string | undefined {
   return fitName(stem, ` (${n})${ending}`);
 }
 
-/** A file to be put in a bot's `received/`: its bytes are at `from`, on this computer. */
+/** A file to be put in a bot's `received/`: its bytes are at `from`, or what `from` gives. */
 export interface ReceivedFile {
   readonly id: string;
   readonly name: string;
   readonly hash: string;
   readonly size: number;
-  readonly from: string;
+  readonly from: string | (() => Uint8Array);
   /** The name its copy was given before, when it was. */
   readonly placed?: string | undefined;
 }
@@ -101,7 +103,13 @@ export function receiveFiles(
   const place = (file: ReceivedFile): string => {
     const temp = tempOf(file);
     try {
-      copyFileSync(file.from, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      if (typeof file.from === "string") {
+        copyFileSync(file.from, temp, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE);
+      } else {
+        const bytes = file.from();
+        confirmFolders(folders);
+        writeNewFile(received, basename(temp), bytes);
+      }
       for (let n = 1; ; n += 1) {
         const name = receivedName(file.name, n);
         if (name === undefined || entryAt(join(received, name)) !== undefined) continue;

@@ -11,6 +11,7 @@ import {
   SERVICE_UNINSTALL_SCRIPT,
   STATUS_SCRIPT,
   TUNNEL_OFF_SCRIPT,
+  TUNNEL_RECORD_LIMIT,
 } from "./scripts.ts";
 import type { Lingering, RemoveResult, RemoveStep, StopSignal, Transport } from "./transport.ts";
 
@@ -30,7 +31,8 @@ export async function remove(
   if (box === null) return { state: "bad-name" };
   const call = callOptions(REMOVE_TIMEOUT_MS, options.signal);
   // First, while the engine still runs to take its entry off Tailscale. What the engine says is not
-  // read: one with no entry, or none running, is fine. `ssh`'s own failure means the box wasn't
+  // read: what it could not remove, and an add Tailscale may still finish, stay in its record, which
+  // the last script reads once the engine is stopped. `ssh`'s own failure means the box wasn't
   // reached: nothing more is tried.
   const first = await box.run(scriptCommand(TUNNEL_OFF_SCRIPT, []), call);
   if (isWhole(first) && first.code === SSH_FAILED) return { state: "remove-failed", at: "reach" };
@@ -65,13 +67,53 @@ export async function remove(
 }
 
 /**
+ * The commands that remove, by hand, each entry the engine's record holds once it is stopped: what
+ * `tunnel off` could not remove, or an add Tailscale may still finish. A record read as the engine
+ * reads it (`readTunnelRecord`): one that is too long or can't be understood holds nothing, and so
+ * does an entry that isn't whole. Each port once, in the record's order.
+ */
+export function tailscaleOffCommands(record: string | undefined): string[] {
+  if (record === undefined || record.length > TUNNEL_RECORD_LIMIT) return [];
+  let added: unknown;
+  try {
+    added = (JSON.parse(record) as { added?: unknown } | null)?.added;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(added)) return [];
+  const ports = added.filter(isAdded).map((each) => each.httpsPort);
+  return [...new Set(ports)].map(tailscaleOffCommandFor);
+}
+
+/** The engine's `removeCommand`: removes the entry at the root of `httpsPort`, and nothing else. */
+export const tailscaleOffCommandFor = (httpsPort: number): string =>
+  `tailscale serve --https=${httpsPort} --set-path=/ off`;
+
+/** An entry of the engine's record, as the engine's `isAdded` takes one. */
+function isAdded(value: unknown): value is { httpsPort: number } {
+  const { httpsPort, target, confirmed, writtenAt } = (value ?? {}) as Record<string, unknown>;
+  return (
+    Number.isInteger(httpsPort) &&
+    (httpsPort as number) > 0 &&
+    (httpsPort as number) <= 65_535 &&
+    typeof target === "string" &&
+    target.length <= 200 &&
+    typeof confirmed === "boolean" &&
+    typeof writtenAt === "number"
+  );
+}
+
+/**
  * `removed`, with lingering as the script read it: null where it read none (a Mac). An answer other
  * than its three words is `unknown`, and so is `on` with a user that fails the user pattern, since
  * no line can be built for it: `on` is said only with its `lingerOffCommand`.
  */
 function removedWith(lines: Map<string, string>): RemoveResult {
+  const commands = tailscaleOffCommands(lines.get("tunnel"));
+  const left = commands.length === 0 ? {} : { tailscaleOffCommands: commands };
   const said = lines.get("linger");
-  if (said === undefined) return { state: "removed", lingering: null, lingerOffCommand: null };
+  if (said === undefined)
+    return { state: "removed", lingering: null, lingerOffCommand: null, ...left };
   const user = lines.get("user") ?? "";
   const lingering: Lingering =
     said === "off" ? "off" : said === "on" && USER_PATTERN.test(user) ? "on" : "unknown";
@@ -79,5 +121,6 @@ function removedWith(lines: Map<string, string>): RemoveResult {
     state: "removed",
     lingering,
     lingerOffCommand: lingering === "on" ? lingerOffCommandFor(user) : null,
+    ...left,
   };
 }

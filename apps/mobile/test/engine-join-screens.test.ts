@@ -256,7 +256,7 @@ describe("joining an engine, on screen", () => {
       expect.arrayContaining([
         "Your agents, orchestrated.",
         "Connect to your computer",
-        "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
+        "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone or computer.",
         "Made-up bots to look around with. Nothing to connect.",
       ]),
     );

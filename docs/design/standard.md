@@ -19,6 +19,10 @@ The one list every screen is built and checked against, on the desktop and the i
 10. A row of settings or of a picker that opens a page ends in a chevron. A tile, and a row in a list of things (bots, tasks, files, results), do not. An action is a word on a button. Words that unfold more in place carry a small chevron that turns, and no fill.
 11. A button's wrapped label is centred.
 
+## Fields
+
+27. A field of a form has rounded corners (`--radius-md`), and a button is a pill, so what is typed in never looks like what is pressed. A search field, the message box, the small number and choice fields in a Settings row, a name changed in place, and an answer or note written on a card or a page keep their own shape.
+
 ## Cards and rows
 
 12. A page of settings is cards, and so are its sub-pages. A row is a name, at most one grey line, and its value or state at the right. A state that can be well or unwell (connected, signed in, running) is a dot and words. A plain value is words. A switch is its own state. A state that needs a sentence is the row's grey line.

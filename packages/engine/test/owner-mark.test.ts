@@ -165,7 +165,7 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
     const record = testRecord(path);
     const db = new DatabaseSync(path);
     onTestFinished(() => db.close());
-    addPerson(db, "sam");
+    // Sam joins after the computer below is marked.
     const token = addDevice(record, db, "sam", ["read", "operate", "manage"]);
     const s = await server(undefined, record);
     expect(await ask(s.me, "call", "device.owner.ask")).toEqual({
@@ -179,6 +179,7 @@ describe("#4146: a device asks to be marked as the owner's own", () => {
     expect(await ask(mac.peer, "call", "device.owner.ask")).toEqual({
       refused: MARK_WORDS.notMarkable,
     });
+    addPerson(db, "sam");
     const sams = await connect(s.port);
     sams.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
     expect(await sams.next()).toMatchObject({ t: "welcome" });
@@ -360,6 +361,40 @@ describe("#4146: a device and its own mark", () => {
     expect(await ask(s.me, "call", "device.owner.drop")).toEqual({
       refused: MARK_WORDS.onlyDevice,
     });
+  });
+
+  it("#4146: a device that manages the others is told which are marked, and takes that back, and never gives a mark", async () => {
+    const s = await server();
+    const mac = await device(s.port, s.me);
+    const laptop = await device(s.port, s.me, "Laptop");
+    const seen = async (peer: Peer) => {
+      const rows = (await ask(peer, "read", "devices.list")).value as unknown as Frame[];
+      return rows.filter((row) => "mayUnmark" in row).map(({ id }) => id);
+    };
+    const unmark = (peer: Peer, payload: Frame) =>
+      ask(peer, "call", "device.owner.unmark", payload);
+    expect(await seen(laptop.peer)).toEqual([]);
+    for (const each of [mac, laptop]) await markOwn(s.me, each.peer, each.id);
+    // Its own mark is told and taken back apart; and an app from before is told nothing it would draw.
+    expect(await seen(laptop.peer)).toEqual([mac.id]);
+    expect(await seen(mac.peer)).toEqual([laptop.id]);
+    expect(await seen(s.me)).toEqual([]);
+    expect(JSON.stringify(await ask(laptop.peer, "read", "devices.list"))).not.toContain(
+      "ownerDevice",
+    );
+    // Exactly one device, and one that is there.
+    for (const payload of [
+      {},
+      { deviceId: "device-none" },
+      { deviceId: mac.id, ownerDevice: true },
+      { deviceId: mac.id, code: "ABCD2345" },
+    ])
+      expect(await unmark(laptop.peer, payload)).toEqual({ refused: "No such device." });
+    expect(await own(mac.peer)).toEqual({ value: { mine: true } });
+    expect(await unmark(laptop.peer, { deviceId: mac.id })).toEqual({ value: null });
+    expect(await own(mac.peer)).toMatchObject({ value: { mine: false } });
+    expect(await own(laptop.peer)).toEqual({ value: { mine: true } });
+    expect(await seen(laptop.peer)).toEqual([]);
   });
 
   it("#4146: a mark from the app needs the code that device shows", async () => {
@@ -560,6 +595,7 @@ async function standalone(terminal: () => Promise<TerminalWay> = async () => "ye
     control: { platform: process.platform, terminal: { folder, owner: me } },
     log: (line) => void lines.push(line),
     markTerminal: terminal,
+    people: true,
   });
   onTestFinished(() => started.close());
   /** `pair --here --json` as the person, for a device to join with. */
@@ -606,7 +642,7 @@ async function standalone(terminal: () => Promise<TerminalWay> = async () => "ye
     ((await ask(app, "read", "devices.list")).value as unknown as Frame[]).find(
       (each) => each.ownerDevice === true,
     )?.name;
-  return { folder, home, lines, port: started.port, joined, mine, marked };
+  return { folder, home, lines, port: started.port, app, joined, mine, marked };
 }
 
 /** A stand-in for `pair --mine`'s end of the talk: each answer in turn, and what it was told. */
@@ -635,6 +671,40 @@ const isMarked = async (by: Peer, id: string) =>
   ((await ask(by, "read", "devices.list")).value as unknown as Frame[]).find(
     (each) => each.id === id,
   )?.ownerDevice === true;
+
+it("#3617: pair says that its device will wait to be marked, and makes no code where none can be", async () => {
+  const e = await standalone(async () => "unconfirmable");
+  const pair = async (...argv: string[]) => {
+    let text = "";
+    const stdout = new Writable({ write: (chunk, _, done) => done(void (text += String(chunk))) });
+    const { platform } = process;
+    await runPair({ argv: ["--home", e.home, ...argv], personHome: e.home, platform, stdout });
+    return JSON.parse(text) as Frame;
+  };
+  const phones = ["--host", "studio.example.invalid", "--json"];
+  expect(await pair(...phones)).not.toHaveProperty("waitsForMark");
+  const invite = await ask(e.app, "call", "person.invite", {
+    name: "Sam",
+    role: "member",
+    host: null,
+  });
+  const sam = await connect(e.port);
+  const code = { code: invite.value!.code, name: "Sam's phone" };
+  sam.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: code });
+  expect(await sam.next()).toMatchObject({ t: "welcome" });
+  // The owner's app is open there, and takes a code itself.
+  expect(await pair(...phones)).toMatchObject({ waitsForMark: true });
+  e.app.socket.close();
+  await e.app.closed;
+  await vi.waitFor(() =>
+    expect(pair(...phones)).rejects.toMatchObject({
+      reason: "mark-unconfirmable",
+      message: `${MARK_WORDS.unconfirmable} No code was made.`,
+    }),
+  );
+  // One for this computer itself, as an app that comes in over SSH uses, is still made.
+  expect(await pair("--here", "--json")).toMatchObject({ code: expect.any(String) });
+});
 
 describe("#4146: at the yes in the Terminal", () => {
   it("#4146: nothing is marked when pair has gone by the time sudo has answered", async () => {
@@ -737,6 +807,8 @@ describe("#4146: at the yes in the Terminal", () => {
           tunnel: () => undefined,
           tunnelHost: async () => undefined,
           lan: () => undefined,
+          codeWaits: () => false,
+          codeInstead: async () => undefined,
           noKey: () => undefined,
           async markFromTerminal(talk) {
             await talk.hear(60_000);
@@ -955,7 +1027,10 @@ describe("#4146: pair --mine in the administrator's Terminal", () => {
         () => undefined,
         (error: Error) => error.message,
       );
-    expect(await run(["--mine"], 501)).toBe(MARK_WORDS.needsSudo);
+    expect(await run(["--mine"], 501)).toBe(MARK_WORDS.needsSudo("clawtrate-engine"));
+    expect(MARK_WORDS.needsSudo("~/.local/bin/clawtrate-engine")).toContain(
+      "sudo ~/.local/bin/clawtrate-engine pair --mine",
+    );
     expect(await run(["--mine"], 0, "linux")).toBe(MARK_WORDS.unavailable);
     for (const more of [["--here"], ["--lan"], ["--json"], ["--host", "a.example"]])
       expect(await run(["--mine", ...more], 0)).toBe(MARK_WORDS.mineAlone);

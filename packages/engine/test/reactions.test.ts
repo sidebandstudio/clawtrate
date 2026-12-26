@@ -1,3 +1,4 @@
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -10,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
-import { startEngine, type EngineRecord } from "../src/index.ts";
+import { ENGINE_PROTOCOL, startEngine, type EngineRecord } from "../src/index.ts";
 import {
   isReaction,
   MAX_MESSAGE_REACTIONS,
@@ -20,6 +21,8 @@ import {
 } from "../src/wire/frames.ts";
 import { COMMAND_SCOPES } from "../src/wire/scopes.ts";
 import {
+  addDevice,
+  addPerson,
   BEFORE_KEPT_COMMANDS,
   createTask,
   recordPath,
@@ -27,7 +30,7 @@ import {
   taskIdOf,
   testRecord,
 } from "./helpers.ts";
-import { manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
+import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
 let n = 0;
 const react = (record: EngineRecord, messageId: string, emoji: unknown, remove?: unknown) =>
@@ -173,8 +176,24 @@ async function command(peer: Peer, kind: string, payload: Frame): Promise<Frame>
   return until(peer, (frame) => frame.t === "result" && frame.id === id);
 }
 
+/** A record in `home` with a Member called wren, and the token of their device. */
+function withWren(home: string): string {
+  mkdirSync(home, { mode: 0o700 });
+  const path = join(home, "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  addPerson(db, "wren");
+  const token = addDevice(record, db, "wren", ["read", "operate"]);
+  db.close();
+  record.close();
+  return token;
+}
+
 describe("the bot and a reaction", () => {
-  it("is never told of one: not in its session, its turn, its note or read_task", async () => {
+  it.each([
+    ["is never told of one: not in its session, its turn, its note or read_task", false],
+    ["#3617: is told of none with a team either, nor of who gave one", true],
+  ])("%s", async (_, team) => {
     const agent = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Got it"] }], []] });
     const opened: OpenSessionInput[] = [];
     const given: TurnInput[] = [];
@@ -194,8 +213,10 @@ describe("the bot and a reaction", () => {
         };
       },
     };
+    const home = join(tempDir("engine-told-"), "home");
+    const credential = team ? withWren(home) : undefined;
     const started = await startEngine({
-      home: join(tempDir("engine-told-"), "home"),
+      home,
       ownerSecret: SECRET,
       agents: new Map([["codex", adapter]]),
       env: {},
@@ -237,6 +258,15 @@ describe("the bot and a reaction", () => {
         ok: true,
       });
     }
+    if (credential !== undefined) {
+      const wren = await connect(started.port);
+      wren.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
+      await until(wren, (frame) => frame.t === "welcome");
+      const messageId = messages[1]!.id;
+      expect(await command(wren, "message.react", { messageId, emoji: "🦊" })).toMatchObject({
+        ok: true,
+      });
+    }
     await command(peer, "message.send", { taskId, text: "Again" });
     await vi.waitFor(() => expect(given).toHaveLength(2));
     const server = opened[0]?.toolServer;
@@ -251,6 +281,6 @@ describe("the bot and a reaction", () => {
     const told = JSON.stringify({ opened, given, read });
     expect(told).toContain("Hello");
     expect(told).toContain("Got it");
-    for (const word of ["🦊", "🎉", "reaction"]) expect(told).not.toContain(word);
+    for (const word of ["🦊", "🎉", "reaction", "wren"]) expect(told).not.toContain(word);
   });
 });

@@ -160,6 +160,8 @@ export function engineClient(
     shownComputer,
     // The approval card lists the files a bot asks to send another bot.
     showsFiles: true,
+    // The approval card shows the whole draft a bot asks to save in Gmail.
+    showsDrafts: true,
     // A computer's page shows the code that marks this iPhone as the owner's own (`own-mark.ts`).
     showsMarkCode: true,
     // A message pressed behind one still sending shows at once as waiting (#4719).
@@ -168,6 +170,11 @@ export function engineClient(
     here: false,
     // Only to say that something waits: its card is answered on the computer for now (#4898).
     showsServiceWaits: true,
+    // Keep recently visited chats ready for instant reopening via incremental `after` follow.
+    cacheClosedTasks: 16,
+    // A connection that dies but looks open, after a network change, is let go and dialled again
+    // instead of waiting for its close; a message cut off by it goes again then (#5864).
+    liveness: true,
   });
   // A saved address can come to point at another machine. Never publish its welcome
   // to the session, even if it accepts the same device credential.
@@ -283,7 +290,6 @@ export function noEngine(): { client: PhoneClient; session: BridgeSession } {
   const session: BridgeSession = {
     apply: refuseRead,
     openTasks: () => new Set(),
-    computerViewer: () => null,
     dispose: () => {},
   };
   return { client, session };

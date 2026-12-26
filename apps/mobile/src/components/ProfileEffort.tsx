@@ -24,6 +24,7 @@ export function ProfileEffort({
   shown,
   model,
   effort,
+  shownEffort,
   value,
   levels,
   retry,
@@ -35,6 +36,8 @@ export function ProfileEffort({
   shown: ShownStamp;
   model: ModelRef;
   effort: string | null;
+  /** The bot's own effort this menu was read from, null for none: the engine holds a choice to it. */
+  shownEffort: string | null;
   value: string;
   levels: Read<readonly string[]>;
   retry: () => void;
@@ -76,6 +79,7 @@ export function ProfileEffort({
         provider: model.provider,
         model: model.model,
         effort: level,
+        shownEffort,
         stamp: editStamp(state, shown),
       });
       setSave({ busy: false, problem: null });

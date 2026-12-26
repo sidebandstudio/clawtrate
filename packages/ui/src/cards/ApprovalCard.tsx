@@ -7,6 +7,7 @@ import {
   allowedActionOf,
   ALWAYS_ANY_SITE,
   decisionRefusal,
+  type AllowedAction,
   type ApprovalCard as Approval,
   type ApprovalDecision,
 } from "@clawtrate/core";
@@ -18,7 +19,7 @@ import {
   approvalView,
   decisionPhase,
   expiryLine,
-  ownerAllows,
+  whoAllows,
   resolvedView,
   sendableDecisions,
   type ApprovalView,
@@ -32,14 +33,18 @@ import {
   WarningIcon,
   type RawContent,
 } from "./parts.tsx";
+import { SaveDraftCardView, DraftLetter } from "./SaveDraftCard.tsx";
+import { MAIL_TITLES, mailLineForOthers } from "./mail-words.ts";
 import { MailCardView } from "./MailCard.tsx";
 import { MessageFiles } from "./MessageFiles.tsx";
 import { settlingRaw } from "./raw.ts";
 import { copyWhat } from "./raw-format.ts";
 import { allowedOn, availableMac, engineMachine, machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
-import { macAsk } from "../needs-you/words.ts";
+import { aboutItsMac, macAsk } from "../needs-you/words.ts";
+import { unmarkedAllowWords } from "../others-chat-words.ts";
 import { alwaysAllowedLine } from "../bots/rule-words.ts";
+import { useClawtrateSelector } from "../bridge.tsx";
 import { requestBotSettings } from "../bots/settings-request.ts";
 
 /**
@@ -225,7 +230,7 @@ function macResult(
   machine: string,
   checking: boolean,
   /** The engine's own computer, as its access is named: "PC" on Windows (`ownComputer`). */
-  kind = "Mac",
+  kind: "Mac" | "PC",
 ): string | null {
   if (card.action?.computer !== "consent") return null;
   const { macAccess, reinstallFor } = card.action;
@@ -246,12 +251,27 @@ function macResult(
   return card.decision === "allow-always" ? allowed : `${allowed} for this task`;
 }
 
+/** The card with the bot's Mac named as this device knows it (`macAsk`). */
+const named = (card: Approval, on: string | undefined): Approval =>
+  card.plugin?.title && aboutItsMac(card)
+    ? { ...card, plugin: { ...card.plugin, title: macAsk(card.plugin.title, on) } }
+    : card;
+
+/** What the bot now does without asking, with the computer it counts on when that is another. */
+function AlwaysAllowed({ name, action }: { name: string; action: AllowedAction }) {
+  const computer = useClawtrateSelector(
+    ({ workMachines }) => workMachines?.find((each) => each.id === action.on)?.name,
+  );
+  return <>{alwaysAllowedLine(name, action, computer)}</>;
+}
+
 export function ApprovalCardView({ card, domId }: { card: Approval; domId: string }) {
   const env = useCardEnv();
   const run = env.runOf(card.runId);
   const on =
     (card.action?.macControl && availableMac(env.connection)) || engineMachine(env.connection);
-  const view = approvalView(card, env.bots, env.bot, on);
+  const own = env.connection.ownComputer === "windows" ? "PC" : "Mac";
+  const view = approvalView(named(card, allowedOn(env.connection)), env.bots, env.bot, on, own);
   const section = useRef<HTMLElement>(null);
   const resolvedLine = useRef<HTMLElement>(null);
   const focusInside = useRef(false);
@@ -308,6 +328,47 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
       />
     );
 
+  // An email from someone else's account: how it ended, and that its person was asked.
+  if (card.mailState && card.status !== "pending")
+    return (
+      <section
+        className="card request"
+        data-kind="approval"
+        data-state={card.mailState}
+        data-testid="mail-card"
+        id={domId}
+        aria-labelledby={`${domId}-title`}
+        {...track}
+      >
+        <header className="request-head">
+          <h2 className="request-title" id={`${domId}-title`}>
+            {MAIL_TITLES[card.mailState]}
+          </h2>
+        </header>
+        <p
+          className="request-summary mail-line"
+          role="status"
+          tabIndex={-1}
+          ref={(node) => {
+            resolvedLine.current = node;
+          }}
+        >
+          {mailLineForOthers(card.plugin?.title ?? "", card.mailState)}
+        </p>
+      </section>
+    );
+
+  if (card.draft && card.status === "pending")
+    return (
+      <SaveDraftCardView
+        card={card}
+        draft={card.draft}
+        domId={domId}
+        section={section}
+        track={track}
+      />
+    );
+
   if (card.action?.computer) {
     const mac = availableMac(env.connection);
     const remote = !env.connection.scopes.includes("owner") ? mac : undefined;
@@ -317,7 +378,6 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
     const machine = mac ?? machineName(env.connection);
     if (card.status !== "pending") {
       const checking = env.connected && (run?.state === "running" || run?.state === "waiting");
-      const own = env.connection.ownComputer === "windows" ? "PC" : "Mac";
       const result = macResult(card, machine, checking, own);
       if (!result) return null;
       return (
@@ -369,7 +429,16 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
             Use Screen Sharing if you’re away from {remote}.
           </p>
         )}
-        {mac && <ComputerActions card={card} remote={remote} install={install} />}
+        {card.you?.answer === false ? (
+          <>
+            <p className="request-ended">{whoAllows(card, machine)}</p>
+            {card.you.decline && installsAgain(card) && (
+              <ComputerActions card={card} remote={remote} install={install} stopOnly />
+            )}
+          </>
+        ) : (
+          mac && <ComputerActions card={card} remote={remote} install={install} />
+        )}
       </section>
     );
   }
@@ -389,7 +458,7 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           resolvedLine.current = node;
         }}
       >
-        {alwaysAllowedLine(bot?.name ?? "The bot", allowed)}{" "}
+        <AlwaysAllowed name={bot?.name ?? "The bot"} action={allowed} />{" "}
         {bot && (
           <button
             type="button"
@@ -443,7 +512,8 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
           {outcome.saved && <p>{outcome.saved}</p>}
           <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
           <SentWhole view={view} />
-          {!card.byOwner && !view.ownSetting && (
+          {card.draft && <DraftLetter draft={card.draft} />}
+          {!view.saysAll && !view.ownSetting && (
             <FullRequest view={view} card={card} whole={null} open />
           )}
           <CardFoot disclosure={raw} raw={approvalRaw(card, on)} />
@@ -464,14 +534,21 @@ export function ApprovalCardView({ card, domId }: { card: Approval; domId: strin
   );
 }
 
+/** Whether the card asks to install Clawtrate again for a bot that has its Mac: it has a Stop. */
+const installsAgain = ({ action }: Approval): boolean =>
+  action?.installClawtrate === true && action.reinstallFor !== undefined;
+
 function ComputerActions({
   card,
   remote,
   install,
+  stopOnly = false,
 }: {
   card: Approval;
   remote: string | undefined;
   install: boolean;
+  /** The engine takes this person's no and not their yes: Stop alone (`installsAgain`). */
+  stopOnly?: boolean;
 }) {
   const env = useCardEnv();
   const [busy, setBusy] = useState(false);
@@ -500,25 +577,27 @@ function ComputerActions({
     }
   };
   const consent = card.action?.computer === "consent";
-  const reinstall = install && card.action?.reinstallFor !== undefined;
+  const reinstall = installsAgain(card);
   return (
     <>
       <div className="request-actions">
-        <button
-          type="button"
-          className="button"
-          data-variant="primary"
-          {...off}
-          onClick={() => void send("allow-once")}
-        >
-          {reinstall
-            ? "Allow"
-            : consent
-              ? "Allow for this task"
-              : remote
-                ? `Open Settings on ${remote}`
-                : "Open System Settings"}
-        </button>
+        {!stopOnly && (
+          <button
+            type="button"
+            className="button"
+            data-variant="primary"
+            {...off}
+            onClick={() => void send("allow-once")}
+          >
+            {reinstall
+              ? "Allow"
+              : consent
+                ? "Allow for this task"
+                : remote
+                  ? `Open Settings on ${remote}`
+                  : "Open System Settings"}
+          </button>
+        )}
         {consent && (
           <button
             type="button"
@@ -569,20 +648,31 @@ function PendingApproval({
   const [checking, setChecking] = useState(false);
   const alwaysButton = useRef<HTMLButtonElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
+  // The form opened or closed by a press gives the keyboard on as it is drawn, never a frame later:
+  // a key pressed straight after goes on from there (#531).
+  const formPressed = useRef(false);
+  useLayoutEffect(() => {
+    if (!formPressed.current) return;
+    formPressed.current = false;
+    (formOpen ? saveButton : alwaysButton).current?.focus();
+  }, [formOpen]);
   const phase = decisionPhase(card);
   // The engine takes an allow of such a card from its owner's own app alone: here it only declines.
   const elsewhere = card.ownerOnly === true ? allowedOn(env.connection) : undefined;
-  // A card for the owner on any device of theirs: the engine says whether it takes this one's yes.
+  // With several people, or a card for the owner, the engine says whether it takes the yes, and the
+  // no, of the person here. One that says nothing takes a card for the owner from them alone.
   const owner = env.connection.scopes.includes("owner");
-  const notOwners = card.byOwner === true && !(card.you?.answer ?? owner);
-  const mayDecline = card.byOwner !== true || card.you?.decline !== false;
+  const others = !(card.you?.answer ?? (card.byOwner !== true || owner));
+  const mayDecline = card.you?.decline !== false;
   // What a bot asks to change is one of its settings: only who may change that may allow it.
   const mayChange = card.action?.macControl
     ? availableMac(env.connection) !== undefined
     : env.connection.canManage;
   const notHere = view.ownSetting && !mayChange ? view.ownSetting.notHere : null;
+  // On a device that is nobody's yet, how it comes to allow it is the one line there.
+  const unmarked = notHere !== null && env.connection.onlyReads === true;
   const sendable: ReadonlySet<ApprovalDecision> =
-    elsewhere || notHere || notOwners
+    elsewhere || notHere || others
       ? new Set(mayDecline ? ["deny"] : [])
       : sendableDecisions(card, whole !== null && fullOpen, env.connection);
   const name = env.bot?.name ?? "The bot";
@@ -634,20 +724,23 @@ function PendingApproval({
   };
 
   const openForm = () => {
+    formPressed.current = true;
     setFormOpen(true);
-    requestAnimationFrame(() => saveButton.current?.focus());
   };
   const closeForm = () => {
+    formPressed.current = true;
     setFormOpen(false);
-    requestAnimationFrame(() => alwaysButton.current?.focus());
   };
 
   // ⌘↵ inside the card is Allow once, or Allow and save with the form open. Deny has no shortcut.
   const onKeyDown = (event: KeyboardEvent) => {
+    // A key pressed while an input method composes the days is its own: nothing is decided on it.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
       event.preventDefault();
       event.stopPropagation();
-      if (phase !== "choose" || !mayDecide) return;
+      // A held key decides nothing (#5578): the buttons' own repeats are stopped in held-keys.ts.
+      if (event.repeat || phase !== "choose" || !mayDecide) return;
       if (formOpen) {
         if (!daysInvalid) decide("allow-always");
       } else if (view.once) decide("allow-once");
@@ -771,6 +864,12 @@ function PendingApproval({
   const failureOrSending = phase !== "choose";
   const failed = phase === "unknown" || retrying;
   const formShown = formOpen && view.always;
+  // An agent's own reason has no line breaks: these are the engine's lines.
+  const reasons = view.reason?.split("\n").map((line, at) => (
+    <p className="request-reason" data-leads={view.asked?.command || undefined} key={at}>
+      {line}
+    </p>
+  ));
 
   return (
     <section
@@ -810,6 +909,8 @@ function PendingApproval({
           {view.summary.code && view.summary.lead ? "." : ""}
         </p>
       )}
+      {/* What a command is for comes before it: the reason says it to who doesn't read code. */}
+      {view.asked?.command && reasons}
       {/* Text alone: nothing here opens it. */}
       {view.asked && (
         <p className="request-asked" data-address={view.asked.address || undefined}>
@@ -823,7 +924,8 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {view.reason && <p className="request-reason">{view.reason}</p>}
+      {!view.asked?.command && reasons}
+      {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (
         <ul className="request-warnings">
@@ -841,27 +943,13 @@ function PendingApproval({
         </p>
       )}
       <SentWhole view={view} />
-      {!card.byOwner && !view.ownSetting && (
+      {!view.saysAll && !view.ownSetting && (
         <FullRequest view={view} card={card} whole={whole} open={fullOpen} onToggle={setFullOpen} />
       )}
       {readOnly ? (
-        <>
-          <p className="request-ended">
-            You can read this request but not answer it from this device.
-          </p>
-          {!env.connection.fullPairing && !env.connection.engine && (
-            <div className="request-actions">
-              <button
-                type="button"
-                className="button"
-                data-variant="primary"
-                onClick={() => void env.send({ type: "requestAccess" })}
-              >
-                Request access
-              </button>
-            </div>
-          )}
-        </>
+        <p className="request-ended">
+          You can read this request but not answer it from this device.
+        </p>
       ) : (
         <>
           {card.decisionCut && !whole && (
@@ -885,13 +973,17 @@ function PendingApproval({
               </span>
             </div>
           )}
-          {elsewhere && (
+          {elsewhere && !unmarked && (
             <p className="request-ended">This can only be allowed in Clawtrate on {elsewhere}.</p>
           )}
-          {notHere && <p className="request-ended">{notHere}</p>}
-          {notOwners && (
+          {notHere && (
             <p className="request-ended">
-              {ownerAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
+              {unmarked ? unmarkedAllowWords(env.connection) : notHere}
+            </p>
+          )}
+          {others && !elsewhere && !notHere && (
+            <p className="request-ended">
+              {whoAllows(card, allowedOn(env.connection) ?? machineName(env.connection))}
             </p>
           )}
           {view.ends && <p className="request-foot">{view.ends}</p>}

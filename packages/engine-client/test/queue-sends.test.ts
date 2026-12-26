@@ -3,7 +3,8 @@
 import type { ScriptStep } from "@clawtrate/agents";
 import { initialState, withThreadLinks } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
-import { CameBack, NotAvailable, OutcomeUnknownError, Withdrawn } from "../src/errors.ts";
+import { BACK } from "../src/client.ts";
+import { CameBack, NotAvailable, Withdrawn } from "../src/errors.ts";
 import { welcomed } from "../src/fold/connection.ts";
 import { RETRY_FIRST_MS } from "../src/index.ts";
 import { bot, engine, peer, until, type Peer } from "./engine.ts";
@@ -91,7 +92,7 @@ describe("#4635: a message sent to wait for the running turn", () => {
     is.older = true;
     is.lost = false;
     me.clock.advance(RETRY_FIRST_MS);
-    expect(await going).toBeInstanceOf(OutcomeUnknownError);
+    expect(await going).toMatchObject({ message: BACK.lost });
     expect(sends(me)).toHaveLength(before + 1);
     await until(me.client, (state) => state.connection.status === "connected");
     expect(me.client.record(key)!.turns.map((turn) => turn.status)).toEqual(["running"]);

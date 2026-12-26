@@ -175,8 +175,12 @@ test.describe("This Mac's own engine away", () => {
   }) => {
     await page.clock.install({ time: NOW });
     await openFixture(page, `scene=main&access=read&${OTTO_DISK}&panel=closed`);
+    const dot = page.locator(".rail-footer .status-dot");
+    await expect(dot).toHaveAttribute("data-status", "connected");
     await thisMac(page, { status: "reconnecting", retryAt: null });
     await waiting(page, "Connecting to this Mac…");
+    // It tries by itself: grey (#5515).
+    await expect(dot).toHaveAttribute("data-status", "busy");
     await page.clock.runFor(14_000);
     await thisMac(page, { status: "connecting" });
     await waiting(page, "Connecting to this Mac…");
@@ -212,6 +216,10 @@ test.describe("This Mac's own engine away", () => {
         await expect(strip(page).locator(".status-dot")).toBeVisible();
         await expect(strip(page)).not.toHaveAttribute("data-scene");
         await expect(strip(page).getByRole("button")).toHaveText(["Restart engine"]);
+        await expect(page.locator(".rail-footer .status-dot")).toHaveAttribute(
+          "data-status",
+          "error",
+        );
         if (!size.phone)
           await expect(page.getByRole("button", { name: /^This Mac/ })).toContainText(
             "Not responding",

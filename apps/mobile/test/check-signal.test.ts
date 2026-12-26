@@ -1,4 +1,6 @@
-// Interrupt the check while it prepares the driver. All processes, files and sockets are stand-ins.
+// Interrupt the check while it prepares the driver, and let Vitest end before any test file
+// began (#1816). All processes, files and sockets are stand-ins.
+import { EventEmitter } from "node:events";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,6 +15,8 @@ const io = vi.hoisted(() => {
     changed: null as "name" | "identifier" | "type" | "state" | "runtime" | "availability" | null,
     listFailure: null as "timeout" | "incomplete" | null,
   };
+  /** Whether the signal comes while the driver's port closes, and whether a test file began. */
+  const checks = { interrupt: true, began: false };
   const engineClose = vi.fn(async () => {});
   const runtimes = JSON.stringify({
     runtimes: [
@@ -28,6 +32,7 @@ const io = vi.hoisted(() => {
     device,
     name,
     simulator,
+    checks,
     serveEngine: vi.fn(async () => ({
       url: "ws://127.0.0.1:47002",
       credential: "check-signal-engine",
@@ -105,7 +110,8 @@ vi.mock("node:child_process", () => ({
   spawn: io.spawn,
 }));
 vi.mock("node:fs", () => ({
-  existsSync: () => true,
+  // A test file's start is marked by the stand-in Vitest's `began`.
+  existsSync: (path: string) => !path.endsWith("/started") || io.checks.began,
   mkdtempSync: (prefix: string) => `${prefix}check-signal`,
   readdirSync: () => [],
   readFileSync: io.readFileSync,
@@ -124,7 +130,7 @@ vi.mock("node:net", () => ({
     },
     address: () => ({ port: 47000 }),
     close: (done: () => void) => {
-      process.emit("SIGINT", "SIGINT");
+      if (io.checks.interrupt) process.emit("SIGINT", "SIGINT");
       done();
     },
   }),
@@ -185,6 +191,8 @@ describe("the Simulator check stopped early", () => {
     io.simulator.duplicate = false;
     io.simulator.discoveryTimeout = false;
     io.simulator.changed = null;
+    io.checks.interrupt = true;
+    io.checks.began = false;
     io.readFileSync.mockReset();
     vi.stubEnv("CLAWTRATE_IOS_RUNTIME", undefined);
     vi.stubEnv("CLAWTRATE_IOS_DEVICE_TYPE", undefined);
@@ -475,5 +483,34 @@ describe("the Simulator check stopped early", () => {
     expect(io.rmSync.mock.calls.map(([path]) => path)).toEqual([
       join(tmpdir(), "clawtrate-maestro-check-signal"),
     ]);
+  });
+
+  /** The checks go on past the driver's port, and each Vitest run exits with the next of `exits`. */
+  function vitestExits(...exits: number[]) {
+    io.checks.interrupt = false;
+    io.spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { pid: 4242 });
+      setImmediate(() => child.emit("exit", exits.shift(), null));
+      return child;
+    });
+  }
+
+  it("#1816: Vitest that ends before any test file began runs once more, and only once", async () => {
+    vitestExits(1, 1, 0);
+    expect(await main(["--bail=1"])).toBe(1);
+    expect(io.spawn).toHaveBeenCalledTimes(2);
+    for (const [, args, options] of io.spawn.mock.calls) {
+      expect(args).toEqual(["run", "--root", expect.stringMatching(/simulator$/), "--bail=1"]);
+      expect(options.env.CLAWTRATE_IOS_STARTED).toBe(
+        join(tmpdir(), "clawtrate-maestro-check-signal", "started"),
+      );
+    }
+  });
+
+  it("#1816: Vitest that fails after a test file began isn't run again", async () => {
+    vitestExits(1, 0);
+    io.checks.began = true;
+    expect(await main(["--bail=1"])).toBe(1);
+    expect(io.spawn).toHaveBeenCalledOnce();
   });
 });

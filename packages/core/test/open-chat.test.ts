@@ -31,7 +31,7 @@ const called = (botId: string, taskId: string, at: number, status = "done") =>
 const run = (id: string, anchorItemId: string, more: Partial<Run> = {}) =>
   ({
     ...{ id, state: "completed", anchorItemId, startedAt: 1, endedAt: 2, steps: [], text: "" },
-    ...{ textItemId: null, textComplete: true, error: null },
+    ...{ textItemId: null, textComplete: true, error: null, pendingCards: [] },
     ...more,
   }) as unknown as Run;
 
@@ -358,6 +358,25 @@ describe("a bot team's open chat", () => {
       ...{ alone: true, startedAt: 5 },
       members: [{ botId: "june", state: "needs", at: null, row: "team-needs:t-june" }],
     });
+  });
+
+  it("#3617: a lead that waits for someone else's answer alone is at work, and needs the person for their own", () => {
+    const card = (id: string, answer: boolean) => ({
+      id,
+      you: { answer, decline: true, team: true },
+    });
+    const lead = (...approvals: ReturnType<typeof card>[]) => {
+      const pendingCards = approvals.map(({ id }) => ({ id, kind: "approval" as const, since: 1 }));
+      const waiting = run("r1", "hi", { state: "waiting", endedAt: null, pendingCards });
+      const shown = chat([item("hi", 1)], [waiting], {}, { approvals: approvals as never });
+      const asked = [stands("t-june", "june", "working")];
+      return openChat(shown, "pip", { entries: [], asked }).atWork!.members[0]!.state;
+    };
+    expect(lead(card("a", false))).toBe("working");
+    expect(lead(card("a", false), card("b", true))).toBe("needs");
+    expect(lead(card("a", true))).toBe("needs");
+    // Where the run names no card, nothing says it is someone else's.
+    expect(lead()).toBe("needs");
   });
 
   it("#4322: words the lead is still writing aren't shown, and its run's call that waits makes it wait", () => {

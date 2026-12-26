@@ -1,5 +1,5 @@
 // The Windows feed: the update feed's format with the product and the platform added, served with
-// an Ed25519 signature over its exact bytes beside it, as the engine's feed is. The Windows
+// an Ed25519 signature over its exact bytes beside it and both in one file, as the engine's feed is. The Windows
 // installer carries no publisher signature, so the app installs only what a feed signed by one of
 // its keys names. docs/decisions.md, "Updates and release signing", has the rules.
 //
@@ -24,6 +24,30 @@ export function signatureAddress(feed: URL): URL {
   const url = new URL(feed);
   url.pathname += ".sig";
   return url;
+}
+
+/**
+ * The one file that holds a feed and its signature, beside a feed called `feed.json`; undefined for
+ * a feed of any other name. The site's cache keeps each file for itself, so for some minutes after
+ * a release two files can come from two releases. This one can't.
+ */
+export function signedFeedAddress(feed: URL): URL | undefined {
+  if (!feed.pathname.endsWith("/feed.json")) return undefined;
+  const url = new URL(feed);
+  url.pathname = `${feed.pathname.slice(0, -".json".length)}.signed`;
+  return url;
+}
+
+/** That file's bytes: the signature, one line break and the feed's exact bytes. */
+export function signedFeed(feed: Buffer, signature: Buffer): Buffer {
+  const line = signature.toString("latin1").replace(/\n$/, "");
+  return Buffer.concat([Buffer.from(`${line}\n`, "latin1"), feed]);
+}
+
+/** Its two parts, unchecked. Without a line break where the signature ends, the signature is empty. */
+export function splitSignedFeed(file: Buffer): { feed: Buffer; signature: Buffer } {
+  const end = file.subarray(0, MAX_SIGNATURE_BYTES).indexOf("\n");
+  return { signature: file.subarray(0, Math.max(end, 0)), feed: file.subarray(end + 1) };
 }
 
 /** Whether `signature` is one Ed25519 signature over `feed`'s exact bytes by one of `keys`. */

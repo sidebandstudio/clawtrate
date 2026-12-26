@@ -17,7 +17,7 @@ export type FoundMachine = {
 
 /**
  * One call's result, as the machines package gave it: its `state`, and the fields the package
- * gives with that state (`at`, `runOnce`, `lingerCommand`, `phone`, …), each its own fixed word or
+ * gives with that state (`at`, `key`, `lingerCommand`, `phone`, …), each its own fixed word or
  * checked value.
  */
 export type MachineResult = { readonly state: string };
@@ -35,11 +35,23 @@ export type MachineRun = {
   status: "running" | "done" | "stopped";
   /** Each finished call's result, as the package gave it. A connection's own never carries its code. */
   results: { [call in MachineCall]?: MachineResult };
-  /** An add that kept the machine, but couldn't switch to it as Switch does. */
+  /** An add that kept the machine but didn't switch to it: it couldn't, or it waited for a yes. */
   opened?: false;
   /** Connect again, of a machine kept here; else an Add. */
   again?: true;
+  /** The window that pressed it, when one did. */
+  by?: string;
 };
+
+/** The key a computer that isn't known here showed, as `ssh` writes it: its kind and fingerprint. */
+export type ShownKey = { type: string; fingerprint: string };
+
+/** The key a run stopped at, for the person to say yes to before anything signs in; else null. */
+export function shownKeyOf({ status, results }: MachineRun): ShownKey | null {
+  const stop = results.connect ?? results.reach;
+  if (status !== "stopped" || stop?.state !== "host-unknown") return null;
+  return (stop as { key?: ShownKey }).key ?? null;
+}
 
 /** The machine kept here. */
 export type KeptMachineState = {
@@ -90,6 +102,31 @@ export function wayBack(
   return computer.kind === "ssh" ? "connect-again" : "setup-code";
 }
 
+/** The package's removal steps that come once the service there is off and nothing runs. */
+const AFTER_SERVICE: readonly unknown[] = ["root", "home", "link", "program"];
+
+/**
+ * Where a removal that didn't finish stopped, by the package's `at`. `list`: only the write of the
+ * list here failed. `unknown`: the answer was lost, or a press's own answer never came
+ * (`unconfirmed`), so it may have been done. `reach`: that computer wasn't reached, which says
+ * nothing of what is still there. `half`: the service there is off, and what was left failed.
+ * `there`: nothing was taken off.
+ */
+export type RemovalStop = "list" | "unknown" | "reach" | "half" | "there";
+export function removalStop(result: MachineResult): RemovalStop {
+  if (result.state === "save-failed") return "list";
+  const { at } = result as { at?: unknown };
+  if (result.state === "unconfirmed" || at === "no-answer") return "unknown";
+  if (at === "reach") return "reach";
+  return AFTER_SERVICE.includes(at) ? "half" : "there";
+}
+/**
+ * Whether nobody knows if Clawtrate is still there after a removal that ended with `result`: it got no
+ * answer, or an earlier one didn't and none since showed that it is there (`unsure`).
+ */
+export const removalUnsure = (result: MachineResult): boolean =>
+  removalStop(result) === "unknown" || (result as { unsure?: unknown }).unsure === true;
+
 /** The machines on the connection the window draws. */
 export type MachineState = {
   /** The machine in use, else the first kept. */
@@ -122,11 +159,15 @@ export type MachineCheck = {
   key: number;
   /** The id of the machine kept here that it is for; absent while that machine is first added. */
   id?: string;
+  /** In place of `id` then: the name `ssh` reaches it by, which an Add again takes. */
+  target?: string;
 };
 
 /** The most machines the window is told of. */
 export const MAX_KEPT_MACHINES = 64;
 /** The longest name a machine command takes: `user@host` at its longest. */
 export const MAX_SSH_NAME_CHARS = 286;
+/** The longest fingerprint of a computer's key. */
+export const MAX_KEY_PRINT_CHARS = 64;
 /** The most JSON characters of a run's results kept in the state. */
 export const MAX_MACHINE_RESULTS_CHARS = 2048;

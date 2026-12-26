@@ -177,6 +177,7 @@ describe("the plan", () => {
     const updates = "e2e-updates/updates.spec.ts";
     const launch = "e2e-packaged/console-close.spec.ts";
     const tests = { macos: true, windows: true, "macos-package": false, "windows-package": false };
+    const installers = { "macos-package": true, "windows-package": true };
     for (const event of ["pull_request", "merge_group", "push"]) {
       const on = (...files: string[]) => plan({ event, files }).plan;
       for (const file of [
@@ -202,30 +203,28 @@ describe("the plan", () => {
         ...tests,
         macos: false,
         windows: false,
-        "windows-package": true,
+        ...installers,
       });
-      expect(on(updates, launch)).toMatchObject({ ...tests, "windows-package": true });
-      expect(on("e2e-packaged/desktop-driver.ts")).toMatchObject({
-        ...tests,
-        "windows-package": true,
-      });
+      expect(on(updates, launch)).toMatchObject({ ...tests, ...installers });
+      expect(on("e2e-packaged/desktop-driver.ts")).toMatchObject({ ...tests, ...installers });
       for (const file of [
         "apps/desktop/src/main/index.ts",
         "packages/engine/src/index.ts",
         "pnpm-lock.yaml",
         "unknown/file.ts",
       ])
-        expect(on(updates, file), file).toMatchObject({
-          ...tests,
-          "macos-package": true,
-          "windows-package": true,
-        });
+        expect(on(updates, file), file).toMatchObject({ ...tests, ...installers });
     }
   });
 
-  it("#2761: the installed app checks run on Windows and shared update inputs keep both platforms", () => {
+  it("#2761: the installed app checks run on both platforms, and shared update inputs keep both", () => {
     for (const file of ["e2e-packaged/console-close.spec.ts", "e2e-packaged/launch.spec.ts"]) {
-      expect(pr([file])).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+      expect(pr([file])).toEqual({
+        ...UNIT_ONLY,
+        code: true,
+        "macos-package": true,
+        "windows-package": true,
+      });
       expect(pr([file, "apps/desktop/src/main/index.ts"]).macos).toBe(true);
     }
     for (const file of [
@@ -234,6 +233,17 @@ describe("the plan", () => {
       "e2e-updates/updates.spec.ts",
     ])
       expect(pr([file]), file).toMatchObject({ macos: true, windows: true });
+  });
+
+  it("#309: a change to the update helper or its guard's test runs the guard on Windows", () => {
+    for (const file of [
+      "apps/desktop/src/main/windows-install.ts",
+      "apps/desktop/src/main/inspect-update-file.ts",
+      "apps/desktop/src/main/private-update-directory.ts",
+      "apps/desktop/test/update/windows-install-guard.test.ts",
+    ])
+      for (const event of ["pull_request", "merge_group", "push"])
+        expect(plan({ event, files: [file] }).plan.windows, `${file} on ${event}`).toBe(true);
   });
 
   it("runs the Windows job for the desktop app's engine process and the suites of it that job runs", () => {
@@ -257,6 +267,30 @@ describe("the plan", () => {
     });
     // A desktop unit test the Windows job doesn't run runs only lint, typecheck and unit tests.
     expect(pr(["apps/desktop/test/engine-runtime.test.ts"])).toEqual({
+      ...UNIT_ONLY,
+      code: true,
+    });
+  });
+
+  it("#4005: runs the Windows and macOS jobs for the first window's probe and the trial files it loads, and not for the rest of the trial", () => {
+    const unitAndWindows = { ...UNIT_ONLY, code: true, windows: true };
+    expect(pr(["apps/desktop/test/windows-trial-native.test.ts"])).toEqual(unitAndWindows);
+    // The update tests, which both desktop jobs run, walk the first window with the probe.
+    for (const file of [
+      "e2e-packaged/windows-beta/first-window.ts",
+      "e2e-packaged/windows-beta/app.ts",
+      "e2e-packaged/real-update/verdict.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...unitAndWindows, "windows-package": true, macos: true });
+    // The probe imports neither the trial nor its unit test, which the unit job runs.
+    for (const file of [
+      "e2e-packaged/windows-beta/trial.ts",
+      "e2e-packaged/windows-beta/installed.ts",
+    ])
+      expect(pr([file]), file).toEqual({ ...UNIT_ONLY, code: true, "windows-package": true });
+    expect(pr(["apps/desktop/test/windows-trial.test.ts"])).toEqual({ ...UNIT_ONLY, code: true });
+    // A draft still runs only the quick jobs.
+    expect(pr(["e2e-packaged/windows-beta/first-window.ts"], { quick: true })).toEqual({
       ...UNIT_ONLY,
       code: true,
     });
@@ -476,7 +510,8 @@ describe("the plan", () => {
     expect(client.shards).toHaveLength(5);
     for (const event of ["pull_request", "merge_group"]) {
       const run = { event, files: [helper, test] };
-      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true });
+      // And the windows job, whose check of With Tailscale to a second app loads the helper.
+      expect(plan(run).plan).toEqual({ ...UNIT_ONLY, code: true, windows: true });
       expect(unitJobs(run)).toEqual(client);
       expect(unitJobs({ event, files: [source] })).toEqual(client);
       expect(
@@ -900,8 +935,10 @@ describe("what the skipped jobs run", () => {
       "apps/desktop/test/no-home-paths.test.ts",
       "packages/ui/test/colour-literals.test.ts",
       "packages/engine/test/google.test.ts",
+      "packages/engine/test/google-passed-on.test.ts",
       "packages/engine/test/google-asks.test.ts",
       "packages/engine/test/google-tools.test.ts",
+      "packages/engine/test/google-models.test.ts",
       "test/parity.test.ts",
       ...TESTED_DOCS.values(),
     ])
@@ -1122,7 +1159,15 @@ describe("what the skipped jobs run", () => {
       ],
       macos: [...tests("macos"), ...updates, ...app],
       "macos-package": app,
-      windows: [...tests("windows"), ...updates, ...app],
+      // The older records' check reads its record by path, and Kiro's starts its stand-in so.
+      windows: [
+        ...tests("windows"),
+        ...tracked(":(glob)**/*.windows.test.ts"),
+        "packages/engine/test/fixtures/waited-handoff-74.json",
+        "packages/agents/test/acp/fake-kiro.mjs",
+        ...updates,
+        ...app,
+      ],
       "windows-package": ["playwright.packaged.config.ts", ...tracked("e2e-packaged/*.ts"), ...app],
       engine: [...tracked("packages/engine/scripts/*.ts"), "packages/engine/src/bin.ts", ...app],
       "e2e-engine": e2eEngineEntries,
@@ -1189,7 +1234,10 @@ describe("ci.yml", () => {
 
   it("#2761: the queue and main run the same native jobs with full packaging", () => {
     for (const [key, names] of Object.entries(NATIVE_JOBS)) {
-      const group = Object.entries(SWITCHES).filter(([, output]) => output === key);
+      // A pull request's own Mac jobs (`-pr`) never run there.
+      const group = Object.entries(SWITCHES).filter(
+        ([id, output]) => output === key && !id.endsWith("-pr"),
+      );
       const actual: string[] = [];
       for (const [id] of group) {
         const job = workflow.jobs[id]! as Job & {
@@ -1202,10 +1250,9 @@ describe("ci.yml", () => {
             actual.push(job.name!.replace("${{ matrix.target }}", target));
         } else actual.push(job.name ?? id);
         // Only the PR build can opt out of a target or use fast compression.
-        const definition = JSON.stringify(job).replaceAll(
-          "${{ github.event_name == 'pull_request' && '1' || '' }}",
-          "",
-        );
+        const definition = JSON.stringify(job)
+          .replaceAll("${{ github.event_name == 'pull_request' && '1' || '' }}", "")
+          .replace(" && github.event_name != 'pull_request'", "");
         expect(definition, id).not.toMatch(
           /\bgithub\.(?!com\b)|GITHUB_(?:EVENT|REF|HEAD_REF|BASE_REF)/i,
         );
@@ -1259,11 +1306,13 @@ describe("ci.yml", () => {
   it("switches each job but the plan and the check by the plan's output", () => {
     expect(jobs.sort()).toEqual(Object.keys(SWITCHES).sort());
     for (const job of jobs) {
-      expect(workflow.jobs[job]!.needs, job).toBe("changes");
       const output = SWITCHES[job as keyof typeof SWITCHES];
       expect(workflow.jobs.changes).toMatchObject({
         outputs: { [output]: "${{ steps.plan.outputs." + output + " }}" },
       });
+      // The Mac jobs come in pairs, one of them for pull requests (test/ci-macos-gate.test.ts).
+      if (output === "macos" || output === "macos-package") continue;
+      expect(workflow.jobs[job]!.needs, job).toBe("changes");
       expect(workflow.jobs[job]!.if, job).toBe(`needs.changes.outputs.${output} == 'true'`);
     }
   });
@@ -1584,7 +1633,12 @@ describe("the check's verdict", () => {
     const skipped = verdict(
       needs(
         { macos: "false", "macos-package": "false" },
-        { macos: "skipped", "macos-package": "skipped" },
+        {
+          macos: "skipped",
+          "macos-pr": "skipped",
+          "macos-package": "skipped",
+          "macos-package-pr": "skipped",
+        },
       ),
     );
     expect(skipped.passed).toBe(true);
@@ -1592,9 +1646,50 @@ describe("the check's verdict", () => {
     expect(skipped.lines).toContain("ok   macos-package: skipped, not needed");
   });
 
+  it("#5693: a run has one of each pair of Mac jobs, and its result is that one's", () => {
+    for (const [mine, other] of [
+      ["macos-pr", "macos"],
+      ["macos", "macos-pr"],
+      ["macos-package-pr", "macos-package"],
+      ["macos-package", "macos-package-pr"],
+    ] as const) {
+      const ran = verdict(needs({}, { [other]: "skipped" }));
+      expect(ran.passed).toBe(true);
+      expect(ran.lines).toContain(`ok   ${other}: skipped, this run has ${mine}`);
+      for (const result of ["failure", "cancelled"]) {
+        const failed = verdict(needs({}, { [mine]: result, [other]: "skipped" }));
+        expect(failed.passed).toBe(false);
+        expect(failed.lines).toContain(`FAIL ${mine}: ${result}`);
+      }
+      const neither = verdict(needs({}, { [mine]: "skipped", [other]: "skipped" }));
+      expect(neither.passed).toBe(false);
+      expect(neither.lines).toContain(`FAIL ${mine}: skipped, and so was ${other}`);
+      const missing: Record<string, unknown> = needs({}, { [mine]: "skipped" });
+      delete missing[other];
+      expect(verdict(missing as ReturnType<typeof needs>).passed).toBe(false);
+    }
+  });
+
+  it("#5693: a Mac job that never started says which quick job stopped it", () => {
+    const both = { macos: "skipped", "macos-pr": "skipped" };
+    const stopped = verdict(needs({}, { ...both, test: "failure", lint: "cancelled" }));
+    expect(stopped.passed).toBe(false);
+    expect(stopped.lines).toContain(
+      "FAIL macos-pr: did not start, because of lint: cancelled, test: failure",
+    );
+    expect(stopped.lines.join("\n")).not.toContain("macos-pr: skipped, not needed");
+    // Not needed stays not needed, whatever the quick jobs did.
+    const unneeded = verdict(needs({ macos: "false" }, { ...both, test: "failure" }));
+    expect(unneeded.passed).toBe(false);
+    expect(unneeded.lines).toContain("ok   macos-pr: skipped, not needed");
+  });
+
   it("#2761: skipping a desktop installer needs its own decision", () => {
     for (const job of ["macos-package", "windows-package"]) {
-      const result = { [job]: "skipped" };
+      const result = {
+        [job]: "skipped",
+        ...(job === "macos-package" && { "macos-package-pr": "skipped" }),
+      };
       expect(verdict(needs({ [job]: "false" }, result)).passed).toBe(true);
       expect(verdict(needs({ [job]: "true" }, result)).passed).toBe(false);
       const incomplete = needs({}, result);

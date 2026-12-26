@@ -171,6 +171,9 @@ async function engine(
   const given: string[] = [];
   // Each turn's note, the handoff of a brief included, in the same order.
   const contexts: (string | undefined)[] = [];
+  // What waits for a session to be asked to open, and each turn's session's token, by its turn.
+  const waiting: (() => void)[] = [];
+  const tokenOf = new Map<string, string>();
   // Each session's listeners, in the order they opened, so a test can report for its program.
   const listening: ((event: AgentEvent) => void)[][] = [];
   const adapter: AgentAdapter = {
@@ -181,17 +184,20 @@ async function engine(
     }),
     async openSession(input) {
       opening.push(input);
+      for (const wake of waiting.splice(0)) wake();
       await options.open?.();
       const session = await agent.openSession(input);
       const listeners: ((event: AgentEvent) => void)[] = [];
       listening.push(listeners);
+      const token = input.toolServer?.bearerToken;
       return {
         subscribe: (listener) => (listeners.push(listener), session.subscribe(listener)),
-        startTurn: (turn) => (
-          given.push(turn.text),
-          contexts.push(turn.context),
-          session.startTurn(turn)
-        ),
+        startTurn: (turn) => {
+          if (token !== undefined) tokenOf.set(turn.turnId, token);
+          given.push(turn.text);
+          contexts.push(turn.context);
+          return session.startTurn(turn);
+        },
         steerTurn: (steer) => session.steerTurn(steer),
         interruptTurn: () => session.interruptTurn(),
         respond: (answer) => session.respond(answer),
@@ -255,6 +261,14 @@ async function engine(
   }
   await worker.drain();
 
+  /**
+   * Resolves once more than `count` sessions were asked to open. A turn's session opens after its
+   * turn began, once the bot's skill step before it has ended.
+   */
+  const openedPast = async (count: number) => {
+    while (opening.length <= count) await new Promise<void>((resolve) => waiting.push(resolve));
+  };
+
   /** A task of the bot with a turn running, held, and its session's token. */
   const working = async (botId = "ada") => {
     const taskId = String(commit("task.create", { botId }).events[0]?.taskId);
@@ -262,6 +276,7 @@ async function engine(
     const began = until(record, (event) => event.kind === "turn.began" && event.taskId === taskId);
     commit("message.send", { taskId, text: "Hello" });
     await began;
+    await openedPast(opened);
     const input = opening[opened];
     if (input?.toolServer === undefined) throw new Error("no tool server was given");
     return { taskId, input, token: input.toolServer.bearerToken, url: input.toolServer.url };
@@ -296,10 +311,14 @@ async function engine(
     for (const resolve of held.splice(0)) resolve();
   };
 
-  /** The token of the session the task's first turn opened, once it runs. */
+  /** The token of the session the task's first turn opened, once that session has the turn. */
   const sessionOf = async (taskId: string) => {
-    await vi.waitFor(() => expect(record.snapshot(taskId).turns[0]?.status).toBe("running"));
-    return String(opening.at(-1)?.toolServer?.bearerToken);
+    await vi.waitFor(() => {
+      const turn = record.snapshot(taskId).turns[0];
+      expect(turn?.status).toBe("running");
+      expect(tokenOf.get(String(turn?.id))).toBeDefined();
+    });
+    return String(tokenOf.get(String(record.snapshot(taskId).turns[0]?.id)));
   };
 
   return {
@@ -317,6 +336,7 @@ async function engine(
     worker,
     commit,
     working,
+    openedPast,
     client,
     release,
     closed,
@@ -2694,6 +2714,7 @@ if (process.argv[2] === "serve") {
       "set_job",
       "set_instructions",
       "set_asking",
+      "remove_skill",
       "set_effort",
       "set_fast_mode",
       "set_run_limit",
@@ -2701,16 +2722,36 @@ if (process.argv[2] === "serve") {
       "set_messages_from",
       "set_reads_about_you",
       "ask_again",
+      "ask_before_each_use",
+      "check_bot",
       "list_subscriptions",
       "set_bot_model",
       "refresh_models",
       "add_subscription",
+      "install_agent",
       "sign_in_agent",
       "set_new_bots_start",
       "rename_subscription",
+      "remove_subscription",
       "set_run_time_limit",
+      "copy_bot",
+      "delete_bot",
+      "list_devices",
+      "rename_device",
+      "remove_device",
+      "turn_sharing_off",
+      "check_for_update",
+      "update_clawtrate",
+      "cancel_update",
       "list_computers",
       "connect_computer_again",
+      "rename_computer",
+      "add_computer",
+      "remove_computer",
+      "read_app_settings",
+      "change_app_setting",
+      "check_app_update",
+      "open_voice_settings",
     ]);
     // Its one other bot is the one kept out: it names none whose own messages change.
     expect(Object.keys(setMessagesFrom.input)).toEqual(["on", "bot"]);
@@ -2724,8 +2765,9 @@ if (process.argv[2] === "serve") {
     // T3 Code's are offered at home beside them, to an engine that reaches T3 Code.
     const offered = [...TOOLS, ...T3_CODE_TOOLS];
     const names = offered.map((tool) => tool.name);
-    // One of them is offered only where a bot can use the Mac (#4657).
-    for (const kept of OWN_TOOLS) expect([...names, "set_mac_level"]).toContain(kept);
+    // Two of them are offered only where a bot can use the Mac (#4657, #3873).
+    for (const kept of OWN_TOOLS)
+      expect([...names, "set_mac_access", "set_mac_level"]).toContain(kept);
     expect(names.filter((name) => !OWN_TOOLS.has(name))).toEqual([
       "message_bot",
       "schedule_check_in",
@@ -2737,13 +2779,24 @@ if (process.argv[2] === "serve") {
       "set_messages_from",
       "set_reads_about_you",
       "ask_again",
+      "ask_before_each_use",
       "set_bot_model",
       "add_subscription",
+      "install_agent",
       "sign_in_agent",
       "set_new_bots_start",
       "rename_subscription",
+      "remove_subscription",
       "set_run_time_limit",
+      "copy_bot",
+      "delete_bot",
+      "rename_device",
+      "remove_device",
+      "turn_sharing_off",
+      "update_clawtrate",
+      "cancel_update",
       "connect_computer_again",
+      "rename_computer",
       "send_to_t3_thread",
       "start_t3_thread",
     ]);
@@ -5208,6 +5261,7 @@ if (process.argv[2] === "serve") {
     );
     const read = e.commit("message.send", { taskId, text: "Read me" }).receipt.made[0];
     await began;
+    await e.openedPast(opened);
     const { call } = await e.client(String(e.opening[opened]?.toolServer?.bearerToken));
     const queued = e.commit("message.send", { taskId, text: "Waiting" }).receipt.made[0];
     const shown = async (asker = call) => {
@@ -6116,6 +6170,42 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(limit()).toBe(8000);
   });
 
+  it("#3617: a Manager's run with an Owner's words goes on when they are made a Member, and its settings tools are refused from then", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    addPerson(db, "sam", "manager");
+    const { token } = await workingFrom(e, {
+      allowed: "manage",
+      owner: false,
+      person: "sam",
+    });
+    const { call } = await e.client(token);
+    // With a team another person's words come into a run as their answer to its question.
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const asking = call("ask_question", { question: "Which day?" });
+    const { turnId, requestId } = (await up).payload;
+    e.record.commit({
+      id: randomUUID(),
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { text: "Friday" } },
+      at: 5000,
+      from: { allowed: "owner", owner: true },
+    });
+    expect((await asking).text).toContain("Friday");
+    expect((await call("set_week_limit", { tokens: 9000 })).error).toBe(false);
+    e.commit("person.role.set", { personId: "sam", role: "member" });
+    expect(e.record.view((state) => state.turn(String(turnId)))).toMatchObject({
+      status: "running",
+      stopRequested: false,
+    });
+    expect(await call("set_week_limit", { tokens: 8000 })).toEqual({
+      text: NOT_MANAGING,
+      error: true,
+    });
+    expect(e.record.view((state) => state.bot("ada")?.weekLimit?.tokens)).toBe(9000);
+  });
+
   it("#3617: a yes on the card changes nothing once words said without manage joined while it waited", async () => {
     const e = await engine({ asks: true, canSteer: true });
     listLevels(e.path);
@@ -6137,6 +6227,33 @@ describe("#3617: a bot's settings tools go by the words of its turn", () => {
     expect(joined.events[0]?.payload).toMatchObject({ turnId, status: "steered" });
     e.commit("request.answer", { turnId, requestId, answer: { optionId: "allow_once" } });
     expect(await changing).toEqual({ text: NOT_MANAGING, error: true });
+    expect(effort()).toBe(before);
+  });
+
+  it("#3617: a yes on the card changes nothing once the Manager whose run asked was made a Member while it waited", async () => {
+    const e = await engine({ asks: true, canSteer: true });
+    listLevels(e.path);
+    const db = new DatabaseSync(e.path);
+    onTestFinished(() => db.close());
+    addPerson(db, "sam", "manager");
+    const effort = () => e.record.view((state) => state.bot("ada")?.effort);
+    const before = effort();
+    const sams: From = { allowed: "manage", owner: false, person: "sam" };
+    const { token } = await workingFrom(e, sams);
+    const { call } = await e.client(token);
+    const up = until(e.record, (event) => event.kind === "request.changed");
+    const changing = call("set_effort", { effort: "high" });
+    const { turnId, requestId } = (await up).payload;
+    e.commit("person.role.set", { personId: "sam", role: "member" });
+    // Their run is theirs alone, so it is stopping; a yes in that moment allows nothing.
+    e.record.commit({
+      id: randomUUID(),
+      kind: "request.answer",
+      payload: { turnId, requestId, answer: { optionId: "allow_once" } },
+      at: 5000,
+      from: { allowed: "owner", owner: true },
+    });
+    expect((await changing).error).toBe(true);
     expect(effort()).toBe(before);
   });
 

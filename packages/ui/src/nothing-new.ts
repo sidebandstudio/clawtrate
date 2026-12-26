@@ -11,7 +11,7 @@ import { useEffect, useLayoutEffect, useState } from "react";
 export function useNothingNew(
   scope: string,
   run: Run | undefined,
-  transcript: Transcript,
+  transcript: Transcript | undefined,
 ): number | null {
   const [shown, setShown] = useState<{ mark: NothingNewMark | null; minutes: number | null }>({
     mark: null,

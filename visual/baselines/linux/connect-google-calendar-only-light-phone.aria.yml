@@ -1,0 +1,26 @@
+- status
+- region "Connections":
+  - button "Back to settings": Settings
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - heading "No connections yet" [level=4]
+  - paragraph: Connect an account to choose what bots can do.
+  - button "Add an app"
+  - dialog "Connect Google":
+    - heading "Connect Google" [level=2]
+    - button "Close"
+    - paragraph: No bot can use it until you turn its access on.
+    - text: Calendar Read your events.
+    - status
+    - paragraph: What a bot uses from your calendar goes to its AI provider, such as Anthropic or OpenAI. No Clawtrate server gets your Google sign-in.
+    - paragraph:
+      - text: Their settings decide whether your chats may help train their AI. Turn that off before you connect.
+      - link "Claude settings":
+        - /url: https://claude.ai/settings/data-privacy-controls
+      - link "ChatGPT settings":
+        - /url: https://chatgpt.com/#settings/DataControls
+    - button "Cancel"
+    - button "Continue with Google"
+  - status
+- status

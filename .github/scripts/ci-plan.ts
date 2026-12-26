@@ -24,10 +24,13 @@ export const SWITCHES = {
   "older-clients": "older",
   "e2e-engine": "e2e-engine",
   macos: "macos",
+  "macos-pr": "macos",
   "macos-package": "macos-package",
+  "macos-package-pr": "macos-package",
   "visual-linux": "visual",
   "engine-package": "engine",
   windows: "windows",
+  "windows-probe": "windows",
   "windows-package": "windows-package",
   keychain: "keychain",
 } as const;
@@ -92,6 +95,7 @@ export const KNOWN = [
   "visual",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
 ];
 
 // The lists below are git pathspecs, read with :(glob).
@@ -137,6 +141,22 @@ export const DESKTOP_PACKAGE_PATHS = [
   ...ENGINE_PACKAGE_PATHS,
 ];
 
+// The Mac's package job also runs the launch check. The gate test follows what that loads.
+export const MACOS_PACKAGE_PATHS = [
+  ...DESKTOP_PACKAGE_PATHS,
+  "playwright.packaged.config.ts",
+  "e2e-packaged/*.ts",
+  "e2e-packaged/first-run/computer.ts",
+  "e2e/global-setup.ts",
+  "e2e/pick-from.ts",
+  "e2e/ports.ts",
+  "e2e/processes.ts",
+  "e2e/run-record.ts",
+  "e2e/setup-sandbox.ts",
+  "e2e-engine/bot-folder.ts",
+  "e2e-engine/handed.ts",
+];
+
 const DESKTOP_TEST_PATHS = [
   "vitest.config.ts",
   "playwright.updates.config.ts",
@@ -147,6 +167,10 @@ const DESKTOP_TEST_PATHS = [
   "e2e-updates/**",
   "e2e-packaged/desktop-driver.ts",
   "e2e-packaged/windows.ts",
+  // The update tests walk the first window on Windows with the upgrade trial's probe.
+  "e2e-packaged/windows-beta/app.ts",
+  "e2e-packaged/windows-beta/first-window.ts",
+  "e2e-packaged/real-update/verdict.ts",
 ];
 
 // The iPhone checks run Swift on macOS. Vitest cannot follow these file reads.
@@ -198,6 +222,7 @@ const WINDOWS_SHARED = [
 ];
 export const WINDOWS_PACKAGE_PATHS = [
   ...WINDOWS_SHARED,
+  "e2e/pick-from.ts",
   "e2e/ports.ts",
   "e2e-packaged/**",
   "e2e-engine/bot-folder.ts",
@@ -209,17 +234,40 @@ export const WINDOWS_PATHS = [
   ...DESKTOP_TEST_PATHS,
   "e2e-packaged/global-setup.ts",
   "e2e-packaged/overlay-diagnostics.ts",
+  // The machine and the app that stream-forward.windows.test.ts connects.
+  "apps/desktop/test/machines/engine-box.ts",
+  "apps/desktop/test/machines/stream-pc.ts",
+  "apps/desktop/test/tailscale-pairing.test.ts",
   "apps/desktop/test/engine-utility.test.ts",
   "apps/desktop/test/engine-process.test.ts",
   "apps/desktop/test/windows-secure-storage.test.ts",
+  // The upgrade trial's first-window probe. DESKTOP_TEST_PATHS has the trial files it loads.
+  "apps/desktop/test/windows-trial-native.test.ts",
   "test/windows.test.ts",
   "test/packaged-overlay-diagnostics.test.ts",
+  "packages/agents/test/claude/harness.ts",
+  "packages/agents/test/codex-folder.ts",
+  "packages/agents/test/ordinary-file.ts",
+  "packages/agents/test/recordings.ts",
   "packages/agents/test/windows-attachments.test.ts",
+  "packages/agents/test/windows-installs.ts",
+  // The stand-in Kiro that kiro-install.windows.test.ts starts by its path.
+  "packages/agents/test/acp/fake-kiro.mjs",
   "packages/engine/test/windows-attachments.test.ts",
+  "packages/engine/test/tunnel-windows.test.ts",
+  "packages/engine/test/tailscale-stand-in.ts",
+  "packages/engine/test/tailscale-windows.ts",
+  "packages/engine-client/test/engine.ts",
+  "test/says-where.ts",
   "packages/engine/test/files.test.ts",
+  "packages/engine/test/held-start.test.ts",
+  "packages/engine/test/held-start-kill.ts",
   "packages/engine/test/google-module.ts",
   "packages/engine/test/helpers.ts",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
+  // The older records' check reads it by path.
+  "packages/engine/test/fixtures/waited-handoff-74.json",
 ];
 
 // The engine-package job runs on a pull request only when it changes one of ENGINE_PATHS: the
@@ -239,6 +287,7 @@ export const ENGINE_PATHS = [
   "apps/desktop/src/main/notices.ts",
   "apps/desktop/src/main/engine-package.ts",
   "apps/desktop/src/main/update/**",
+  "apps/desktop/src/host/engine-launcher.ts",
   "site/install.sh",
   "tools/credits/manual.json",
   // What the engine and the channel service say to each other.
@@ -272,6 +321,7 @@ export const OLDER_CLIENT_PATHS = [
   "packages/engine/test/older-clients-prepare.sh",
   "packages/engine/test/older-clients.connected.ts",
   "packages/engine/test/older-releases.json",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   // This app's client against a released engine brings this checkout's client.
   "packages/engine-client/test/older-engine.connected.ts",
@@ -294,10 +344,24 @@ export const VISUAL_ENGINE_PATHS = [
   "packages/engine/src/computer-name.ts",
   // Every screen names a subscription with the engine's own function.
   "packages/engine/src/wire/subscription-name.ts",
+  // A run's row names what a bot used of a connected service by the engine's own rule.
+  "packages/engine/src/wire/service-call.ts",
   // Adding a device says the engine's own two sentences about its key.
   "packages/engine/src/key-words.ts",
   // Paired devices asks whether one is the owner's in the engine's own words.
   "packages/engine/src/devices/mark-words.ts",
+  // Updates says why there is no update in the engine's own words.
+  "packages/engine/src/update-words.ts",
+  // Removing one, and turning sharing off, say what a bot's card for it says.
+  "packages/engine/src/devices/paired-words.ts",
+  // Settings lists People only where this build lets people be managed.
+  "packages/engine/src/devices/people-on.ts",
+  // The delete dialog says what goes and what stays in the words a bot's card for it uses.
+  "packages/engine/src/bots/delete-words.ts",
+  // A bot's Rules page says of its Ask first list what the bot says when it adds to it.
+  "packages/engine/src/bots/ask-words.ts",
+  // The sidebar says why a change to the computers didn't work in the words of a bot's line for it.
+  "packages/engine/src/computer-stop-words.ts",
   // The memory page reads items with the engine's parser.
   "packages/engine/src/memory/items.ts",
   // The skill page splits and joins a skill's front matter with the engine's own code.
@@ -330,6 +394,7 @@ export const VISUAL_ENGINE_PATHS = [
  * loads. Changes to `ci.yml` itself still run every job.
  */
 const OTHER_WORKFLOW_PATHS = [
+  ".github/workflows/background-update.yml",
   ".github/workflows/codeql.yml",
   ".github/workflows/engine-proofs.yml",
   ".github/workflows/first-run.yml",
@@ -341,6 +406,7 @@ const OTHER_WORKFLOW_PATHS = [
   ".github/workflows/release-candidate.yml",
   ".github/workflows/site.yml",
   ".github/workflows/stale-drafts.yml",
+  ".github/workflows/two-engines.yml",
   ".coderabbit.yaml",
   ".gitattributes",
   ".gitignore",
@@ -379,11 +445,15 @@ const NO_BROWSER_PATHS = [
   "playwright.updates.config.ts",
   "vitest.config.ts",
   "vitest.older-clients.config.ts",
+  "vitest.two-engines.config.ts",
   PACKAGE_TESTS,
 ];
 
-/** The made-up files and designs the screenshot tests and their fixture draw. */
+/** The made-up files and designs the screenshot tests and their fixture draw, and a helper of theirs. */
 export const VISUAL_SHARED_PATHS = [
+  "apps/desktop/src/host/return-logo.ts",
+  "apps/desktop/src/host/return-page.ts",
+  "e2e/pick-from.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/guides-published.ts",
   "packages/ui/test/docx-fixtures.ts",
@@ -430,15 +500,20 @@ export const E2E_ENGINE_SHARED_PATHS = [
   "apps/desktop/src/main/dictate.ts",
   "apps/desktop/src/main/google-commands.ts",
   "apps/desktop/src/main/machine-commands.ts",
+  "apps/desktop/src/main/notification-settings.ts",
   "apps/desktop/src/main/notifications.ts",
   "apps/desktop/src/main/other-computer-commands.ts",
   "apps/desktop/src/main/paired-device-commands.ts",
   "apps/desktop/src/main/phone-wifi-commands.ts",
+  "apps/desktop/src/main/speech-key-asks.ts",
+  "apps/desktop/src/main/speech-request.ts",
   "apps/desktop/src/main/speech-services.ts",
+  "apps/desktop/src/main/update/update-settings.ts",
   "packages/core/test/big-picture-fixture.ts",
   "packages/core/test/sent-attachments-rows.ts",
   "packages/engine/test/chat-service-stand-in.ts",
   "packages/engine/test/google-server.ts",
+  "packages/engine/test/ports.ts",
   "packages/engine/test/socket.ts",
   "packages/import/test/make-home.ts",
   "packages/import/test/openclaw-tables.ts",
@@ -493,8 +568,10 @@ const jobInputs = (globs: readonly string[]) => {
 };
 
 const inMacos = jobInputs(MACOS_PATHS);
-const inMacPackage = jobInputs(DESKTOP_PACKAGE_PATHS);
-const inWindows = jobInputs(WINDOWS_PATHS);
+const inMacPackage = jobInputs(MACOS_PACKAGE_PATHS);
+const windowsInput = jobInputs(WINDOWS_PATHS);
+/** The windows job runs every test file with this name, whole. Adding one changes no list. */
+const inWindows = (path: string) => path.endsWith(".windows.test.ts") || windowsInput(path);
 const inWindowsPackage = jobInputs(WINDOWS_PACKAGE_PATHS);
 const inEngine = jobInputs(ENGINE_PATHS);
 const inOlderClients = jobInputs(OLDER_CLIENT_PATHS);
@@ -576,12 +653,15 @@ const CLIENT_TESTS = [
   "packages/engine/test/google.test.ts",
   "packages/engine/test/google-asks.test.ts",
   "packages/engine/test/google-tools.test.ts",
+  "packages/engine/test/google-models.test.ts",
   "packages/engine/test/google-send.test.ts",
+  "packages/engine/test/google-passed-on.test.ts",
   "packages/engine/test/retry-and-an-email.test.ts",
   "packages/engine/test/mail-restart.test.ts",
   "packages/engine/test/restart-review.test.ts",
   "packages/engine/test/turn-reads.test.ts",
   "packages/engine/test/chat-work.test.ts",
+  "packages/engine/test/chat-service-read.test.ts",
   "packages/engine/test/chat-service-work.test.ts",
   "tools/credits/test/**/*.test.ts",
   "tools/brand/test/**/*.test.ts",
@@ -609,6 +689,7 @@ const PHONE_WORKSPACE_TESTS = [
   "apps/mobile/test/**/*.test.ts",
   "packages/ui/test/appearance-paint.test.ts",
   "packages/ui/test/turn-error-row.test.ts",
+  "packages/ui/test/who-answers.test.ts",
   "tools/credits/test/credits.test.ts",
 ];
 // These checks start Playwright for Windows diagnostics or desktop scenes.
@@ -874,10 +955,21 @@ export function plan(run: Run): Decision {
 
 type Needs = Record<string, { result: string; outputs?: Record<string, string> }>;
 
+/** The Mac jobs come in pairs with the same steps, and a run has one of each: a pull request's own
+ * (`-pr`) starts only after the quick jobs and waits in line for a Mac. */
+const TWINS: Record<string, string> = {
+  macos: "macos-pr",
+  "macos-pr": "macos",
+  "macos-package": "macos-package-pr",
+  "macos-package-pr": "macos-package",
+};
+const QUICK_JOBS = ["lint", "typecheck", "test"];
+
 /**
  * Whether a run passed: the plan finished, and every job either succeeded or was skipped because
  * the plan said it was not needed. A failed or cancelled job fails it, and so does one skipped
- * that the plan wanted, one the plan does not know and one missing from `needs`.
+ * that the plan wanted, one the plan does not know and one missing from `needs`. A Mac job may also
+ * be skipped because the other job of its pair is this run's; that one's own line then decides.
  */
 export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   const lines: string[] = [];
@@ -889,6 +981,9 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
   const changes = needs.changes;
   if (changes?.result !== "success") fail(`changes: ${changes?.result ?? "missing"}`);
   else lines.push("ok   changes: success");
+  const stopped = QUICK_JOBS.map((job) => [job, needs[job]?.result ?? "missing"])
+    .filter(([, result]) => result !== "success" && result !== "skipped")
+    .map(([job, result]) => `${job}: ${result}`);
   for (const job of Object.keys(SWITCHES))
     if (!(job in needs)) fail(`${job}: not among the jobs check needs`);
   for (const [job, { result }] of Object.entries(needs)) {
@@ -898,6 +993,7 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
       fail(`${job}: ${result}, a job the plan does not know`);
       continue;
     }
+    const twin = TWINS[job];
     const decision = changes?.outputs?.[output];
     if (decision !== "true" && decision !== "false") {
       fail(`${job}: missing or invalid ${output} decision`);
@@ -906,7 +1002,13 @@ export function verdict(needs: Needs): { passed: boolean; lines: string[] } {
     if (result === "success") lines.push(`ok   ${job}: success`);
     else if (result === "skipped" && changes?.result === "success" && decision === "false")
       lines.push(`ok   ${job}: skipped, not needed`);
-    else fail(`${job}: ${result}${result === "skipped" ? ", though the plan needed it" : ""}`);
+    else if (result !== "skipped") fail(`${job}: ${result}`);
+    else if (twin === undefined) fail(`${job}: skipped, though the plan needed it`);
+    else if ((needs[twin]?.result ?? "skipped") !== "skipped")
+      lines.push(`ok   ${job}: skipped, this run has ${twin}`);
+    else if (job.endsWith("-pr") && stopped.length)
+      fail(`${job}: did not start, because of ${stopped.join(", ")}`);
+    else fail(`${job}: skipped, and so was ${twin}`);
   }
   return { passed, lines };
 }
@@ -1053,6 +1155,7 @@ export const PR_WORKFLOWS = {
   "engine-proofs.yml": "Engine proofs",
   "engine-real-update.yml": "Engine real update",
   "mark-proof.yml": "Mark proof",
+  "two-engines.yml": "Two engines",
 };
 
 function workflowMatch(name: string, files: string[] | null, committed: boolean): string {

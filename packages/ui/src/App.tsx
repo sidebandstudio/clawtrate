@@ -27,10 +27,12 @@ import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { BackgroundEngineCover, useBackgroundScreen } from "./BackgroundEngine.tsx";
 import { ConnectScreen } from "./ConnectScreen.tsx";
 import { connectionsAsked } from "./chat-links.ts";
+import { answerAppSetting } from "./app-settings.ts";
 import { appearanceStore } from "./appearance/store.ts";
 import { readPreference, writePreference } from "./preferences.ts";
 import { designerSession } from "./appearance/designer/session.ts";
 import { designerProgress } from "./appearance/designer/progress.ts";
+import { ignoreHeldKeys } from "./held-keys.ts";
 import { screenFor } from "./screen.ts";
 import { restartWaitingMessages } from "./update-restart.ts";
 import { useUnsentHere } from "./unsent-here.ts";
@@ -39,15 +41,21 @@ import type { Machine } from "./setup/MachinesSection.tsx";
 import { useDesktopUpdateSnapshot } from "./update-reading.ts";
 import { Shell, type OpenBot } from "./Shell.tsx";
 import type { OpenTask } from "./settings/BotTeams.tsx";
+import { DialogsWait, FromSettings } from "./bots/Dialog.tsx";
 import { setProvidersPageHandler } from "./bots/providers-page.ts";
 import { OpenOpenClawUpdates } from "./bots/UpdateOpenClaw.tsx";
 import { OpenSettings, returnFocus, settingsReturn } from "./settings-close.ts";
 import type { AskedService } from "./connections/ServiceLinks.tsx";
 import { GetHelp } from "./GetHelp.tsx";
+import { ComputerQuestionProvider } from "./joining/ComputerQuestion.tsx";
 import { JoinQuestionProvider } from "./joining/JoinQuestion.tsx";
 import { HelpProvider } from "./help-context.tsx";
 import { Brand, TitleBar, UpdateAnnouncer, UpdateButton, type WindowMenu } from "./TitleBar.tsx";
 import { Restarting } from "./Restarting.tsx";
+import { ArrivedQuestion } from "./Updates.tsx";
+import { TrustComputer } from "./TrustComputer.tsx";
+import { UnclaimedCover, useMarkCode, useUnclaimed } from "./setup/Unclaimed.tsx";
+import { WhereBotsLive } from "./setup/WhereBotsLive.tsx";
 import { useOpenOverWindow } from "./open-over-window.ts";
 import { watchTypedWords } from "./typed-words.ts";
 import { useUndoShortcut } from "./undo-shortcut.ts";
@@ -184,11 +192,15 @@ export function App({
   }, []);
   useInputAndMotion();
   useEffect(() => watchTypedWords(document), []);
+  // On every screen, dialogs and menus included, a held key presses no button (#5578).
+  useLayoutEffect(() => ignoreHeldKeys(window), []);
   const setupPage = useOpenOverWindow(!!windowMenu);
   // Cmd/Ctrl+Z runs the Undo on offer (#3355).
   useUndoShortcut();
   // The chosen theme painted over the page, following the system where that is chosen.
   useLayoutEffect(() => appearanceStore().start(), []);
+  // What a bot the person asked from here changes of what this page keeps (#3873).
+  useEffect(() => bridge.onAppSetting?.((ask) => answerAppSetting(bridge, ask)), [bridge]);
   // Settings opens on either screen, with the gear, Cmd/Ctrl+, or the gateway menu: in the shell it
   // takes the rail's list and the chat's place; on the connection screen, the whole window. Each
   // time it is asked for it opens afresh, on the section asked for.
@@ -243,7 +255,8 @@ export function App({
       }),
     [openSettings],
   );
-  useEffect(() => {
+  // There as soon as the screen is: an effect after the paint would miss a key pressed before it.
+  useLayoutEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && !event.shiftKey && event.key === ",") {
         event.preventDefault();
@@ -299,6 +312,18 @@ export function App({
     : state.botHomes?.length
       ? onOther === "ended"
       : onOther !== null && onOther !== "bots" && onOther !== "mismatch" && !mismatch;
+  // The engine shows this device nothing until its owner marked it: its code, in the bots' place.
+  const unclaimed = useUnclaimed(state) && screen === "shell" && !backgroundCover && !otherScreen;
+  // Kept here: the page is drawn in another place at phone width, with the same code.
+  const markCode = useMarkCode(state.connection, unclaimed);
+  const waited = useRef(false);
+  useEffect(() => {
+    const over = waited.current && !unclaimed;
+    waited.current = unclaimed;
+    // The page went, and the keyboard with it.
+    if (over && (document.activeElement ?? document.body) === document.body)
+      firstControl()?.focus();
+  }, [unclaimed]);
   // When one screen replaces another and takes focus with it, focus the first
   // control of the new one. Not on launch: nothing had focus to lose. The other
   // computer's cover is the shell's: focus stays through its wait.
@@ -351,8 +376,26 @@ export function App({
   }, []);
   // A newer OpenClaw's line, in a bot's settings or near the Model menu, links here (#590).
   const openOpenClawUpdates = useCallback(() => openSettings("updates", true), [openSettings]);
+  /** Settings at the page of the computer in use, another one than this. */
+  const openComputer = () => {
+    openSettings("gateway");
+    setOpenMachine(state.connection.machine?.kept?.current === true ? "ssh" : "code");
+  };
   // Get help (#1649) opens over either screen, from a failure's own button or the gateway menu.
   const [helpOpen, setHelpOpen] = useState(false);
+  // Add a computer over SSH, from a setup code's sheet: the one open under it, or one of its own,
+  // kept with the opening of Settings it stands over, if any.
+  const [addingOverSsh, setAddingOverSsh] = useState<{ over: number | null } | null>(null);
+  const settingsShown = settingsOpen ? settingsOpened : null;
+  const addOverSsh = useCallback(() => {
+    // Open under the code's sheet: the first run's own waits closed while Settings is shown.
+    const under = document.querySelector(
+      '[data-testid="add-machine"][open], [data-testid="machine-run"][open]',
+    );
+    if (!under) return setAddingOverSsh({ over: settingsShown });
+    // After the closed sheet has given the keyboard back to what opened it (`Dialog`).
+    requestAnimationFrame(() => under.querySelector<HTMLElement>("[data-b-focus]")?.focus());
+  }, [settingsShown]);
   // The bot's failure it was opened from, when it was; the panel checks that bot too.
   const [helpSubject, setHelpSubject] = useState<HelpSubject | undefined>(undefined);
   const openHelp = useCallback((subject?: HelpSubject) => {
@@ -382,91 +425,105 @@ export function App({
       onWatch={screen === "shell" ? watch : null}
     />
   );
+  const here = state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer";
   return (
-    <OtherComputerSheetProvider
-      here={state.connection.otherComputer?.here ?? state.connection.computer ?? "this computer"}
-    >
+    <OtherComputerSheetProvider here={here} onSsh={addOverSsh} settingsOpen={settingsOpen}>
       <WaitPressProvider>
+        <TrustComputer connection={state.connection} />
         <TailscaleCheckProvider connection={state.connection}>
           <HelpProvider open={openHelp}>
             <JoinQuestionProvider fallbackFocus={firstControl}>
-              <div className="app" data-connection={lost ? "lost" : undefined}>
-                {(drawn === "shell" || windowMenu) && (
-                  <TitleBar
-                    reading={updated}
-                    waitingMessages={waitingMessages}
-                    onOpenUpdates={openUpdates}
-                    inert={helpOpen}
-                    windowMenu={windowMenu}
-                    setupPage={setupPage}
-                    bare={drawn !== "shell"}
-                  />
-                )}
-                <UpdateAnnouncer reading={updated} />
-                {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
-                {!settingsOpen &&
-                  (updated.snapshot?.state.kind === "preparing" ||
-                    updated.snapshot?.state.kind === "handing-off") && <Restarting state={state} />}
-                {helpOpen && (
-                  <GetHelp
-                    key={
-                      helpSubject
-                        ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
-                        : "menu"
-                    }
-                    subject={helpSubject}
-                    build={updated.snapshot?.build}
-                    onClose={() => setHelpOpen(false)}
-                  />
-                )}
-                {drawn !== "shell" && settings}
-                {drawn === "shell" ? (
-                  <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
-                    <ConnectionsLink
-                      open={openConnections}
-                      settingsOpen={settingsOpen}
-                      shown={serviceShown}
-                    />
-                    <Shell
-                      state={state}
-                      {...(backgroundCover
-                        ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
-                        : otherScreen
-                          ? {
-                              cover: (
-                                <OtherComputerCover
-                                  state={state}
-                                  onOpenMachine={() => {
-                                    openSettings("gateway");
-                                    setOpenMachine(
-                                      state.connection.machine?.kept?.current === true
-                                        ? "ssh"
-                                        : "code",
-                                    );
-                                  }}
-                                />
-                              ),
-                            }
-                          : {})}
-                      info={info}
-                      onUnreadCount={onUnreadCount}
-                      railTop={railTop}
-                      onOpenSettings={openSettings}
-                      settings={settings || null}
-                      onCloseSettings={closeSettings}
+              <ComputerQuestionProvider fallbackFocus={firstControl}>
+                <div className="app" data-connection={lost ? "lost" : undefined}>
+                  {(drawn === "shell" || windowMenu) && (
+                    <TitleBar
+                      reading={updated}
+                      waitingMessages={waitingMessages}
+                      onOpenUpdates={openUpdates}
                       inert={helpOpen}
-                      botLinkRef={botLink}
-                      watchLinkRef={watchLink}
+                      windowMenu={windowMenu}
+                      setupPage={setupPage}
+                      bare={drawn !== "shell"}
                     />
-                  </ShellContexts>
-                ) : (
-                  <ConnectScreen
-                    connection={state.connection}
-                    mismatch={mismatch}
-                    inert={covered}
-                  />
-                )}
-              </div>
+                  )}
+                  <UpdateAnnouncer reading={updated} />
+                  <ArrivedQuestion reading={updated} waitingMessages={waitingMessages} />
+                  {/* Settings, opened while Clawtrate restarts, stands in this screen's place until it closes. */}
+                  {!settingsOpen &&
+                    (updated.snapshot?.state.kind === "preparing" ||
+                      updated.snapshot?.state.kind === "handing-off") && (
+                      <Restarting state={state} />
+                    )}
+                  {helpOpen && (
+                    <GetHelp
+                      key={
+                        helpSubject
+                          ? `${helpSubject.botId}:${helpSubject.run?.runId ?? helpSubject.routine ?? ""}`
+                          : "menu"
+                      }
+                      subject={helpSubject}
+                      build={updated.snapshot?.build}
+                      onClose={() => setHelpOpen(false)}
+                      onOpenTask={drawn === "shell" ? openTask : undefined}
+                    />
+                  )}
+                  {addingOverSsh && (
+                    // Settings opened since shows, and this one is back as it was once that closes.
+                    <DialogsWait.Provider
+                      value={settingsShown !== null && settingsShown !== addingOverSsh.over}
+                    >
+                      <FromSettings.Provider value={addingOverSsh.over !== null}>
+                        <WhereBotsLive
+                          here={here}
+                          run={state.connection.machine?.run ?? null}
+                          adding
+                          onClose={() => setAddingOverSsh(null)}
+                        />
+                      </FromSettings.Provider>
+                    </DialogsWait.Provider>
+                  )}
+                  {drawn !== "shell" && settings}
+                  {drawn === "shell" ? (
+                    <ShellContexts openClaw={openOpenClawUpdates} openSettings={openSettings}>
+                      <ConnectionsLink
+                        open={openConnections}
+                        settingsOpen={settingsOpen}
+                        shown={serviceShown}
+                      />
+                      <Shell
+                        state={state}
+                        {...(backgroundCover
+                          ? { cover: <BackgroundEngineCover read={backgroundRead} /> }
+                          : otherScreen
+                            ? {
+                                cover: (
+                                  <OtherComputerCover state={state} onOpenMachine={openComputer} />
+                                ),
+                              }
+                            : unclaimed
+                              ? { cover: <UnclaimedCover code={markCode} /> }
+                              : {})}
+                        info={info}
+                        onUnreadCount={onUnreadCount}
+                        railTop={railTop}
+                        onOpenSettings={openSettings}
+                        onOpenComputer={openComputer}
+                        settings={settings || null}
+                        onCloseSettings={closeSettings}
+                        inert={helpOpen}
+                        botLinkRef={botLink}
+                        watchLinkRef={watchLink}
+                      />
+                    </ShellContexts>
+                  ) : (
+                    <ConnectScreen
+                      connection={state.connection}
+                      mismatch={mismatch}
+                      inert={covered}
+                    />
+                  )}
+                </div>
+              </ComputerQuestionProvider>
             </JoinQuestionProvider>
           </HelpProvider>
         </TailscaleCheckProvider>

@@ -4,6 +4,9 @@
 // (dragging, keys, the clipboard, the pictures) is held by visual/table-copy-cells.visual.spec.ts.
 
 import { MAX_COPY_CELLS, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "@clawtrate/core";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { gfm } from "micromark-extension-gfm";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -97,6 +100,37 @@ describe("F-636: the whole table as a Markdown table", () => {
     ).toBe(
       ["| leg | note |", "| --- | --- |", "| L1 | a \\| b |", "| L2 | two<br>lines |"].join("\n"),
     );
+  });
+
+  it("#1514: a backslash in a cell, before a pipe or anywhere else, comes back as it was", () => {
+    const cells = [
+      "a\\|b",
+      "a\\\\|b",
+      "D:\\_archive\\.old",
+      "100\\%",
+      "ends\\",
+      "ends\\\\",
+      "\\d+",
+    ];
+    const [table] = fromMarkdown(
+      markdownTable(
+        ["note", "after"],
+        cells.map((cell) => [cell, "x"]),
+      ),
+      { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] },
+    ).children;
+    if (table?.type !== "table") throw new Error("not a table");
+    expect(
+      table.children
+        .slice(1)
+        .map((row) =>
+          row.children.map((each) =>
+            each.children.map((part) => ("value" in part ? part.value : part.type)).join(""),
+          ),
+        ),
+    ).toEqual(cells.map((cell) => [cell, "x"]));
+    // Before a line break too, whose <br> it would otherwise turn into text.
+    expect(markdownField("one\\\ntwo")).toBe("one\\\\<br>two");
   });
 
   it("F-636: of a filtered table, only the rows left, in the order shown", () => {

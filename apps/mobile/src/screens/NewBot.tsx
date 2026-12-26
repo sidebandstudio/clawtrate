@@ -1,11 +1,11 @@
 import {
-  ADMIN_SCOPE,
   cleanJob,
+  isProposalRefused,
   NEEDS_A_JOB,
   sameStamp,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { Fragment, useEffect, useRef, useState, type ComponentRef } from "react";
 import {
   AccessibilityInfo,
   Keyboard,
@@ -19,6 +19,9 @@ import {
 import { ClockRow, ScreenFrame } from "../components/ScreenFrame.tsx";
 import type Svg from "react-native-svg";
 import { jobGiven, JOB_PROMPT, type SetupAsk } from "../../../../packages/ui/src/bots/setup-ask.ts";
+import { createOutcome } from "../../../../packages/ui/src/bots/first-request.ts";
+import { DECIDES_WORDS, decidesItself } from "../../../../packages/ui/src/bots/decides-itself.ts";
+import { agentWord } from "../../../../packages/ui/src/bots/works-on-words.ts";
 import {
   accountGroups,
   accountLine,
@@ -27,6 +30,8 @@ import {
   accountParts,
   defaultRef,
   EFFORT_LABEL,
+  engineCreateLine,
+  engineState,
   firstNewBotAccount,
   GATEWAY_CHOICE,
   gatewayLine,
@@ -39,6 +44,7 @@ import { useKeyboardHeight } from "../components/ComposerMenu.tsx";
 import { KeyboardPadding } from "../components/KeyboardPadding.tsx";
 import { useSheetAnimation } from "../components/motion.ts";
 import { Creature } from "../components/Creature.tsx";
+import { FreeModels } from "../components/FreeModels.tsx";
 import {
   capturePicture,
   CreaturePicker,
@@ -51,13 +57,17 @@ import { useOpenedOn } from "../gateway-read.ts";
 import {
   accountPlan,
   botAccounts,
+  COULD_NOT_CREATE,
+  createFailedWords,
   useRefreshAccounts,
   drawBotPicture,
+  engineCreate,
   firstLook,
   newBotFoot,
   newBotSetup,
   NO_ACCOUNTS_POINTER,
   noAccountsOn,
+  offersFreeModels,
   PICTURE_FAILED,
   READ_ACCOUNTS_AGAIN,
   READING_ACCOUNTS,
@@ -67,7 +77,7 @@ import {
 import { modelName } from "../presentation/task-model.ts";
 import { sharedMachineLabel } from "../machine.ts";
 import { useRuntime } from "../runtime.ts";
-import { accessibilitySize, FONTS, stacked, useTheme } from "../theme/index.ts";
+import { accessibilitySize, FONTS, useTheme } from "../theme/index.ts";
 
 const announce = (text: string) =>
   AccessibilityInfo.announceForAccessibilityWithOptions(text, { queue: true });
@@ -75,29 +85,32 @@ const announce = (text: string) =>
 /**
  * The focused job field and its question above it, scrolled into the part of `view` the keyboard
  * leaves, as a chat's answer field is (Chat.tsx, `revealField`). A field taller than that room
- * keeps its last line, the one being typed, in view. `scrollY`: where `view` last said it was.
- * Lines typed land at once: a scroll still moving when the next line comes has left `scrollY`
- * behind, so the next would stop short, its line behind the buttons (#4815).
+ * keeps its last line, the one being typed, in view. Lines typed land at once, before the scroll
+ * the last one made has reported where it went: where `view` is scrolled to comes from the same
+ * layout as the field's place, or the next scroll stops short, its line behind the buttons (#4815).
  */
 function reveal(
   field: ComponentRef<typeof TextInput> | null,
   group: ComponentRef<typeof View> | null,
   view: ComponentRef<typeof ScrollView> | null,
-  scrollY: number,
   animated: boolean,
 ) {
-  if (!field?.isFocused() || !view) return;
+  const content = view?.getInnerViewRef();
+  if (!field?.isFocused() || !view || !content) return;
   view.measureInWindow((_vx, viewY, _vw, viewHeight) =>
     (group ?? field).measureInWindow((_gx, top) =>
-      field.measureInWindow((_x, y, _w, height) => {
-        if (viewHeight <= 0) return;
-        const gap = 12;
-        const above = top - (viewY + gap);
-        const below = y + height + gap - (viewY + viewHeight);
-        const fits = y + height - top + 2 * gap <= viewHeight;
-        const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
-        if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated });
-      }),
+      field.measureInWindow((_x, y, _w, height) =>
+        field.measureLayout(content, (_cx, inContent) => {
+          if (viewHeight <= 0) return;
+          const scrollY = inContent - (y - viewY);
+          const gap = 12;
+          const above = top - (viewY + gap);
+          const below = y + height + gap - (viewY + viewHeight);
+          const fits = y + height - top + 2 * gap <= viewHeight;
+          const shift = !fits ? below : above < 0 ? above : Math.max(0, below);
+          if (shift !== 0) view.scrollTo({ y: Math.max(0, scrollY + shift), animated });
+        }),
+      ),
     ),
   );
 }
@@ -152,7 +165,7 @@ function NewBot({
   onImport?: () => void;
   onStack: boolean;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const { fontScale, width, height } = useWindowDimensions();
   const wide = width > height;
@@ -163,7 +176,6 @@ function NewBot({
   const importButton = onImport && (
     <Button label="Import a bot file…" testID="new-bot-import" onPress={onImport} />
   );
-  const largeText = stacked(fontScale);
   const runtime = useRuntime();
   const { send, client, redact, engine, simulator } = runtime;
   const machine = sharedMachineLabel(runtime);
@@ -185,30 +197,24 @@ function NewBot({
   const svg = useRef<Svg>(null);
   const jobField = useRef<ComponentRef<typeof TextInput>>(null);
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
-  const scrollY = useRef(0);
   const jobGroup = useRef<ComponentRef<typeof View>>(null);
   const revealJob = (animated: boolean) =>
-    reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current, animated);
+    reveal(jobField.current, jobGroup.current, scroller.current, animated);
   // At the largest text sizes the keyboard leaves little room: the job field stays in it.
   useEffect(() => {
     const shown = Keyboard.addListener("keyboardDidShow", () =>
-      reveal(jobField.current, jobGroup.current, scroller.current, scrollY.current, true),
+      reveal(jobField.current, jobGroup.current, scroller.current, true),
     );
     return () => shown.remove();
   }, []);
-  // Each step's scroll starts at its top.
-  useEffect(() => {
-    scrollY.current = 0;
-  }, [draft.step]);
   const pending = useRef(false);
   const handledCreation = useRef(false);
   const active = useRef(false);
   const autoChosen = useRef(false);
   const [working, setWorking] = useState(false);
   const [jobMissing, setJobMissing] = useState(false);
-  const [problem, setProblem] = useState<"picture" | "create" | null>(null);
-  const [granted, setGranted] = useState(false);
-  const hadAdmin = useRef(connection.canManage);
+  /** What the last press's failure says, its picture's or its Create's. */
+  const [problem, setProblem] = useState<string | null>(null);
   const { readingAccounts, refresh } = useRefreshAccounts(send, connected, connection.connectedAt);
   useEffect(() => {
     active.current = true;
@@ -216,23 +222,6 @@ function NewBot({
       active.current = false;
     };
   }, []);
-  useEffect(() => {
-    const newlyGranted =
-      admin &&
-      !hadAdmin.current &&
-      connection.upgrade.status === "approved" &&
-      connection.upgrade.scopes.includes(ADMIN_SCOPE);
-    hadAdmin.current = connection.canManage;
-    if (newlyGranted) {
-      setGranted(true);
-      announce("Admin access granted. You can change this now.");
-    }
-  }, [admin, connection.canManage, connection.upgrade]);
-  useEffect(() => {
-    if (!granted) return;
-    const timer = setTimeout(() => setGranted(false), 4000);
-    return () => clearTimeout(timer);
-  }, [granted]);
   const { currentRead, failed, ready, shared, on, answering } = botAccounts(state, stamp);
   const named =
     on === undefined
@@ -248,14 +237,22 @@ function NewBot({
   }, [draft.account, named, onAccount, setDraft]);
   const plan = currentRead ? accountPlan(accounts, draft.account) : null;
   // Only the engine keeps it; an agent it can't hold to ask first keeps working without asking.
-  const canAskFirst =
-    state.engineAgents?.find((each) => each.agent === plan?.provider)?.canAskFirst !== false;
+  const canAskFirst = !decidesItself(state.engineAgents, plan?.provider);
   const permissions = canAskFirst ? (draft.permissions ?? "ask") : "full";
+  // On the engine, why the account chosen can't answer: Create stays off, and the line under it says.
+  const chosen = on === undefined ? undefined : shared.find((a) => a.id === draft.account);
+  const cantRun = chosen && on ? engineCreateLine(chosen, answering.length > 0, on) : null;
   const creation = same ? accounts.creation : null;
   const partial = creation?.status === "partial" ? creation : null;
   // Finish and a check after an uncertain Create use the original creation plan.
   const canGoBack = !partial && !creation?.uncertain;
-  const foot = newBotFoot(creation, working, problem === "create", admin && !!plan && hasJob, on);
+  const foot = newBotFoot(
+    creation,
+    working,
+    problem,
+    admin && !!plan && hasJob && cantRun === null,
+    on,
+  );
   const live = () => {
     const now = client.store.get().connection;
     return active.current && now.status === "connected" && now.canManage && sameStamp(stamp, now);
@@ -323,7 +320,7 @@ function NewBot({
           avatar = await drawBotPicture(picture, () => capturePicture(svg.current));
         } catch {
           if (live()) {
-            setProblem("picture");
+            setProblem(PICTURE_FAILED);
             announce(PICTURE_FAILED);
           }
           return;
@@ -336,17 +333,37 @@ function NewBot({
         ? retainedSubmission
         : { text: cleanJob(draft.job), gatewayId: stamp.gatewayId, name, botId: null };
       if (!resuming) setDraft({ submittedJob: submission });
+      const job = submission?.text ?? cleanJob(draft.job);
+      const made =
+        !finish && engine && plan?.account
+          ? engineCreate(
+              draft.tried,
+              {
+                ...plan,
+                account: plan.account,
+                name: draft.name.trim(),
+                job,
+                avatar,
+                permissions,
+                ...(draft.suggested && { proposal: draft.suggested }),
+              },
+              picture,
+              stamp,
+            )
+          : null;
+      if (made) setDraft({ tried: made.tried });
       const result = finish
         ? await send({ type: "finishBot", botId: finish, stamp })
-        : await send({
-            type: "createBot",
-            name: draft.name.trim(),
-            job: submission?.text ?? cleanJob(draft.job),
-            avatar,
-            ...plan!,
-            ...(engine && { permissions }),
-            stamp,
-          });
+        : await send(
+            made?.command ?? {
+              type: "createBot",
+              name: draft.name.trim(),
+              job,
+              avatar,
+              ...plan!,
+              stamp,
+            },
+          );
       const now = client.store.get().connection;
       if (active.current && sameStamp(stamp, now)) {
         if (result.missing.length === 0)
@@ -358,9 +375,15 @@ function NewBot({
           );
         else if (submission) setDraft({ submittedJob: { ...submission, botId: result.botId } });
       }
-    } catch {
+    } catch (error) {
+      // Refused: the next press is a new Create.
+      if (createOutcome(error) === "refused") setDraft({ tried: null });
+      // Its card can't be used any more: what is filled in stays, as the person's own, and the next
+      // press makes an ordinary bot of it.
+      const said = error instanceof Error ? error.message : String(error);
+      if (draft.suggested && isProposalRefused(said)) setDraft({ suggested: undefined });
       if (live()) {
-        setProblem("create");
+        setProblem(engine ? createFailedWords(name, error, redact) : COULD_NOT_CREATE);
         announce("Could not create the bot");
       }
     } finally {
@@ -378,7 +401,9 @@ function NewBot({
     picked?: { checked: boolean; onPress: () => void },
   ) => {
     const checked = picked?.checked ?? draft.account === id;
-    const disabled = !admin || foot.busy || partial !== null;
+    // On the engine, an account that can't answer says why and can't be chosen.
+    const unready = !picked && on !== undefined && !answering.some((a) => a.id === id);
+    const disabled = !admin || foot.busy || partial !== null || unready;
     return (
       <Pressable
         key={id}
@@ -420,8 +445,8 @@ function NewBot({
     gatewayLine(accounts, gw?.provider ?? null, gw?.model ?? null, null),
   );
   const note =
-    problem === "picture"
-      ? PICTURE_FAILED
+    problem === PICTURE_FAILED
+      ? problem
       : creation?.status === "checking" && !creation.slow
         ? `Checking whether ${redact(creation.name)} was created…`
         : foot.note;
@@ -447,12 +472,9 @@ function NewBot({
         </ClockRow>
         <ScrollView
           key={draft.step}
+          testID="new-bot-body"
           ref={scroller}
           keyboardShouldPersistTaps="handled"
-          onScroll={(event) => {
-            scrollY.current = event.nativeEvent.contentOffset.y;
-          }}
-          scrollEventThrottle={16}
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 12 }}
         >
           {machine && <Txt color="text-muted">{machine}</Txt>}
@@ -527,16 +549,31 @@ function NewBot({
                       {group.accounts.map((account) => {
                         const { label, id } = accountParts(account, accounts);
                         const line = accountLine(account, accounts, bots, Date.now());
-                        return radio(
-                          account.id,
-                          redact(
-                            [providerName(account.provider), label].filter(Boolean).join(" · "),
-                          ),
-                          redact(
-                            [line.kind, line.state?.word, line.users].filter(Boolean).join(" · "),
-                          ),
-                          id ? redact(id) : undefined,
-                          line.state?.word,
+                        const state =
+                          (on === undefined ? null : engineState(account, on)) ?? line.state?.word;
+                        return (
+                          <Fragment key={account.id}>
+                            {radio(
+                              account.id,
+                              redact(
+                                [providerName(account.provider), label].filter(Boolean).join(" · "),
+                              ),
+                              redact([line.kind, state, line.users].filter(Boolean).join(" · ")),
+                              id ? redact(id) : undefined,
+                              state,
+                            )}
+                            {/* Where it waits for its free models, the way to them is here. */}
+                            {on !== undefined && offersFreeModels(account) && (
+                              <View style={{ padding: 12 }}>
+                                <FreeModels
+                                  account={account}
+                                  connection={connection}
+                                  computer={on}
+                                  testID={`new-bot-free-models-${account.id}`}
+                                />
+                              </View>
+                            )}
+                          </Fragment>
                         );
                       })}
                     </View>
@@ -574,6 +611,16 @@ function NewBot({
                   </View>
                 </View>
               )}
+              {engine && plan && !canAskFirst && (
+                <View style={{ gap: 4 }}>
+                  <Txt accessibilityRole="header" size={13} color="text-muted">
+                    {ASK_FIRST_LABEL}
+                  </Txt>
+                  <Txt testID="new-bot-decides-itself">
+                    {DECIDES_WORDS.row(agentWord(plan.provider))}
+                  </Txt>
+                </View>
+              )}
               {engine && plan && canAskFirst && (
                 <View
                   accessibilityRole="radiogroup"
@@ -603,10 +650,9 @@ function NewBot({
                 testID="new-bot-name"
                 accessibilityLabel="Name"
                 // At accessibility text sizes the keyboard can cover the picker's scroll area.
-                autoFocus={draft.name.length === 0 && !largeText}
+                autoFocus={draft.name.length === 0 && !atAccessibilitySize}
                 placeholder="Name"
                 placeholderTextColor={c["text-faint"]}
-                keyboardAppearance={scheme}
                 value={draft.name}
                 onChangeText={(name) => setDraft({ name })}
                 returnKeyType="next"
@@ -671,10 +717,6 @@ function NewBot({
             <Txt color="text-muted">
               {`Reopen New bot to use ${on ?? "this gateway"}. Your draft is kept.`}
             </Txt>
-          ) : admin && granted ? (
-            <Txt accessibilityLiveRegion="polite">
-              Admin access granted. You can change this now.
-            </Txt>
           ) : !admin ? (
             <Access connection={connection} testID="new-bot-access" need="admin" />
           ) : (
@@ -737,6 +779,16 @@ function NewBot({
                         : "Choose an account."}
                   </Txt>
                 )}
+              {cantRun && !foot.busy && (
+                <Txt
+                  testID="new-bot-cant-run"
+                  size={13}
+                  color="text-muted"
+                  style={{ textAlign: "center" }}
+                >
+                  {cantRun}
+                </Txt>
+              )}
             </>
           )}
         </ScrollView>

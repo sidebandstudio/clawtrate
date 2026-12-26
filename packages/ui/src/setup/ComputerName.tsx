@@ -19,7 +19,7 @@ export function useComputerName({
 }: {
   computer: {
     homeId?: string;
-    /** What it is called here, with its short code when it has one. */
+    /** As a sentence has it inside, with its short code when it has one (`homeInside`). */
     name: string;
     ownName?: string;
     called?: string;

@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { guardMarks } from "@clawtrate/agents";
+import { cantBeGiven, keptFromCall } from "../connections/google-models.ts";
+import { writerTold } from "../moved-writer.ts";
+import { NOT_GIVEN_TEXT, notRead, READ_NOTE } from "../turns/brought.ts";
 import { withQuotes } from "../turns/quotes.ts";
 import { chatNoteText } from "../turns/chat-note.ts";
 import { linkRefusal, replyWords } from "../turns/commands.ts";
@@ -15,6 +18,9 @@ import { wordsElsewhere } from "../briefs/commands.ts";
 export const READ_TASK_MESSAGES = 20;
 /** An older message's preview. Give the newest reply more room, and make every cut resumable. */
 export const READ_TASK_MESSAGE_CHARS = 4000;
+
+/** Of a chat brought over, what is read to tell whether a page's messages were answered there. */
+const ANSWER_WITHIN = 200;
 
 const NOT_YOURS =
   "That is not a task of yours or one you started. Leave task_id out to read the task you are in.";
@@ -60,7 +66,8 @@ export const readTask = defineTool({
     "with its role (person, bot or system), its text and when it was sent in " +
     "milliseconds since 1970. A message another bot sent has the role bot and from_bot, that " +
     "bot's id and name (null once it is removed); one you sent yourself with message_task from " +
-    "another task of yours has your own. A run of a check-in you scheduled has the role " +
+    "another task of yours has your own. One with from was written by who from names, not by the " +
+    "person. A run of a check-in you scheduled has the role " +
     "check-in and check_in, its id and name (null once it is removed). left_out says how many of the last messages " +
     "did not fit. earlier is a mark for the messages before the first one given, null when there " +
     "are none: call again with it as before to read them, as many again. " +
@@ -127,7 +134,10 @@ export const readTask = defineTool({
         checkInId !== null && fromBot === task.botId && state.checkIn(checkInId) ? [checkInId] : [],
       ),
     );
+    const held = keptFromCall(context, [id]);
+    if (held !== undefined) return refuse(cantBeGiven(held));
     context.turnReads?.read(context, { chats: [id], routines });
+    context.record.passGoogleRead([id], taskId);
     const { earlier } = read;
     const bots = context.record.view((state) => state.bots());
     const whose = (message: Message) => {
@@ -137,6 +147,9 @@ export const readTask = defineTool({
         const name = bots.find((bot) => bot.id === id)?.name ?? null;
         return { role: message.role, to_bot: { id, name, task_id } };
       }
+      // In a chat moved here, one the person didn't write.
+      const from = context.record.view((state) => writerTold(state, message));
+      if (from !== undefined) return { role: message.role, from };
       if (message.fromBot === null) return { role: message.role };
       // The engine's word that a bot's run didn't finish, none of that bot's.
       if (message.unfinished !== undefined) return { role: "system" };
@@ -151,9 +164,17 @@ export const readTask = defineTool({
       const name = bots.find((bot) => bot.id === message.fromBot)?.name ?? null;
       return { role: "bot", from_bot: { id: message.fromBot, name } };
     };
+    // Of a chat brought over, what its bot isn't given is not read here either.
+    const over = read.messages.find((message) => message.broughtOver);
+    const notGiven =
+      over && notRead(context.record, context.record.broughtSince(id, over.id, ANSWER_WITHIN));
     // Only a reply already given to this task can be expanded, and only from its bound first turn.
     const messages = read.messages.map((message) => {
       const { fromTask } = message;
+      if (notGiven?.has(message.id)) {
+        const { quotes: _, ...rest } = message;
+        return { ...rest, text: NOT_GIVEN_TEXT };
+      }
       // What was said in the bot team's open chat it was asked from, as this bot was given it.
       if (message.chatGiven !== undefined && task.botId === botId) {
         const { elsewhere = false } = context;
@@ -201,6 +222,7 @@ export const readTask = defineTool({
         title: task.title,
         status: task.status,
         messages: shown.slice(from),
+        ...(over && { note: READ_NOTE }),
         left_out: from,
         earlier: from > 0 || earlier ? (messages[from]?.id ?? null) : null,
       });

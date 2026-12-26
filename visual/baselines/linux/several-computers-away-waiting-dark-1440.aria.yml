@@ -23,11 +23,9 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "box":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "box" [level=3]
   - text: Over SSH Connecting…
   - paragraph: Waiting for your yes on another device.

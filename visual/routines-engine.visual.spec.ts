@@ -9,7 +9,7 @@ import { contextFor, expect, openFixture, picture, SIZES } from "./fixture.ts";
 
 const view = (page: Page) => page.getByTestId("routines-view");
 
-type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited";
+type RunScene = "held" | "waiting" | "file" | "failed" | "skipped" | "limited" | "folder" | "waits";
 
 async function onEngine(page: Page, scene?: RunScene) {
   await page.evaluate((scene) => {
@@ -18,12 +18,6 @@ async function onEngine(page: Page, scene?: RunScene) {
         setState(change: (state: ClawtrateState) => ClawtrateState): void;
       };
     };
-    // The engine doesn't answer a bot's own check-ins: its check-ins are these routines.
-    const send = clawtrateFixture.send.bind(clawtrateFixture);
-    clawtrateFixture.send = ((command: { type: string }) =>
-      command.type === "refreshCheckIns"
-        ? Promise.reject(new Error("This isn't available yet."))
-        : send(command as never)) as ClawtrateBridge["send"];
     // A run as the engine's client gives it: when, how it went and why, and nothing more.
     const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
     clawtrateFixture.invoke = (async (command: { type: string }) => {
@@ -58,10 +52,12 @@ async function onEngine(page: Page, scene?: RunScene) {
                   blocks: [{ kind: "text", text: "Here are **yesterday's notes**." }],
                 },
               ],
+          ...(!waiting && { readsChat: true }),
           omitted: 0,
         };
       }
       if (command.type !== "readRoutineRuns") return answer;
+      if (scene === "folder") return { nextOffset: null, runs: [] };
       const { runs, nextOffset } = answer as RoutineRuns;
       if (scene === "held") {
         const [latest, previous] = runs;
@@ -118,9 +114,18 @@ async function onEngine(page: Page, scene?: RunScene) {
         })),
       };
     }) as ClawtrateBridge["invoke"];
-    // The engine's check-ins are its routines: no bot has check-ins of its own.
-    clawtrateFixture.setState(({ checkIns: _, ...state }) => ({
+    clawtrateFixture.setState((state) => ({
       ...state,
+      ...(scene === "waits" && {
+        workMachines: [
+          { id: "laptop", name: "Spare laptop", connected: false, lastSeenAt: Date.now() },
+        ],
+      }),
+      bots: state.bots.map((bot) =>
+        scene === "folder" && bot.id === "pip"
+          ? { ...bot, missingFolder: "/Volumes/Work/Clawtrate/bots/pip" }
+          : bot,
+      ),
       // The engine inside this app: its owner, on this Mac.
       connection: {
         ...state.connection,
@@ -150,10 +155,12 @@ async function onEngine(page: Page, scene?: RunScene) {
               ...(!paused && (scene === "waiting" || scene === "held")
                 ? { lastTurn: "running" as const, waitingSessionKey: "notes" }
                 : {}),
+              // Sent for their bots' computer, which isn't connected; the one-time one is off since.
+              ...(scene === "waits" ? { lastTurn: "running" as const, waitsFor: "laptop" } : {}),
               nextRunAt: paused ? null : each.nextRunAt,
               // A one-time routine its bot's daily limit skipped: off, with no run made, and marked
               // as not run.
-              ...(paused && scene === "limited"
+              ...(paused && (scene === "limited" || scene === "waits")
                 ? {
                     schedule: {
                       kind: "at" as const,
@@ -163,9 +170,30 @@ async function onEngine(page: Page, scene?: RunScene) {
                       everyMs: null,
                       name: null,
                     },
+                  }
+                : {}),
+              ...(paused && scene === "limited"
+                ? {
                     lastStatus: "skipped" as const,
                     lastSkip: "run-limit" as const,
                     notRun: "run-limit" as const,
+                  }
+                : {}),
+              // A one-time routine due an hour ago, its bot's folder missing since.
+              ...(paused && scene === "folder"
+                ? {
+                    enabled: true,
+                    nextRunAt: Date.now() - 3_600_000,
+                    schedule: {
+                      kind: "at" as const,
+                      at: new Date(Date.now() - 3_600_000).toISOString(),
+                      expr: null,
+                      tz: null,
+                      everyMs: null,
+                      name: null,
+                    },
+                    lastRunAt: null,
+                    lastStatus: null,
                   }
                 : {}),
             };
@@ -196,6 +224,39 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(view(page).getByTestId("check-in-summary")).toHaveCount(0);
       await expect(view(page).getByTestId("routines-local")).toBeVisible();
       await picture(page, `routines-engine-list-dark-${size.name}.png`);
+    });
+
+    test("#5030: a one-time routine that waits for its bot's folder says so on its row and its page, and leads to the bot's chat", async ({
+      page,
+    }) => {
+      await routines(page, phone, "folder");
+      const waits = view(page).getByTestId("routine-folder-wait");
+      await expect(waits).toContainText(/^Was due today at .+ It runs once Pip's folder is back\./);
+      await picture(page, `routines-engine-folder-dark-${size.name}.png`);
+      await view(page)
+        .getByTestId("routine-row")
+        .filter({ hasText: "Plan the week" })
+        .locator(".r-row-main")
+        .click();
+      await page
+        .getByTestId("routine-editor")
+        .getByRole("button", { name: "Runs and details" })
+        .click();
+      const state = view(page).getByTestId("routine-state");
+      await expect(state).toContainText("It runs once Pip's folder is back.");
+      await picture(page, `routines-engine-folder-page-dark-${size.name}.png`);
+      await state.getByRole("button", { name: "Open chat" }).click();
+      await expect(page.getByTestId("missing-folder")).toBeVisible();
+    });
+
+    test("#5030: the calendar has that routine at the time it was due, and says it hasn't run yet", async ({
+      page,
+    }) => {
+      await routines(page, phone, "folder");
+      await view(page).getByRole("button", { name: "Calendar", exact: true }).click();
+      const due = view(page).getByTestId("occurrence").filter({ hasText: "Plan the week" });
+      await expect(due.getByText("Not run yet")).toBeVisible();
+      await picture(page, `routines-engine-folder-calendar-dark-${size.name}.png`);
     });
 
     test("a routine's page", async ({ page }) => {
@@ -245,6 +306,18 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await picture(page, `routines-limited-list-dark-${size.name}.png`);
     });
 
+    test("#2532: with a bot's computer away, a routine's run says that it waits for it, also a one-time one's", async ({
+      page,
+    }) => {
+      await routines(page, phone, "waits");
+      for (const name of ["Morning digest", "Plan the week"]) {
+        const row = view(page).getByTestId("routine-row").filter({ hasText: name });
+        await expect(row).toContainText("Waiting for Spare laptop");
+        await expect(row).not.toContainText("Running now");
+      }
+      await picture(page, `routines-waits-list-dark-${size.name}.png`);
+    });
+
     test("#4319: one its bot's daily limit skipped says so, and a one-time one stays in the list", async ({
       page,
     }) => {
@@ -284,5 +357,56 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
         await picture(page, `routines-run-${scene}-dark-${size.name}.png`);
       });
     }
+
+    test("#5470: a run shown in full reads its chat once; one that waits for you doesn't", async ({
+      page,
+    }) => {
+      const reads = () =>
+        page.evaluate(() =>
+          (
+            window as unknown as {
+              clawtrateFixture: { sent: Array<{ type: string; key?: string; opened?: boolean }> };
+            }
+          ).clawtrateFixture.sent.flatMap((each) =>
+            each.type === "markTask" && each.opened && each.key?.includes(":cron:")
+              ? [each.key]
+              : [],
+          ),
+        );
+      for (const scene of ["waiting", "file"] as const) {
+        await routines(page, phone, scene);
+        await view(page)
+          .getByRole("button", { name: /^Morning digest,/ })
+          .click();
+        await page
+          .getByTestId("routine-editor")
+          .getByRole("button", { name: "Runs and details" })
+          .click();
+        await view(page).getByTestId("run-row").first().click();
+        await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
+        if (scene === "waiting") expect(await reads()).toEqual([]);
+        else await expect.poll(async () => (await reads()).length).toBe(1);
+      }
+      // Shown while the app's window is hidden, it waits until the window is back.
+      const hide = (hidden: boolean) =>
+        page.evaluate((hidden) => {
+          const { clawtrateFixture } = window as unknown as {
+            clawtrateFixture: { info: { kind: string } };
+          };
+          clawtrateFixture.info.kind = "desktop";
+          const value = hidden ? "hidden" : "visible";
+          Object.defineProperty(document, "visibilityState", { configurable: true, value });
+          document.dispatchEvent(new Event("visibilitychange"));
+        }, hidden);
+      await view(page)
+        .getByRole("button", { name: /^Back to Morning digest/ })
+        .click();
+      await hide(true);
+      await view(page).getByTestId("run-row").nth(1).click();
+      await expect(view(page).getByTestId("scheduled-message")).toBeVisible();
+      expect(await reads()).toHaveLength(1);
+      await hide(false);
+      await expect.poll(async () => (await reads()).length).toBe(2);
+    });
   });
 }

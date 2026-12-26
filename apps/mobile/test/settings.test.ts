@@ -10,6 +10,7 @@ import {
   initialState,
   MAX_LIMIT_TEXT_CHARS,
   parseLimits,
+  QUIET_HOURS_DEFAULT,
   type BridgeCommand,
   type ClawtrateState,
   type ConnectionState,
@@ -22,8 +23,13 @@ import {
   type ProviderLimits,
   type UsageReport,
 } from "@clawtrate/core";
-import { NotAvailable } from "@clawtrate/engine-client";
-import { asOf, LIMITS_ERROR, readWhen } from "../../../packages/ui/src/usage/words.ts";
+import { NotAvailable, RESTART_WAIT_MS } from "@clawtrate/engine-client";
+import {
+  asOf,
+  LIMITS_ERROR,
+  LIMITS_LOADING,
+  readWhen,
+} from "../../../packages/ui/src/usage/words.ts";
 import { NavigationStack } from "@expo/ui/swift-ui";
 import {
   Children,
@@ -36,7 +42,7 @@ import {
   type ReactNode,
 } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import {
   DEVICE_SWITCHES,
   SETTINGS_WORDS,
@@ -48,9 +54,15 @@ import { Settings } from "../src/screens/Settings.tsx";
 import { USAGE_TITLE } from "../src/screens/Usage.tsx";
 import { USAGE_PLAN } from "../simulator/usage-plan.ts";
 import { PLAN_SECTION } from "../../../packages/ui/src/usage/words.ts";
+import { computersWords } from "../../../packages/ui/src/settings/computers-words.ts";
+import {
+  DEVICE_LINE,
+  DEVICE_START,
+  FIRST_RUN_WORDS,
+} from "../../../packages/ui/src/setup/first-run-words.ts";
 import { Bar } from "../src/screens/Usage.tsx";
 import { Access } from "../src/components/Access.tsx";
-import { CLEARTEXT_WORDS } from "../src/presentation/connect-words.ts";
+import { NATIVE_ACCENT } from "../src/components/ui.tsx";
 import { createSwitchSaves } from "../src/switch-saves.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
 import { themeFor, ThemeContext, useAppearance } from "../src/theme/index.ts";
@@ -73,6 +85,7 @@ const native = vi.hoisted(() => ({
       (options: { title: string; options: string[] }, choose: (index: number) => void) => void
     >(),
   openURL: vi.fn(async (_url: string) => {}),
+  window: { width: 390, height: 844, fontScale: 1 },
   app: {
     currentState: "active",
     addEventListener: vi.fn(() => ({ remove: () => {} })),
@@ -89,7 +102,7 @@ vi.mock("react-native", async () => {
     Image: "Image",
     Keyboard: { dismiss: () => {} },
     Settings: native.settings,
-    useWindowDimensions: () => ({ width: 390, height: 844, fontScale: 1 }),
+    useWindowDimensions: () => native.window,
     Text: "Text",
     ScrollView: "ScrollView",
     Pressable: "Pressable",
@@ -193,6 +206,7 @@ function settings(
   onOpen: ComponentProps<typeof Settings>["onOpen"] = () => {},
   onAddMachine?: () => void,
   layout?: Panes,
+  atOwnMark = false,
 ) {
   const redact = (text: string) => text;
   const runtime = more.machines
@@ -221,6 +235,7 @@ function settings(
           onClose,
           onOpen,
           onAddMachine,
+          atOwnMark,
           ...(layout && { layout }),
         }),
       ),
@@ -628,7 +643,7 @@ describe("Settings' device switches on iPhone", () => {
 function pairedSettings(
   connected: boolean,
   layout?: Panes,
-  { push, bots }: { push?: Push; bots?: Bot[] } = {},
+  { push, bots, atOwnMark }: { push?: Push; bots?: Bot[]; atOwnMark?: boolean } = {},
 ) {
   const machines = createStore<readonly Runtime[]>([]);
   const add = vi.fn();
@@ -687,9 +702,18 @@ function pairedSettings(
     open,
     add,
     layout,
+    atOwnMark,
   );
   return { renderer, machines, one, two, second, open, add };
 }
+
+it("#3617: opened from a chat's Mark as yours, Settings shows this computer's page, and Back goes to Computers", () => {
+  const { renderer } = pairedSettings(true, undefined, { atOwnMark: true });
+  expect(titles(renderer)).toEqual(["Garden Mac 1"]);
+  back(renderer);
+  expect(titles(renderer)).toEqual(["Computers"]);
+  act(() => renderer.unmount());
+});
 
 it("#3721: Machines reconnects only the chosen computer and can add another pairing", () => {
   const { renderer, one, two, add } = pairedSettings(false);
@@ -703,6 +727,15 @@ it("#3721: Machines reconnects only the chosen computer and can add another pair
   back(renderer);
   press(renderer, "add-machine");
   expect(add).toHaveBeenCalledOnce();
+  act(() => renderer.unmount());
+});
+
+it("#5753: Computers says Add computer, the Mac's word, to pair another", () => {
+  const { renderer } = pairedSettings(false);
+  press(renderer, "gateway-details-open");
+  expect(byRole(renderer, "button", computersWords.add).map((node) => node.props.testID)).toEqual([
+    "add-machine",
+  ]);
   act(() => renderer.unmount());
 });
 
@@ -907,6 +940,105 @@ it("F-020: after Disconnect, the Settings top level says Disconnected in the gat
   act(() => renderer.unmount());
 });
 
+/**
+ * Each state a computer's or a gateway's row can be in: its words, its dot, and whether Reconnect
+ * is offered. Between tries the app is still trying by itself, so it is grey (rule 13).
+ */
+const LINK_STATES = [
+  [{ status: "reconnecting", retryAt: 6_000 }, "Offline, trying again", DARK["text-faint"], true],
+  [{ status: "connecting", retryAt: null }, "Connecting", DARK["text-faint"], false],
+  [
+    {
+      status: "error",
+      retryAt: null,
+      error: { code: "UNREACHABLE", message: "Connection refused.", hint: null },
+    },
+    "Offline",
+    DARK.danger,
+    true,
+  ],
+  [{ status: "pairing", retryAt: null }, "Pairing pending", DARK.warn, false],
+  [{ status: "disconnected", retryAt: null }, "Disconnected", DARK["text-faint"], true],
+] as const;
+
+/** The words in front with this test ID, and the colour of the dot drawn beside them. */
+function stateShown(renderer: ReactTestRenderer, id: string) {
+  const words = renderer.root.find(
+    (node) => typeof node.type === "string" && node.props.testID === id && !hidden(node),
+  );
+  let row = words.parent;
+  while (row && String(row.type) !== "HStack") row = row.parent;
+  const dot = row!.find(
+    (node) => String(node.type) === "Image" && node.props.systemName === "circle.fill",
+  );
+  return { words: textOf(words), color: dot.props.color as string };
+}
+
+it("#1435: on a gateway, Settings' gateway row and its State say what the app does while it tries again by itself, grey, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer } = settings(vi.fn(), {
+      ...initialState.connection,
+      gatewayUrl: "wss://gateway.example:9443/route",
+      ...change,
+    });
+    expect(stateShown(renderer, "settings-gateway-state"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", `gateway.example, ${words}`), change.status).toHaveLength(1);
+    press(renderer, "gateway-details-open");
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
+it("#1435: on the engine, the computer's page says what the app does while it tries again by itself, grey, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer } = settings(
+      vi.fn(async () => {}),
+      {
+        ...initialState.connection,
+        gatewayId: "first",
+        computer: "Garden Mac",
+        gatewayUrl: "wss://garden.example:4410/ws",
+        ...change,
+      },
+      null,
+      () => {},
+      undefined,
+      true,
+    );
+    press(renderer, "gateway-details-open");
+    press(renderer, "machine-open");
+    expect(titles(renderer)).toEqual(["Garden Mac"]);
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
+it("#1435: with two computers, each one's row in Settings says what the app does while it tries again by itself, grey, and so does its page, with Reconnect while it is offline", () => {
+  for (const [change, words, color, reconnect] of LINK_STATES) {
+    const { renderer, second } = pairedSettings(true);
+    act(() =>
+      second.update((state) => ({ ...state, connection: { ...state.connection, ...change } })),
+    );
+    press(renderer, "gateway-details-open");
+    const [row] = byRole(
+      renderer,
+      "button",
+      `Garden Mac 2, Clawtrate 1.2.0 · On your Wi-Fi, ${words}`,
+    );
+    expect(row, change.status).toBeDefined();
+    const dot = row!.find(
+      (node) => String(node.type) === "Image" && node.props.systemName === "circle.fill",
+    );
+    expect(dot.props.color, change.status).toBe(color);
+    press(renderer, "machine-open-2");
+    expect(stateShown(renderer, "gateway-state-text"), change.status).toEqual({ words, color });
+    expect(byRole(renderer, "button", "Reconnect"), change.status).toHaveLength(reconnect ? 1 : 0);
+    act(() => renderer.unmount());
+  }
+});
+
 it("F-664: iPhone clears the two former conversation preferences without touching other settings", () => {
   native.settings.get.mockImplementation((key) =>
     key === "clawtrate.thinking" ? "hide" : key === "clawtrate.commands" ? "show" : "kept",
@@ -932,7 +1064,7 @@ describe("Settings' access on iPhone", () => {
     paired: true,
   };
 
-  it("on a connection that reads, says so and asks for access only when Request access is tapped", () => {
+  it("on a connection that reads, says so and asks for nothing", () => {
     const send = vi.fn((_command: BridgeCommand) => Promise.resolve());
     const { renderer } = settings(send, {
       ...connected,
@@ -943,11 +1075,6 @@ describe("Settings' access on iPhone", () => {
     const [line] = drawn(renderer, "settings-access");
     expect(line!.props.accessibilityLabel).toBe("Read-only");
     expect(send).not.toHaveBeenCalled();
-    press(renderer, "settings-access-ask");
-    expect(send).toHaveBeenCalledExactlyOnceWith({
-      type: "requestAccess",
-      stamp: gatewayStamp(connected),
-    });
   });
 
   it("on a connection that writes, shows no access line and nothing to ask", () => {
@@ -960,77 +1087,6 @@ describe("Settings' access on iPhone", () => {
     });
     press(renderer, "gateway-details-open");
     expect(drawn(renderer, "settings-access")).toEqual([]);
-    expect(drawn(renderer, "settings-access-ask")).toEqual([]);
-  });
-});
-
-describe("the access line, rendered", () => {
-  const reads = (gatewayUrl: string, status: "connected" | "reconnecting" = "connected") => ({
-    ...initialState.connection,
-    status,
-    gatewayUrl,
-    paired: true,
-    scopes: ["operator.read"],
-    gatewayRequestedScopes: ["operator.read"],
-  });
-  function line(connection: typeof initialState.connection, cleartextShown = false) {
-    const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(
-        createElement(
-          RuntimeContext.Provider,
-          { value: runtime as unknown as Runtime },
-          createElement(Access, { connection, testID: "read-only", cleartextShown }),
-        ),
-      );
-    });
-    return drawn(renderer, "read-only-cleartext");
-  }
-  const drawn = (renderer: ReactTestRenderer, testID: string) =>
-    renderer.root.findAll((node) => typeof node.type === "string" && node.props.testID === testID);
-
-  it("says a waiting request changes by itself only while connected: offline it may be asked again", () => {
-    const waiting = (status: "connected" | "reconnecting") => {
-      const connection = {
-        ...reads("wss://gateway.example", status),
-        upgrade: {
-          ...initialState.connection.upgrade,
-          status: "pending" as const,
-          requestId: "up-1234567890",
-          approveCommand: "openclaw devices approve up-1234567890",
-        },
-      };
-      const runtime = { send: () => Promise.resolve(), redact: (text: string) => text };
-      let renderer!: ReactTestRenderer;
-      act(() => {
-        renderer = create(
-          createElement(
-            RuntimeContext.Provider,
-            { value: runtime as unknown as Runtime },
-            createElement(Access, { connection, testID: "read-only" }),
-          ),
-        );
-      });
-      return {
-        wait: drawn(renderer, "read-only-wait").length,
-        command: drawn(renderer, "read-only-command").length,
-      };
-    };
-    expect(waiting("connected")).toEqual({ wait: 1, command: 1 });
-    expect(waiting("reconnecting")).toEqual({ wait: 0, command: 0 });
-  });
-
-  it("has the Connect screen's notice beside Request access, off this device only, and only where the screen shows none", () => {
-    const [notice] = line(reads("ws://gateway.local:18789"));
-    expect(notice!.props.accessibilityLabel).toBe(
-      `${CLEARTEXT_WORDS.title}. ${CLEARTEXT_WORDS.body}`,
-    );
-    expect(line(reads("ws://gateway.local:18789"), true)).toEqual([]);
-    expect(line(reads("ws://127.0.0.1:18789"))).toEqual([]);
-    expect(line(reads("wss://gateway.example"))).toEqual([]);
-    // Offline there is nothing to ask, so nothing to warn about.
-    expect(line(reads("ws://gateway.local:18789", "reconnecting"))).toEqual([]);
   });
 });
 
@@ -1185,6 +1241,7 @@ async function usageSettings(
       connection?: Partial<ClawtrateState["connection"]>;
       engineAgents?: EngineAgent[];
       accounts?: ClawtrateState["accounts"];
+      usage?: ClawtrateState["usage"];
     }) {
       if (next.layout) layout = next.layout;
       if (next.shape) shape = next.shape;
@@ -1196,6 +1253,7 @@ async function usageSettings(
         connection: { ...state.connection, ...next.connection },
         ...(next.engineAgents && { engineAgents: next.engineAgents }),
         ...(next.accounts && { accounts: next.accounts }),
+        ...(next.usage && { usage: next.usage }),
       };
       await act(async () => renderer.update(tree()));
     },
@@ -1467,7 +1525,7 @@ it("#4743: on the open iPhone Duo, the row whose page is open beside Settings' l
 it("#4743: on the open iPhone Duo, a page with nothing for the computer chosen in Settings for closes its pane instead of leaving it blank", () => {
   const push = {
     permission: createStore<Permission | null>("granted"),
-    choices: createStore<PushChoices>({ offKinds: [], off: [] }),
+    choices: createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT }),
     showWords: null,
   } as unknown as Push;
   const { renderer } = pairedSettings(true, openDuo("horizontal").layout, { push });
@@ -2121,10 +2179,9 @@ describe("iPhone Settings on the engine", () => {
   function accessLine(
     connection: typeof initialState.connection,
     need?: "write" | "answer" | "admin",
-    engine = true,
   ) {
     const runtime = {
-      ...(engine && { engine: true }),
+      engine: true,
       send: vi.fn(() => Promise.resolve()),
       redact: (text: string) => text,
     };
@@ -2156,19 +2213,6 @@ describe("iPhone Settings on the engine", () => {
     expect(accessLine(connected).toJSON()).toBeNull();
     expect(accessLine({ ...engineReads, status: "reconnecting" }).toJSON()).toBeNull();
     expect(accessLine(engineReads, "admin").toJSON()).toBeNull();
-    // Every asking state is the gateway's.
-    const waiting = {
-      ...engineReads,
-      upgrade: { ...initialState.connection.upgrade, status: "pending" as const },
-    };
-    expect(textOf(accessLine(waiting).root)).toBe(textOf(renderer.root));
-    // A gateway still offers its request.
-    const gateway = accessLine(
-      { ...connected, scopes: ["operator.read"], gatewayRequestedScopes: ["operator.read"] },
-      "write",
-      false,
-    );
-    expect(gateway.root.findAll((node) => node.props.testID === "read-only-ask")).not.toEqual([]);
   });
 
   it("Usage reads only the limits, with no period or counts; a gateway still reads and shows its counts", async () => {
@@ -2221,13 +2265,38 @@ describe("iPhone Settings on the engine", () => {
       const shown = await usageSettings(failed, undefined, undefined, onEngine);
       try {
         await shown.button("usage-open");
-        expect(shown.text()).toContain(`${LIMITS_ERROR} Not connected to the engine.`);
+        expect(shown.text()).toContain(LIMITS_ERROR);
+        await shown.button("usage-limits-details");
+        expect(textOf(shown.byId("usage-limits-message"))).toBe("Not connected to the engine.");
         expect(shown.byId("usage-limits-retry").props.accessibilityLabel).toBe("Try again");
         expect(() => shown.byId("usage-limits-not-yet")).toThrow();
         expect(byRole(shown.renderer, "header", "Limits")).toHaveLength(1);
       } finally {
         shown.dispose();
       }
+    }
+  });
+
+  it("#1985: a failed limits read is one sentence in the app's words, the gateway's text behind Details, and Try again a grey pill", async () => {
+    const said =
+      "Error: The server could not start the request within 30 seconds. Please try again.";
+    const failed = async (command: BridgeCommand) => {
+      if (command.type === "readUsageLimits") throw new Error(said);
+      return readUsage(command);
+    };
+    const shown = await usageSettings(failed);
+    try {
+      await shown.button("usage-open");
+      expect(shown.text()).toContain(LIMITS_ERROR);
+      expect(shown.text()).not.toContain("30 seconds");
+      await shown.button("usage-limits-details");
+      expect(textOf(shown.byId("usage-limits-message"))).toBe(said);
+      const [face] = shown.byId("usage-limits-retry").props.style({ pressed: false });
+      expect(face.backgroundColor).toBe(DARK["button-fill"]);
+      await shown.button("usage-limits-details");
+      expect(() => shown.byId("usage-limits-message")).toThrow();
+    } finally {
+      shown.dispose();
     }
   });
 
@@ -2421,6 +2490,68 @@ describe("iPhone Settings on the engine", () => {
         expect(label.replace(/ Read .+$/, "")).not.toMatch(pattern);
         expect(label.replace("weekly", "seven_day")).not.toMatch(pattern);
       }
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("#3220: on the engine, Usage slides in with the plans the state holds, not Reading…, while its read is out", async () => {
+    const limits = {
+      status: "ok",
+      updatedAt: READ_AT,
+      refreshing: false,
+      providers: [
+        {
+          provider: "codex",
+          account: "codex:codex",
+          displayName: "Codex",
+          error: null,
+          windows: [{ label: "5h", usedPercent: 42, resetAt: USAGE_NOW + 3_600_000 }],
+        },
+      ],
+    } satisfies ProviderLimits;
+    const screen = await usageSettings(
+      async (command) =>
+        command.type === "readUsageLimits" ? new Promise(() => {}) : readUsage(command),
+      undefined,
+      undefined,
+      true,
+    );
+    try {
+      await screen.render({
+        connection: { engine: true },
+        accounts: { ...initialState.accounts, accounts: [own("codex")] },
+        usage: { ...initialState.usage!, limits },
+      });
+      await screen.button("usage-open");
+      expect(screen.send.mock.calls.map(([call]) => call.type)).toEqual(["readUsageLimits"]);
+      expect(screen.text()).not.toContain(LIMITS_LOADING);
+      expect(textOf(screen.byId("usage-plan-codex:codex"))).toMatch(/^Your ChatGPT plan42% used/);
+    } finally {
+      screen.dispose();
+    }
+  });
+
+  it("#3220: once on screen, Settings makes a plan's bar on a page of its own out of sight, so the first plan page after launch slides in drawn", async () => {
+    const screen = await usageSettings(undefined, undefined, undefined, true);
+    const gauges = () => screen.renderer.root.findAll((node) => node.type === ("Gauge" as never));
+    try {
+      // Settings' opening doesn't wait for it.
+      expect(gauges()).toEqual([]);
+      const stack = screen.renderer.root.findAllByType("NavigationStack" as never)[0]!;
+      await act(async () => (modifierOf(stack.props, "onAppear") as () => void)());
+      expect(gauges()).toHaveLength(1);
+      const made = gauges()[0]!;
+      expect(modifierOf(made.props, "gaugeStyle")).toBe("linearCapacity");
+      let box = made.parent;
+      while (box && box.props.style?.opacity !== 0) box = box.parent;
+      expect(box?.props).toMatchObject({
+        pointerEvents: "none",
+        style: expect.objectContaining({ position: "absolute", opacity: 0 }),
+      });
+      expect(box!.findAllByType("RNHostView" as never)).toHaveLength(1);
+      expect(hidden(made)).toBe(true);
+      expect(() => screen.byId("usage-screen")).toThrow();
     } finally {
       screen.dispose();
     }
@@ -2637,6 +2768,281 @@ describe("Providers in iPhone Settings on the engine", () => {
     );
   });
 
+  describe("OpenCode's free models", () => {
+    const FREE_LINE =
+      "The companies behind these models may use your chats to improve them. Don't send anything private.";
+    const offered = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [
+          account("claude:claude", {}),
+          account("opencode:opencode", { status: "unknown", freeModels: "offered" }),
+        ],
+        bindings: [],
+      },
+    };
+    const opened = (connection = connected) => {
+      const send = vi.fn(async (_command: BridgeCommand): Promise<unknown> => undefined);
+      const { renderer } = settings(send, connection, null, () => {}, undefined, true, {}, offered);
+      press(renderer, "providers-open");
+      const free = (id: string) =>
+        renderer.root.findAll((node) => node.props.testID === `provider-free-models-${id}`);
+      return { renderer, send, free };
+    };
+
+    it("#5740: OpenCode's row in Providers says what its free models may do with chats above Use free models, and only that press chooses them", () => {
+      const { renderer, send, free } = opened();
+      // The line comes first, then the one button.
+      expect(textOf(free("opencode:opencode")[0]!)).toBe(`${FREE_LINE}Use free models`);
+      expect(free("claude:claude")).toEqual([]);
+      expect(send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+      press(renderer, "provider-free-models-opencode:opencode-use");
+      expect(send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+    });
+
+    it("#5740: in Providers only the owner can choose OpenCode's free models; anyone else reads why", () => {
+      const { renderer, free } = opened({ ...connected, cantRunComputer: true });
+      expect(textOf(free("opencode:opencode")[0]!)).toBe("Not set up. Only the owner can do this.");
+      expect(byRole(renderer, "button", "Use free models")).toEqual([]);
+    });
+  });
+
+  it("#5615: a signed-out agent the engine signs in by a code has Sign in in place of its command, which asks how, sends the account chosen and shows the code; an engine from before keeps the command", async () => {
+    const kiro = {
+      agent: "kiro",
+      state: "not-signed-in",
+      canInstall: false,
+      canSignIn: false,
+      signsInBy: "code",
+      signInAccounts: ["google", "github", "builder-id"],
+      signInCommand: "kiro-cli login",
+    } as EngineAgent;
+    const signedOut = (row: EngineAgent) => ({
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [account("kiro:kiro", { status: "missing" })],
+        bindings: [],
+      },
+      engineAgents: [row],
+    });
+    const page = "https://device.example.invalid/kiro";
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-k",
+            way: "device",
+            url: page,
+            code: "KIRO-2468",
+            expiresAt: Date.now() + 600_000,
+          }
+        : undefined,
+    );
+    const sent = (type: BridgeCommand["type"]) =>
+      send.mock.calls.map(([command]) => command).filter((command) => command.type === type);
+    native.sheet.mockReset();
+    native.openURL.mockClear();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut(kiro),
+    );
+    press(renderer, "providers-open");
+    const block = () => renderer.root.findByProps({ testID: "providers-sign-in-kiro" });
+    expect(textOf(block())).toBe(`${DEVICE_START.kiro}${FIRST_RUN_WORDS.signIn}`);
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-copy-kiro")).toEqual(
+      [],
+    );
+    expect(renderer.root.findAll((node) => node.props.testID === "providers-sign-in")).toEqual([]);
+
+    press(renderer, "providers-sign-in-start-kiro");
+    expect(native.sheet).toHaveBeenCalledOnce();
+    const [asked, choose] = native.sheet.mock.calls[0]!;
+    expect(asked).toMatchObject({
+      title: "How do you sign in to Kiro?",
+      options: ["Google", "GitHub", "AWS Builder ID", "Cancel"],
+    });
+    expect(sent("signInAgent")).toEqual([]);
+    await act(async () => choose(asked.options.indexOf("Google")));
+    expect(sent("signInAgent")).toEqual([
+      { type: "signInAgent", agent: "kiro", away: true, account: "google" },
+    ]);
+    expect(textOf(block())).toBe(
+      `${DEVICE_LINE.kiro}KIRO-2468${FIRST_RUN_WORDS.openThePage}${FIRST_RUN_WORDS.cancel}${FIRST_RUN_WORDS.waitingForEntry}`,
+    );
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-kiro" }))).toBe(
+      "KIRO-2468",
+    );
+    press(renderer, "providers-sign-in-open-kiro");
+    expect(native.openURL).toHaveBeenCalledExactlyOnceWith(page);
+    // Leaving the page leaves no sign-in waiting for a code that can't come.
+    act(() => renderer.unmount());
+    expect(sent("stopAgentSignIn")).toEqual([
+      { type: "stopAgentSignIn", agent: "kiro", away: true },
+    ]);
+
+    const { signsInBy: _by, signInAccounts: _accounts, ...before } = kiro;
+    const old = settings(
+      vi.fn(async () => undefined),
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      signedOut(before),
+    );
+    press(old.renderer, "providers-open");
+    expect(textOf(old.renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      "To sign in to Kiro, run this on Garden Mac.kiro-cli loginCopy",
+    );
+    expect(
+      old.renderer.root.findAll((node) => node.props.testID === "providers-sign-in-start-kiro"),
+    ).toEqual([]);
+  });
+
+  it("#5615: on iPhone, Cancel beside Kiro's code in Subscriptions stops its sign-in, and Sign in comes back once the engine has stopped it", async () => {
+    const stopped = Promise.withResolvers<undefined>();
+    const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>
+      command.type === "signInAgent"
+        ? {
+            result: "started",
+            id: "s-k",
+            way: "device",
+            url: "https://device.example.invalid/kiro",
+            code: "KIRO-2468",
+            expiresAt: Date.now() + 600_000,
+          }
+        : command.type === "stopAgentSignIn"
+          ? stopped.promise
+          : undefined,
+    );
+    const sent = (type: BridgeCommand["type"]) =>
+      send.mock.calls.map(([command]) => command).filter((command) => command.type === type);
+    native.sheet.mockReset();
+    const { renderer } = settings(
+      send,
+      connected,
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        ...extra,
+        accounts: {
+          ...accounts,
+          accounts: [account("kiro:kiro", { status: "missing" })],
+          bindings: [],
+        },
+        engineAgents: [
+          {
+            agent: "kiro",
+            state: "not-signed-in",
+            canInstall: false,
+            canSignIn: false,
+            signsInBy: "code",
+            signInAccounts: ["google", "github", "builder-id"],
+            signInCommand: "kiro-cli login",
+          },
+        ] as EngineAgent[],
+      },
+    );
+    press(renderer, "providers-open");
+    const signInButton = () =>
+      renderer.root.find(
+        (node) =>
+          typeof node.type === "string" && node.props.testID === "providers-sign-in-start-kiro",
+      );
+    const code = () =>
+      renderer.root.findAll((node) => node.props.testID === "providers-sign-in-code-kiro");
+    press(renderer, "providers-sign-in-start-kiro");
+    const [asked, choose] = native.sheet.mock.calls[0]!;
+    await act(async () => choose(asked.options.indexOf("GitHub")));
+    expect(code()).not.toEqual([]);
+    expect(byRole(renderer, "button", FIRST_RUN_WORDS.cancel)).toHaveLength(1);
+
+    press(renderer, "providers-sign-in-cancel-kiro");
+    expect(sent("stopAgentSignIn")).toEqual([
+      { type: "stopAgentSignIn", agent: "kiro", away: true },
+    ]);
+    expect(code()).toEqual([]);
+    // Another starts only once that one is stopped.
+    expect(signInButton().props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    await act(async () => stopped.resolve(undefined));
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-kiro" }))).toBe(
+      `${DEVICE_START.kiro}${FIRST_RUN_WORDS.signIn}`,
+    );
+    expect(signInButton().props.accessibilityState).toMatchObject({ disabled: false, busy: false });
+
+    press(renderer, "providers-sign-in-start-kiro");
+    expect(native.sheet).toHaveBeenCalledTimes(2);
+    // Stopped already: leaving stops nothing more.
+    act(() => renderer.unmount());
+    expect(sent("stopAgentSignIn")).toHaveLength(1);
+  });
+
+  it("#4924: at the largest text size, a Providers sign-in command sits whole above a Copy as wide as it", () => {
+    const signedOut = {
+      ...extra,
+      accounts: {
+        ...accounts,
+        accounts: [account("opencode:opencode", { status: "missing" })],
+        bindings: [],
+      },
+      engineAgents: [
+        { agent: "opencode", state: "not-signed-in", signInCommand: "opencode auth login" },
+      ] as EngineAgent[],
+    };
+    const flat = (style: unknown): Record<string, unknown> =>
+      Object.assign({}, ...[style].flat(9).filter(Boolean));
+    onTestFinished(() => void (native.window.fontScale = 1));
+    const drawn = (fontScale: number) => {
+      native.window.fontScale = fontScale;
+      const { renderer } = settings(
+        vi.fn(async () => undefined),
+        connected,
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        signedOut,
+      );
+      press(renderer, "providers-open");
+      const command = renderer.root.find(
+        (node) => (node.type as unknown) === "Text" && textOf(node) === "opencode auth login",
+      );
+      const copy = renderer.root.find(
+        (node) =>
+          (node.type as unknown) === "Pressable" && node.props.testID === "providers-copy-opencode",
+      );
+      const box = command.parent!.parent!;
+      expect(box.findAll((node) => node === command || node === copy)).toEqual([command, copy]);
+      expect(command.props.selectable).toBe(true);
+      return {
+        box: flat(box.props.style),
+        command: flat(command.props.style),
+        copy: flat(copy.props.style({ pressed: false })),
+      };
+    };
+    const large = drawn(3.12);
+    expect(large.box).toMatchObject({ flexDirection: "column", alignItems: "stretch" });
+    expect(large.command.flex).toBeUndefined();
+    expect(large.copy.alignSelf).toBe("stretch");
+    const usual = drawn(1);
+    expect(usual.box).toMatchObject({ flexDirection: "row", alignItems: "center" });
+    expect(usual.command.flex).toBe(1);
+    expect(usual.copy.alignSelf).toBe("flex-start");
+  });
+
   it("#3064: a signed-out named subscription keeps the computer referral, since the command signs in another folder", () => {
     const named = {
       ...extra,
@@ -2714,6 +3120,36 @@ describe("Providers in iPhone Settings on the engine", () => {
     expect(renderer.root.findAll((node) => node.props.testID === "provider-rename-field")).toEqual(
       [],
     );
+  });
+
+  it("#3617: names an added subscription only for a person who runs the engine's computer, and lists it for everyone", () => {
+    const renames = (renderer: ReactTestRenderer) =>
+      renderer.root.findAll(
+        (node) =>
+          typeof node.type === "string" && node.props.testID === "provider-rename-claude:work",
+      );
+    for (const [kept, rows] of [
+      [{ cantRunComputer: true }, 0],
+      [{ onlyReads: true }, 0],
+      [{}, 1],
+    ] as const) {
+      const { renderer } = settings(
+        vi.fn(async () => undefined),
+        { ...connected, ...kept },
+        null,
+        () => {},
+        undefined,
+        true,
+        {},
+        extra,
+      );
+      press(renderer, "providers-open");
+      expect(line(renderer, "claude:work")).toBe(
+        "Your Claude plan\u00a0·\u00a0Work, Claude Code · 1 bot, Signed in",
+      );
+      expect(renames(renderer)).toHaveLength(rows);
+      act(() => renderer.unmount());
+    }
   });
 
   it("F-678: on the folded Duo, renaming a subscription puts Cancel and Done on the top row's edges and the title, whole, on its own row under them", () => {
@@ -2816,22 +3252,26 @@ describe("F-206: Notifications in iPhone Settings", () => {
   ) {
     const permission = createStore<Permission | null>(said);
     const ask = vi.fn();
-    const choices = createStore<PushChoices>({ offKinds, off: [] });
+    const choices = createStore<PushChoices>({ offKinds, off: [], quiet: QUIET_HOURS_DEFAULT });
     const setKind = vi.fn((kind: PushKind, on: boolean) =>
       choices.set({
         ...choices.get(),
         offKinds: on ? choices.get().offKinds.filter((each) => each !== kind) : [kind],
       }),
     );
+    const setQuiet = vi.fn((quiet: PushChoices["quiet"]) =>
+      choices.set({ ...choices.get(), quiet }),
+    );
     const push = {
       permission,
       ask,
       choices,
       setKind,
+      setQuiet,
       showWords: showWords ?? null,
     } as unknown as Push;
     const { renderer } = settings(vi.fn(), connection, null, () => {}, undefined, true, { push });
-    return { renderer, permission, ask, setKind };
+    return { renderer, permission, ask, setKind, setQuiet };
   }
   const texts = (renderer: ReactTestRenderer) =>
     renderer.root
@@ -2883,6 +3323,36 @@ describe("F-206: Notifications in iPhone Settings", () => {
     act(() => older.renderer.unmount());
   });
 
+  it("#113: search finds Quiet hours by its name or Until, and turns it on in place with From and Until", async () => {
+    const { renderer, setQuiet } = open("granted");
+    for (const query of ["quiet", "Quiet hours", "until"]) {
+      searchSettings(renderer, query);
+      expect(host(renderer, "quiet-hours"), query).toHaveLength(1);
+    }
+    searchSettings(renderer, "quiet hours");
+    expect(host(renderer, "notifications-approval")).toEqual([]);
+    await flip(renderer, "Quiet hours", true);
+    expect(setQuiet).toHaveBeenLastCalledWith({ ...QUIET_HOURS_DEFAULT, on: true });
+    expect(
+      ["from", "to"].map((which) => host(renderer, `quiet-hours-${which}`)[0]!.props.title),
+    ).toEqual(["From", "Until"]);
+    act(() => renderer.unmount());
+  });
+
+  it("#113: a search for another setting shows no Quiet hours, and before iOS allows notifications a search for it offers Turn on notifications", () => {
+    const { renderer } = open("granted");
+    searchSettings(renderer, "approvals");
+    expect(host(renderer, "notifications-approval")).toHaveLength(1);
+    expect(host(renderer, "quiet-hours")).toEqual([]);
+    act(() => renderer.unmount());
+
+    const asking = open("undetermined").renderer;
+    searchSettings(asking, "quiet hours");
+    expect(byRole(asking, "button", "Turn on notifications")).toHaveLength(1);
+    expect(host(asking, "quiet-hours")).toEqual([]);
+    act(() => asking.unmount());
+  });
+
   it("F-789: their page has a switch for each kind, all on, in the engine's order, and a switch sends the change", () => {
     const { renderer, setKind } = open("granted");
     press(renderer, "notifications");
@@ -2922,6 +3392,51 @@ describe("F-206: Notifications in iPhone Settings", () => {
     expect(switchState(host(newer, "notifications-failed")[0]!).disabled).toBe(false);
     expect(host(newer, "notifications-kinds-not-yet")).toEqual([]);
     act(() => newer.unmount());
+  });
+
+  it("F-203 F-368: their page has the phone's own quiet hours, off with one line, and From and Until in the system's time picker once on", () => {
+    const { renderer, setQuiet } = open("granted");
+    press(renderer, "notifications");
+    const quiet = () => host(renderer, "quiet-hours")[0]!;
+    const time = (which: string) => host(renderer, `quiet-hours-${which}`)[0];
+    expect(nameOf(quiet())).toBe("Quiet hours");
+    expect(quiet().props.isOn).toBe(false);
+    expect(textOf(host(renderer, "quiet-hours-line")[0]!)).toBe(
+      "Pauses notifications during these hours. What needs you waits in Clawtrate.",
+    );
+    expect([time("from"), time("to")]).toEqual([undefined, undefined]);
+
+    act(() => quiet().props.onIsOnChange(true));
+    const night = { hour: 22, minute: 0 };
+    expect(setQuiet).toHaveBeenLastCalledWith({
+      on: true,
+      from: night,
+      to: { hour: 8, minute: 0 },
+    });
+    expect([time("from")!.props.title, time("to")!.props.title]).toEqual(["From", "Until"]);
+    expect(time("from")!.props.displayedComponents).toEqual(["hourAndMinute"]);
+    const shown = (which: string) => {
+      const at = time(which)!.props.selection as Date;
+      return [at.getHours(), at.getMinutes()];
+    };
+    expect([shown("from"), shown("to")]).toEqual([
+      [22, 0],
+      [8, 0],
+    ]);
+    act(() => time("to")!.props.onDateChange(new Date(2026, 11, 24, 6, 45)));
+    expect(setQuiet).toHaveBeenLastCalledWith({
+      on: true,
+      from: night,
+      to: { hour: 6, minute: 45 },
+    });
+    expect(shown("to")).toEqual([6, 45]);
+    act(() => renderer.unmount());
+
+    // An engine that can't take the phone's choices shows them but can't change them.
+    const older = open("granted", undefined, { ...connected, pushKinds: false }).renderer;
+    press(older, "notifications");
+    expect(switchState(host(older, "quiet-hours")[0]!).disabled).toBe(true);
+    act(() => older.unmount());
   });
 
   it("off in iOS: says so first, then Open iPhone Settings opens Clawtrate's notification page", () => {
@@ -3156,6 +3671,58 @@ describe("F-791: Update engine in iPhone Settings", () => {
     act(() => view.renderer.unmount());
   });
 
+  const kept = [
+    { ...managing, cantRunComputer: true as const },
+    { ...managing, onlyReads: true as const },
+  ];
+
+  it("#3617: asks the engine as Settings opens only for a person who runs its computer", () => {
+    for (const connection of kept) {
+      const view = open(undefined, connection);
+      view.show(false);
+      view.show(true);
+      expect(view.checks()).toBe(0);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    expect(view.checks()).toBe(1);
+    act(() => view.renderer.unmount());
+  });
+
+  it("#3617: offers Check for updates only to a person who runs the engine's computer", () => {
+    for (const connection of kept) {
+      const view = open(undefined, connection);
+      press(view.renderer, "gateway-details-open");
+      press(view.renderer, "machine-open");
+      expect(visible(view.renderer, "engine-check")).toEqual([]);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    press(view.renderer, "engine-check");
+    expect(view.checks()).toBe(2);
+    act(() => view.renderer.unmount());
+  });
+
+  it("#3617: says only the owner installs updates to a Manager, and that this iPhone may not to one nobody marked", () => {
+    for (const [connection, words] of [
+      [kept[0]!, "Only the owner can install updates."],
+      [kept[1]!, "This iPhone doesn't have permission to install updates."],
+    ] as const) {
+      const view = open(undefined, connection);
+      press(view.renderer, "gateway-details-open");
+      press(view.renderer, "machine-open");
+      expect(said(view.renderer, "engine-update-access")).toEqual([words]);
+      act(() => view.renderer.unmount());
+    }
+    const view = open();
+    press(view.renderer, "gateway-details-open");
+    press(view.renderer, "machine-open");
+    expect(visible(view.renderer, "engine-update-access")).toEqual([]);
+    act(() => view.renderer.unmount());
+  });
+
   type Case = {
     name: string;
     update: EngineUpdateState;
@@ -3171,7 +3738,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       name: "ready",
       update: available,
       title: "Clawtrate 1.2.0 is available for Garden Mac",
-      line: "Updating restarts Clawtrate on Garden Mac for about a minute.",
+      line: "This usually takes about a minute. With a long chat history it can take longer.",
       buttons: [["Update Clawtrate on Garden Mac", { type: "updateEngine" }]],
     },
     {
@@ -3313,7 +3880,7 @@ describe("F-791: Update engine in iPhone Settings", () => {
       update: { phase: "failed", reason: "not-running", asked: true },
       state: { connection: { ...managing, status: "reconnecting" } },
       title: "Couldn't update Clawtrate on Garden Mac.",
-      line: "Clawtrate on Garden Mac hasn't come back after 5 minutes.",
+      line: `Clawtrate on Garden Mac hasn't come back after ${RESTART_WAIT_MS / 60_000} minutes.`,
       buttons: [again],
     },
   ];
@@ -3474,7 +4041,7 @@ describe("#3453: Settings as a system grouped list", () => {
       .filter((group) => group.rows.length > 0);
   const granted = (showWords = false) => {
     const on = createStore(false);
-    const choices = createStore<PushChoices>({ offKinds: [], off: [] });
+    const choices = createStore<PushChoices>({ offKinds: [], off: [], quiet: QUIET_HOURS_DEFAULT });
     return {
       permission: createStore<Permission | null>("granted"),
       ask: vi.fn(),
@@ -3505,7 +4072,7 @@ describe("#3453: Settings as a system grouped list", () => {
     expect(form.type).toBe("Form");
     expect(modifierOf(form.props, "scrollContentBackground")).toBe("hidden");
     expect(modifierOf(form.props, "background")).toBe(c.bg);
-    expect(modifierOf(form.props, "tint")).toBe(c.accent);
+    expect(modifierOf(form.props, "tint")).toBe(NATIVE_ACCENT);
     expect(titles(renderer)).toEqual([SETTINGS_WORDS.title]);
     expect(groups(renderer)).toEqual([
       { title: "Gateway", rows: ["gateway-details-open"] },
@@ -3618,7 +4185,7 @@ describe("#3453: Settings as a system grouped list", () => {
         (node) => typeof node.type === "string" && node.props.testID === "recent-on-home",
       );
       expect(tinted(close), scheme).toBe(theme.c.text);
-      expect(tinted(toggle), scheme).toBe(theme.c.accent);
+      expect(tinted(toggle), scheme).toBe(NATIVE_ACCENT);
       expect(theme.c.text).not.toBe(theme.c.accent);
       act(() => renderer.unmount());
     }

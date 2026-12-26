@@ -1,0 +1,4 @@
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Couldn't check for updates on Devbox. Couldn't reach the update server.
+    - button "Try again"

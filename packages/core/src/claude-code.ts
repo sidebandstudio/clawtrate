@@ -10,7 +10,6 @@
 // bot at Claude Code and its Undo. Whether the bot then answers is the person's to see, in its own
 // conversation, where any failure shows as every failure does.
 
-import { type MissingStep } from "./accounts.ts";
 import { asRecord } from "./mapping.ts";
 /** The plan names the program is known to report; any other is kept as no name. */
 export const CLAUDE_PLANS = ["pro", "max", "team", "enterprise"] as const;
@@ -76,18 +75,6 @@ export type ClaudeCodeMove = {
   plan: ClaudePlanName | null;
   /** Made where the host checked Claude Code on this Mac; false where it couldn't check (F-681). */
   onThisMac: boolean;
-};
-
-/**
- * A bot made on the plan (first-bot setup, New bot): the bot, what of its making did not land, and
- * the move onto Claude Code, made only once the bot was made whole (null otherwise), or why a bot
- * made whole wasn't moved after all (the plan gone, the page or the gateway left).
- */
-export type ClaudeCodeMade = {
-  botId: string;
-  missing: MissingStep[];
-  move: ClaudeCodeMove | null;
-  notMoved: string | null;
 };
 
 /**

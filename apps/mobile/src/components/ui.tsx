@@ -2,8 +2,10 @@
 // sections 3 and 4): text in one family and two weights, pill buttons, round
 // icon buttons and the status dot.
 
+import { buttonStyle, foregroundStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import type { ComponentProps, ComponentRef, ReactNode, Ref } from "react";
 import {
+  type ColorValue,
   Pressable,
   Text,
   type ModalProps,
@@ -15,7 +17,7 @@ import {
   type ViewStyle,
 } from "react-native";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
-import type { ColorToken, Palette } from "../theme/tokens.ts";
+import { DARK, LIGHT, type ColorToken, type Palette } from "../theme/tokens.ts";
 
 /**
  * The ways a sheet may turn: whatever its window allows. A `Modal` that names none is upright only on
@@ -23,6 +25,16 @@ import type { ColorToken, Palette } from "../theme/tokens.ts";
  * other window stays upright all the same (`ClawtrateOrientation`).
  */
 export const SHEET_TURNS: ModalProps["supportedOrientations"] = ["portrait", "landscape"];
+
+/**
+ * The accent for a form's native controls, as one colour iOS draws in light or dark itself. A menu
+ * picker keeps the tint it was made with, so given `c.accent` it stayed in the look the form opened
+ * in when the appearance switched (#6033). The shape `DynamicColorIOS` makes, built by hand because
+ * the tests' stand-ins for react-native have no `DynamicColorIOS`.
+ */
+export const NATIVE_ACCENT = {
+  dynamic: { light: LIGHT.accent, dark: DARK.accent },
+} as unknown as ColorValue;
 
 type Weight = "regular" | "medium" | "strong";
 
@@ -158,12 +170,15 @@ export function Button({
   hint,
   testID,
   style,
+  fill = "button-fill",
 }: {
   label: string;
   onPress: () => void;
   /** A pill in a radio group. */
   checked?: boolean;
   variant?: ButtonVariant;
+  /** An ordinary pill's fill at rest, for one on a surface that needs another. */
+  fill?: "button-fill" | "bg";
   disabled?: boolean;
   /** Working on it: the label says so, and assistive technology hears it is busy. */
   busy?: boolean;
@@ -179,12 +194,12 @@ export function Button({
   style?: StyleProp<ViewStyle>;
 }) {
   const { c } = useTheme();
-  const fill = disabled
+  const rest = disabled
     ? c["bg-bubble"]
     : variant === "primary"
       ? c["bg-inverse"]
       : variant === "default"
-        ? c["button-fill"]
+        ? c[fill]
         : "transparent";
   const text: ColorToken = disabled
     ? "text-faint"
@@ -205,7 +220,10 @@ export function Button({
           minHeight: large ? TOUCH.large : TOUCH.roundButton,
           paddingHorizontal: small ? S["space-4"] : S["space-5"],
           borderRadius: 999,
-          backgroundColor: pressed && !disabled ? c["bg-selected"] : fill,
+          // Solid: a translucent press composites to nearly the dark grey on a notice (#1905). An
+          // inverse pill dims its own fill instead, as Home's New task does, so its label stays readable.
+          backgroundColor: pressed && !disabled && variant !== "primary" ? c["bg-inset"] : rest,
+          ...(pressed && !disabled && variant === "primary" && { opacity: 0.7 }),
           ...(variant === "default" && !disabled && secondaryLine(c)),
           alignItems: "center",
           justifyContent: "center",
@@ -226,6 +244,16 @@ export function Button({
     </Pressable>
   );
 }
+
+/**
+ * A system button's look as a screen's one main button: the accent fill, its label in the colour the
+ * person's own messages take on the accent, so it reads in dark as in light.
+ */
+export const mainButton = (c: Palette) => [
+  buttonStyle("borderedProminent"),
+  tint(c.accent),
+  foregroundStyle(c["accent-on"]),
+];
 
 /** A round icon button: the raised fill with its hairline shadow, 40 points on touch. */
 export function RoundButton({

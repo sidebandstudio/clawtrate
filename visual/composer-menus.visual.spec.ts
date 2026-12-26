@@ -52,10 +52,38 @@ async function offerAttach(page: Page): Promise<void> {
     };
   });
 }
+/** The "/" lists asked for from now on with words to match, by those words, once answered. */
+async function answers(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as {
+      clawtrateFixture: { invoke: (command: unknown) => Promise<unknown> };
+      answered: string[];
+    };
+    w.answered = [];
+    const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+    w.clawtrateFixture.invoke = async (command) => {
+      const each = command as { type: string; trigger?: string; query?: string };
+      const answer = await invoke(command);
+      if (each.type === "readComposerMenu" && each.trigger === "/")
+        w.answered.push(each.query ?? "");
+      return answer;
+    };
+  });
+  return () => page.evaluate(() => (window as unknown as { answered: string[] }).answered);
+}
 const sent = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { sent: Array<{ type: string }> }).sent.map((each) => each.type),
   );
+/** The skill kept with a draft gets a name the bot's list doesn't hold. */
+const renameKept = (page: Page) =>
+  page.evaluate(() => {
+    const chips = Object.keys(localStorage).filter((key) =>
+      key.startsWith("clawtrate.draft-chips."),
+    );
+    for (const key of chips)
+      localStorage.setItem(key, localStorage.getItem(key)!.replaceAll("weather", "forecast"));
+  });
 const sends = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { sent: Array<{ type: string; text?: string }> }).sent.filter(
@@ -116,6 +144,141 @@ test.describe("the composer's menus", () => {
     expect(await sends(page)).toMatchObject([{ text: "/weather for tomorrow in Lisbon" }]);
     await expect(chip).toHaveCount(0);
     await expect(page.getByTestId("outgoing")).toContainText("/weather for tomorrow in Lisbon");
+  });
+
+  test("#5062: a chosen skill stays with its chat's draft, in another bot's chat and over a restart, and is sent with the words", async ({
+    page,
+  }) => {
+    await open(page);
+    const chip = page.getByTestId("token-chip");
+    const bot = (name: string) =>
+      page.getByTestId("bot-list").getByRole("button", { name: new RegExp(`^${name}(,|$)`) });
+    await field(page).click();
+    await page.keyboard.type("/weath");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("for tomorrow in Lisbon");
+    await expect(chip).toHaveText(/Bot skill\s*\/weather/);
+
+    await bot("Pip").click();
+    await expect(field(page)).toHaveValue("");
+    await expect(chip).toHaveCount(0);
+    const answered = await answers(page);
+    await bot("Otto").click();
+    // The bot's list still has it, so it stays.
+    await expect.poll(answered).toEqual(["weather"]);
+    await settle(page);
+    await expect(field(page)).toHaveValue("for tomorrow in Lisbon");
+    await expect(chip).toHaveText(/Bot skill\s*\/weather/);
+
+    await open(page);
+    await expect(field(page)).toHaveValue("for tomorrow in Lisbon");
+    await expect(chip).toHaveText(/Bot skill\s*\/weather/);
+    await record(page);
+    await field(page).press("Enter");
+    expect(await sends(page)).toMatchObject([{ text: "/weather for tomorrow in Lisbon" }]);
+    await expect(chip).toHaveCount(0);
+
+    // Once sent it doesn't come back.
+    await open(page);
+    await expect(field(page)).toHaveValue("");
+    await expect(chip).toHaveCount(0);
+  });
+
+  test("#5062: a chosen skill its bot no longer has comes back as the start of the words", async ({
+    page,
+  }) => {
+    await open(page);
+    await field(page).click();
+    await page.keyboard.type("/weath");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("for tomorrow in Lisbon");
+    await renameKept(page);
+    await open(page);
+    await expect(field(page)).toHaveValue("/forecast for tomorrow in Lisbon");
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
+    await record(page);
+    await field(page).press("Enter");
+    expect(await sends(page)).toMatchObject([{ text: "/forecast for tomorrow in Lisbon" }]);
+  });
+
+  test("#5062: what is typed after a name put back alone goes on after it", async ({ page }) => {
+    await open(page);
+    await field(page).click();
+    await page.keyboard.type("/weath");
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("token-chip")).toHaveCount(1);
+    await renameKept(page);
+    await open(page);
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
+    await field(page).press("End");
+    await page.keyboard.type("for Friday");
+    await expect(field(page)).toHaveValue("/forecast for Friday");
+  });
+
+  test("#5062: a message sent before the bot's list has answered goes once, with its chosen skill, and leaves the box empty", async ({
+    page,
+  }) => {
+    await open(page);
+    await field(page).click();
+    await page.keyboard.type("/weath");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("for tomorrow in Lisbon");
+    await renameKept(page);
+    // Another of Otto's tasks is linked, which a send reads first.
+    await page.evaluate(() => {
+      const chips = Object.keys(localStorage).find((key) =>
+        key.startsWith("clawtrate.draft-chips."),
+      )!;
+      const tasks = chips.replace(".draft-chips.", ".draft-tasks.");
+      localStorage.setItem(tasks, JSON.stringify(["agent:otto:backup-check"]));
+    });
+    // The bot's list and that read are each held until the check lets them through.
+    await page.addInitScript(() => {
+      const w = window as unknown as Record<"answerList" | "answerLink", () => void> & {
+        reading: boolean;
+        texts: string[];
+      };
+      let fixture: { invoke: (command: unknown) => Promise<unknown> } | undefined;
+      const list = new Promise<void>((done) => (w.answerList = done));
+      const link = new Promise<void>((done) => (w.answerLink = done));
+      w.reading = false;
+      w.texts = [];
+      Object.defineProperty(window, "clawtrateFixture", {
+        configurable: true,
+        enumerable: true,
+        get: () => fixture,
+        set(value: NonNullable<typeof fixture>) {
+          const invoke = value.invoke.bind(value);
+          value.invoke = async (command) => {
+            const each = command as { type: string; text?: string };
+            if (each.type === "readComposerMenu") await list;
+            if (each.type === "linkTasks") {
+              w.reading = true;
+              await link;
+            }
+            if (each.type === "sendMessage") w.texts.push(each.text!);
+            return invoke(command);
+          };
+          fixture = value;
+        },
+      });
+    });
+    const letThrough = (which: "answerList" | "answerLink") =>
+      page.evaluate((name) => {
+        (window as unknown as Record<string, () => void>)[name]!();
+      }, which);
+    await open(page);
+    await expect(page.getByTestId("token-chip")).toHaveText(/\/forecast/);
+    await field(page).press("Enter");
+    await page.waitForFunction(() => (window as unknown as { reading: boolean }).reading);
+    await letThrough("answerList");
+    await settle(page);
+    await letThrough("answerLink");
+    const texts = () => page.evaluate(() => (window as unknown as { texts: string[] }).texts);
+    await expect.poll(texts).toEqual([expect.stringMatching(/^\/forecast for tomorrow in Lisbon/)]);
+    await settle(page);
+    await expect(field(page)).toHaveValue("");
+    await expect(page.getByTestId("token-chip")).toHaveCount(0);
   });
 
   test("F-071: with a skill or command chosen, / offers no second one: the gateway runs one per message", async ({

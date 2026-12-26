@@ -18,6 +18,7 @@ import {
 import { canOperate } from "../access.ts";
 import { command } from "../Composer.tsx";
 import { addQuote, type QuotePlace } from "../quotes.ts";
+import { takesChats } from "../whose.ts";
 import { pdfQuote, type PagePiece } from "./pdf-quote.ts";
 import { officeWhere } from "./office-quote.ts";
 
@@ -150,7 +151,8 @@ export function inSight(
  * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
  * it from there), in an element that is positioned. A passage added moves nothing: the person
  * stays with the file, and the message field takes focus where it can be reached (#3864).
- * Offered only where the conversation has a message field: on a connection that can send. `ask`
+ * Offered only where the conversation has a message field: on a connection that can send, with a bot
+ * that takes this person's messages, and not in another person's chat. `ask`
  * adds a passage made elsewhere in the reader (a table's selected cells) the same way, or is null
  * where nothing is offered.
  */
@@ -174,9 +176,20 @@ export function useAskAboutThis({
    * the reader itself is left unpositioned and nothing else in it is placed against it.
    */
   const anchorRef = useRef<HTMLSpanElement>(null);
+  const { taskKey } = place;
   const writes = useSyncExternalStore(
     useCallback((listener: () => void) => bridge.subscribe(listener), [bridge]),
-    () => canOperate(bridge.getState().connection),
+    () => {
+      const { connection, bots, tasksByBot } = bridge.getState();
+      const bot = bots.find((each) => tasksByBot[each.id]?.some(({ key }) => key === taskKey));
+      const task = bot && tasksByBot[bot.id]!.find(({ key }) => key === taskKey);
+      return (
+        canOperate(connection) &&
+        !connection.onlyReads &&
+        !task?.cantWrite &&
+        (bot === undefined || takesChats(bot))
+      );
+    },
   );
 
   const read = useCallback(() => {

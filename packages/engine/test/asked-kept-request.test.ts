@@ -11,7 +11,7 @@ import { openRecord, type EngineRecord } from "../src/index.ts";
 import { migrateTo, openDatabase } from "../src/schema.ts";
 import { startEngine } from "../src/start.ts";
 import { ITEM_INPUT_MAX_BYTES, MAX_ASKED_BOT_CHARS, MAX_ASKED_CHARS } from "../src/wire/frames.ts";
-import { waitedHandoff } from "./waited-handoff.ts";
+import { waitedHandoff } from "./socket.ts";
 
 /** Ada and Bo, and Ada's tasks, each with its turn running, in the record at `path`. */
 function source(path: string, record: EngineRecord) {

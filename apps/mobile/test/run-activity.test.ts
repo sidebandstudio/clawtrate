@@ -5,6 +5,8 @@ import {
   callFromStep,
   emptyActivity,
   newRun,
+  type ApprovalCard,
+  type Run,
   type Step,
   type Task,
   type Transcript,
@@ -260,7 +262,7 @@ it("F-081: a reply streaming without steps leaves its status below the bubble", 
 });
 
 it("F-090: a run line with no kept actions and nothing reported doesn't unfold; a model or an effort does", () => {
-  const line = (model: string | null, effort?: string): ActivityRow => ({
+  const line = (model: string | null): ActivityRow => ({
     kind: "activity",
     id: run.id,
     details: [],
@@ -275,12 +277,221 @@ it("F-090: a run line with no kept actions and nothing reported doesn't unfold; 
       problems: "",
       text: "Worked · 1 action",
       model,
-      ...(effort ? { effort } : {}),
     },
   });
   expect(runUnfolds(line(null), null)).toBe(false);
   expect(runUnfolds(line("scripted/dev-1"), null)).toBe(true);
-  // The task's effort, when the run recorded none of its own.
+  // The effort this device recorded for the run.
   expect(runUnfolds(line(null), "high")).toBe(true);
-  expect(runUnfolds(line(null, "low"), null)).toBe(true);
+});
+
+/** A thought `id` the run had at `at`. */
+const thinking = (id: string, at: number, text: string): Step => ({
+  ...toolStep(id, "reasoning", { startedAt: at, status: "done", output: stepText(text) }),
+  id,
+  kind: "reasoning",
+  toolName: null,
+  toolCallId: null,
+});
+
+it("#1814: a question splits the thoughts before and after it", () => {
+  const prompt = said("user", "row-0:0", "Look at the notes", { timestamp: 1_000 });
+  const t = withCalls(
+    transcript({ items: [prompt], runs: [{ ...run, anchorItemId: prompt.id }] }),
+    thinking("r1", 1_500, "I should ask which file."),
+    call("question", 2_000, "ask_user"),
+    thinking("r2", 3_000, "Now read the file they chose."),
+    call("read", 3_500),
+  );
+  const rows: ChatShownRow[] = [
+    { kind: "user", id: prompt.id, text: "Look at the notes", messageKey: null, files: [] },
+    { kind: "asked", id: "question", title: "Asking you a question", question: "Which file?" },
+    chatRows(TASK, t, "Otto", 6_000, LINK).find((row) => row.kind === "running")!,
+  ];
+  const opened = withRunActivity(rows, t, true, callFromStep, undefined, () => true);
+  expect(
+    opened.map((row) =>
+      row.kind === "thought" ? row.thought.segments.map(({ id }) => id).join("+") : row.id,
+    ),
+  ).toEqual([prompt.id, run.id, "r1", "question", "r2", "read"]);
+});
+
+it("#1814: a thought from history before its prompt loads opens in its own run's line", () => {
+  const THOUGHT = "The notes are in the second folder.";
+  const thought = said("assistant", "row-1:1", [{ kind: "reasoning", text: THOUGHT }], {
+    runId: run.id,
+  });
+  const t = withCalls(
+    transcript({
+      items: [thought],
+      startsInRun: true,
+      runs: [{ ...run, anchorItemId: "row-0:0" }],
+    }),
+    thinking("r1", 1_500, THOUGHT),
+    call("read", 2_000),
+  );
+  const opened = project(t, true).filter((row) => row.kind !== "stamp" && row.kind !== "note");
+  expect(opened.map((row) => row.kind)).toEqual(["activity", "thought", "action"]);
+  expect(opened[1]).toMatchObject({ kind: "thought", activityId: run.id });
+});
+
+it("#5524: defers live step synthesis for collapsed completed runs until expanded or read", () => {
+  let reads = 0;
+  const prompt = said("user", "row-0:0", "Check two files", { timestamp: 1_000 });
+  const reply = said("assistant", "row-1:1", "Checked both.", { timestamp: 4_000, runless: true });
+  const finished = {
+    ...run,
+    state: "completed" as const,
+    anchorItemId: prompt.id,
+    reportedStartAt: 1_000,
+    endedAt: 4_000,
+    steps: [done("a", 1_500, 2_000), done("b", 2_500, 3_000)],
+  };
+  const t = transcript({ items: [prompt, reply], runs: [finished] });
+  const base = chatRows(TASK, t, "Otto", 5_000, LINK, undefined, { showThinking: false });
+  const rows = withQuestions(withOutgoing(base, t, true, "Otto"), t, { canAnswer: true });
+  const readStep = (step: Step, each: Run) => {
+    reads += 1;
+    return { ...callFromStep(step, each), readOnly: true };
+  };
+
+  // Collapsed: summary unfolds without invoking readStep for every tool call.
+  const collapsed = withRunActivity(rows, t, false, readStep, undefined, () => false);
+  const summary = collapsed.find((row): row is ActivityRow => row.kind === "activity")!;
+  expect(runUnfolds(summary, null)).toBe(true);
+  expect(reads).toBe(0);
+
+  // Reading `.details` or expanding materializes the steps on demand.
+  expect(summary.details).toHaveLength(1);
+  expect(reads).toBe(2);
+
+  reads = 0;
+  const expanded = withRunActivity(rows, t, false, readStep, undefined, () => true);
+  expect(expanded.some((row) => row.kind === "action")).toBe(true);
+  expect(reads).toBe(2);
+});
+
+/** A row of history in which run `runId` called `c1`, as two runs that number their calls alike. */
+const ranC1 = (id: string, runId: string, at: number) =>
+  said(
+    "assistant",
+    id,
+    [
+      {
+        kind: "tool-call",
+        callId: "c1",
+        name: "read",
+        argumentsText: JSON.stringify({ path: "c1.md" }, null, 2),
+        result: null,
+      },
+    ],
+    { timestamp: at, runId },
+  );
+
+it("#5781 #5802: two runs that reuse a call id each hold their own call, also while the other's waits for approval", () => {
+  const ask = (id: string, at: number) => said("user", id, "Read the notes", { timestamp: at });
+  const finished = (id: string, anchor: string, at: number): Run => ({
+    ...run,
+    id,
+    state: "completed",
+    anchorItemId: anchor,
+    reportedStartAt: at,
+    endedAt: at + 1_000,
+    steps: [done("c1", at + 200, at + 500)],
+  });
+  const t = transcript({
+    items: [
+      ask("row-0:0", 1_000),
+      ranC1("row-1:1", "run-a", 1_800),
+      ask("row-2:2", 3_000),
+      ranC1("row-3:3", "run-b", 3_800),
+    ],
+    runs: [finished("run-a", "row-0:0", 1_000), finished("run-b", "row-2:2", 3_000)],
+  });
+  const held = (state: Transcript, runId: string) =>
+    project(state, true).flatMap((row) =>
+      row.kind === "activity" && row.id === runId
+        ? row.details.flatMap((each) =>
+            each.kind === "action" ? each.calls.map((call) => call.runId) : [],
+          )
+        : [],
+    );
+  expect(held(t, "run-a")).toEqual(["run-a"]);
+  expect(held(t, "run-b")).toEqual(["run-b"]);
+  const waiting = {
+    status: "pending",
+    runId: "run-b",
+    toolCallId: "c1",
+    stepId: "tool:c1",
+    runEnded: false,
+  } as ApprovalCard;
+  expect(held({ ...t, approvals: [waiting] }, "run-a")).toEqual(["run-a"]);
+});
+
+it("#5781 #5802: a call history holds without its run's step is known by its message's run", () => {
+  const t = transcript({
+    items: [ranC1("row-1:1", "run-a", 1_000), ranC1("row-3:3", "run-b", 2_000)],
+  });
+  expect(
+    chatRows(TASK, t, "Otto", 3_000, LINK).flatMap((row) =>
+      row.kind === "action" ? row.calls.map((call) => call.runId) : [],
+    ),
+  ).toEqual(["run-a", "run-b"]);
+});
+
+it("#5781 #5802: one run's question past its wait leaves another run's call on the same id in that run's line", () => {
+  const asked = {
+    questions: [{ id: "route", question: "Which route?", options: ["Lake loop", "Ridge"] }],
+    timeoutSeconds: 30,
+  };
+  const items = [
+    said("user", "row-0:0", "Plan Saturday", { timestamp: 1_000 }),
+    said(
+      "assistant",
+      "row-1:1",
+      [
+        {
+          kind: "tool-call",
+          callId: "c1",
+          name: "ask_user",
+          argumentsText: JSON.stringify(asked),
+          result: null,
+        },
+      ],
+      { timestamp: 1_500, runId: "run-a" },
+    ),
+    said("user", "row-2:2", "Read the notes", { timestamp: 40_000 }),
+  ];
+  const t = transcript({
+    items,
+    runs: [
+      {
+        ...run,
+        id: "run-a",
+        state: "completed",
+        anchorItemId: "row-0:0",
+        reportedStartAt: 1_000,
+        endedAt: 35_000,
+        steps: [
+          call("c1", 1_500, "ask_user", {
+            args: asked,
+            status: "done",
+            endedAt: 31_500,
+            result: stepText("No answer"),
+            details: { status: "no_answer" },
+          }),
+        ],
+      },
+      { ...run, id: "run-b", anchorItemId: "row-2:2", steps: [done("c1", 40_500, 41_000)] },
+    ],
+  });
+  const rows = project(t, true);
+  expect(rows.map((row) => row.kind)).toContain("late-question");
+  expect(
+    rows.flatMap((row) =>
+      row.kind === "action" && row.activityId === "run-b"
+        ? row.calls.map((each) => [each.id, each.runId])
+        : [],
+    ),
+  ).toEqual([["c1", "run-b"]]);
 });

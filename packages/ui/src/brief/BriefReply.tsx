@@ -42,12 +42,14 @@ import {
 } from "../cards/context.tsx";
 import { readsOnly, QUESTION_WORDS, titleWords } from "../cards/question-draft.ts";
 import { QuestionCardView } from "../cards/QuestionCard.tsx";
-import { clockTime, computerLabel, longDay, rowTime, shortDay } from "../format.ts";
+import { clockTime, longDay, rowTime, shortDay } from "../format.ts";
 import { ChevronIcon, ClockIcon, DocumentIcon, FileIcon, LinkIcon, ReplyIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { itemText } from "../message-words.ts";
+import { awayWords } from "../background-engine.ts";
 import { missedRunWords } from "../routines/schedule.ts";
 import { useWholeReadsContext } from "../whole-text.tsx";
+import { quotedAs } from "../whose.ts";
 import { AT_ATTRIBUTE, indexBrief, keepStoredWords } from "./quote.ts";
 import { RepeatBrief } from "./Repeat.tsx";
 import { readLine } from "./words.ts";
@@ -216,7 +218,7 @@ type Quoted = { head: string; when: string; words: string | null; note: string |
 
 const LOADING: Quoted = { head: "", when: "", words: null, note: "Loading…" };
 
-function quoteOf(
+export function quoteOf(
   state: ClawtrateState,
   source: Extract<BriefSource, { kind: "message" | "request" | "file" }>,
   transcript: Transcript | undefined,
@@ -250,7 +252,7 @@ function quoteOf(
         note: "This message is further back in its task.",
       };
     return {
-      head: item.role === "user" ? "You" : bot,
+      head: item.role === "user" ? quotedAs(item) : bot,
       when: rowTime(item.timestamp),
       words: itemText(item),
       note: null,
@@ -286,7 +288,11 @@ function Quote({ source, leaving }: { source: BriefSource; leaving: boolean }) {
           head: task.title,
           when: rowTime(task.updatedAt ?? null),
           words: task.missedRun
-            ? missedRunWords(task.missedRun, now, computerLabel(state.connection.computer))
+            ? missedRunWords(
+                task.missedRun,
+                now,
+                `${state.connection.computer ?? "this computer"} ${awayWords(state.connection)}`,
+              )
             : task.preview,
           note: task.preview ? null : "Nothing in it yet.",
         }
@@ -507,9 +513,15 @@ function BriefQuestion({
       each.turnId === answer.turnId &&
       each.requestId === answer.requestId,
   );
-  const botId = source && "botId" in source ? source.botId : askingRow(state, answer)?.botId;
+  const asker = askingRow(state, answer);
+  const botId = source && "botId" in source ? source.botId : asker?.botId;
   const asking: CardEnv = {
     ...env,
+    // Another person's question, beside one of one's own, is only read.
+    ...(asker?.cantWrite && {
+      othersChat: true,
+      connection: { ...env.connection, canOperate: false, canAnswer: false },
+    }),
     taskKey: answer.taskId,
     bot: botId === undefined ? undefined : botOf(state, botId),
     transcript: asked.transcript,
@@ -555,9 +567,15 @@ function NeedsYouCard({
   const elsewhere = waiting
     ? undefined
     : questions.map(({ asked }) => asked).find((asked) => asked.state === "elsewhere")?.row;
+  // Every question it waits on is in another person's chat, where they alone answer: it is read there.
+  const theirs = questions
+    .filter((question) => question.waiting)
+    .map((question) => askingRow(state, question.answer));
+  const others = theirs.every((asker) => asker?.cantWrite) ? theirs[0] : undefined;
+  const opened = elsewhere ?? others;
   const readOnly = env !== null && readsOnly(env.connected, env.connection.canAnswer);
-  const opens = elsewhere
-    ? { botId: elsewhere.botId, taskId: elsewhere.key, several: cardTask(row)?.several }
+  const opens = opened
+    ? { botId: opened.botId, taskId: opened.key, several: cardTask(row)?.several }
     : questions.length === 0
       ? cardTask(row)
       : null;
@@ -566,7 +584,7 @@ function NeedsYouCard({
     opens?.several === true
       ? sourceLabel(state, { kind: "task", taskId: opens.taskId, botId: opens.botId })
       : undefined;
-  const answers = waiting && env !== null;
+  const answers = waiting && env !== null && others === undefined;
   // Nothing to press: no row of buttons, its sources beside the sentence's first line.
   const bare = !answers && !(opens && openTask);
   return (

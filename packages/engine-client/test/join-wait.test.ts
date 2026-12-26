@@ -326,3 +326,93 @@ describe("the question", () => {
     session.dispose();
   });
 });
+
+describe("a change to the app's own settings", () => {
+  const REQUEST = {
+    ...{ t: "app-settings.request", requestId: "r1", do: "set" },
+    ...{ setting: "appearance", value: "dark" },
+  };
+  const says = (sent: Record<string, unknown>[]) =>
+    calls(sent, "connection.understands").filter(
+      ({ payload }) => (payload as { appSettings?: string[] }).appSettings !== undefined,
+    );
+  const answers = (sent: Record<string, unknown>[]) =>
+    calls(sent, "app-settings.answer").map(({ payload }) => payload);
+
+  it("#3873: any person's app says on each connection which settings it changes, and answers on the one that asked", async () => {
+    const { client, sockets } = await standIn(DEVICE);
+    const [socket] = sockets;
+    const asked: unknown[] = [];
+    let answer: (value: unknown) => void = () => {};
+    const stop = client.carryAppSettings(
+      (request, reply) => {
+        asked.push(request);
+        answer = reply;
+      },
+      ["appearance"],
+    );
+    socket!.say(WELCOME);
+    // Another person's app too: it is their own device's settings.
+    socket!.say(shell({ you: { name: "Sam" } }));
+    expect(says(socket!.sent).map(({ payload }) => payload)).toEqual([
+      { appSettings: ["appearance"] },
+    ]);
+    socket!.say(REQUEST);
+    const { t: _, ...request } = REQUEST;
+    expect(asked).toEqual([request]);
+    answer({ refused: "busy" });
+    expect(answers(socket!.sent)).toEqual([{ requestId: "r1", answer: { refused: "busy" } }]);
+    stop();
+    socket!.say({ ...REQUEST, requestId: "r2" });
+    expect(asked).toHaveLength(1);
+    expect(answers(socket!.sent)[1]).toEqual({
+      ...{ requestId: "r2", answer: { refused: "not-allowed" } },
+    });
+  });
+});
+
+describe("a change to the person's computers", () => {
+  const carries = (sent: Record<string, unknown>[]) =>
+    calls(sent, "connection.understands").filter(
+      ({ payload }) => (payload as { computers?: boolean }).computers === true,
+    );
+  const REQUEST = { t: "computers.request", requestId: "r1", action: "list" };
+  const answers = (sent: Record<string, unknown>[]) =>
+    calls(sent, "computers.answer").map(({ payload }) => payload);
+
+  it("#3617: an app that joined as someone else's guest never says it carries one, and refuses one it is sent", async () => {
+    const { client, sockets } = await standIn(DEVICE);
+    const [socket] = sockets;
+    const asked: unknown[] = [];
+    client.carryComputers((request) => void asked.push(request), ["list"]);
+    socket!.say(WELCOME);
+    // Whose it is comes with the connection's first shell.
+    socket!.say(REQUEST);
+    socket!.say(shell({ you: { name: "Sam" } }));
+    socket!.say({ ...REQUEST, requestId: "r2" });
+    expect(carries(socket!.sent)).toEqual([]);
+    expect(asked).toEqual([]);
+    const refused = { refused: "not-allowed" };
+    expect(answers(socket!.sent)).toEqual([
+      { requestId: "r1", answer: refused },
+      { requestId: "r2", answer: refused },
+    ]);
+  });
+
+  it.each([
+    ["with no team", {}],
+    ["on the owner's own device of a team", { you: { owner: true, name: "Theo" } }],
+  ])("#3617: an app %s says once that it carries one, and is handed it", async (_, you) => {
+    const { client, sockets } = await standIn(DEVICE);
+    const [socket] = sockets;
+    const asked: unknown[] = [];
+    client.carryComputers((request) => void asked.push(request), ["list"]);
+    socket!.say(WELCOME);
+    socket!.say(shell(you));
+    socket!.say(shell({ sequence: 2, ...you }));
+    expect(carries(socket!.sent)).toHaveLength(1);
+    socket!.say(REQUEST);
+    expect(asked).toEqual([{ requestId: "r1", action: "list" }]);
+    expect(answers(socket!.sent)).toEqual([]);
+  });
+});

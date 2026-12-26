@@ -1,10 +1,13 @@
 name: engine-proofs
 
 # The engine against the real programs, on GitHub's hosted runners, which are discarded after each
-# job: `serve` and `pair`, the install of each agent's program (macOS), the start and stop of its
-# own sign-in, and the service (`packages/engine/proofs/clean-runner.ts`). The first step refuses
-# anywhere else, before anything is checked out, installed or run, and the script asks again. The
-# installers are fetched only by the engine's own install. Not required.
+# job: `serve` and `pair`, the install of each agent's program, the start and stop of its
+# own sign-in, and the service (`packages/engine/proofs/clean-runner.ts`). Then, on macOS, that the
+# Claude Code it installed asks before commands and the web for a bot that has them on Ask first
+# (`packages/agents/test/claude/hooks-real.test.ts`): with no account, a stand-in for the API and a
+# home of the check's own. The first step refuses anywhere else, before anything is checked out,
+# installed or run, and the script asks again. The installers are fetched only by the engine's own
+# install. Not required.
 
 on:
   pull_request:
@@ -16,6 +19,10 @@ on:
       - "packages/engine/src/control.ts"
       - "packages/engine/src/bin.ts"
       - "packages/agents/src/**/launch.ts"
+      - "packages/agents/src/claude/asks.ts"
+      - "packages/agents/src/claude/session.ts"
+      - "packages/agents/src/rules.ts"
+      - "packages/agents/test/claude/hooks-real.test.ts"
       - "packages/engine/proofs/**"
       - ".github/workflows/engine-proofs.yml"
   workflow_dispatch:
@@ -33,6 +40,16 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-15, ubuntu-latest]
+    # Pull requests hold at most three Macs at a time, as in ci.yml. Linux and runs by hand never
+    # wait.
+    concurrency:
+      group: >-
+        mac-of-three-${{ (github.event_name != 'pull_request' || matrix.os != 'macos-15') &&
+        format('{0}-{1}', github.run_id, matrix.os) ||
+        (endsWith(github.event.number, '0') || endsWith(github.event.number, '3') || endsWith(github.event.number, '6') || endsWith(github.event.number, '9')) && '1' ||
+        (endsWith(github.event.number, '1') || endsWith(github.event.number, '4') || endsWith(github.event.number, '7')) && '2' ||
+        '3' }}
+      queue: max
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -58,8 +75,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: pnpm/action-setup@v6
-      # No cache: this job runs two downloaded installers, and the programs they install, as the
-      # user that owns the package store, so nothing of it is saved for other jobs to restore.
+      # No cache: this job runs downloaded installers, and the programs they install, as the user
+      # that owns the package store, so nothing of it is saved for other jobs to restore.
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -84,3 +101,9 @@ jobs:
           XDG_RUNTIME_DIR="/run/user/$id" systemctl --user is-system-running || true
       - name: The proofs
         run: node packages/engine/proofs/clean-runner.ts
+      - name: Claude Code asks first (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          export CLAWTRATE_REAL_CLAUDE="$HOME/.local/bin/claude"
+          "$CLAWTRATE_REAL_CLAUDE" --version
+          pnpm exec vitest run packages/agents/test/claude/hooks-real.test.ts -t "#5080"

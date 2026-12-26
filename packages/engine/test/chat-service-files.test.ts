@@ -1,5 +1,6 @@
 // The files a bot hands over with its answer (#4187): they go after its words, or the person is
 // told which stay in Clawtrate. Stand-ins only, on loopback.
+import type { ChatSend } from "@clawtrate/core/chat-service";
 import { createHash } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -69,6 +70,20 @@ it("#4187: at Slack an answer's files are handed over first and go in one post a
   ]);
 });
 
+it("#5337: at Slack files whose answer was lost are asked for again, and handed over once", async () => {
+  const { linkId, service } = await handing({ "plan.txt": "Nine boats." });
+  const asked: ChatSend[] = [];
+  service.sending = (send) =>
+    send.what.as === "files" && asked.push(send) === 1 ? "lost" : { outcome: "posted" };
+  service.deliver(linkId);
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  const files = service.sends.filter(({ what }) => what.as === "files");
+  expect(files).toHaveLength(2);
+  expect({ ...files[1], id: "" }).toEqual({ ...files[0], id: "" });
+  expect(files[0]!.what).toEqual({ as: "files", files: ["F-out-1"] });
+  expect(service.handed).toHaveLength(1);
+});
+
 it("#4187: at Discord each file is a post of its own, by the address of its command alone", async () => {
   const { at, linkId, service } = await handing(
     { "plan.txt": "Nine boats." },
@@ -83,6 +98,17 @@ it("#4187: at Discord each file is a post of its own, by the address of its comm
     send: { threadId: asked.threadId, reply: asked.reply.token },
   });
   expect(service.texts()).toEqual(["Here it is."]);
+});
+
+it("#5375: at Discord a file names the question it answers", async () => {
+  const { at, linkId, service } = await handing(
+    { "plan.txt": "Nine boats." },
+    DISCORD_DIRECT.placeId,
+  );
+  const asked = at.interaction();
+  service.deliver(linkId, { ...asked, text: "Is the light on?" });
+  await soon(() => expect(service.handed).toHaveLength(1));
+  expect(service.handed[0]!.send!.eventId).toBe(asked.eventId);
 });
 
 it("#4187: a file too large for the place is named, and the rest still goes", async () => {

@@ -4,10 +4,12 @@
 import { PLAN_SERVICES } from "@clawtrate/engine/subscription-name";
 import {
   accountWord,
+  DEFAULT_MODEL,
   labelKey,
   normalizeLabel,
   providerName,
   retainedOrder,
+  withModelsOf,
   type AccountsState,
   type Bot,
   type BotBinding,
@@ -176,14 +178,22 @@ export function uncheckedLine(account: GatewayAccount): string {
 export const uncheckedAgent = (account: GatewayAccount): string =>
   ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider);
 
+/** An agent with nothing but free models of its own, which nobody chose yet. */
+export const NOT_SET_UP = "Not set up";
+
 /**
- * On the engine, why an account can't answer: its agent's program isn't on `computer` (the one
- * its bots run on), isn't signed in, or couldn't be checked. Null for one that can.
+ * On the engine, why a new bot can't start on an account: its agent's program isn't on `computer`
+ * (the one its bots run on), is too old or not tried yet there, isn't signed in, couldn't be
+ * checked, or has only free models that nobody chose yet. Null for one it can.
  */
 export function engineState(account: GatewayAccount, computer: string): string | null {
   if (account.status === "unchecked") return uncheckedLine(account);
   if (account.status === "not-found") return `Not on ${computer}`;
+  if (account.programNeeds === "runs") return "Needs an update";
+  if (account.programUntried !== undefined)
+    return `Version ${account.programUntried} doesn't work yet`;
   if (account.status === "missing") return "Not signed in";
+  if (account.freeModels === "offered") return NOT_SET_UP;
   return null;
 }
 
@@ -210,13 +220,28 @@ export function engineCreateLine(
   if (chosen === null)
     return anyReady ? "Choose what this bot runs on." : `No agent is ready on ${computer} yet.`;
   const agent = ENGINE_AGENT_NAMES[chosen.provider] ?? providerName(chosen.provider);
+  if (chosen.programNeeds === "runs")
+    return `${agent} on ${computer} needs an update, so it can't run this bot.`;
+  if (chosen.programUntried !== undefined && chosen.status !== "not-found")
+    return `${agent} ${chosen.programUntried} can't run this bot yet.`;
   if (chosen.status === "missing")
     return `${agent} isn't signed in on ${computer}, so it can't run this bot.`;
   if (chosen.status === "not-found")
     return `${agent} isn't on ${computer}, so it can't run this bot.`;
   if (chosen.status === "unchecked") return uncheckedLine(chosen);
+  if (chosen.freeModels === "offered")
+    return `${agent} isn't set up on ${computer}, so it can't run this bot.`;
   return null;
 }
+
+/**
+ * On the engine, why a bot on `account` can't ask before changes: its agent's program on
+ * `computer` is too old for that. Null for one it can, and on an account it can't run on at all.
+ */
+export const cantAskLine = (account: GatewayAccount | null, computer: string): string | null =>
+  account?.programNeeds === "asks"
+    ? `Update ${ENGINE_AGENT_NAMES[account.provider] ?? providerName(account.provider)} on ${computer} to use ${ASK_FIRST_LABEL}.`
+    : null;
 
 /** How old a lock's evidence is, against the connection it is shown on. */
 export type EvidenceAge = { now: number; connected: boolean; connectedAt: number | null };
@@ -411,6 +436,19 @@ export function modelsOf(accounts: AccountsState, provider: string) {
 }
 
 /**
+ * Under a fast mode switch left on for a model that can't run fast: the engine runs it at the usual
+ * speed. Null where the model runs fast, and where nothing is known against it: while its agent has
+ * listed no models, or doesn't say which one its own pick is today.
+ */
+export function noFastLine(accounts: AccountsState, provider: string, model: string) {
+  const models = modelsOf(accounts, provider);
+  const row = models.find((each) => each.id === model);
+  if (row?.supportsFast === true || models.every((each) => each.id === DEFAULT_MODEL)) return null;
+  const name = model === DEFAULT_MODEL ? row?.today : (row?.name ?? model);
+  return name === undefined ? null : `${name} has no fast mode, so runs go at the usual speed.`;
+}
+
+/**
  * The model chosen at first for a provider: the gateway's default model when
  * it belongs to that provider, else the provider's first model (section 4).
  */
@@ -418,8 +456,10 @@ export function firstModel(
   accounts: AccountsState,
   provider: string,
   availableOnly = false,
+  /** Only one a bot that is held to it can have (`CatalogModel.noGoogle`). */
+  held = false,
 ): string | null {
-  const models = modelsOf(accounts, provider);
+  const models = modelsOf(accounts, provider).filter((each) => !held || !each.noGoogle);
   const own = defaultRef(accounts);
   if (
     own &&
@@ -439,7 +479,12 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
   const eligible = accounts.accounts.filter(
     (account) =>
       account.keptBy === null &&
+      account.freeModels !== "offered" &&
+      account.programNeeds !== "runs" &&
+      account.programUntried === undefined &&
       (account.status === "ok" ||
+        // The engine's, its program there with nothing said of its sign-in: usable, as OpenCode is.
+        account.status === "unknown" ||
         account.status === "static" ||
         account.status === "expiring" ||
         (account.status === "expired" && account.type === "oauth")),
@@ -448,7 +493,7 @@ export function firstBotModel(accounts: AccountsState, signedIn: string | null) 
     if (!account) return null;
     const model = accounts.firstBotModels
       ? (accounts.firstBotModels.find((row) => row.provider === account.provider)?.model ?? null)
-      : firstModel(accounts, account.provider, true);
+      : firstModel(withModelsOf(accounts, account.id), account.provider, true);
     return model ? { account, model } : null;
   };
   const preferred = withModel(eligible.find((account) => account.id === named));
@@ -551,6 +596,26 @@ export function effortFor(model: CatalogModel | undefined, keep?: string | null)
 
 /** Under "Codex picks" in a model menu, the model it runs now: "GPT A today". */
 export const todayNote = (name: string): string => `${name} today`;
+
+/**
+ * Under a model in a menu: that it can't be chosen, else the model it runs now and what to know.
+ * `held`: why the bot can't have one marked `noGoogle` (`Bot.google.choice`).
+ */
+export function modelNote(
+  model: Pick<CatalogModel, "available" | "today" | "note" | "noGoogle">,
+  held?: string,
+): string | undefined {
+  if (held !== undefined && model.noGoogle) return held;
+  if (!model.available) return "Not available";
+  const says = [
+    ...(model.today ? [todayNote(model.today)] : []),
+    ...(model.note ? [model.note] : []),
+  ];
+  return says.length === 0 ? undefined : says.join(" · ");
+}
+
+/** Under a bot's own model menu: which chats run on its model. */
+export const BOT_MODEL_NOTE = "For new chats, and for chats without a model of their own.";
 
 /** What a model's effort is called wherever a person sees it; its levels are `levelWord`'s. */
 export const EFFORT_LABEL = "How hard it thinks";

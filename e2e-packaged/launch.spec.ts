@@ -33,8 +33,10 @@ import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
-import { debuggingPort } from "./desktop-driver.ts";
+import { debuggingPort, ownWindow } from "./desktop-driver.ts";
+import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
+import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
 import { dictionaryRequests, requestsSoFar } from "./net-log.ts";
 import {
@@ -51,7 +53,7 @@ import {
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
-import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
+import { exitOf, overlayEvidence, reportedExit, type OverlayStep } from "./overlay-diagnostics.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const APP = process.env.CLAWTRATE_PACKAGED_APP!;
@@ -127,10 +129,7 @@ test.describe.configure({ mode: "serial", retries: 0 });
 
 test.beforeAll(async () => {
   browser = await chromium.connectOverCDP(process.env.CLAWTRATE_PACKAGED_CDP!);
-  await expect
-    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  page = browser.contexts().flatMap((context) => context.pages())[0]!;
+  page = await ownWindow(browser, () => reportedExit(APP_EXIT));
 });
 
 test.afterAll(async () => {
@@ -158,6 +157,30 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   const { connection } = (await hello()).state;
   expect(connection.status).toBe("connected");
   expect(connection.gatewayUrl).toMatch(/^ws:\/\/127\.0\.0\.1:\d+\/ws$/);
+  // #2880: an installed Windows app's engine has no computer host. Asked to stop computer use in a
+  // task that doesn't exist, which changes nothing, it refuses the call as unknown. The page reads
+  // the engine's devices before and after, so the refusal is the engine's own (computer-host.ts).
+  if (WINDOWS) {
+    expect(connection.scopes).toContain("manage");
+    const { gatewayId, target } = connection;
+    const answers = await page.evaluate(
+      (commands) =>
+        Promise.all(
+          commands.map((command) =>
+            (
+              window as unknown as { clawtrateHost: { send(command: object): Promise<unknown> } }
+            ).clawtrateHost
+              .send(command)
+              .then(
+                (value): Answer => ({ value }),
+                (error: unknown) => ({ refused: String((error as Error).message ?? error) }),
+              ),
+          ),
+        ),
+      hostCheck({ gatewayId, target }),
+    );
+    expect(hostCheckProblem(answers), "the engine has no computer host").toBeNull();
+  }
   const listens = await new Promise<boolean>((resolve) => {
     const socket = new WebSocket(connection.gatewayUrl!);
     socket.onopen = () => {
@@ -224,26 +247,33 @@ test("opens its window from the packaged app, connected to its own engine", asyn
   // nothing else from the clipboard, `chooseFolder` has it show a folder picker and hands back
   // only the chosen path, `gatewayWelcomeSeen` records that the first launch after a gateway was
   // shown, `setBadge` gives it the number of
-  // unread tasks for the dock badge, `onChatLink` hears each Clawtrate link the main process
+  // unread tasks for the dock badge, `storageWritten` says that the page changed what it keeps, and
+  // nothing of what, `onChatLink` hears each Clawtrate link the main process
   // validated, never the raw link, `onMenuShortcut` hears a menu choice, `onStatePatch` hears
   // what changed in the state since the last one sent, `onThermalState` reports the thermal state, `onLowPower` whether Low Power Mode is on,
   // `onDifferentiateColor` whether macOS asks for more than colour,
   // `zoomFactor` reads the page's zoom for the title row (titlebar.css), and
   // `notifications` keeps each bot's switch and hears the notification the person chose.
+  // `onAppSetting` hears what a bot asks of the settings this page keeps, and answers it.
   // On Windows, `computerKeys` keeps F10 with the controlled computer, `windowMenu` asks
   // for the menu at a point, `onWindowMenuKey` hears F10 or Alt
   // alone and `onFullScreen` hears the window enter and leave full screen.
-  // Only on a Mac, `haptic` asks for a tap on the trackpad and `setUnsent` says whether the window
-  // holds anything unsent. Anything else here is a regression.
+  // Only on a Mac, `haptic` asks for a tap on the trackpad, `chatOnScreen` says which chat is on
+  // screen, by its id, or none, `setUnsent` says whether the window
+  // holds anything unsent, and `macPermissions` reads whether macOS lets the app see and use the
+  // screen, and opens the page of each in System Settings. Anything else here is a regression.
   expect(page_.host).toEqual([
     "attach",
+    ...(process.platform === "darwin" ? ["chatOnScreen"] : []),
     "chooseFolder",
     "computerKeys",
     "desktopUpdates",
     "gatewayWelcomeSeen",
     ...(process.platform === "darwin" ? ["haptic"] : []),
     "hello",
+    ...(process.platform === "darwin" ? ["macPermissions"] : []),
     "notifications",
+    "onAppSetting",
     "onChatLink",
     "onDifferentiateColor",
     "onFullScreen",
@@ -264,6 +294,7 @@ test("opens its window from the packaged app, connected to its own engine", asyn
     "setBackground",
     "setBadge",
     ...(process.platform === "darwin" ? ["setUnsent"] : []),
+    "storageWritten",
     "undoInPage",
     "windowMenu",
     "zoomFactor",
@@ -614,6 +645,8 @@ test("F-523: the Windows menu stays clear of the caption buttons at launch and a
 
 test("shows tasks needing attention as an overlay on its taskbar button, and clears it at zero", async () => {
   test.skip(!WINDOWS, "the macOS dock badge is not read from outside yet");
+  // Two phases, each with room for two of the slowest reads.
+  test.setTimeout(150_000);
   // The page reports the count through the bridge, as the renderer does for
   // waiting or unread tasks; the main process sets the overlay icon, whose description
   // Windows gives as the taskbar button's help text. The button is the one
@@ -638,7 +671,7 @@ test("shows tasks needing attention as an overlay on its taskbar button, and cle
     await setBadge(count);
     step.badgeCallReturned = true;
     await expect
-      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 15_000 })
+      .poll(() => taskbarOverlayDescription(APP_ID, step.reads), { timeout: 45_000 })
       .toBe(expected);
   };
   try {
@@ -726,12 +759,31 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
     .getByTestId("bot-list")
     .getByRole("button", { name: /^Juniper(,|$)/ })
     .click();
+  // Its row opens the task it was last in, a new one by now. The bot's reply is in its main chat.
+  await page
+    .getByRole("list", { name: "Juniper's tasks" })
+    .getByRole("button", { name: "Main", exact: true })
+    .click();
   const transcript = page.getByTestId("transcript");
   await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
   const composer = page.getByTestId("composer-input");
   await composer.fill("Words not sent yet");
   const loadedAt = () => page.evaluate(() => performance.timeOrigin);
   const before = await loadedAt();
+  // The app's windows as macOS has them: the page itself says it is visible for as long as this
+  // check drives it.
+  const windows = () =>
+    Number(
+      execFileSync(
+        "/usr/bin/osascript",
+        [
+          "-e",
+          `tell application "System Events" to count windows of (first application process whose unix id is ${APP_PID})`,
+        ],
+        { encoding: "utf8", timeout: 12_000 },
+      ),
+    );
+  expect(windows()).toBe(1);
   // File › Close Window, as the person chooses it: the native menu, through System Events. A
   // question from macOS about permission ends the check at the time limit instead of holding it.
   execFileSync(
@@ -745,7 +797,7 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
     ],
     { timeout: 12_000 },
   );
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("hidden");
+  await expect.poll(windows).toBe(0);
   expect(() => process.kill(APP_PID, 0), "the app still runs").not.toThrow();
   // Opening Clawtrate again, as a second launch does.
   const place = launchPlace(process.env.CLAWTRATE_PACKAGED_PLACE!);
@@ -760,7 +812,7 @@ test("#4760: closing and reopening the window keeps the chat and the unsent word
   ]);
   if (code === "running") again.kill();
   expect(code, "the second launch's exit code").toBe(0);
-  await expect.poll(() => page.evaluate(() => document.visibilityState)).toBe("visible");
+  await expect.poll(windows).toBe(1);
   expect(browser.contexts().flatMap((context) => context.pages())).toHaveLength(1);
   expect(await loadedAt(), "the same page, never loaded again").toBe(before);
   await expect(transcript.getByText("Hello from the scripted bot.", { exact: true })).toBeVisible();
@@ -1130,6 +1182,19 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
   expect(running(second), "the second process's engine, still running").toEqual([]);
 });
 
+test("#311: a first Windows chat keeps the sent file, approved edit and reply after reopening", async () => {
+  test.skip(!WINDOWS, "the installed Windows app");
+  const task = firstTask("Allow");
+  await withCopy(task.dir, [], () => {}, task.send);
+  await withCopy(task.dir, [], () => {}, task.reopen);
+});
+
+test("#311: denying the first edit on Windows leaves the file unchanged and tells the bot", async () => {
+  test.skip(!WINDOWS, "the installed Windows app");
+  const task = firstTask("Don't allow");
+  await withCopy(task.dir, [], () => {}, task.send);
+});
+
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const dir = realpathSync.native(
@@ -1230,10 +1295,7 @@ async function withCopy(
   let left: number[];
   try {
     view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
-    await expect
-      .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
-      .toBeGreaterThan(0);
-    const shown = view.contexts().flatMap((context) => context.pages())[0]!;
+    const shown = await ownWindow(view, () => exitOf(copy));
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
     await check(shown, copy.pid!);

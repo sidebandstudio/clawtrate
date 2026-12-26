@@ -1,11 +1,13 @@
 import type {
   BridgeCommand,
   ContextPart,
+  FileRead,
   MemoryDocument,
   MemoryEntry,
   MemoryItems,
   TurnContext,
 } from "@clawtrate/core";
+import { sha256Hex, toBase64, utf8Bytes } from "@clawtrate/core";
 import { USER_TEMPLATES } from "@clawtrate/engine/memory-items";
 
 const hash = (revision: number) => `${revision}c7e9a4b`.repeat(8).slice(0, 64);
@@ -14,6 +16,7 @@ export function memoryCommands(now: number) {
   const documents = new Map<string, MemoryDocument>();
   const root = "MEMORY.md";
   const note = "memory/meeting-notes.md";
+  const market = "memory/Caf\u00e9 & market days.md";
   let revision = 1;
   // Pip's USER.md holds only the template OpenClaw writes: nothing saved yet.
   for (const [key, content] of [
@@ -23,6 +26,11 @@ export function memoryCommands(now: number) {
     ],
     ["otto/USER.md", "Prefers weekly summaries on Friday.\n"],
     [`otto/${note}`, "Discuss the next release at the weekly meeting.\n"],
+    [
+      `otto/${market}`,
+      "# Market days\n\nThe stalls are open on **Wednesday** and Saturday.\n\n- Bread before nine\n- Coffee at the corner, cash only\n",
+    ],
+    ["otto/memory/tasks/disk.md", "- The media box was 91% full.\n"],
     ["pip/USER.md", USER_TEMPLATES[1]],
   ] as const) {
     const path = key.slice(key.indexOf("/") + 1);
@@ -30,7 +38,7 @@ export function memoryCommands(now: number) {
       path,
       content,
       hash: hash(revision++),
-      modifiedAt: now,
+      modifiedAt: path === market ? now - 3 * 86_400_000 : now,
     });
   }
   return async (
@@ -60,6 +68,22 @@ export function memoryCommands(now: number) {
         modifiedAt: now,
         content: command.content,
       });
+  };
+}
+
+/** A note as the reader reads it from the bot's folder. */
+export function noteRead({ path, content, modifiedAt }: MemoryDocument): FileRead {
+  const bytes = utf8Bytes(content);
+  const name = path.split("/").pop()!;
+  return {
+    status: "content",
+    facts: { name, path, size: bytes.length, updatedAt: modifiedAt, mimeType: "text/plain" },
+    reader: "agents.workspace.get",
+    kind: "text",
+    mimeType: "text/plain",
+    bytes: bytes.length,
+    hash: sha256Hex(bytes),
+    transfer: { id: null, chunks: 1, data: toBase64(bytes) },
   };
 }
 

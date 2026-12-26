@@ -203,6 +203,91 @@ async function noneReady(page: Page) {
   );
 }
 
+/** OpenCode there with only its own free models, which nobody chose yet; `owner`: of a team's Owner. */
+async function freeModelsOffered(page: Page, owner: boolean) {
+  await page.evaluate(
+    (owner) =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, ...(owner ? {} : { cantRunComputer: true as const }) },
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts,
+            {
+              ...state.accounts.accounts[0]!,
+              id: "opencode:opencode",
+              provider: "opencode",
+              title: "OpenCode",
+              detail: "Through OpenCode on this Mac.",
+              status: "unknown",
+              freeModels: "offered" as const,
+            },
+          ],
+        },
+        engineAgents: [
+          {
+            agent: "opencode",
+            state: "unknown",
+            freeModels: "offered",
+            canInstall: true,
+            canSignIn: false,
+            installCommand: null,
+            signInCommand: "opencode auth login",
+            installing: false,
+            installUnfinished: false,
+            signingIn: false,
+            lastSignIn: null,
+          },
+        ],
+      })),
+    owner,
+  );
+}
+
+/**
+ * OpenCode there and signed in, but too old for any bot (`runs`) or for one that asks (`asks`), or
+ * of a version no bot runs on yet.
+ */
+async function openCodeThat(
+  page: Page,
+  is: Pick<GatewayAccount, "programNeeds" | "programUntried">,
+) {
+  await page.evaluate(
+    (is) =>
+      (
+        window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        }
+      ).clawtrateFixture.setState((state) => ({
+        ...state,
+        accounts: {
+          ...state.accounts,
+          accounts: [
+            ...state.accounts.accounts,
+            {
+              ...state.accounts.accounts[0]!,
+              id: "opencode:opencode",
+              provider: "opencode",
+              title: "OpenCode",
+              detail: "Through OpenCode on this Mac.",
+              ...is,
+            },
+          ],
+          models: [
+            ...state.accounts.models,
+            { ...state.accounts.models[0]!, provider: "opencode", name: "OpenCode picks" },
+          ],
+        },
+      })),
+    is,
+  );
+}
+
 const NONE_READY = "No agent is ready on this Mac yet.";
 const SET_UP_AGENTS = "Set up an agent";
 
@@ -223,6 +308,49 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-dark-${size.name}.png`);
+    });
+
+    test("#5148: New bot's jobs open in the app's own menu, by letters, arrows and Escape", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page);
+      await page.keyboard.press("ControlOrMeta+n");
+      const jobs = newBot(page).getByRole("button", { name: /^Choose a job: / });
+      const job = newBot(page).getByRole("textbox", { name: "What is it for?" });
+      const row = (name: string) => page.getByRole("menuitemradio", { name, exact: true });
+      await job.fill("Keeps my notes in order.");
+      await jobs.focus();
+      // A letter opens the list on the job it starts; a space goes on with the word.
+      await page.keyboard.press("m");
+      await expect(row("Meeting prep")).toBeFocused();
+      await page.keyboard.type("eeting p");
+      await expect(row("Meeting prep")).toBeFocused();
+      await expect(job).toHaveValue("Keeps my notes in order.");
+      // Escape closes the list alone.
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("menu")).toHaveCount(0);
+      await expect(newBot(page)).toBeVisible();
+      await expect(jobs).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expect(row("Write my own")).toBeFocused();
+      await page.keyboard.press("ArrowUp");
+      await expect(row("Daily brief")).toBeFocused();
+      // The whole list stands inside the dialog.
+      const list = (await page.getByRole("menu", { name: "Choose a job" }).boundingBox())!;
+      const sheet = (await newBot(page).boundingBox())!;
+      expect(list.x).toBeGreaterThanOrEqual(sheet.x);
+      expect(list.x + list.width).toBeLessThanOrEqual(sheet.x + sheet.width);
+      expect(list.y + list.height).toBeLessThanOrEqual(sheet.y + sheet.height);
+      await settle(page);
+      await picture(page, `new-bot-jobs-open-dark-${size.name}.png`);
+      await page.keyboard.press("Enter");
+      await expect(jobs).toHaveAccessibleName("Choose a job: Daily brief");
+      await expect(jobs).toBeFocused();
+      await expect(job).toHaveValue(/Ask before setting up a recurring brief/);
+      await jobs.click();
+      await row("Write my own").click();
+      await expect(job).toHaveValue("Keeps my notes in order.");
     });
 
     test("#4119: a long subscription name wraps whole on New bot's Runs on step", async ({
@@ -278,6 +406,87 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`new-bot-models-engine-dark-${size.name}.png`);
     });
 
+    test("#5402: each free model says so in the Model menu, and what its maker may do with chats", async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=main&${OTTO_DISK}&access=admin`);
+      await onEngine(page, true);
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState(change: (state: ClawtrateState) => ClawtrateState): void };
+        };
+        const model = (id: string, name: string, note?: string) => ({
+          provider: "opencode",
+          id,
+          name,
+          available: true,
+          levels: [],
+          defaultLevel: null,
+          supportsFast: false,
+          ...(note === undefined ? {} : { note }),
+        });
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: {
+            ...state.accounts,
+            accounts: [
+              ...state.accounts.accounts,
+              {
+                ...state.accounts.accounts[0]!,
+                id: "opencode:opencode",
+                provider: "opencode",
+                title: "OpenCode",
+                detail: "Through OpenCode on this Mac.",
+              },
+            ],
+            models: [
+              ...state.accounts.models,
+              model("default", "OpenCode picks", "Free. The model's maker may use your chats."),
+              model("bravo/large", "bravo/large"),
+              model("opencode/one", "opencode/one", "Free"),
+              model("opencode/two", "opencode/two", "Free. Its maker may use your chats."),
+              model(
+                "opencode/three",
+                "opencode/three",
+                "Free. Its maker may use your chats. Don't send anything private.",
+              ),
+            ],
+          },
+        }));
+      });
+      await page.keyboard.press("ControlOrMeta+n");
+      await page.getByRole("textbox", { name: "Name" }).fill("Viral");
+      await page.getByRole("textbox", { name: "What is it for?" }).fill("Keeps my notes in order.");
+      await page.getByRole("button", { name: "Next" }).click();
+      const choices = newBot(page).getByRole("radiogroup", { name: "Subscriptions" });
+      await choices.locator('[data-value="opencode:opencode"]').click();
+      await newBot(page).getByTestId("model-select").click();
+      const row = (name: string) =>
+        page.getByRole("menu", { name: "Model" }).getByRole("menuitemradio", { name, exact: true });
+      await expect(row("bravo/large")).toHaveText("bravo/large");
+      await expect(row("opencode/one")).toHaveAccessibleDescription("Free");
+      await expect(row("opencode/two")).toHaveAccessibleDescription(
+        "Free. Its maker may use your chats.",
+      );
+      // Read whole, on as many lines as it takes.
+      const note = row("opencode/three").locator(".menu-note");
+      await expect(note).toHaveText(
+        "Free. Its maker may use your chats. Don't send anything private.",
+      );
+      expect(await note.evaluate((each) => each.scrollWidth <= each.clientWidth)).toBe(true);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-free-models-dark-${size.name}.png`);
+      // Chosen, its line stays under the select, which it describes.
+      await row("opencode/two").click();
+      const line = "Free. Its maker may use your chats.";
+      await expect(newBot(page).getByTestId("model-note")).toHaveText(line);
+      await expect(newBot(page).getByTestId("model-select")).toHaveAccessibleDescription(line);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-free-model-chosen-dark-${size.name}.png`);
+    });
+
     test("New bot's Runs on step with no accounts", async ({ page }) => {
       await emptyAccountStep(page, true);
       await page.mouse.move(0, 0);
@@ -307,6 +516,91 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`new-bot-engine-set-up-back-dark-${size.name}.png`);
+    });
+
+    test("while nobody chose OpenCode's free models, its row on Runs on has Set up, which leads to that step and back", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await freeModelsOffered(page, true);
+      const row = choices.getByRole("radio", { name: "OpenCode, Not set up" });
+      await expect(row).toBeDisabled();
+      // Its button stands in the row, not under it.
+      const [line, button] = await Promise.all([
+        row.boundingBox(),
+        choices.getByRole("button", { name: "Set up OpenCode" }).boundingBox(),
+      ]);
+      expect(button!.y).toBeGreaterThanOrEqual(line!.y);
+      expect(button!.y + button!.height).toBeLessThanOrEqual(line!.y + line!.height);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-free-models-dark-${size.name}.png`);
+      await choices.getByRole("button", { name: "Set up OpenCode" }).click();
+      const firstRun = page.getByTestId("first-run");
+      await expect(newBot(page)).toHaveCount(0);
+      await expect(firstRun.getByRole("button", { name: "Use free models" })).toBeVisible();
+      await firstRun.getByRole("button", { name: "Done" }).click();
+      await expect(newBot(page).getByRole("heading", { name: "Runs on", level: 2 })).toBeVisible();
+    });
+
+    test("a person who isn't an Owner reads on Runs on that OpenCode is an Owner's to set up, with nothing to press", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await freeModelsOffered(page, false);
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Not set up. Only the owner can do this." }),
+      ).toBeDisabled();
+      await expect(newBot(page).getByRole("button", { name: /Set up/ })).toHaveCount(0);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-owner-sets-up-dark-${size.name}.png`);
+    });
+
+    test("an OpenCode too old for any bot can't be chosen on Runs on, and its row says so", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programNeeds: "runs" });
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Needs an update" }),
+      ).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-needs-update-dark-${size.name}.png`);
+    });
+
+    test("#5467: an OpenCode no bot runs on yet can't be chosen on Runs on, and its row says which version", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programUntried: 2 });
+      await expect(
+        choices.getByRole("radio", { name: "OpenCode, Version 2 doesn't work yet" }),
+      ).toBeDisabled();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-version-2-dark-${size.name}.png`);
+    });
+
+    test("an OpenCode too old to ask first says what to update, and Create waits while the bot is to ask", async ({
+      page,
+    }) => {
+      const choices = await accountStep(page);
+      await openCodeThat(page, { programNeeds: "asks" });
+      await choices.getByRole("radio", { name: "OpenCode" }).click();
+      const line = newBot(page).getByRole("status").filter({
+        hasText: "Update OpenCode on this Mac to use Ask before changes.",
+      });
+      await expect(line).toBeVisible();
+      await expect(newBot(page).getByTestId("create")).toBeDisabled();
+      await line.scrollIntoViewIfNeeded();
+      await page.mouse.move(0, 0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`new-bot-engine-cant-ask-dark-${size.name}.png`);
+      await newBot(page).getByRole("radio", { name: "Let it work without asking" }).click();
+      await expect(line).toHaveCount(0);
+      await expect(newBot(page).getByTestId("create")).toBeEnabled();
     });
 
     test("F-034: with no agent ready, Runs on says so and Set up opens the agents to set up; Create stays off", async ({
@@ -475,7 +769,8 @@ async function chooseMachine(
         botHomes: [
           {
             id: "local",
-            name: "This Mac",
+            name: "this Mac",
+            kind: "here",
             current: true,
             connected: true,
             gatewayId,

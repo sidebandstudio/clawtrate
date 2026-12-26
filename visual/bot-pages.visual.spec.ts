@@ -205,10 +205,9 @@ test.describe("bot pages behaviour", () => {
     await expect(page.getByTestId("announcer")).toHaveText("Couldn't copy. The text is selected.");
     await expect(code.locator(".code-line")).toHaveCount(total);
     await page.keyboard.press("ControlOrMeta+c");
-    // Windows reads the clipboard's line breaks back as \r\n, and the browser copies a selection
-    // without its last line's break.
+    // Windows reads the clipboard's line breaks back as \r\n.
     const copied = await page.evaluate(() => navigator.clipboard.readText());
-    expect(copied.replace(/\r\n/g, "\n")).toBe(ROUTE_SCRIPT.replace(/\n$/, ""));
+    expect(copied.replace(/\r\n/g, "\n")).toBe(ROUTE_SCRIPT);
   });
 
   test("a reply's block is named by its language, never numbered; Copy shows a check", async ({

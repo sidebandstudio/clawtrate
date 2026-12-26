@@ -1,7 +1,7 @@
 - status
 - navigation "Bots":
   - text: Clawtrate
-  - button "Updating engine…"
+  - button "Updating Devbox…"
   - button "Search"
   - list:
     - listitem:
@@ -60,6 +60,6 @@
       - button "Show all 5 bots": All 5 bots
   - status
   - button "Routines"
-  - button "Devbox, engine restarting."
+  - button "Devbox, restarting."
   - button "Settings"
 - status

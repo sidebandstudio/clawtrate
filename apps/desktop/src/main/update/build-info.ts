@@ -3,6 +3,10 @@ import { DesktopUpdateService, type UpdateServiceOptions } from "./service.ts";
 
 import { UPDATE_KEYS } from "@clawtrate/engine/update-keys";
 import { macInstaller } from "../mac-install.ts";
+import {
+  PRIVATE_DIRECTORIES_TIMEOUT_MS,
+  runUpdatePowerShell,
+} from "../private-update-directory.ts";
 import { windowsInstaller } from "../windows-install.ts";
 import type { UpdateInstaller } from "./install.ts";
 import type { UpdateInstallRefusal } from "@clawtrate/core";
@@ -10,9 +14,47 @@ import type { UpdateInstallRefusal } from "@clawtrate/core";
 declare const __CLAWTRATE_SIGNED_MAC__: boolean | undefined;
 declare const __CLAWTRATE_SIGNED_WINDOWS__: boolean | undefined;
 
-function buildInstaller(platform: string, arch: string, packaged: boolean): UpdateInstaller {
+// Any machine registration takes precedence over a per-user one, even in another folder.
+// Check the same key and view as windows-install.ts, which checks again just before launch.
+export const WINDOWS_INSTALL_KEY = "Software\\ccda9b3a-da36-5fc3-9c37-0011d2510f25";
+export const WINDOWS_REGISTRATION = `
+function Get-MachineRegistration($root, $name) {
+  $key=$root.OpenSubKey($name)
+  if ($null -eq $key) { return 'absent' }
+  try {
+    if ($null -ne $key.GetValue('InstallLocation',$null,'DoNotExpandEnvironmentNames')) { return 'all' }
+    return 'absent'
+  } finally { $key.Dispose() }
+}
+`;
+
+export const WINDOWS_REGISTRATION_SCRIPT = `
+$ErrorActionPreference='Stop'
+${WINDOWS_REGISTRATION}
+$machine=[Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','Registry64')
+Get-MachineRegistration $machine $env:CLAWTRATE_UPDATE_KEY
+`;
+
+async function machineRegistration(signal: AbortSignal): Promise<"all" | "absent" | null> {
+  const { stdout } = await runUpdatePowerShell(
+    WINDOWS_REGISTRATION_SCRIPT,
+    { CLAWTRATE_UPDATE_KEY: WINDOWS_INSTALL_KEY },
+    PRIVATE_DIRECTORIES_TIMEOUT_MS,
+    signal,
+  );
+  const answer = stdout.trim();
+  return answer === "all" || answer === "absent" ? answer : null;
+}
+
+function buildInstaller(
+  platform: string,
+  arch: string,
+  packaged: boolean,
+  misplaced?: UpdateInstallRefusal,
+): UpdateInstaller {
   let unavailable: UpdateInstallRefusal = "no-installer-path";
-  if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
+  if (misplaced) unavailable = misplaced;
+  else if (platform === "darwin" && (arch === "arm64" || arch === "x64")) {
     if (packaged && typeof __CLAWTRATE_SIGNED_MAC__ !== "undefined" && __CLAWTRATE_SIGNED_MAC__)
       return macInstaller(arch);
     unavailable = "build-not-signed";
@@ -50,11 +92,19 @@ export const BUILD_COMMIT: string | null =
 export function startDesktopUpdates(
   options: Omit<
     UpdateServiceOptions,
-    "feeds" | "releaseDate" | "commit" | "loopbackHttpForTests" | "installer"
-  >,
+    | "feeds"
+    | "releaseDate"
+    | "commit"
+    | "loopbackHttpForTests"
+    | "installer"
+    | "windowsRegistration"
+  > & {
+    /** Why nothing installs where this copy runs from, whatever the build. */
+    misplaced?: UpdateInstallRefusal;
+  },
 ) {
-  const { version, packaged, platform, arch, downloadDir, store, changed, quitAfterLaunch } =
-    options;
+  const { version, packaged, platform, arch, downloadDir, store, changed } = options;
+  const { quitAfterLaunch, asksPassword } = options;
   return DesktopUpdateService.start({
     version,
     packaged,
@@ -64,7 +114,14 @@ export function startDesktopUpdates(
     store,
     changed,
     ...(quitAfterLaunch && { quitAfterLaunch }),
-    installer: buildInstaller(platform, arch, packaged),
+    ...(asksPassword && { asksPassword }),
+    installer: buildInstaller(platform, arch, packaged, options.misplaced),
+    ...(platform === "win32" &&
+      arch === "x64" &&
+      packaged &&
+      (BUILD_FEED_ADDRESS || BUILD_NIGHTLY_FEED_ADDRESS) && {
+        windowsRegistration: machineRegistration,
+      }),
     // Every Windows build takes only a feed signed with the release keys (windows-feed.ts).
     ...(platform === "win32" && { signedFeedKeys: UPDATE_KEYS }),
     feeds: { stable: BUILD_FEED_ADDRESS, nightly: BUILD_NIGHTLY_FEED_ADDRESS },

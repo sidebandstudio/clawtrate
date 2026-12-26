@@ -1,10 +1,10 @@
 // What the reader opened in a task's action cards: a card or a fold, a row, the
 // Readable or Raw view, a "Thought" line. It is the viewer's, kept here across
 // scrolling, a switch to another task and back, and a reconnect, under the
-// gateway's tool call ids (a fold under its first member's), never under a
-// position (conversation.md 7.4, 19). A "Thought" line is kept under its
-// derived reasoning id and its run's reasoning revision, so it closes when the
-// revision changes (7.5).
+// gateway's tool call ids (a fold under its first member's), on the Mac with
+// their run's (`actionKey`), never under a position (conversation.md 7.4, 19).
+// A "Thought" line is kept under its derived reasoning id and its run's
+// reasoning revision, so it closes when the revision changes (7.5).
 
 import { useCallback, useSyncExternalStore } from "react";
 
@@ -61,6 +61,13 @@ export function useView<T extends Value>(
   const set = useCallback((next: T) => writeView(task, key, next), [task, key]);
   return [value, set];
 }
+
+/**
+ * What a call's view state is kept under, and its element is known by: its id with its run's, since
+ * another run can use the same id.
+ */
+export const actionKey = (call: { id: string; runId?: string | undefined }): string =>
+  call.runId === undefined ? call.id : JSON.stringify([call.runId, call.id]);
 
 /** Keys of the view state. */
 export const viewKeys = {

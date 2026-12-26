@@ -1,0 +1,5 @@
+- alertdialog "Otto won't be held to asking first on Kiro.":
+  - heading "Otto won't be held to asking first on Kiro." [level=2]
+  - paragraph: Kiro decides by itself when it asks.
+  - button "Cancel"
+  - button "Change to Kiro"

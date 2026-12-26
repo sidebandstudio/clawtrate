@@ -18,6 +18,7 @@ import {
   type ShellTask,
   type StoredEvent,
 } from "../src/index.ts";
+import { DECIDERS } from "../src/commands.ts";
 import type * as Scopes from "../src/wire/scopes.ts";
 import { recordPath, taskIdOf, testRecord } from "./helpers.ts";
 import { connect, manualClock, owner, serve, type Peer } from "./socket.ts";
@@ -751,6 +752,51 @@ describe("an answer given just before archiving with Stop (#4331)", () => {
 });
 
 describe("a long task", () => {
+  it("#5079: takes a person's message and a reply's first piece without reading its earlier messages", () => {
+    const path = recordPath();
+    const record = testRecord(path);
+    // Named by the person, so the message asks for no name.
+    const taskId = newTask(record, 1000, "bot-1", "Stats page");
+    const turnId = String(say(record, taskId, "Message 1").events[0]?.payload.startsTurn);
+    run(record, "turn.begin", { turnId, canSteer: false });
+    const db = new DatabaseSync(path);
+    try {
+      const insert = db.prepare(
+        `INSERT INTO messages (id, task_id, role, text, status, created_at, ordinal)
+         VALUES (?, ?, 'bot', 'Earlier', 'whole', 2000, ?)`,
+      );
+      for (let n = 2; n <= 50; n++) insert.run(`earlier-${n}`, taskId, n);
+    } finally {
+      db.close();
+    }
+    /** What `kind` decides on the record now, and how often it read the task's messages. */
+    const decided = (kind: string, payload: Record<string, unknown>) =>
+      record.view((state) => {
+        let reads = 0;
+        const decision = DECIDERS[kind]!(
+          {
+            ...state,
+            messages(id) {
+              reads += 1;
+              return state.messages(id);
+            },
+          },
+          { id: `decide-${++commands}`, kind, payload, at: 3000 },
+          () => `made-${++commands}`,
+        );
+        const events = "events" in decision ? decision.events : [];
+        return { reads, ordinals: events.map((event) => event.payload.ordinal) };
+      });
+    expect(decided("message.send", { taskId, text: "Message 51" })).toMatchObject({
+      reads: 0,
+      ordinals: expect.arrayContaining([51]),
+    });
+    expect(decided("turn.message", { turnId, messageId: "reply", text: "On it" })).toEqual({
+      reads: 0,
+      ordinals: [51],
+    });
+  });
+
   it("is followed a page at a time, whatever limit is asked", async () => {
     const record = testRecord();
     const taskId = newTask(record);
@@ -1133,6 +1179,39 @@ describe("reads", () => {
     expect(record.readers()["tasks.archived"]?.({ botId: "bot-1", after: 3 })).toEqual({
       refused: "Bad read.",
     });
+  });
+
+  it("#5364: archived tasks are found by a part of their name, of any bot, and a found message says when its task is archived", () => {
+    const record = testRecord();
+    const read = (kind: string, payload: Record<string, unknown>) =>
+      record.readers()[kind]!(payload) as { value: Record<string, Record<string, unknown>[]> };
+    const [garden, listed, trip] = ["Garden plán", "Garden beds", "Trip"].map((title, n) => {
+      const taskId = newTask(record, (n + 1) * 1000, "bot-1", title);
+      const [sent] = say(record, taskId, "Water the ferns", (n + 1) * 1000 + 1).events;
+      const turnId = sent!.payload.startsTurn as string;
+      run(record, "turn.begin", { turnId, canSteer: false });
+      run(record, "turn.end", { turnId, status: "finished" });
+      return taskId;
+    });
+    for (const taskId of [garden, trip]) run(record, "task.archive", { taskId }, 9000);
+    const named = (payload: Record<string, unknown>) =>
+      read("tasks.archived", payload).value.tasks!.map(({ id }) => id);
+    for (const text of ["gARDEN PLÁ", "garden pla"])
+      expect(named({ text }), text).toEqual([garden]);
+    expect(named({ text: "Garden", botId: "bot-1" })).toEqual([garden]);
+    expect(named({ text: "Garden", botId: "bot-2" })).toEqual([]);
+    expect(named({ text: "%" })).toEqual([]);
+    expect(read("tasks.archived", {})).toEqual({ refused: "Bad read." });
+    expect(
+      read("messages.search", { text: "ferns" }).value.hits!.map(({ taskId, archived }) => [
+        taskId,
+        archived,
+      ]),
+    ).toEqual([
+      [trip, true],
+      [listed, undefined],
+      [garden, true],
+    ]);
   });
 
   it("scans a bounded number of messages a search, and says when it stopped early", () => {

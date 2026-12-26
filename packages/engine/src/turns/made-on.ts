@@ -110,7 +110,8 @@ export function givenText(bot: BotSetup, machine: string | undefined): GivenText
     memory: memory(() => true),
   };
   const shared = memory((name) => name !== "personal");
-  const gives = machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules);
+  const gives =
+    machine !== undefined || ownSettingsOnly(bot.agent, bot.botRules, bot.permissions === "ask");
   const hashes = PARTS.map((name) => hashOf(parts[name] ?? ""));
   return { parts, texts, shared, gives, hash: kept(gives, hashes) };
 }

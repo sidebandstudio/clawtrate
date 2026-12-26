@@ -1,8 +1,0 @@
-- status
-- region "Default model":
-  - button "Back to Accounts"
-  - heading "Default model" [level=3]
-  - paragraph: Couldn't load the gateway's accounts
-  - button "Try again"
-  - status
-- status

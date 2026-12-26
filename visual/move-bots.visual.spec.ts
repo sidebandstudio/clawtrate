@@ -274,6 +274,27 @@ for (const theme of ["dark", "light"] as const) {
         await picture(page, name("allow-allowed"));
       });
 
+      test("#2531: a computer two have connected as says so in the sheet that lets one bring its bots, with nothing to allow", async ({
+        page,
+      }) => {
+        const settings = await open(page, theme, null);
+        await page.evaluate(() => {
+          const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+          clawtrateFixture.setState((state) => ({
+            ...state,
+            workMachines: state.workMachines!.map((each) => ({ ...each, twoConnected: true })),
+          }));
+        });
+        await settings.getByRole("button", { name: /^Let a computer bring its bots/ }).click();
+        const machines = page.getByTestId("allow-machine");
+        await expect(machines).toHaveText([
+          "MacBook AirTwo computers have connected as MacBook Air",
+          "StudioTwo computers have connected as Studio",
+        ]);
+        await expect(machines.getByRole("button")).toHaveCount(0);
+        await picture(page, name("allow-two"));
+      });
+
       test("F-713 #2535: an engine that runs no bots on another computer says so at Allow", async ({
         page,
       }) => {

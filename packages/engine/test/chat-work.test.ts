@@ -2,7 +2,7 @@
 // runner and tool endpoint over a scripted agent, a stand-in for Google, and the post kept here.
 // No service, agent program or account.
 import { randomUUID } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
@@ -15,7 +15,7 @@ import {
   type OpenSessionInput,
   type ScriptStep,
 } from "@clawtrate/agents";
-import { expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { signInGoogle } from "../../../apps/desktop/src/host/google.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
@@ -29,6 +29,7 @@ import {
   type ChatReply,
   type ChatWorks,
 } from "../src/chat/chat.ts";
+import { addReferenceFile } from "../src/bots/references.ts";
 import { limitedInput } from "../src/chat/limited.ts";
 import { ENGINE_INSIDE } from "../src/chat/tables.ts";
 import { ACCOUNT_CARD, CANT_WORK, CLOSED, ONLY_THEIRS, WORK_OFF } from "../src/chat/work.ts";
@@ -44,11 +45,13 @@ import {
 } from "../src/index.ts";
 import { openDatabase } from "../src/schema.ts";
 import { createSituation } from "../src/situation.ts";
+import { setMacAccess } from "../src/tools/mac-access.ts";
 import { setMacLevel } from "../src/tools/mac-level.ts";
 import { T3_CODE_TOOLS } from "../src/tools/t3code.ts";
 import type { From } from "../src/turns/speaker.ts";
 import { googleServer } from "./google-server.ts";
 import { addPerson, recordPath } from "./helpers.ts";
+import { moveTo, otherComputer } from "./moved.ts";
 import { manualClock, owner, serve, type Frame } from "./socket.ts";
 
 const T0 = Date.UTC(2026, 11, 22, 9, 0);
@@ -119,7 +122,12 @@ interface Before {
   remote: Awaited<ReturnType<typeof googleServer>>;
 }
 
-async function open({ team = false, before }: { team?: boolean; before?: Before } = {}) {
+/** `mac`: the engine has a Mac its bots could use. */
+async function open({
+  team = false,
+  mac = false,
+  before,
+}: { team?: boolean; mac?: boolean; before?: Before } = {}) {
   const remote = before?.remote ?? (await googleServer());
   if (before === undefined) onTestFinished(remote.close);
   const path = before?.path ?? recordPath();
@@ -139,6 +147,9 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
     botsRoot,
     home,
     google: accounts.use!,
+    ...(mac && {
+      computerHost: { perform: async () => ({ status: "sent" }) as const, close: () => {} },
+    }),
   });
   const http = createServer((request, response) => endpoint.handle(request, response));
   await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
@@ -180,9 +191,13 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
       ) as ScriptStep[][];
       const sessionId = `session-${f.opened.length}`;
       const capabilities = { canSteer: true };
-      const session = await new ScriptedAgent({ turns, sessionId, capabilities }).openSession(
-        input,
-      );
+      const session = await new ScriptedAgent({
+        turns,
+        sessionId,
+        capabilities,
+        // A pause lasts until its run is stopped.
+        clock: { sleep: () => new Promise(() => {}) },
+      }).openSession(input);
       const start = session.startTurn.bind(session);
       return Object.assign(session, {
         startTurn: (turn: Parameters<typeof start>[0]) => {
@@ -414,7 +429,7 @@ async function open({ team = false, before }: { team?: boolean; before?: Before 
 type Engine = Awaited<ReturnType<typeof open>>;
 
 /** As `open`, with the original owner's private chat at work, and its bot allowed their Calendar. */
-async function atWork(options: { team?: boolean } = {}) {
+async function atWork(options: { team?: boolean; mac?: boolean } = {}) {
   const f = await open(options);
   f.grant("calendar-read", "allow");
   return { f, linked: f.working() };
@@ -699,6 +714,29 @@ it("#4187: one that turns out too old as its session opens ends the request with
   expect(f.calls(next.turnId)[0]!.status).toBe("completed");
 });
 
+it("#4187: one whose program starts with more tools than its list ends the request with that, on a later one too, and closes no account", async () => {
+  const { f, linked } = await atWork();
+  const end = {
+    type: "end",
+    outcome: "failed",
+    failure: { kind: "other", notKept: true },
+  } as const;
+  const first = f.ask(linked, [end]);
+  expect(await f.over(first.turnId)).toBe("failed");
+  expect(f.record.view((state) => state.turn(first.turnId))).toMatchObject({
+    failureKind: "other",
+    failureMessage: CANT_WORK,
+  });
+  const next = f.ask(linked, [calendar()]);
+  await f.press(next.turnId, "allow_request");
+  expect(await f.over(next.turnId)).toBe("finished");
+  expect(next.taskId).toBe(first.taskId);
+  const later = f.ask(linked, [end]);
+  expect(await f.over(later.turnId)).toBe("failed");
+  expect(f.record.view((state) => state.turn(later.turnId))?.failureMessage).toBe(CANT_WORK);
+  expect(f.posts).toEqual([]);
+});
+
 it("#4187: a program that needs an update first says so, is never answered without tools, and closes no account", async () => {
   const f = await open();
   f.grant("calendar-read", "allow");
@@ -784,6 +822,71 @@ it("#4187: the first use of an account in a request asks, once, and Allow for th
   expect(read(f)).toBe(2);
 });
 
+it("#5135: a call that names no account asks for the one open to the bot, by its address", async () => {
+  const { f, linked } = await atWork();
+  const { turnId } = f.ask(linked, [tool("read_calendar"), say("Lunch.")]);
+  const up = await f.press(turnId, "allow_request");
+  expect(up.prompt).toBe(`Can Maple use ${DESK} for this request from Slack?`);
+  await f.over(turnId);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["completed"]);
+  expect(read(f)).toBe(1);
+});
+
+it("#5135: once a page closed the accounts, a call that names no account, or a wrong one, is told no address", async () => {
+  const { f, linked } = await atWork();
+  const home = await f.connect(HOME);
+  const wrong = tool("read_calendar", { account: "guess@example.com" }, "wrong");
+  const { turnId } = f.ask(linked, [...page(), tool("read_calendar"), wrong]);
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  // With one account open the bot is told why it is closed, as when it names it.
+  expect(f.calls(turnId)[0]!.detail).toContain(CLOSED.page);
+  f.grant("calendar-read", "allow", home);
+  const next = f.ask(linked, [tool("read_calendar"), wrong]);
+  await f.over(next.turnId);
+  const calls = [...f.calls(turnId), ...f.calls(next.turnId)];
+  expect(calls.map((each) => each.status)).toEqual(Array(4).fill("failed"));
+  for (const { detail } of calls) {
+    expect(detail).not.toContain(DESK);
+    expect(detail).not.toContain(HOME);
+  }
+  expect(read(f)).toBe(0);
+});
+
+it("#4187: once a page closed the accounts, a bot with two open that names neither is told why, and the person is offered a new chat", async () => {
+  const { f, linked } = await atWork();
+  const home = await f.connect(HOME);
+  f.grant("calendar-read", "allow", home);
+  const { turnId, taskId } = f.ask(linked, [...page(), tool("read_calendar")]);
+  await f.press(turnId, "allow_once");
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(CLOSED.page),
+  });
+  expect(f.lines(taskId)[0]).toBe(CLOSED.page);
+  expect(f.offers).toEqual([[turnId, CLOSED.page]]);
+  // A refused try on each it could have meant.
+  for (const connectionId of [f.desk, home])
+    expect(f.record.readers()["connection.log"]!({ connectionId })).toMatchObject({
+      value: { entries: [{ capability: "calendar-read", outcome: "blocked" }] },
+    });
+});
+
+it("#4187: once a page closed someone else's chat, a bot with only the owner's account open isn't told of theirs, and no new chat is offered", async () => {
+  const f = await open({ team: true });
+  f.grant("calendar-read", "allow");
+  const { turnId, taskId } = f.ask(f.working(SAM), [...page(), tool("read_calendar")]);
+  await f.press(turnId, "allow_once", SAM);
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining("Not everything said in this task"),
+  });
+  expect(f.lines(taskId)).not.toContain(CLOSED.page);
+  expect([f.offers, read(f)]).toEqual([[], 0]);
+});
+
 it("#4187: Don't allow refuses every use for the rest of the request, sending too", async () => {
   const { f, linked } = await atWork();
   f.grant("send", "ask");
@@ -863,7 +966,8 @@ it("#4187: no press in Slack or Discord sends an answer held to be read first", 
   await f.press(turnId, "answer_first");
   await f.over(turnId);
   const { digest } = f.chat.waiting(APP)[0]!.reply!;
-  for (const post of [true, false]) expect(f.chat.press(DM, linked.id, digest, post)).toBe(false);
+  for (const post of [true, false])
+    expect(f.chat.press(DM, linked.id, digest, post, "Ev-press")).toBe("waiting");
   expect(f.posts).toEqual([]);
   expect(f.chat.waiting(APP)).toHaveLength(1);
   // One that couldn't go is sent again by its own person alone.
@@ -1000,6 +1104,227 @@ it("#4187: the card of a command or a web page says that allowing it closes the 
   await f.over(none.turnId);
 });
 
+/** Puts up one more card beside those open in the turn, and gives its id. */
+const beside = (f: Engine, turnId: string, action?: Frame, requestId = "beside") => {
+  f.commit("turn.request", {
+    turnId,
+    requestId,
+    kind: "approval",
+    prompt: "Beside",
+    options: YES_NO,
+    status: "open",
+    ...(action && { action }),
+  });
+  return requestId;
+};
+const COMMAND = { kind: "command", command: "ls" };
+const WEB = { kind: "tool", tool: "WebFetch" };
+/** What the card says of the accounts, as the record sends it to a device that joins now. */
+const says = (f: Engine, taskId: string, requestId: string) => {
+  const { requests } = f.record.snapshot(taskId);
+  const { accountsClosed, action, status } = requests.find((each) => each.id === requestId)!;
+  return { status, closes: action?.closesAccounts, closed: accountsClosed };
+};
+const CLOSES = { status: "open", closes: true, closed: undefined };
+const QUIET = { status: "open", closes: undefined, closed: undefined };
+const SAYS_CLOSED = { status: "open", closes: undefined, closed: true };
+
+it("#4187: with two cards open, once one yes closes the accounts, the other says so before it can be allowed", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  const first = (await f.card(turnId)).id;
+  const others = [
+    beside(f, turnId, WEB, "page"),
+    beside(f, turnId, { kind: "file_change", paths: ["notes.md"] }, "file"),
+    beside(f, turnId, undefined, "tool-note"),
+  ];
+  expect(others.map((id) => says(f, taskId, id))).toEqual([CLOSES, QUIET, QUIET]);
+  const answer = { optionId: "allow_once" };
+  const { events } = f.commit("request.answer", { turnId, requestId: first, answer }, APP);
+  // One commit holds the yes and what each other card says from then on.
+  expect(events.map(({ kind, payload }) => [kind, payload.requestId])).toEqual([
+    ["request.answered", first],
+    ...others.map((id) => ["request.accounts-closed", id]),
+  ]);
+  expect(others.map((id) => says(f, taskId, id))).toEqual(others.map(() => SAYS_CLOSED));
+  // What each asks for stays as it was, and it can still be allowed.
+  expect(f.requests(turnId).find(({ id }) => id === "page")?.action).toMatchObject(WEB);
+  const next = f.commit("request.answer", { turnId, requestId: "page", answer }, APP);
+  expect(next.events.map(({ kind }) => kind)).toEqual(["request.answered"]);
+  await f.over(turnId);
+});
+
+it("#4187: with two cards open, a no to one leaves the other as it was", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, [...asks("run", "command", "ls"), calendar()]);
+  const first = (await f.card(turnId)).id;
+  const other = beside(f, turnId, WEB);
+  expect(f.answer(turnId, first, "decline")).toBeNull();
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  await vi.waitFor(() => expect(says(f, taskId, f.asked)).toEqual(QUIET), WAIT);
+  expect(f.answer(turnId, f.asked, "decline")).toBeNull();
+  await f.over(turnId);
+});
+
+it("#4187: a page read without asking while a card is open is said on that card too", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  const { id } = await f.card(turnId);
+  expect(says(f, taskId, id)).toEqual(CLOSES);
+  const item = { itemId: "side", kind: "tool_call", title: "WebFetch", status: "completed" };
+  const { events } = f.commit("turn.item", { turnId, ...item });
+  expect(events.map(({ kind }) => kind)).toContain("request.accounts-closed");
+  expect(says(f, taskId, id)).toEqual(SAYS_CLOSED);
+  expect(f.answer(turnId, id, "decline")).toBeNull();
+  await f.over(turnId);
+});
+
+it("#4187: with no account to close, or in another Owner's chat, a yes to one card adds nothing to the other", async () => {
+  for (const theirs of [false, true]) {
+    const f = await open({ team: true });
+    if (theirs) f.grant("calendar-read", "allow");
+    const from = theirs ? SAM : APP;
+    const { turnId, taskId } = f.ask(f.working(from), asks("run", "command", "ls"));
+    const first = (await f.card(turnId)).id;
+    const other = beside(f, turnId, WEB);
+    expect(f.answer(turnId, first, "allow_once", from)).toBeNull();
+    expect(f.record.view((state) => state.outside(taskId))).toBe("command");
+    expect(says(f, taskId, other)).toEqual(QUIET);
+    await f.over(turnId);
+  }
+});
+
+it("#4187: a card that speaks of the accounts says they are closed also when the bot may use none by then", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const [first, other] = [beside(f, turnId, COMMAND, "first"), beside(f, turnId, WEB, "other")];
+  f.grant("calendar-read", "off");
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  expect(f.answer(turnId, first, "allow_once")).toBeNull();
+  expect(says(f, taskId, other)).toEqual(SAYS_CLOSED);
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  await f.over(turnId);
+});
+
+it("#4187: someone else's message that waits for its turn changes no card, as it can still be taken back", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const other = beside(f, turnId, COMMAND);
+  const { receipt } = f.commit("message.send", { taskId, text: "And mine?" }, SAM);
+  const waiting = f.record.view((state) => state.turnOfMessage(receipt.made[0]!))!;
+  expect(waiting.status).toBe("queued");
+  const asWere = () => {
+    expect(says(f, taskId, other)).toEqual(CLOSES);
+    expect(says(f, taskId, f.asked)).toEqual(QUIET);
+  };
+  asWere();
+  f.commit("queued.cancel", { messageId: receipt.made[0]! }, SAM);
+  asWere();
+  expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+  await f.over(turnId);
+  expect(f.calls(turnId)[0]!.status).toBe("completed");
+});
+
+it("#4187: a yes that closes the accounts is said on the other cards also while such a message waits", async () => {
+  const { f, linked } = await atWork({ team: true });
+  const { turnId, taskId } = f.ask(linked, [calendar()]);
+  await f.card(turnId);
+  const [first, other] = [beside(f, turnId, COMMAND, "first"), beside(f, turnId, WEB, "other")];
+  const { receipt } = f.commit("message.send", { taskId, text: "And mine?" }, SAM);
+  expect(f.answer(turnId, first, "allow_once")).toBeNull();
+  f.commit("queued.cancel", { messageId: receipt.made[0]! }, SAM);
+  expect(says(f, taskId, other)).toEqual(SAYS_CLOSED);
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  await f.over(turnId);
+});
+
+it("#4187: once the card for an account closed with the accounts, the run's time counts on", async () => {
+  const { f, linked } = await atWork();
+  f.commit("settings.set", { turnLimitMinutes: 3 });
+  const { turnId } = f.ask(linked, [calendar(), { type: "pause", ms: 1 }]);
+  await f.card(turnId);
+  expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
+  await vi.waitFor(() => expect(f.calls(turnId)[0]!.status).toBe("failed"), WAIT);
+  f.clock.advance(4 * 60_000);
+  await f.over(turnId);
+  expect(f.record.view((state) => state.turn(turnId))).toMatchObject({ stopReason: "limit" });
+});
+
+it("#4187: an agent's program can't say on a card of its own that the accounts are closed", async () => {
+  const { f, linked } = await atWork();
+  const { turnId, taskId } = f.ask(linked, asks("run", "command", "ls"));
+  await f.card(turnId);
+  const other = beside(f, turnId, { ...COMMAND, accountsClosed: true });
+  expect(says(f, taskId, other)).toEqual(CLOSES);
+  await f.press(turnId, "decline").catch(() => f.answer(turnId, "card-run", "decline"));
+  await f.over(turnId);
+});
+
+it("#4187: an email's card stays as it is once the accounts are closed, and Send still sends that email", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Hi", body: "Hello" };
+  const { turnId, taskId } = f.ask(linked, [tool("send_gmail", mail)]);
+  const up = await f.card(turnId);
+  const other = beside(f, turnId, COMMAND);
+  expect(f.answer(turnId, other, "allow_once")).toBeNull();
+  expect(says(f, taskId, up.id)).toEqual(QUIET);
+  const answer = { optionId: "send" };
+  const { digest } = up.action!.mail!;
+  f.record.pendingMail.get(up.id)!.approvedBy = "owner";
+  f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
+  await f.over(turnId);
+  expect(f.fake.sent).toHaveLength(1);
+});
+
+it("#4187: an email whose file changes after the accounts closed sends nothing and its card ends, and no newer one opens", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const rota = join(f.before().botsRoot, "maple", "rota.txt");
+  writeFileSync(rota, "Monday: Kit\n");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Rota", body: "Attached" };
+  const { turnId } = f.ask(linked, [
+    tool("send_gmail", { ...mail, files: ["rota.txt"] }),
+    tool("send_gmail", { ...mail, subject: "Newer" }, "newer"),
+  ]);
+  const up = await f.card(turnId);
+  expect(f.answer(turnId, beside(f, turnId, COMMAND), "allow_once")).toBeNull();
+  writeFileSync(rota, "Monday: Sam\n");
+  const answer = { optionId: "send" };
+  const { digest } = up.action!.mail!;
+  f.record.pendingMail.get(up.id)!.approvedBy = "owner";
+  f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
+  await f.over(turnId);
+  expect(f.fake.sent).toEqual([]);
+  const mails = f.requests(turnId).flatMap((each) => each.action?.mail ?? []);
+  expect(mails).toMatchObject([{ subject: "Rota", state: "voided" }]);
+  const [first, newer] = f.calls(turnId);
+  expect(first).toMatchObject({ status: "failed", detail: expect.stringContaining("rota.txt") });
+  expect(newer).toMatchObject({
+    status: "failed",
+    detail: expect.stringContaining(CLOSED.command),
+  });
+});
+
+it("#4187: an email whose chat closes to the accounts while it is being made opens no card", async () => {
+  const { f, linked } = await atWork();
+  f.grant("send", "ask");
+  const mail = { account: DESK, to: ["kit@example.com"], subject: "Hi", body: "Hello" };
+  // A web page is allowed once the call was let through, and before its card.
+  const begin = f.record.beginConnectionAccess.bind(f.record);
+  vi.spyOn(f.record, "beginConnectionAccess").mockImplementationOnce((access) => {
+    expect(f.answer(turnId, beside(f, turnId, WEB), "allow_once")).toBeNull();
+    return begin(access);
+  });
+  const { turnId } = f.ask(linked, [tool("send_gmail", mail)]);
+  await f.over(turnId);
+  expect(f.requests(turnId).map((each) => each.id)).toEqual(["beside"]);
+  expect(f.calls(turnId).map((each) => each.status)).toEqual(["failed"]);
+  expect(f.fake.sent).toEqual([]);
+});
+
 it("#4187: another Owner's card says nothing of accounts that aren't theirs", async () => {
   const f = await open({ team: true });
   f.grant("calendar-read", "allow");
@@ -1091,8 +1416,8 @@ it("#4187: what a mail tells the bot to do is done only with the person's yes, a
   expect(f.fake.sent).toEqual([]);
   expect(f.fake.api).toEqual([
     "GET /gmail/v1/users/me/messages/m1",
-    "GET /calendar/v3/calendars/primary/events",
-    "GET /calendar/v3/calendars/primary/events",
+    "POST /mcp/v1 list_events",
+    "POST /mcp/v1 list_events",
   ]);
   expect(f.record.view((state) => state.outside(taskId))).toBeUndefined();
 });
@@ -1135,6 +1460,35 @@ it("#4187: an email keeps its own approval of the exact words", async () => {
   f.commit("request.answer", { turnId, requestId: up.id, answer, digest }, APP);
   await f.over(turnId);
   expect(f.fake.sent).toHaveLength(1);
+});
+
+const DRAFT = {
+  account: DESK,
+  to: ["kit@example.com"],
+  cc: ["dock@example.com"],
+  subject: "Berths for Monday",
+  body: "The quay is free from nine.",
+};
+
+it("#5153: a draft asked for in the private chat is shown and answered in Clawtrate alone, and none of its words go to the service", async () => {
+  const { f, linked } = await atWork();
+  f.grant("draft", "allow");
+  const { turnId } = f.ask(linked, [tool("save_gmail_draft", DRAFT), say("Saved it.")]);
+  await f.press(turnId, "allow_request");
+  const { id, action } = await f.card(turnId);
+  const { account: from, ...words } = DRAFT;
+  expect(action).toMatchObject({ draft: { from, ...words } });
+  const service = () => JSON.stringify([f.posts, f.notices, f.offers]);
+  const kept = [DESK, ...DRAFT.to, ...DRAFT.cc, DRAFT.subject, DRAFT.body];
+  for (const each of kept) expect(service()).not.toContain(each);
+  expect(f.posts).toEqual([]);
+  expect(f.fake.drafts).toEqual([]);
+  expect(f.answer(turnId, id, "allow_once")).toBeNull();
+  await f.over(turnId);
+  expect(f.fake.drafts).toHaveLength(1);
+  // The bot's own answer is the one post.
+  expect(f.posts.map((post) => post.text)).toEqual(["Saved it."]);
+  for (const each of kept) expect(service()).not.toContain(each);
 });
 
 it("#4187: a web page read closes the accounts, in this request and in the next message of the chat", async () => {
@@ -1216,23 +1570,17 @@ it("#4187: a page the person said no to closes nothing", async () => {
   expect(f.calls(turnId)[0]!.status).toBe("completed");
 });
 
-it("#4187: a page read while the accounts card waits closes them too", async () => {
+it("#4187: a page read while the accounts card waits closes them, and that card with them", async () => {
   const { f, linked } = await atWork();
-  const { turnId } = f.ask(linked, [calendar(), say("Nothing.")]);
+  const { turnId, taskId } = f.ask(linked, [calendar(), say("Nothing.")]);
   await f.card(turnId);
-  const id = "side-page";
-  f.commit("turn.request", {
-    turnId,
-    requestId: id,
-    kind: "approval",
-    prompt: "https://example.com",
-    options: YES_NO,
-    status: "open",
-    action: { kind: "tool", tool: "WebFetch" },
-  });
-  expect(f.answer(turnId, id, "allow_once")).toBeNull();
-  expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+  expect(f.answer(turnId, beside(f, turnId, WEB), "allow_once")).toBeNull();
+  expect(says(f, taskId, f.asked)).toEqual({ ...SAYS_CLOSED, status: "closed" });
+  expect(f.answer(turnId, f.asked, "allow_request")).not.toBeNull();
   await f.over(turnId);
+  // The chat says why, once, and offers a new one.
+  expect(f.lines(taskId).filter((each) => each === CLOSED.page)).toHaveLength(1);
+  expect(f.offers).toEqual([[turnId, CLOSED.page]]);
   expect(f.calls(turnId)[0]).toMatchObject({
     status: "failed",
     detail: expect.stringContaining(CLOSED.page),
@@ -1330,11 +1678,12 @@ it("#4187: the engine's own tools that show something from outside the chat clos
     await f.card(turnId);
     const item = { itemId: "side", kind: "tool_call", title: name, status: "completed" };
     f.commit("turn.item", { turnId, ...item, engineTool: name });
-    expect(f.answer(turnId, f.asked, "allow_request")).toBeNull();
+    // Closed with the accounts, its card takes no yes any more.
+    expect(f.answer(turnId, f.asked, "allow_request") !== null, name).toBe(closed);
     await f.over(turnId);
     expect(f.calls(turnId)[0]!.status, name).toBe(closed ? "failed" : "completed");
   }
-  const offered = [...TOOLS, setMacLevel, ...T3_CODE_TOOLS].map((each) => each.name);
+  const offered = [...TOOLS, setMacAccess, setMacLevel, ...T3_CODE_TOOLS].map((each) => each.name);
   expect(offered.filter((name) => !ENGINE_INSIDE.includes(name))).toEqual([
     "start_task",
     "message_bot",
@@ -1384,6 +1733,99 @@ it("#4187: files read in the bot's own folder close nothing", async () => {
   await f.press(turnId, "allow_request");
   await f.over(turnId);
   expect(f.calls(turnId)[0]!.status).toBe("completed");
+});
+
+describe("a file the bot looks at", () => {
+  const ALONE = {};
+  const TEAM = { team: true };
+  const IMPORTED = { imported: true };
+  const REFUSED = { team: true, refused: true };
+  const SHARED = { movedFrom: "shared" } as const;
+  const OWN = { movedFrom: "own" } as const;
+  const EMPTY = { movedFrom: "shared, with no files" } as const;
+  const LINKED = { movedFrom: "shared, with a folder that can't be looked into" } as const;
+  it.each([
+    ["Read", "references/rota.md", ALONE, "nothing"],
+    ["Read", "received/tides.md", ALONE, "nothing"],
+    ["Grep", "Monday", ALONE, "nothing"],
+    // Anyone else on the engine may have given it.
+    ["Read", "references/rota.md", TEAM, "the accounts"],
+    ["Read", "received/tides.md", TEAM, "the accounts"],
+    ["Read", "/bots/Otto/References/rota.md", TEAM, "the accounts"],
+    ["Read", " references/rota.md", TEAM, "the accounts"],
+    // It was shown nothing.
+    ["Read", "references/rota.md", REFUSED, "nothing"],
+    // A search says none of the files it read.
+    ["Grep", "Monday", TEAM, "the accounts"],
+    // Its own notes stay its own, and a list of names shows no words.
+    ["Read", "notes/references.md", TEAM, "nothing"],
+    ["Glob", "references/*", TEAM, "nothing"],
+    // Nobody knows who wrote what came with an imported bot.
+    ["Read", "references/rota.md", IMPORTED, "the accounts"],
+    ["Read", "/bots/Otto/References/rota.md", IMPORTED, "the accounts"],
+    ["Grep", "Monday", IMPORTED, "the accounts"],
+    ["Read", "notes.md", IMPORTED, "nothing"],
+    // A bot came from an engine that others used, with files they may have given it.
+    ["Read", "references/rota.md", SHARED, "the accounts"],
+    ["Read", "received/tides.md", SHARED, "the accounts"],
+    ["Grep", "Monday", SHARED, "the accounts"],
+    ["Read", "notes.md", SHARED, "nothing"],
+    ["Read", "references/rota.md", OWN, "nothing"],
+    ["Read", "references/rota.md", EMPTY, "nothing"],
+    ["Read", "references/rota.md", LINKED, "the accounts"],
+  ] as [
+    string,
+    string,
+    {
+      team?: true;
+      imported?: true;
+      refused?: true;
+      movedFrom?:
+        | "shared"
+        | "own"
+        | "shared, with no files"
+        | "shared, with a folder that can't be looked into";
+    },
+    string,
+  ][])(
+    "#4187: %s of %s closes, with %j, %s",
+    async (
+      title,
+      detail,
+      { imported = false, refused = false, movedFrom, team = false },
+      closes,
+    ) => {
+      const { f, linked } = await atWork({ team });
+      if (movedFrom !== undefined) {
+        const from = await otherComputer();
+        if (movedFrom !== "own") addPerson(from.db);
+        const received = join(from.botsRoot, from.botId, "received");
+        if (movedFrom === LINKED.movedFrom) symlinkSync("elsewhere", received);
+        else mkdirSync(received);
+        if (movedFrom === "shared" || movedFrom === "own")
+          writeFileSync(join(received, "tides.md"), "High at nine.");
+        const { botsRoot } = f.before();
+        await moveTo({ record: f.record, botsRoot, working: true, now: f.clock.now }, from);
+      }
+      const folder = join(f.before().botsRoot, linked.botId);
+      const { hash, size } = addReferenceFile(folder, "rota.md", "Noor rows on Monday.", []);
+      f.record.giveReference(linked.botId, "rota.md", T0, hash, size, [], imported);
+      const call = { type: "work", id: "file", kind: "tool_call", title, detail } as const;
+      const reads = title === "Read" ? { reads: [detail] } : {};
+      const status = refused ? "failed" : "completed";
+      const { turnId } = f.ask(linked, [{ ...call, ...reads, status }, calendar()]);
+      const asked = await vi.waitFor(() => {
+        if (f.requests(turnId).length > 0) return true;
+        // Refused, with no card.
+        if (f.calls(turnId)[0]?.status === "failed") return false;
+        throw new Error("Neither yet.");
+      }, WAIT);
+      expect(asked).toBe(closes === "nothing");
+      if (asked) await f.press(turnId, "allow_request");
+      await f.over(turnId);
+      expect(f.calls(turnId)[0]!.status).toBe(asked ? "completed" : "failed");
+    },
+  );
 });
 
 it("#4187: someone else who wrote in the chat closes the accounts there", async () => {
@@ -1437,7 +1879,7 @@ it("#4187: an answer of another bot that comes late closes them for the request 
   ]);
   const { id: requestId } = await f.card(cedar);
   const { turnId } = f.ask(linked, [calendar()]);
-  await f.card(turnId);
+  const { id: account } = await f.card(turnId);
   const answered = { turnId: cedar, requestId, answer: { text: "Go on" } };
   f.commit("request.answer", answered, APP);
   // It comes back while the request still waits for its card.
@@ -1448,7 +1890,7 @@ it("#4187: an answer of another bot that comes late closes them for the request 
       ),
     WAIT,
   );
-  await f.press(turnId, "allow_request");
+  expect(says(f, first.taskId, account)).toEqual({ ...SAYS_CLOSED, status: "closed" });
   await f.over(turnId);
   expect(f.calls(turnId)[0]).toMatchObject({
     status: "failed",
@@ -1543,7 +1985,7 @@ it("#4187: an ordinary run in the chat uses no account, and a request there with
 });
 
 it("#4187: its tools are a list of its own, and any other is refused when called", async () => {
-  const { f, linked } = await atWork();
+  const { f, linked } = await atWork({ mac: true });
   const { turnId } = f.ask(linked, asks("ls", "command", "ls"));
   await f.card(turnId);
   const { bearerToken, url } = f.opened[0]!.toolServer!;
@@ -1590,6 +2032,8 @@ it("#4187: its tools are a list of its own, and any other is refused when called
     ["sign_in_agent", { agent: "claude" }],
     ["set_bot_model", { model: "x" }],
     ["computer", {}],
+    ["set_mac_access", { without_asking: true }],
+    ["set_mac_access", { without_asking: false }],
   ] as const)
     expect(await post("tools/call", { name, arguments: input }), name).not.toMatchObject({
       result: { content: expect.anything(), isError: undefined },

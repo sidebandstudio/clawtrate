@@ -1,0 +1,23 @@
+- status
+- status:
+  - text: Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.
+  - button "Dismiss notice"
+- region "homelab Your bots":
+  - button "Back to Computers": Computers
+  - heading "homelab Your bots" [level=3]
+  - text: Connected · over SSH
+  - button "What your bots run on"
+  - button "Bring your bots over None found on homelab yet"
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for homelab.
+  - button "Make a code"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: iPhone Connected · Joined Nov 13, 5:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - status
+- status: Clawtrate on homelab isn't the one this Mac knew, so its bots and chats may be different.

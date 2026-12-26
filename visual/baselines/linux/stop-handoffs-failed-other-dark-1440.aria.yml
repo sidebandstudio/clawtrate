@@ -138,10 +138,9 @@
     - alert:
       - paragraph: Otto couldn't finish this turn
       - button "Dismiss this error"
-      - paragraph: The reason is under Details.
+      - paragraph: Codex ended the turn early (max_tokens)
       - button "Try again"
       - button "Get help"
-      - button "Details"
     - list:
       - listitem: Pip's run for this message stopped.
     - status

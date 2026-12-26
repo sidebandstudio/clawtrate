@@ -112,8 +112,6 @@
         - code: du
         - text: ) did not report back, so the figures above come from the disk's own counters.
     - status
-  - region "Access":
-    - text: Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.
   - status
 - status

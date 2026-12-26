@@ -9,6 +9,7 @@ import {
   type BotBinding,
   type BridgeCommand,
   type ClawtrateState,
+  type EngineAgent,
   type GatewayAccount,
   type OutgoingMessage,
   type Run,
@@ -37,8 +38,12 @@ import { stripFor } from "../src/presentation/strip.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { run as runOf, transcript as transcriptOf } from "./fixtures/run-model.ts";
 
+const alerts = vi.hoisted(() =>
+  vi.fn<(title: string, text: string, buttons: { text: string; onPress?: () => void }[]) => void>(),
+);
 vi.mock("react-native", async () => ({
   ...(await import("./swipe-back-native.ts")).swipeBackNative(),
+  Alert: { alert: alerts },
   View: "View",
   Text: "Text",
   ScrollView: "ScrollView",
@@ -133,6 +138,7 @@ function stateWith(change: Partial<ClawtrateState> = {}): ClawtrateState {
       },
     ],
     workMachines: MACHINES,
+    botsElsewhere: true,
     accounts: {
       ...initialState.accounts,
       status: "ready",
@@ -149,6 +155,7 @@ afterEach(async () => {
   await act(async () => view?.unmount());
   view = undefined;
   send.mockClear();
+  alerts.mockClear();
 });
 
 async function draw(element: ReturnType<typeof createElement>) {
@@ -171,12 +178,16 @@ const labelOf = (node: ReactTestInstance) =>
   (node.props.modifiers as { modifier: string; args: unknown[] }[]).find(
     (each) => each.modifier === "accessibilityLabel",
   )?.args[0];
-/** Where it works as the profile places it: its section in the form, its sheet beside it. */
+/**
+ * Where it works as the profile places it: its section in the form, Runs on alone in the Model
+ * group, its sheet beside them.
+ */
 function WhereItWorks({ bot, state }: { bot: Bot; state: ClawtrateState }) {
-  const { section, sheet } = useWhereItWorks(bot, state, { header: null, modifiers: [] });
-  return createElement(Fragment, null, section, sheet);
+  const { section, runsOn, sheet } = useWhereItWorks(bot, state, { header: null, modifiers: [] });
+  return createElement(Fragment, null, section, runsOn, sheet);
 }
 const moves = () => send.mock.calls.filter(([command]) => command.type === "moveBot");
+const changes = () => send.mock.calls.filter(([command]) => command.type === "changeBotAccount");
 
 describe("F-046: the move sheet's rule", () => {
   const pip = stateWith().bots[0]!;
@@ -233,15 +244,102 @@ describe("F-046: the move sheet's rule", () => {
 describe("F-046: on iPhone, a bot's profile", () => {
   it("F-046: on iPhone, only a connection that manages sees Where it works, once a machine works for the engine", async () => {
     const pip = stateWith().bots[0]!;
-    for (const state of [
-      stateWith({ connection: { ...stateWith().connection, canManage: false } }),
-      stateWith({ workMachines: [] }),
-    ]) {
-      await draw(createElement(WhereItWorks, { bot: pip, state }));
-      expect(view!.toJSON()).toBeNull();
-    }
+    await draw(
+      createElement(WhereItWorks, {
+        bot: pip,
+        state: stateWith({ connection: { ...stateWith().connection, canManage: false } }),
+      }),
+    );
+    expect(view!.toJSON()).toBeNull();
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith({ workMachines: [] }) }));
+    expect(found("works-on")).toEqual([]);
     await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
     expect(found("works-on")).toHaveLength(1);
+  });
+
+  it("#2535: on iPhone, Works on shows only on an engine that says its bots can work on another computer; one that says nothing, as every release so far, shows none", async () => {
+    const { botsElsewhere: _yes, ...silent } = stateWith();
+    const pip = silent.bots[0]!;
+    await draw(createElement(WhereItWorks, { bot: pip, state: silent }));
+    expect(found("works-on")).toEqual([]);
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
+    expect(found("works-on")).toHaveLength(1);
+    expect(found("profile-runs-on")).toHaveLength(1);
+  });
+
+  it("#5819: on iPhone, with one computer and two subscriptions signed in there, Runs on stands alone and moves the bot onto the other; with nothing else to choose, or to a connection that doesn't manage, it isn't offered", async () => {
+    const single = (change: Partial<ClawtrateState> = {}) =>
+      stateWith({ workMachines: [], ...change });
+    const pip = single().bots[0]!;
+    await draw(createElement(WhereItWorks, { bot: pip, state: single() }));
+    expect(found("works-on")).toEqual([]);
+    expect(labelOf(byId("profile-runs-on"))).toBe("Runs on, Your ChatGPT plan");
+    await act(async () => byId("profile-runs-on").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+    expect(header("move-bot-confirm").props.disabled).toBe(true);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    // The Mac's Runs on command: another agent starts on its own default model.
+    expect(moves()).toEqual([]);
+    expect(changes()).toEqual([
+      [
+        {
+          type: "changeBotAccount",
+          botId: "pip",
+          account: "claude:work",
+          provider: "claude",
+          model: "",
+          effort: null,
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
+
+    const alone = { ...single().accounts, accounts: [account("codex:codex")] };
+    const signedOut = {
+      ...single().accounts,
+      accounts: [account("codex:codex"), { ...account("claude:claude"), status: "missing" }],
+    } as ClawtrateState["accounts"];
+    for (const state of [
+      single({ accounts: alone }),
+      single({ accounts: signedOut }),
+      single({ connection: { ...single().connection, canManage: false } }),
+    ]) {
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(found("profile-runs-on")).toEqual([]);
+    }
+  });
+
+  it("#5920: on iPhone, Runs on says another subscription counts from the next message on, in existing chats too, and under the list what a new program reads", async () => {
+    const state = stateWith({ workMachines: [] });
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    const lead =
+      "Pip uses this from the next message on, also in the chats you already have. What's running now finishes where it started.";
+    expect(textOf(byId("move-bot-lead"))).toBe(lead);
+    expect(found("move-bot-reads")).toEqual([]);
+    await act(async () => byId("move-bot-choice-claude").props.onPress({ nativeEvent: {} }));
+    // Under the list, so the list stays put under the finger.
+    expect(textOf(byId("move-bot-lead"))).toBe(lead);
+    expect(textOf(byId("move-bot-reads"))).toBe(
+      "Claude Code then reads the earlier messages of a chat you continue.",
+    );
+  });
+
+  it("#2535: on iPhone, a bot already set to work on another computer keeps Works on where the engine says nothing, with only that computer and the way back here", async () => {
+    const { botsElsewhere: _yes, ...silent } = stateWith({
+      bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
+    });
+    await draw(createElement(WhereItWorks, { bot: silent.bots[0]!, state: silent }));
+    expect(labelOf(byId("works-on"))).toBe("Works on, Mac mini");
+    const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
+    expect(items().map((item) => textOf(item))).toEqual([
+      `Garden Mac${W.home}`,
+      `Mac mini${W.connected}`,
+    ]);
+    await act(async () => items()[0]!.props.onIsOnChange(true));
+    expect(textOf(byId("move-bot-title"))).toBe(W.moveTitle("Pip", "Garden Mac"));
   });
 
   it("F-046: on iPhone, Works on is the system's menu of this engine's computer and each machine, never the iPhone; choosing one opens the move sheet, and only Move moves the bot", async () => {
@@ -290,6 +388,34 @@ describe("F-046: on iPhone, a bot's profile", () => {
     expect(textOf(byId("moved-note"))).toBe(W.movedNote("Pip", "Spare laptop"));
   });
 
+  it("#3617: on iPhone, Works on says where a bot works with nothing to press for a person kept from the engine's computer, and is a menu for one who runs it", async () => {
+    const pip = { ...stateWith().bots[0]!, worksOn: "m-pro" };
+    const items = () => view!.root.findAll((node) => node.type === ("Toggle" as never));
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ bots: [pip], connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(textOf(byId("works-on-value"))).toBe("Studio");
+      expect(found("works-on")).toEqual([]);
+      expect(items()).toEqual([]);
+    }
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith({ bots: [pip] }) }));
+    expect(labelOf(byId("works-on"))).toBe("Works on, Studio");
+    expect(items()).toHaveLength(5);
+  });
+
+  it("#3617: on iPhone, Runs on says what a bot runs on with nothing to press for a person kept from the engine's computer, and opens its sheet for one who runs it", async () => {
+    const pip = stateWith().bots[0]!;
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(WhereItWorks, { bot: pip, state }));
+      expect(textOf(view!.root)).toContain(`${RUNS_ON_WORDS.row}Your ChatGPT plan`);
+      expect(found("profile-runs-on")).toEqual([]);
+    }
+    await draw(createElement(WhereItWorks, { bot: pip, state: stateWith() }));
+    await act(async () => byId("profile-runs-on").props.onPress({ nativeEvent: {} }));
+    expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
+  });
+
   it("F-046: on iPhone, Runs on of a bot on a machine names that machine's own sign-in, and with several there Move stays off until one is picked; the engine's refusal is said", async () => {
     const state = stateWith({
       bots: [{ ...stateWith().bots[0]!, worksOn: "m-mini" }],
@@ -309,10 +435,118 @@ describe("F-046: on iPhone, a bot's profile", () => {
     await act(async () => byId("move-bot-choice-codex").props.onPress({ nativeEvent: {} }));
     expect(header("move-bot-confirm").props.disabled).toBe(false);
     await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+    // Another computer's sign-in is a move, which the engine judges on what is signed in there.
+    expect(moves()).toEqual([
+      [expect.objectContaining({ worksOn: "m-mini", account: "codex:codex" })],
+    ]);
+    expect(changes()).toEqual([]);
     expect(textOf(byId("move-bot-error"))).toBe(
       "Codex isn't signed in on Mac mini now, so Pip stayed where it was.",
     );
     expect(found("move-bot")).toHaveLength(1);
+  });
+
+  it("#5004: on iPhone, before a move to a program that can't ask first about a tool on the bot's list, the sheet says what would stop the bot", async () => {
+    const asking = {
+      tools: ["message_bot"],
+      on: { claude: ["own", "connected"], codex: ["own"] },
+    };
+    const state = (askFirst?: typeof asking) =>
+      stateWith({
+        connection: { ...stateWith().connection, ...(askFirst && { askFirst }) },
+        bots: [{ ...stateWith().bots[0]!, askFirst: ["mcp__mail__send"] }],
+        accounts: { ...stateWith().accounts, bindings: [bound("claude", "claude:work")] },
+      });
+    await draw(
+      createElement(MoveSheet, {
+        bot: state(asking).bots[0]!,
+        to: null,
+        state: state(asking),
+        onClose: vi.fn(),
+      }),
+    );
+    const line =
+      "Codex can't ask before mail's send. Pip won't run until you change that in Rules.";
+    expect(found("move-bot-cant-ask").map(textOf)).toEqual([line]);
+    expect(labelOf(byId("move-bot-choice-codex"))).toBe(
+      `Your ChatGPT plan, ${W.signedInOn("Garden Mac")}, ${line}`,
+    );
+    // An engine that doesn't say what each program can ask about says nothing.
+    await draw(
+      createElement(MoveSheet, {
+        bot: state().bots[0]!,
+        to: null,
+        state: state(),
+        onClose: vi.fn(),
+      }),
+    );
+    expect(found("move-bot-cant-ask")).toEqual([]);
+  });
+});
+
+describe("#5616: on iPhone, a move to an agent that decides by itself when it asks", () => {
+  /** Pip here on Codex, set to ask before changes or not, with Kiro signed in beside it. */
+  const withKiro = (permissions: "ask" | "full") =>
+    stateWith({
+      bots: [{ ...stateWith().bots[0]!, permissions }],
+      engineAgents: [
+        { agent: "codex", canAskFirst: true },
+        { agent: "kiro", canAskFirst: false },
+      ] as EngineAgent[],
+      accounts: {
+        ...stateWith().accounts,
+        accounts: [...stateWith().accounts.accounts, account("kiro:kiro")],
+      },
+    });
+  const moveToKiro = async (permissions: "ask" | "full") => {
+    const state = withKiro(permissions);
+    await draw(
+      createElement(MoveSheet, { bot: state.bots[0]!, to: null, state, onClose: vi.fn() }),
+    );
+    await act(async () => byId("move-bot-choice-kiro").props.onPress({ nativeEvent: {} }));
+    await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
+  };
+
+  it("#5616: Move asks first for a bot that asks before changes, in the Mac's words; Change to Kiro sends the yes to Kiro", async () => {
+    await moveToKiro("ask");
+    expect(moves()).toEqual([]);
+    const [title, text, buttons] = alerts.mock.lastCall!;
+    expect(title).toBe("Pip won't be held to asking first on Kiro.");
+    expect(text).toBe("Kiro decides by itself when it asks.");
+    expect(buttons.map((each) => each.text)).toEqual(["Cancel", "Change to Kiro"]);
+    await act(async () => buttons[1]!.onPress!());
+    expect(changes()).toEqual([
+      [
+        {
+          type: "changeBotAccount",
+          botId: "pip",
+          account: "kiro:kiro",
+          provider: "kiro",
+          model: "",
+          effort: null,
+          withoutAsking: "kiro",
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
+  });
+
+  it("#5616: a bot that works without asking moves on the first press, with no question", async () => {
+    await moveToKiro("full");
+    expect(alerts).not.toHaveBeenCalled();
+    expect(changes()).toEqual([
+      [
+        {
+          type: "changeBotAccount",
+          botId: "pip",
+          account: "kiro:kiro",
+          provider: "kiro",
+          model: "",
+          effort: null,
+          stamp: { gatewayId: "engine-a", target: 3 },
+        },
+      ],
+    ]);
   });
 });
 
@@ -323,14 +557,16 @@ describe("F-046: on iPhone, a chat", () => {
     });
     await draw(createElement(NeedsSubscriptionLine, { bot: state.bots[0]!, state }));
     expect(textOf(byId("needs-subscription-line"))).toContain(
-      "Pip needs a subscription on Garden Mac before it can work there",
+      "Pip needs a subscription on Garden Mac before it can work",
     );
     await act(async () => header("needs-subscription-choose").props.onPress({ nativeEvent: {} }));
     expect(textOf(byId("move-bot-title"))).toBe(RUNS_ON_WORDS.sheetTitle("Pip"));
     // What it was left on is no choice: naming it chooses it.
     await act(async () => byId("move-bot-choice-codex").props.onPress({ nativeEvent: {} }));
     await act(async () => header("move-bot-confirm").props.onPress({ nativeEvent: {} }));
-    expect(moves()).toEqual([[expect.objectContaining({ worksOn: null, account: "codex:codex" })]]);
+    expect(changes()).toEqual([
+      [expect.objectContaining({ account: "codex:codex", provider: "codex" })],
+    ]);
     // Only a connection that manages chooses.
     const reads = stateWith({
       bots: state.bots,
@@ -348,6 +584,20 @@ describe("F-046: on iPhone, a chat", () => {
       }),
     );
     expect(header("move-bot-confirm").props.disabled).toBe(true);
+  });
+
+  it("#3617: on iPhone, a bot with no subscription here says so to everyone, and offers Choose… only to a person who runs the engine's computer", async () => {
+    const bots = [{ ...stateWith().bots[0]!, needsSubscription: true as const }];
+    for (const kept of [{ cantRunComputer: true }, { onlyReads: true }] as const) {
+      const state = stateWith({ bots, connection: { ...stateWith().connection, ...kept } });
+      await draw(createElement(NeedsSubscriptionLine, { bot: bots[0]!, state }));
+      expect(textOf(byId("needs-subscription-line"))).toContain(
+        "Pip needs a subscription on Garden Mac before it can work",
+      );
+      expect(found("needs-subscription-choose")).toEqual([]);
+    }
+    await draw(createElement(NeedsSubscriptionLine, { bot: bots[0]!, state: stateWith({ bots }) }));
+    expect(found("needs-subscription-choose")).toHaveLength(1);
   });
 
   it("F-046: on iPhone, while its machine isn't connected, its chat's strip says so with nothing to press, Home's Recent row says Waiting, and a run cut off says only the engine's line", () => {

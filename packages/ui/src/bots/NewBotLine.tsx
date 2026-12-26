@@ -163,13 +163,12 @@ export function MadeLine({
         }),
     );
   };
-  const open = () =>
-    void openMadeBot(
-      bridge,
-      line.botId,
-      botMainConversationKey(line.botId, state.tasksByBot[line.botId]),
-      openTask,
-    );
+  const open = () => {
+    const key = botMainConversationKey(line.botId, state.tasksByBot[line.botId]);
+    // A copy is set up as the bot it is a copy of: nothing to ask it first, as after Duplicate.
+    if (line.copyOf !== undefined) openTask?.(line.botId, key);
+    else void openMadeBot(bridge, line.botId, key, openTask);
+  };
   const words = engineLineWords(line, maker, removing)?.before;
   return (
     <section

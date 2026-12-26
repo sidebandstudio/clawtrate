@@ -218,11 +218,19 @@ export const EXTRA_COMMANDS = {
   async endFileSearches(_command, viewer) {
     for (const each of [...waitingSearches(viewer)]) each.cancel.abort();
   },
-  /** A step's whole call and result, as the engine kept them; null for a step it doesn't hold. */
+  /**
+   * A step's whole call and result, as the engine kept them, of the run named, since another run
+   * can use the same id; null for a step it doesn't hold.
+   */
   async readStepRaw(command, { client, mine }): Promise<StepRead | null> {
     const key = mine(command.key);
     const itemId = command.stepId.replace(/^(?:tool|reasoning):/, "");
-    const held = client.record(key)?.items.find((item) => item.id === itemId);
+    const held = client
+      .record(key)
+      ?.items.find(
+        (item) =>
+          item.id === itemId && (command.runId === undefined || item.turnId === command.runId),
+      );
     if (held === undefined) return null;
     const read = (await client.read("task.item", {
       taskId: key,

@@ -129,6 +129,11 @@ for (const size of [WIDE, PHONE]) {
       // The rail keeps Otto's old task list mounted until its closing animation finishes.
       await expect(page.getByRole("list", { name: "Otto's tasks" })).toHaveCount(0);
       await expect(page).toHaveScreenshot(`bot-job-not-asked-dark-${size.name}.png`);
+      // Taken away, it is offered no more, and nothing was sent.
+      await page.getByRole("button", { name: "Not now" }).click();
+      await expect(page.getByRole("heading", { name: "Nothing here yet" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Ask Wren" })).toHaveCount(0);
+      await expect(page.locator('.msg[data-role="user"]')).toHaveCount(0);
     });
 
     test("#4436: a first request that wasn't sent stays above the message field once its chat has messages, cut after two lines and whole in its title, and says why only once it is refused there", async ({

@@ -32,6 +32,10 @@ export async function createGatewayStandIn() {
   const next: (Response | "drop" | "taken-and-gone" | Promise<unknown> | null)[] = [];
   /** The message each nonce made, by its channel. */
   const nonces = new Map<string, string>();
+  /** The roles of each server, or what Discord says instead of them. */
+  const roles = new Map<string, { id: string; tags?: { bot_id: string } }[] | Response>();
+  /** What each server the app was added to is called, or what Discord says instead. */
+  const names = new Map<string, unknown>();
   let log: { s: number; t: string; d: object }[] = [];
   let session = 0;
   let seq = 0;
@@ -89,6 +93,19 @@ export async function createGatewayStandIn() {
       return control.status === 200
         ? Response.json({ url: HOST, shards: 1, session_start_limit: control.limit })
         : new Response("{}", { status: control.status });
+    const [, guild] = /^\/guilds\/(\d+)\/roles$/.exec(path) ?? [];
+    if (method === "GET" && guild) {
+      asked.push({ call: `GET ${path}`, body: {} });
+      const all = roles.get(guild) ?? [];
+      return all instanceof Response ? all.clone() : Response.json(all);
+    }
+    const [, server] = /^\/guilds\/(\d+)$/.exec(path) ?? [];
+    if (method === "GET" && server) {
+      asked.push({ call: `GET ${path}`, body: {} });
+      if (!names.has(server)) return Response.json({ code: 10_004 }, { status: 404 });
+      const name = await names.get(server);
+      return name instanceof Response ? name.clone() : Response.json({ id: server, name });
+    }
     if (init.body instanceof ReadableStream) {
       const form = await new Response(init.body, { headers: init.headers! }).formData();
       const file = form.get("files[0]") as File;
@@ -142,6 +159,8 @@ export async function createGatewayStandIn() {
     asked,
     files,
     shown,
+    roles,
+    names,
     next,
     /** A few minutes went by, after which Discord knows no nonce again. */
     forgets: () => nonces.clear(),

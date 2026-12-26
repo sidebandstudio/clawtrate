@@ -32,10 +32,6 @@ function safeEqual(a: string, b: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-/** Why this host refuses the commands of Connect a phone (F-506). */
-export const NO_PHONE_CODES_HERE = "Connecting a phone is done in the desktop app.";
-/** Why this host refuses a pasted setup code's commands (F-508). */
-export const NO_SETUP_CODES_HERE = "A setup code is used in the desktop app.";
 export const ACCESS_COOKIE = "clawtrate_access";
 export const ATTACHMENTS_PATH = "/attachments";
 /** Bridge sockets served at once. */
@@ -213,28 +209,14 @@ export function createViewerChannel(
   };
 }
 
-/**
- * A viewer's snapshot: the shared state with only the tasks that viewer has
- * open, and of the Computer tab's panes only its own.
- */
-export function viewerState(
-  state: ClawtrateState,
-  open: ReadonlySet<string>,
-  viewer: string | null = null,
-): ClawtrateState {
+/** A viewer's snapshot: the shared state with only the tasks that viewer has open. */
+export function viewerState(state: ClawtrateState, open: ReadonlySet<string>): ClawtrateState {
   const transcripts: ClawtrateState["transcripts"] = {};
   for (const key of open) {
     const transcript = state.transcripts[key];
     if (transcript) transcripts[key] = transcript;
   }
-  const computer = state.computer;
-  if (!computer) return { ...state, transcripts };
-  const own = viewer ? computer.panes[viewer] : undefined;
-  return {
-    ...state,
-    transcripts,
-    computer: { ...computer, panes: own && viewer ? { [viewer]: own } : {} },
-  };
+  return { ...state, transcripts };
 }
 
 const CONTENT_TYPES: Record<string, string> = {
@@ -546,7 +528,7 @@ export function startWebHost(options: WebHostOptions) {
     const channel = createViewerChannel(
       ws,
       gate,
-      (state) => viewerState(state, session.openTasks(), session.computerViewer()),
+      (state) => viewerState(state, session.openTasks()),
       options.snapshotDrainTimeoutMs ?? SNAPSHOT_DRAIN_TIMEOUT_MS,
       patches,
     );
@@ -595,21 +577,6 @@ export function startWebHost(options: WebHostOptions) {
         const command = parseBridgeCommand(message.command);
         if (Buffer.byteLength(text) > bridgeFrameLimit(command))
           throw new Error("command too large");
-        // Connect a phone (F-506) needs the desktop's own dialog: a browser neither makes a code
-        // nor follows one nor removes the device it let in.
-        if (
-          command.type === "makePhoneCode" ||
-          command.type === "readPhoneCodeUse" ||
-          command.type === "removePhoneCodeDevice"
-        )
-          throw new Error(NO_PHONE_CODES_HERE);
-        // A pasted setup code (F-508) is read and held only by the desktop's own host.
-        if (
-          command.type === "setupReadCode" ||
-          command.type === "setupConnectCode" ||
-          command.type === "setupCancelCode"
-        )
-          throw new Error(NO_SETUP_CODES_HERE);
         const applied = session.apply(command);
         // A send's message is in the state once its handler has begun, a microtask on: it goes
         // now, before the engine takes the send up. An engine in this process holds the snapshot's

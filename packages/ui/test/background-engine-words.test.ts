@@ -3,17 +3,28 @@
 import {
   connectionEnded,
   type BackgroundEngine,
+  type BackgroundStartWhy,
+  type BackgroundUpdateWhy,
   type BotHome,
+  type ClawtrateState,
   type ConnectionState,
+  type TailscaleProblem,
+  type WifiProblem,
 } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import {
   backgroundFoot,
+  backgroundUpdating,
   backgroundRow,
   botsOnScreen,
   isBareOffer,
   notYetOf,
+  BACKGROUND_WORDS,
+  startFailedWords,
+  unfinishedWords,
+  updateFailedWords,
 } from "../src/background-engine.ts";
+import { letInFailedWords, letInHelp } from "../src/setup/LetPhonesIn.tsx";
 import { stripFor } from "../src/StatusStrip.tsx";
 import { initialState } from "@clawtrate/core";
 
@@ -22,7 +33,7 @@ const at = (engine: BackgroundEngine | undefined, read = false, listed = false) 
   backgroundRow(engine, { read, listed, app: APP });
 const words = (engine: BackgroundEngine, read = false, listed = false) => {
   const row = at(engine, read, listed);
-  return row && { title: row.title, line: row.line, command: row.command };
+  return row && { title: row.title, line: row.line };
 };
 
 describe("what shows of this Mac's background engine", () => {
@@ -31,61 +42,300 @@ describe("what shows of this Mac's background engine", () => {
     expect(at(undefined, true, true)).toBeNull();
   });
 
-  it("#4124: each stopped row says what this Mac has to start the bots", () => {
-    const stopped = (service: boolean, launcher: boolean) =>
-      words({ state: "stopped", service, launcher, app: "on" });
-    const title = "Your bots on this Mac aren't running";
-    const command = "~/.local/bin/clawtrate-engine service install";
-    expect(stopped(true, true)).toEqual({
-      title,
-      line: "To start them, restart this Mac. Or run this in Terminal:",
-      command,
-    });
-    expect(stopped(false, true)).toEqual({
-      title,
-      line: "To start them, run this in Terminal:",
-      command,
-    });
-    expect(stopped(true, false)).toEqual({
-      title,
-      line: "To start them, restart this Mac.",
-      command: null,
-    });
-    expect(stopped(false, false)).toEqual({ title, line: null, command: null });
-    expect(at({ state: "stopped", app: "on" })?.main).toEqual({ send: "look", label: "Try again" });
+  it("#4124: once let in, the card says what Connect does: restarts, or lists these bots beside the app's own", () => {
+    const engine: BackgroundEngine = {
+      state: "open",
+      sharing: true,
+      offer: "let-in",
+      app: "beside",
+    };
+    const line = (more: Partial<BackgroundEngine>) => at({ ...engine, ...more }, true)?.line;
+    expect(line({})).toBe(
+      "You're let in. When you're done here, press Connect. Clawtrate then restarts and shows those bots.",
+    );
+    // As the host decides it, also for a Google account and no bot.
+    expect(line({ lists: true })).toBe(
+      "You're let in. When you're done here, press Connect. Those bots are then listed beside yours.",
+    );
   });
 
-  it("#4124: every other state says its own words, and the commands use the full path", () => {
+  it("#4124: a Connect that has to wait names what isn't finished when the state says it, else says it plainly", () => {
+    const then = "Finish it or close it, then press Connect.";
+    const said = (state: Partial<ClawtrateState>) => unfinishedWords({ ...initialState, ...state });
+    const plain = `Something here isn't finished, or hasn't been sent. ${then}`;
+    expect(said({})).toBe(plain);
+    const setup = (setup: object) =>
+      ({ connection: { ...initialState.connection, machine: { setup } } }) as never;
+    expect(said(setup({ by: "w" }))).toBe(`Adding another computer isn't finished. ${then}`);
+    expect(said(setup({ removal: true }))).toBe(plain);
+    expect(said({ engineImport: {} as never })).toBe(
+      `Bringing your bots over isn't finished. ${then}`,
+    );
+    const agents = (change: object) => ({
+      engineAgents: [{ agent: "claude", ...change }] as never,
+    });
+    expect(said(agents({}))).toBe(plain);
+    expect(said(agents({ signingIn: true }))).toBe(
+      `Signing in to Claude Code isn't finished. ${then}`,
+    );
+    // Nothing to finish or close there: it ends by itself.
+    expect(said(agents({ installing: true }))).toBe(
+      "Installing Claude Code isn't finished. Wait until it's done, then press Connect.",
+    );
+    // Only a message on its way holds it: it ends by itself too.
+    expect(BACKGROUND_WORDS.sending).toBe(
+      "Your message is still on its way. Wait until it's sent, then press Connect.",
+    );
+    // Another computer's bots are in use: what the state says is its engine's.
+    const botHomes = [{ kind: "code", current: true }] as BotHome[];
+    expect(said({ ...agents({ signingIn: true }), botHomes })).toBe(plain);
+  });
+
+  it("#4124: a stopped row has Start where it can work, and says what else starts the bots", () => {
+    const stopped = (service: boolean, launcher: boolean) => {
+      const row = at({ state: "stopped", service, launcher, app: "on" })!;
+      return { title: row.title, line: row.line, main: row.main };
+    };
+    const title = "Your bots on this Mac aren't running";
+    const start = { title, line: null, main: { send: "start", label: "Start" } };
+    expect(stopped(true, true)).toEqual(start);
+    expect(stopped(false, true)).toEqual(start);
+    const look = { title, main: { send: "look", label: "Try again" } };
+    expect(stopped(true, false)).toEqual({ ...look, line: "To start them, restart this Mac." });
+    expect(stopped(false, false)).toEqual({
+      ...look,
+      line: "Clawtrate can't start them from here. Start them the way they were set up, then press Try again.",
+    });
+    expect(at({ state: "stopped", app: "on" })?.main).toEqual(look.main);
+  });
+
+  it("#4124: each reason Start didn't go through is one sentence a person can act on", () => {
+    const failed = (why: BackgroundStartWhy, more: { port?: number; loginItems?: true } = {}) =>
+      startFailedWords({ kind: "not-started", why, ...more });
+    const said = (why: BackgroundStartWhy, port?: number) => {
+      const { words, loginItems } = failed(why, port === undefined ? {} : { port });
+      expect(loginItems).toBeUndefined();
+      return words;
+    };
+    expect(said("port-in-use", 4999)).toBe(
+      "Another program on this Mac is in the way (port 4999). Quit it, or restart this Mac, then press Try again.",
+    );
+    expect(said("port-in-use")).toBe(
+      "Another program on this Mac is in the way. Quit it, or restart this Mac, then press Try again.",
+    );
+    expect(said("no-session")).toBe(
+      "Nobody is logged in at this Mac's screen. Log in there, then try again.",
+    );
+    expect(said("slow")).toBe("They're taking long to start. Try again in a minute.");
+    expect(said("no-answer")).toBe(
+      "They were started, but don't respond yet. Try again in a minute.",
+    );
+    expect(said("failed")).toBe("They didn't start. If this goes on, restart this Mac.");
+    // Listed in Login Items by the app's name: with the way there, only where that may be why.
+    expect(failed("failed", { loginItems: true })).toEqual({
+      words: "They didn't start. Check that Clawtrate is on in Login Items, then press Try again.",
+      loginItems: true,
+    });
+    expect(failed("no-answer", { loginItems: true })).toEqual({
+      words:
+        "They were started, but don't respond yet. Check that Clawtrate is on in Login Items, then press Try again.",
+      loginItems: true,
+    });
+    for (const why of ["port-in-use", "no-session", "slow"] as const)
+      expect(failed(why, { loginItems: true })).toEqual(failed(why));
+  });
+
+  it("#4124: Update shows where it can work, says that it runs or waits, and why it didn't go through", () => {
+    const old = { state: "too-old", version: "1.4.0", launcher: true, app: "on" } as const;
+    const title = "Your bots on this Mac need an update";
+    expect(at(old)).toMatchObject({
+      title,
+      line: "They run version 1.4.0, which is too old for this Clawtrate.",
+      main: { send: "update", label: "Update" },
+      moving: false,
+    });
+    const { launcher: _launcher, ...byHand } = old;
+    expect(at(byHand)).toMatchObject({
+      line: "They run version 1.4.0, which is too old for this Clawtrate. Update them the way they were set up, then press Try again.",
+      main: { send: "look", label: "Try again" },
+    });
+    const running = { send: "update", label: "Updating…", busy: true };
+    // Its restart stops the engine for a moment: the row stays what it was.
+    for (const state of ["too-old", "stopped", "starting", "no-answer"] as const) {
+      const over = { ...old, state } as BackgroundEngine;
+      expect(at({ ...over, update: { state: "running" } })).toMatchObject({
+        title,
+        line: "This can take a few minutes.",
+        main: running,
+        moving: true,
+      });
+      expect(at({ ...over, update: { state: "waiting" } })).toMatchObject({
+        title,
+        line: "Bots are still working, so the update waits until they finish.",
+        main: running,
+      });
+    }
+    expect(at({ ...old, update: { state: "failed", why: "restart" } })).toMatchObject({
+      title,
+      line: "They run version 1.4.0, which is too old for this Clawtrate.",
+      failed: "The new version is installed. To use it, restart this Mac.",
+      main: { send: "update", label: "Try again" },
+    });
+  });
+
+  it("#4124: each reason an update didn't go through has words, with no command in them", () => {
+    const why: Record<Exclude<BackgroundUpdateWhy, "no-previous" | "record-newer">, true> = {
+      "no-feed": true,
+      "bad-signature": true,
+      "bad-feed": true,
+      "bad-download": true,
+      "bad-package": true,
+      "no-file": true,
+      newest: true,
+      busy: true,
+      "no-room": true,
+      "disk-full": true,
+      "no-copy": true,
+      "rolled-back": true,
+      unfinished: true,
+      "not-packaged": true,
+      restart: true,
+      failed: true,
+    };
+    const said = (Object.keys(why) as (keyof typeof why)[]).map((each) =>
+      updateFailedWords({ state: "failed", why: each }),
+    );
+    expect(new Set(said).size).toBe(said.length);
+    for (const words of said) {
+      expect(words).toMatch(/^[A-Z].*\.$/);
+      expect(words).not.toMatch(/clawtrate-engine|Terminal|undefined/);
+      // What to do next, in each.
+      expect(words).toMatch(/ again|restart this Mac\./);
+    }
+    expect(updateFailedWords({ state: "failed" })).toBe(
+      "The update didn't go through. Try again in a minute.",
+    );
+    // Its own words say when to try again: once is enough.
+    expect(updateFailedWords({ state: "failed", why: "bad-signature" })).toBe(
+      "The update server's answer wasn't signed by Clawtrate. Try again in a few minutes.",
+    );
+  });
+
+  it("#4124: a held engine says why, and goes back to the version before where it can", () => {
+    const held = { state: "held", version: "1.5.0", app: "on" } as const;
+    const can = { ...held, launcher: true, back: "1.4.0" } as const;
+    const title = "Your bots on this Mac couldn't finish updating";
+    const failing = "The new version didn't start. Your data is as it was before the update.";
+    const noCopy = "Your data couldn't be backed up first, so nothing was changed.";
+    const restart = "Restart this Mac, then press Try again.";
+    const room = "To try the update again, make room on this Mac, then restart it.";
+    const row = (engine: BackgroundEngine) => {
+      const { line, main } = at(engine)!;
+      expect(at(engine)).toMatchObject({ title, moving: false, without: true });
+      return { line, main };
+    };
+    const back = { send: "back", to: "1.4.0", label: "Go back to 1.4.0" };
+    expect(row({ ...can, why: "failing" })).toEqual({
+      line: `${failing} You can go back to version 1.4.0.`,
+      main: back,
+    });
+    expect(row({ ...can, why: "no-copy" })).toEqual({
+      line: `${noCopy} You can go back to version 1.4.0. ${room}`,
+      main: back,
+    });
+    expect(row(can)).toEqual({ line: "You can go back to version 1.4.0.", main: back });
+    // Where the app can't, or no version is kept to go back to, what else tries it again.
+    const look = { send: "look", label: "Try again" };
+    for (const engine of [held, { ...held, launcher: true }])
+      expect(row({ ...engine, why: "failing" })).toEqual({
+        line: `${failing} ${restart}`,
+        main: look,
+      });
+    expect(row({ ...held, why: "no-copy" })).toEqual({
+      line: `${noCopy} Make room on this Mac, restart it, then press Try again.`,
+      main: look,
+    });
+    expect(row(held)).toEqual({ line: restart, main: look });
+  });
+
+  it("#4124: going back says that it runs, and why it didn't go through, with no command", () => {
+    const held = {
+      state: "held",
+      why: "failing",
+      launcher: true,
+      back: "1.4.0",
+      app: "on",
+    } as const;
+    const title = "Your bots on this Mac couldn't finish updating";
+    // Its restart stops the engine for a moment: the row stays what it was.
+    for (const state of ["held", "stopped", "starting", "no-answer"] as const)
+      expect(
+        at({ ...held, state, update: { state: "running", back: true } } as BackgroundEngine),
+      ).toMatchObject({
+        title,
+        line: "This can take a few minutes.",
+        main: { send: "back", to: "1.4.0", label: "Going back…", busy: true },
+        moving: true,
+      });
+    const failed = (why?: BackgroundUpdateWhy) => {
+      const row = at({
+        ...held,
+        update: { state: "failed", back: true, ...(why && { why }) },
+      })!;
+      expect(row).toMatchObject({
+        title,
+        line: "The new version didn't start. Your data is as it was before the update.",
+        main: { send: "back", to: "1.4.0", label: "Try again" },
+      });
+      return row.failed;
+    };
+    expect(failed("rolled-back")).toBe(
+      "The version before didn't start either. Restart this Mac, then press Try again.",
+    );
+    expect(failed("no-previous")).toBe(
+      "The version before isn't on this Mac any more. Restart this Mac, then press Try again.",
+    );
+    expect(failed("record-newer")).toBe(
+      "The version before can't read your data as it is now. Restart this Mac, then press Try again.",
+    );
+    expect(failed("restart")).toBe(
+      "The version before is back in place. To use it, restart this Mac.",
+    );
+    const other = "They couldn't go back. Restart this Mac, then press Try again.";
+    for (const why of [undefined, "failed", "unfinished", "no-feed"] as const)
+      expect(failed(why)).toBe(other);
+    // What the update says of them holds for going back too.
+    for (const why of ["busy", "disk-full"] as const)
+      expect(failed(why)).toBe(updateFailedWords({ state: "failed", why }));
+  });
+
+  it("#4124: every other state says its own words", () => {
     expect(words({ state: "starting", app: "on" })).toEqual({
       title: "Loading your bots",
       line: "They're starting on this Mac.",
-      command: null,
     });
     expect(words({ state: "no-answer", app: "on" })).toEqual({
       title: "Your bots on this Mac aren't responding",
       line: "Clawtrate keeps trying. If this goes on, restart this Mac.",
-      command: null,
     });
-    expect(words({ state: "held", why: "no-copy", app: "on" })).toEqual({
-      title: "Your bots on this Mac couldn't finish updating",
-      line: "To see why and how to go back, run this in Terminal:",
-      command: "~/.local/bin/clawtrate-engine status",
-    });
+    // Beside the app's own bots nothing looks again by itself.
+    expect(words({ state: "no-answer", app: "beside" })?.line).toBe(
+      "If this goes on, restart this Mac.",
+    );
     expect(words({ state: "too-old", version: "1.4.0", app: "on" })).toEqual({
       title: "Your bots on this Mac need an update",
-      line: "They run version 1.4.0. To update, run this in Terminal:",
-      command: "~/.local/bin/clawtrate-engine update",
+      line: "They run version 1.4.0, which is too old for this Clawtrate. Update them the way they were set up, then press Try again.",
     });
-    expect(words({ state: "too-old", app: "on" })?.line).toBe("To update, run this in Terminal:");
+    expect(words({ state: "too-old", launcher: true, app: "on" })?.line).toBe(
+      "Their version is too old for this Clawtrate.",
+    );
     expect(words({ state: "too-new", version: "1.6.0", app: "on" })).toEqual({
       title: "Clawtrate needs an update",
       line: "Your bots on this Mac run version 1.6.0. This app is 1.5.0.",
-      command: null,
     });
     expect(words({ state: "gone", app: "on" })).toEqual({
       title: "Your bots on this Mac can't be found",
       line: "The folder they were in was removed or replaced.",
-      command: null,
     });
   });
 
@@ -124,7 +374,7 @@ describe("what shows of this Mac's background engine", () => {
     const again = { send: "connect", sharing: false, label: "Connect again" };
     expect(offer("device-removed")).toEqual({
       title,
-      line: "This app was removed from it, so you can't see its bots here.",
+      line: "This app's connection to it has ended, so you can't see its bots here.",
       main: again,
     });
     expect(offer("computer-removed").line).toBe("You removed it from this app.");
@@ -145,6 +395,20 @@ describe("what shows of this Mac's background engine", () => {
       "session-unreadable",
     ] as const)
       expect(offer(reason, false)).toEqual(sharing);
+    // On again, as once a code was made there: it isn't said to be off.
+    const connect = { send: "connect", sharing: false, label: "Connect" };
+    expect(offer("sharing-off")).toEqual({
+      title,
+      line: "Connect to see its bots here.",
+      main: connect,
+    });
+    expect(offer("let-in")).toEqual({
+      title,
+      line: "You're let in. When you're done here, press Connect. Clawtrate then restarts and shows those bots.",
+      main: connect,
+    });
+    // Turned off since, which ended its session there.
+    expect(offer("let-in", false)).toEqual(sharing);
     // The keychain's is Try again, which looks again.
     expect(offer("no-secure-storage", false)).toEqual({
       title,
@@ -193,7 +457,7 @@ describe("what shows of this Mac's background engine", () => {
     expect(at(open, true)).toBeNull();
     // An offer is the cover's, whatever was read.
     expect(at({ ...open, offer: "device-removed" }, true)?.line).toBe(
-      "This app was removed from it, so you can't see its bots here.",
+      "This app's connection to it has ended, so you can't see its bots here.",
     );
     // On its cover the offer has Open without them too; beside the app's own engine it is already so.
     expect(at({ ...open, offer: "device-removed" }, true)?.without).toBe(true);
@@ -246,6 +510,20 @@ describe("what the foot says of this Mac's background engine", () => {
     // Connected, beside the app's own engine, or on another computer's bots.
     expect(foot({ state: "stopped", app: "on" }, { status: "connected" })).toBeNull();
     expect(foot({ state: "stopped", app: "beside" })).toBeNull();
+    // Stopped for a moment by its update's restart.
+    const updating = { state: "stopped", update: { state: "running" }, app: "on" } as const;
+    expect(foot(updating)).toBeNull();
+    expect(backgroundUpdating(connection(updating))).toBe("Updating…");
+    expect(backgroundUpdating(connection({ ...updating, update: { state: "waiting" } }))).toBe(
+      "Updating…",
+    );
+    for (const [engine, change] of [
+      [{ ...updating, update: { state: "failed" } }],
+      [{ ...updating, app: "beside" }],
+      [updating, { status: "connected" }],
+      [updating, { otherComputer: other }],
+    ] as [BackgroundEngine, Partial<ConnectionState>?][])
+      expect(backgroundUpdating(connection(engine, change))).toBeNull();
     expect(foot({ state: "stopped", app: "on" }, { otherComputer: other })).toBeNull();
   });
 
@@ -276,16 +554,23 @@ describe("the strip over a chat of this Mac's background bots", () => {
     },
   });
 
-  it("#4124: when they stop on screen it says they aren't running, with Try again, and never Restart engine", () => {
-    const stopped = over({ state: "stopped", service: true, launcher: true, app: "on" });
-    for (const stage of ["opening", "slow", "unreached"] as const)
-      expect(stripFor(stopped, "dropped", null, stage)).toEqual({
-        tone: "danger",
-        text: "Your bots on this Mac aren't running",
-        more: null,
-        action: "tryAgain",
-        countdown: false,
-      });
+  it("#4124: when they stop on screen it says they aren't running, with Start where it can work, and never Restart engine", () => {
+    for (const launcher of [true, false])
+      for (const stage of ["opening", "slow", "unreached"] as const)
+        expect(
+          stripFor(
+            over({ state: "stopped", service: true, launcher, app: "on" }),
+            "dropped",
+            null,
+            stage,
+          ),
+        ).toEqual({
+          tone: "danger",
+          text: "Your bots on this Mac aren't running",
+          more: null,
+          action: launcher ? "start" : "tryAgain",
+          countdown: false,
+        });
     for (const state of ["no-answer", "starting", "open"] as const)
       expect(stripFor(over({ state, app: "on" }), "dropped", null, "unreached")?.action).not.toBe(
         "restart",
@@ -309,13 +594,13 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     phoneCodes: true,
     tunnel: { on: false, available: true },
     lan: { on: false, listening: false },
-    backgroundEngine: { state: "open", launcher: true, app: "on" },
+    backgroundEngine: { state: "open", app: "on" },
   };
-  const NONE = { google: false, folder: false, sharingOff: null, letIn: null };
+  const NONE = { google: false, folder: false, phones: false, letIn: null };
   const listed = (home: Partial<BotHome>) => [{ current: true, ...home } as BotHome];
   const beside: ConnectionState = {
     ...on,
-    backgroundEngine: { state: "open", launcher: true, app: "beside" },
+    backgroundEngine: { state: "open", app: "beside" },
     otherComputer: { name: "this Mac", host: "127.0.0.1", current: true, here: "this Mac" },
   };
 
@@ -323,8 +608,8 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     const all = {
       google: true,
       folder: true,
-      sharingOff: "~/.local/bin/clawtrate-engine sharing off",
-      letIn: "~/.local/bin/clawtrate-engine tunnel on",
+      phones: true,
+      letIn: "tailscale",
     };
     expect(notYetOf(on)).toEqual(all);
     expect(notYetOf(beside, listed({ thisMac: true }))).toEqual(all);
@@ -351,26 +636,24 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     expect(notYetOf({ ...on, googleAccounts: true }).google).toBe(false);
   });
 
-  it("#4124: a command only while the engine runs and this Mac has its program", () => {
+  it("#4124: devices are let in, and all of them removed, only while the engine runs", () => {
     for (const backgroundEngine of [
-      { state: "open", app: "on" },
       { state: "stopped", launcher: true, app: "on" },
       { state: "no-answer", app: "on" },
     ] as BackgroundEngine[])
       expect(notYetOf({ ...on, backgroundEngine })).toEqual({
         google: true,
         folder: true,
-        sharingOff: null,
+        phones: false,
         letIn: null,
       });
   });
 
   it("#4124: the way in is Tailscale where it can be, else the Wi-Fi, and none once a phone can get in or it isn't known", () => {
     const way = (change: Partial<ConnectionState>) => notYetOf({ ...on, ...change }).letIn;
-    const wifi = "~/.local/bin/clawtrate-engine lan on";
     const missing = { on: false, available: false };
-    expect(way({ tunnel: missing })).toBe(wifi);
-    // On and not listening: the command would change nothing.
+    expect(way({ tunnel: missing })).toBe("wifi");
+    // On and not listening: turning it on would change nothing.
     expect(way({ tunnel: missing, lan: { on: true, listening: false } })).toBeNull();
     expect(way({ lan: { on: true, listening: true } })).toBeNull();
     expect(way({ tunnel: { on: true, available: true } })).toBeNull();
@@ -378,6 +661,56 @@ describe("what the app can't do yet on this Mac's background bots", () => {
     expect(notYetOf(unlooked).letIn).toBeNull();
     // An engine from before it makes a phone's code for a device here.
     expect(way({ phoneCodes: false })).toBeNull();
-    expect(notYetOf({ ...on, phoneCodes: false }).sharingOff).not.toBeNull();
+    expect(notYetOf({ ...on, phoneCodes: false }).phones).toBe(true);
+  });
+
+  it("#4124: each reason no phone was let in says why and what to do next, with no command", () => {
+    const wifi = (wifi: WifiProblem) => letInFailedWords("wifi", { kind: "not-let-in", wifi });
+    const tailscale = (tailscale: TailscaleProblem) =>
+      letInFailedWords("tailscale", { kind: "not-let-in", tailscale });
+    expect(tailscale("not-running")).toBe(
+      "Tailscale isn't running on this Mac. Open it, then press Try again.",
+    );
+    expect(tailscale("not-signed-in")).toBe(
+      "Tailscale on this Mac isn't signed in. Sign in, then press Try again.",
+    );
+    expect(tailscale("no-https")).toBe(
+      "HTTPS certificates are off for your Tailscale network. Turn them on in Tailscale's admin console, then press Try again.",
+    );
+    expect(tailscale("slow")).toBe("Tailscale took too long to answer. Press Try again.");
+    expect(wifi({ kind: "port-taken", port: 4791 })).toBe(
+      "Another program on this Mac is in the way (port 4791). Quit it, or restart this Mac, then press Try again.",
+    );
+    expect(wifi({ kind: "no-key", why: "gone" })).toBe(
+      "This Mac lost the key your devices check. To let devices in, make a new key.",
+    );
+    expect(wifi({ kind: "no-key", why: "unreadable" })).toBe(
+      "Clawtrate can't read the key your devices check. Restart this Mac, then press Try again.",
+    );
+    expect(wifi({ kind: "failed" })).toBe("Clawtrate couldn't turn this on. Press Try again.");
+    // A host that failed with no reason, by the way that was pressed.
+    expect(letInFailedWords("wifi", { kind: "failed" })).toBe(wifi({ kind: "failed" }));
+    expect(letInFailedWords("tailscale", { kind: "failed" })).toBe(tailscale("refused"));
+    expect(letInFailedWords("wifi", { kind: "busy", message: "Wait." })).toBe("Wait.");
+    // What the state says instead.
+    expect(letInFailedWords("wifi", { kind: "changed" })).toBeNull();
+    expect(letInFailedWords("wifi", { kind: "done" })).toBeNull();
+  });
+
+  it("#4124: the Wi-Fi is offered after Tailscale only while it is off, and a new key only where the key is why", () => {
+    const tailscale = { kind: "not-let-in", tailscale: "not-running" } as const;
+    expect(letInHelp("tailscale", tailscale, true)).toBe("wifi");
+    expect(letInHelp("tailscale", { kind: "failed" }, true)).toBe("wifi");
+    // On, and it doesn't listen: turning it on would change nothing.
+    expect(letInHelp("tailscale", tailscale, false)).toBeNull();
+    for (const why of ["gone", "unreadable"] as const)
+      expect(letInHelp("wifi", { kind: "not-let-in", wifi: { kind: "no-key", why } }, true)).toBe(
+        "key",
+      );
+    const taken = { kind: "not-let-in", wifi: { kind: "port-taken", port: 4791 } } as const;
+    expect(letInHelp("wifi", taken, true)).toBeNull();
+    expect(letInHelp("wifi", { kind: "failed" }, true)).toBeNull();
+    for (const answer of [{ kind: "busy", message: "Wait." }, { kind: "changed" }] as const)
+      expect(letInHelp("tailscale", answer, true)).toBeNull();
   });
 });

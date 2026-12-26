@@ -15,6 +15,7 @@ import {
   type WorkspacePage,
 } from "@clawtrate/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { onFolderStart } from "../bots/BotRules.tsx";
 
 /** How long after the last file-tool result the list is fetched again. */
 export const REFETCH_AFTER_MS = 600;
@@ -145,6 +146,21 @@ const emptyFolder: FolderState = {
   error: null,
 };
 
+/**
+ * Whether a page goes on from the entries shown with none repeated or skipped, when the mark it was
+ * read from may be theirs or the one after `start`. A page that holds a name already shown was read
+ * from the mark after `start`. Otherwise a name can be skipped only where `start` ends past the
+ * entries shown, and then the page holds that last name unless it was read from after it.
+ */
+function goesOn(shown: WorkspaceEntry[], start: WorkspacePage, page: WorkspacePage): boolean {
+  const before = new Set(shown.map((entry) => entry.path));
+  const last = start.entries.at(-1)?.path;
+  return (
+    !page.entries.some((entry) => before.has(entry.path)) &&
+    [...shown, ...page.entries].some((entry) => entry.path === last)
+  );
+}
+
 /** A folder of the bot's workspace, one page at a time. */
 export function useWorkspaceFolder(
   bridge: ClawtrateBridge,
@@ -154,31 +170,50 @@ export function useWorkspaceFolder(
 ): FolderState & { more: () => void; refresh: () => void } {
   const [state, setState] = useState<FolderState>(emptyFolder);
   const generation = useRef(0);
+  // The entries on screen and the page number after them, and the first page read elsewhere that
+  // has since replaced that number's mark. Until the next Show more nothing on screen changes: this
+  // folder may be hidden, and its rows settle the scroll of the pane that Settings shares.
+  const shown = useRef<Pick<FolderState, "entries" | "nextOffset">>(emptyFolder);
+  const start = useRef<WorkspacePage | null>(null);
+  // Every such page heard since the read under way was asked: it may follow any one's mark.
+  const since = useRef<WorkspacePage[]>([]);
   const load = useCallback(
-    (offset: number) => {
+    function read(offset: number): void {
       generation.current += 1;
       const mine = generation.current;
+      const asked = start.current;
+      since.current = [];
+      const before = offset === 0 ? [] : (asked ?? shown.current).entries;
       setState((previous) => ({ ...previous, loading: true }));
       bridge.invoke({ type: "listWorkspace", botId, path, offset }).then(
         (page: WorkspacePage) => {
           if (mine !== generation.current) return;
-          setState((previous) => ({
-            entries: offset === 0 ? page.entries : [...previous.entries, ...page.entries],
+          // The mark was replaced around this read, and the page does not follow what is shown:
+          // read it again, now surely from the mark after the page heard of.
+          if (offset > 0 && !since.current.every((each) => goesOn(before, each, page))) {
+            read(offset);
+            return;
+          }
+          const entries = [...before, ...page.entries];
+          shown.current = { entries, nextOffset: page.nextOffset };
+          start.current = null;
+          setState({
+            entries,
             totalEntries: page.totalEntries,
             nextOffset: page.nextOffset,
             checkedAt: page.checkedAt,
             loading: false,
             missing: page.missing,
             error: null,
-          }));
+          });
         },
         (error: unknown) => {
-          if (mine === generation.current)
-            setState((previous) => ({
-              ...previous,
-              loading: false,
-              error: message(error),
-            }));
+          if (mine !== generation.current) return;
+          setState((previous) => ({
+            ...previous,
+            loading: false,
+            error: message(error),
+          }));
         },
       );
     },
@@ -187,6 +222,19 @@ export function useWorkspaceFolder(
   useEffect(() => {
     if (online) queueMicrotask(() => load(0));
   }, [load, online]);
+  useEffect(() => {
+    const heard = (page: WorkspacePage) => {
+      if (page.botId !== botId || page.path !== path) return;
+      // Only a page with more after it leaves a mark.
+      if (page.nextOffset < page.totalEntries && page.nextOffset === shown.current.nextOffset)
+        since.current.push((start.current = page));
+    };
+    const stop = onFolderStart(bridge, heard);
+    return () => {
+      stop();
+      start.current = null;
+    };
+  }, [bridge, botId, path]);
   return {
     ...state,
     more: () => load(state.nextOffset),

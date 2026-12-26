@@ -40,10 +40,14 @@ export function useHomeRefresh<T>(active: boolean) {
   const front = useInFront(active);
   const reduce = useReduceMotion(front);
   const still = !front || reduce;
-  const offset = useScrollOffset(still ? null : scroll);
+  // Home swaps its list for Make your first bot or Edit order and stays. The animated ref keeps
+  // the list that went, and following it again asks that list for its scroll view, which throws.
+  const [listed, setListed] = useState(false);
+  const offset = useScrollOffset(still || !listed ? null : scroll);
   const ref = useCallback(
     (list: FlatList<T> | null) => {
       scroll(list);
+      setListed(list !== null);
     },
     [scroll],
   );

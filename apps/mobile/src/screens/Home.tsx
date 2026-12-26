@@ -8,6 +8,7 @@ import {
 import { LIST_WORDS, listNote } from "../presentation/summary.ts";
 import type { SeenMap } from "../../../../packages/ui/src/unread.ts";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -52,6 +53,7 @@ import {
 import { SwipeRow, type SwipeAction } from "../components/SwipeRow.tsx";
 import { SettleCircle, type Circle, type HeldRow } from "../components/TaskActions.tsx";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
+import { makesBots } from "../../../../packages/ui/src/whose.ts";
 import { ComposeIcon, PinIcon, PlusIcon, SortIcon } from "../components/icons.tsx";
 import { useVerticalBar, VerticalBar } from "../components/VerticalBar.tsx";
 import { barBack, barAction } from "../presentation/vertical-bar.ts";
@@ -61,6 +63,7 @@ import {
   SettingsButton,
   settingsButtonLabel,
   settingsButtonValue,
+  settingsDotTone,
   Top,
 } from "../components/Top.tsx";
 import { Button, Dot, dotColor, Name, RoundButton, Txt, UnreadDot } from "../components/ui.tsx";
@@ -85,6 +88,7 @@ import {
   type NeedsYouRow,
 } from "../../../../packages/ui/src/needs-you/words.ts";
 import { BOT_ACTION_WORDS, hiddenToggleWords, movesAt } from "../presentation/bot-actions.ts";
+import { prepareChat } from "../prepare-chat.ts";
 import { useRuntime } from "../runtime.ts";
 import { sharedMachineLabel } from "../machine.ts";
 import { FONTS, S, stacked, TOUCH, useTheme } from "../theme/index.ts";
@@ -166,6 +170,7 @@ function Row({
         accessibilityLabel={redact(machine ? `${row.spoken}, ${machine}` : row.spoken)}
         accessibilityState={{ selected }}
         {...held}
+        onPressIn={() => prepareChat(runtime, { botId: row.bot.id })}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           minHeight: TOUCH.row,
@@ -267,7 +272,8 @@ function Tile({
   pinned = true,
 }: BotItem & { featured?: boolean; pinned?: boolean }) {
   const { c } = useTheme();
-  const { redact } = useRuntime();
+  const runtime = useRuntime();
+  const { redact } = runtime;
   // As in the rows: the name stays whole at the sizes where rows stack.
   const stack = stacked(useWindowDimensions().fontScale);
   return (
@@ -277,6 +283,7 @@ function Tile({
         accessibilityRole="button"
         accessibilityLabel={redact(row.spoken)}
         {...held}
+        onPressIn={() => prepareChat(runtime, { botId: row.bot.id })}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           alignItems: "center",
@@ -427,6 +434,7 @@ function InlineChat({
         [spoken, chat.bot.name, sharedMachineLabel(runtime)].filter(Boolean).join(", "),
       )}
       accessibilityState={{ selected: chat.selected }}
+      onPressIn={() => prepareChat(runtime, { botId: chat.bot.id, key: chat.key })}
       onPress={() => onOpen()}
       style={({ pressed }) => ({
         flex: 1,
@@ -564,7 +572,7 @@ function WorkItem({
   const preview = redactExcerpt(row.draft ?? row.preview);
   const call = row.call === undefined ? null : redactExcerpt(row.call);
   const titleText = (
-    <Txt
+    <Name
       weight={row.settled ? "regular" : "strong"}
       color={row.settled ? "text-muted" : "text"}
       size={S["text-base"]}
@@ -572,7 +580,7 @@ function WorkItem({
       style={{ flexShrink: 1 }}
     >
       {title}
-    </Txt>
+    </Name>
   );
   const status = (
     <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
@@ -613,6 +621,7 @@ function WorkItem({
           .filter(Boolean)
           .join(", ")}
         {...press}
+        onPressIn={() => row.task && prepareChat(runtime, { botId: row.bot.id, key: row.task.key })}
         onPress={() => onOpen()}
         style={({ pressed }) => ({
           minHeight: TOUCH.taskRow,
@@ -656,9 +665,9 @@ function WorkItem({
               titleText
             )}
             {name && (
-              <Txt size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
+              <Name size={S["text-sm"]} color="text-muted" numberOfLines={stack ? undefined : 1}>
                 {name}
-              </Txt>
+              </Name>
             )}
             {!stack && <View style={{ marginLeft: "auto" }}>{status}</View>}
           </View>
@@ -775,7 +784,7 @@ type Entry =
   | { kind: "chat"; id: string; chat: ConversationRow }
   | { kind: "chats-more"; id: string; more: MoreRow };
 
-export function Home({
+function HomeInner({
   state,
   embedded = false,
   otherMachines,
@@ -879,6 +888,10 @@ export function Home({
   if (swiped !== null && !listedRows.some((row) => row.bot.id === swiped)) setSwiped(null);
   // The task row swiped open, apart from the bots': its entry's id.
   const [swipedTask, setSwipedTask] = useState<string | null>(null);
+  const closeSwipes = () => {
+    setSwiped(null);
+    setSwipedTask(null);
+  };
   const [hiddenOpen, setHiddenOpen] = useState(false);
   const settledNeeds = useSettledNeeds(state);
   const [needsOpen, setNeedsOpen] = useState(false);
@@ -1002,10 +1015,19 @@ export function Home({
     );
   };
   // No bots: loading, a failed read (never "No bots" then), or a gateway that has none.
-  const note = listNote(state.bots.length, state.discovery, engineMachine(state.connection));
+  const makes = makesBots(state);
+  // Named as the computer's heading names it: "Garden Mac 2" beside another Garden Mac.
+  const note = listNote(
+    state.bots.length,
+    state.discovery,
+    machine ?? engineMachine(state.connection),
+    makes,
+  );
   const newBot =
     !!onNewBot &&
     canOperate(state.connection) &&
+    state.connection.canManage &&
+    makes &&
     (!multiple || state.connection.status === "connected");
   const entries: Entry[] = [];
   const all = work?.allTasks;
@@ -1161,7 +1183,9 @@ export function Home({
       )}
     </>
   );
-  const { dot, label: status } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const link = gatewayState(state.connection);
+  const { dot, label: status } = GATEWAY_APPEARANCE[link];
+  const settingsDot = dotColor(c, settingsDotTone(state));
   const heading = machine && (
     <View
       style={{
@@ -1181,13 +1205,16 @@ export function Home({
       >
         {machine}
       </Txt>
-      <View style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"] }}>
+      {/* Alone on its line at large text, the words wrap rather than run off the screen. */}
+      <View
+        style={{ flexDirection: "row", alignItems: "center", gap: S["space-1"], flexShrink: 1 }}
+      >
         <Dot tone={dot === "disconnected" ? "off" : dot} />
-        <Txt size={S["text-sm"]} color="text-muted">
+        <Txt size={S["text-sm"]} color="text-muted" style={{ flexShrink: 1 }}>
           {status}
         </Txt>
       </View>
-      {(dot === "error" || dot === "disconnected") && (
+      {(link === "trying" || dot === "error" || dot === "disconnected") && (
         <Button
           small
           label="Reconnect"
@@ -1217,6 +1244,8 @@ export function Home({
         {roster()}
         {taskHosts}
         {actions.sectionSheet}
+        {actions.shareSheet}
+        {actions.pictureAgain}
       </>
     );
   return (
@@ -1242,6 +1271,7 @@ export function Home({
                     {
                       label: sample ? "Settings" : settingsButtonLabel(state),
                       ...(!sample && settingsValue !== undefined && { value: settingsValue }),
+                      ...(!sample && { badge: settingsDot }),
                     },
                   ),
                   ...(!work && sort
@@ -1278,9 +1308,7 @@ export function Home({
                       // The system's badge in place of the round button's dot.
                       badge: {
                         value: " ",
-                        style: {
-                          backgroundColor: dotColor(c, dot === "disconnected" ? "off" : dot),
-                        },
+                        style: { backgroundColor: settingsDot },
                       },
                     }),
                   },
@@ -1422,6 +1450,8 @@ export function Home({
       {/* Every bot's, not only those with rows: settling a bot's last row keeps its line with Undo. */}
       {taskHosts}
       {actions.sectionSheet}
+      {actions.shareSheet}
+      {actions.pictureAgain}
     </ScreenFrame>
   );
 
@@ -1440,10 +1470,9 @@ export function Home({
         onScrollToIndexFailed={({ index, averageItemLength }) =>
           list.current?.scrollToOffset({ offset: index * averageItemLength })
         }
-        onScrollBeginDrag={() => {
-          setSwiped(null);
-          setSwipedTask(null);
-        }}
+        onScrollBeginDrag={closeSwipes}
+        // A tap on the status bar scrolls with no drag.
+        onScrollToTop={closeSwipes}
         contentContainerStyle={{
           paddingHorizontal: embedded ? 0 : S["space-2"],
           paddingBottom: multiple ? S["space-4"] : S["space-8"],
@@ -1712,3 +1741,14 @@ export function Home({
     );
   }
 }
+
+export const Home = memo(
+  HomeInner,
+  (prev, next) =>
+    prev.active === false &&
+    next.active === false &&
+    !prev.besideChat &&
+    !next.besideChat &&
+    prev.state.connection.target === next.state.connection.target &&
+    prev.state.connection.gatewayId === next.state.connection.gatewayId,
+);

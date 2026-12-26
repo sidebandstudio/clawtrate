@@ -160,10 +160,7 @@
           - radio "Bars"
           - radio "Line" [checked]
         - text: Along
-        - combobox "Along the horizontal axis":
-          - option "Ordered" [selected]
-          - option "Count"
-          - option "Cost"
+        - 'button "Along the horizontal axis: Ordered"': Ordered
         - group "Values drawn":
           - button "Count values": Count
           - button "Cost values" [pressed]: Cost

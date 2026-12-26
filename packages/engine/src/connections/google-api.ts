@@ -16,12 +16,26 @@ export const MAX_ADDRESSES = 20;
 const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 
 const origins = {
-  calendar: "https://www.googleapis.com/calendar/v3",
+  // Google's own server for AI tools. The engine is no general client of it: each read is one POST
+  // that calls one tool of `CalendarTool`, and one answer.
+  calendar: "https://calendarmcp.googleapis.com/mcp/v1",
   gmail: "https://gmail.googleapis.com/gmail/v1",
   // Takes the message itself, not as base64 in JSON: up to 36,700,160 bytes (`mediaUpload` in
   // Gmail's discovery document), with the same permission as the address above.
   gmailUpload: "https://gmail.googleapis.com/upload/gmail/v1",
 };
+
+/** The only tools of Google's Calendar server the engine calls. */
+type CalendarTool = "list_events" | "get_event";
+/** Every kind of event: left out, Google gives no working locations and no birthdays. */
+const EVENT_TYPES = [
+  "DEFAULT",
+  "OUT_OF_OFFICE",
+  "FOCUS_TIME",
+  "WORKING_LOCATION",
+  "BIRTHDAY",
+  "FROM_GMAIL",
+];
 
 /** Google answered with an error status, or with something the engine will not read. */
 export class GoogleRefused extends Error {
@@ -31,6 +45,9 @@ export class GoogleRefused extends Error {
     this.status = status;
   }
 }
+
+/** Google's own daily limit for Clawtrate is used up. */
+export class GoogleDayUsedUp extends Error {}
 
 /** An id the bot passes, put into a path. Never a dot segment or a separator. */
 export const googleId = (value: string): boolean =>
@@ -62,8 +79,13 @@ async function bounded(response: Response): Promise<unknown> {
     }
     chunks.push(value);
   }
+  const text = Buffer.concat(chunks).toString("utf8");
   try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!response.headers.get("content-type")?.startsWith("text/event-stream"))
+      return JSON.parse(text);
+    // One message, its data on one line or several.
+    const data = text.split(/\r\n|\r|\n/).filter((line) => line.startsWith("data:"));
+    return JSON.parse(data.map((line) => line.slice("data:".length)).join("\n"));
   } catch {
     throw new GoogleRefused(0);
   }
@@ -75,10 +97,46 @@ const record = (value: unknown): Record<string, unknown> =>
     : {};
 const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
 
+/**
+ * The limits Google's error names, in `google.rpc.ErrorInfo` or `google.rpc.QuotaFailure`: one for
+ * a whole day says so in its name (`A_DAY`), and any other may be over in a minute.
+ */
+const limitsIn = (answer: unknown): string[] =>
+  list(record(record(answer).error).details)
+    .map(record)
+    .flatMap((detail) => [
+      record(detail.metadata).quota_limit,
+      ...list(detail.violations).map((each) => record(each).quotaId),
+    ])
+    .filter((limit) => typeof limit === "string");
+const A_DAY = /per[-_ ]?day/i;
+
 /** A start or end as Google gives it: a time, or a date for an all-day event. */
 const when = (value: unknown) => {
   const { dateTime, date } = record(value);
   return cut(dateTime, 64) || cut(date, 32);
+};
+/**
+ * The same of a single event, which Google gives in UTC with the time zone it was made in beside it:
+ * as that zone's clock shows it, with its offset. One that says no offset stays as it is.
+ */
+const whenThere = (value: unknown) => {
+  const { dateTime, timeZone } = record(value);
+  if (typeof dateTime !== "string" || typeof timeZone !== "string") return when(value);
+  if (!/(?:Z|[+-]\d\d:\d\d)$/i.test(dateTime)) return when(value);
+  try {
+    const at = new Date(dateTime);
+    const zone = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" })
+      .formatToParts(at)
+      .find(({ type }) => type === "timeZoneName")!.value;
+    // This locale writes them as 2026-12-31 09:00:00.
+    const clock = { timeZone, dateStyle: "short", timeStyle: "medium" } as const;
+    const [day, time] = new Intl.DateTimeFormat("sv-SE", clock).format(at).split(" ");
+    return `${day}T${time}${zone.slice("GMT".length) || "+00:00"}`;
+  } catch {
+    // A time or a zone that isn't one.
+    return when(value);
+  }
 };
 
 const header = (headers: unknown, name: string) =>
@@ -479,6 +537,7 @@ export function googleApi(testOrigin?: string) {
         ...(body !== undefined && {
           "content-type": upload ? "message/rfc822" : "application/json",
         }),
+        ...(api === "calendar" && { accept: "application/json, text/event-stream" }),
       },
       ...(body !== undefined && { body: upload ?? JSON.stringify(body) }),
       redirect: "error",
@@ -488,19 +547,55 @@ export function googleApi(testOrigin?: string) {
       ]),
     });
     if (!response.ok) {
-      await response.body?.cancel();
+      if (api === "calendar" && [403, 429].includes(response.status)) {
+        const limits = limitsIn(await bounded(response).catch(() => undefined));
+        if (limits.some((limit) => A_DAY.test(limit))) throw new GoogleDayUsedUp();
+        // Google may send either status for a limit.
+        if (limits.length > 0) throw new GoogleRefused(429);
+      } else await response.body?.cancel();
       throw new GoogleRefused(response.status);
     }
     return record(await bounded(response));
   }
 
+  /**
+   * One call of one tool: what it gives as `structuredContent`. A tool that failed says so with
+   * `isError` in an answer with a success status, and why only in words, which nobody is told.
+   */
+  async function calendar(
+    tool: CalendarTool,
+    input: Record<string, unknown>,
+    access: string,
+    signal: AbortSignal,
+  ) {
+    const body = {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: tool, arguments: input },
+    };
+    const result = record((await call("calendar", "", access, signal, body)).result);
+    if (result.isError === true) {
+      const words = list(result.content)
+        .map((part) => record(part).text)
+        .join("\n");
+      if (tool === "get_event" && /not (?:be )?found/i.test(words)) throw new GoogleRefused(404);
+      throw new GoogleRefused(/permission|insufficient/i.test(words) ? 403 : 0);
+    }
+    const { structuredContent } = result;
+    if (typeof structuredContent !== "object" || structuredContent === null)
+      throw new GoogleRefused(0);
+    return record(structuredContent);
+  }
+
   const event = (item: unknown, full: boolean): CalendarEvent => {
     const each = record(item);
+    const time = full ? whenThere : when;
     return {
       id: cut(each.id, 1024),
       title: cut(each.summary, FIELD_CHARS),
-      start: when(each.start),
-      end: when(each.end),
+      start: time(each.start),
+      end: time(each.end),
       location: cut(each.location, FIELD_CHARS),
       ...(full && {
         description: cut(each.description, BODY_CHARS),
@@ -524,28 +619,39 @@ export function googleApi(testOrigin?: string) {
   };
 
   return {
+    /** UTC times, as `toISOString` writes them. */
     async events(
-      access: string,
+      access: () => Promise<string>,
       range: { from: string; to: string; query?: string | undefined; max: number },
       signal: AbortSignal,
     ): Promise<CalendarEvent[]> {
-      const query = new URLSearchParams({
-        timeMin: range.from,
-        timeMax: range.to,
-        singleEvents: "true",
+      // Each time with its offset is one instant, whatever the calendar's time zone. A `timeZone`
+      // beside them could change the zone of the times that come back.
+      const instant = (time: string) => `${time.slice(0, 19)}+00:00`;
+      const input = {
+        startTime: instant(range.from),
+        endTime: instant(range.to),
+        eventType: EVENT_TYPES,
         orderBy: "startTime",
-        maxResults: String(range.max),
-        ...(range.query && { q: range.query }),
-      });
-      const data = await call("calendar", `/calendars/primary/events?${query}`, access, signal);
-      return list(data.items)
-        .slice(0, range.max)
-        .map((item) => event(item, false));
+        pageSize: range.max,
+        ...(range.query && { fullText: range.query }),
+      };
+      const data = await calendar("list_events", input, await access(), signal);
+      const items = list(data.events).slice(0, range.max);
+      // A series instead of its events has the dates of its first one: never told as this range's.
+      if (
+        items.map(record).some((each) => list(each.recurrence).length > 0 && !each.recurringEventId)
+      )
+        throw new GoogleRefused(0);
+      return items.map((item) => event(item, false));
     },
-    async event(access: string, id: string, signal: AbortSignal): Promise<CalendarEvent> {
+    async event(
+      access: () => Promise<string>,
+      id: string,
+      signal: AbortSignal,
+    ): Promise<CalendarEvent> {
       if (!googleId(id)) throw new GoogleRefused(404);
-      const path = `/calendars/primary/events/${encodeURIComponent(id)}`;
-      return event(await call("calendar", path, access, signal), true);
+      return event(await calendar("get_event", { eventId: id }, await access(), signal), true);
     },
     /** One request finds the ids, then one per message reads its headers. */
     async search(

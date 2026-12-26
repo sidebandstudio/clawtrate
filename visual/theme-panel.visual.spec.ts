@@ -190,13 +190,6 @@ for (const [size, theme] of [
       }
     });
 
-    test(`#3384: the pill leaves Request access clear in ${theme}`, async ({ page }) => {
-      await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, theme);
-      await shortcut(page);
-      await minimize(page);
-      await checkPill(page, page.getByRole("button", { name: "Request access" }), !!size.phone);
-    });
-
     test(`#3384: the pill stays clear of the Appearance controls in ${theme}`, async ({ page }) => {
       await openFixture(page, SCENE, theme);
       await shortcut(page);
@@ -427,6 +420,7 @@ test.describe("theme panel behaviour", () => {
       });
     const html = page.locator("html");
     const visit = async (theme: "dark" | "light") => {
+      // The page's clock: set above.
       await page.goto(`/?${SCENE}&theme=${theme}`);
       await page.locator(".app").waitFor();
       await drawn();

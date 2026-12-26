@@ -12,8 +12,11 @@ import type { EngineClock } from "./clock.ts";
 import { NotAvailable, OutcomeUnknownError } from "./errors.ts";
 import { EngineRefusal } from "./requests.ts";
 
-/** How long a restarting engine has to welcome this client again; then it is said not to run. */
-export const RESTART_WAIT_MS = 5 * 60_000;
+/**
+ * How long a restarting engine has to welcome this client again; then it is said not to run. Past
+ * the longest its update waits for a start that changes a long history (`UPDATE_WAITS.start`).
+ */
+export const RESTART_WAIT_MS = 25 * 60_000;
 /** How long the engine's update waits for its bots before it restarts all the same (`update.ts`). */
 export const TURNS_WAIT_MS = 10 * 60_000;
 /**
@@ -33,7 +36,9 @@ export interface EngineUpdates {
   dismiss(): void;
 }
 
-/** The engine's words this client shows; any other is `failed`. */
+type Failed = Extract<EngineUpdateState, { phase: "failed" }>;
+
+/** The engine's words this client shows as they are. */
 const FAILURES: Record<EngineUpdateFailure, true> = {
   "not-packaged": true,
   "no-feed": true,
@@ -53,23 +58,50 @@ const FAILURES: Record<EngineUpdateFailure, true> = {
   failed: true,
 };
 
-const failure = (reason: unknown): EngineUpdateFailure =>
-  typeof reason === "string" && Object.hasOwn(FAILURES, reason)
-    ? (reason as EngineUpdateFailure)
-    : "failed";
+const UNEXPECTED: Failed = { phase: "failed", reason: "failed", detail: "unexpected" };
+
+/** The engine's answer that it was not made. */
+export const updateFailure = ({ reason, missing }: Payload): Failed => {
+  switch (reason) {
+    case "cut-off":
+      return { phase: "failed", reason: "failed", cutOff: true };
+    case "no-room":
+      return {
+        ...{ phase: "failed", reason: "failed", detail: reason },
+        ...(typeof missing === "number" && missing > 0 && { missing }),
+      };
+    case "disk-full":
+      return { phase: "failed", reason: "failed", detail: reason };
+    // The engine is there, as it answers: this is an earlier update, not this client's own wait.
+    case "not-running":
+      return { phase: "failed", reason, detail: "unfinished" };
+    default:
+      return typeof reason === "string" && Object.hasOwn(FAILURES, reason)
+        ? { phase: "failed", reason: reason as EngineUpdateFailure }
+        : UNEXPECTED;
+  }
+};
 
 /** A call that did not answer: an engine from before it, a refusal, or no connection. */
-const failureOf = (error: unknown): EngineUpdateFailure =>
-  error instanceof NotAvailable
-    ? "not-available"
-    : error instanceof EngineRefusal
-      ? error.reason === "not allowed"
-        ? "not-allowed"
-        : "failed"
-      : "not-connected";
+const failureOf = (error: unknown): Failed => {
+  if (error instanceof NotAvailable) return { phase: "failed", reason: "not-available" };
+  if (!(error instanceof EngineRefusal)) return { phase: "failed", reason: "not-connected" };
+  return error.reason === "not allowed" ? { phase: "failed", reason: "not-allowed" } : UNEXPECTED;
+};
+
+/** Whether the chats were read on the connection open now, not kept from an earlier one. */
+export const chatsReadNow = ({ connection, discovery }: ClawtrateState): boolean => {
+  const read = discovery.tasksRead;
+  return (
+    read !== null &&
+    read.gatewayId === connection.gatewayId &&
+    read.target === connection.target &&
+    read.connectedAt === connection.connectedAt
+  );
+};
 
 /** Whether a bot is at work: a restart now would stop it. */
-const busy = (state: ClawtrateState): boolean =>
+export const botsAtWork = (state: ClawtrateState): boolean =>
   Object.values(state.tasksByBot).some((tasks) =>
     tasks.some(({ status }) => status === "running" || status === "queued" || status === "waiting"),
   );
@@ -96,12 +128,15 @@ export function createEngineUpdates(options: {
   /** The engine's version and start when the update went. */
   let from = "";
   let sentTo: string | null = null;
-  /** The start of the engine that welcomed this client last. */
+  /** The start and the version of the engine that welcomed this client last. */
   let startId: string | null = null;
+  let ran: string | null = null;
   let unwatch = (): void => {};
   let cancelTimer = (): void => {};
   /** The update's call was cut off with the connection: a welcome then says how it went. */
   let dropped = false;
+  /** Its wait to be back is over, and said so: one that comes back after all still says how it went. */
+  let late = false;
   /** What the engine's last shell said: its update, from this device or another, waits for bots. */
   let engineWaits = false;
 
@@ -120,19 +155,20 @@ export function createEngineUpdates(options: {
     unwatch();
     cancelTimer();
     unwatch = cancelTimer = () => {};
-    dropped = false;
+    dropped = late = false;
     return ++step;
   };
 
   const shown = (answer: unknown): EngineUpdateState => {
-    const { result, reason, current, newest, from: was, to } = (answer ?? {}) as Payload;
+    const said = (answer ?? {}) as Payload;
+    const { result, current, newest, from: was, to } = said;
     if (result === "available" && typeof current === "string" && typeof newest === "string")
       return { phase: "available", current, newest };
     if (result === "current" && typeof current === "string") return { phase: "current", current };
     // The engine answered, so it was not restarted: the new version runs at its next start.
     if (result === "updated" && typeof was === "string" && typeof to === "string")
       return { phase: "updated", from: was, to, atNextStart: true };
-    return { phase: "failed", reason: failure(reason) };
+    return updateFailure(said);
   };
   /** The answer to an update the person asked for, which a check's never is. */
   const asked = (state: EngineUpdateState): EngineUpdateState =>
@@ -151,7 +187,7 @@ export function createEngineUpdates(options: {
       const state = store.get();
       if (mine !== step) return;
       if (state.engineUpdate?.phase !== "waiting") return void nextStep();
-      if (busy(state)) due = true;
+      if (botsAtWork(state)) due = true;
       else if (due && state.connection.status === "connected") send();
     };
     unwatch = store.subscribe(look);
@@ -180,8 +216,7 @@ export function createEngineUpdates(options: {
         // Another engine, or none: what this client held of the update went with it.
         const at = phase();
         if (mine !== step || (at !== "updating" && at !== "restarting")) return;
-        if (!(error instanceof OutcomeUnknownError))
-          return set({ phase: "failed", reason: failureOf(error), asked: true });
+        if (!(error instanceof OutcomeUnknownError)) return set(asked(failureOf(error)));
         dropped = true;
         // The engine still waited for its bots: the drop may be this device's, with no restart
         // begun. It stays as it was, and has the whole wait to be back as well as the restart.
@@ -191,7 +226,7 @@ export function createEngineUpdates(options: {
           waited ? TURNS_WAIT_MS + RESTART_WAIT_MS : RESTART_WAIT_MS,
           () => {
             if (mine !== step) return;
-            nextStep();
+            late = true;
             set({ phase: "failed", reason: waited ? "not-connected" : "not-running", asked: true });
           },
         );
@@ -207,7 +242,7 @@ export function createEngineUpdates(options: {
       set({ phase: "checking" });
       call("engine.update.check", {}).then(
         (answer) => mine === step && set(shown(answer)),
-        (error: unknown) => mine === step && set({ phase: "failed", reason: failureOf(error) }),
+        (error: unknown) => mine === step && set(failureOf(error)),
       );
     },
     update(asked) {
@@ -217,7 +252,10 @@ export function createEngineUpdates(options: {
       now = asked;
       const { connection } = store.get();
       if (connection.status !== "connected") {
+        // One cut off before may have gone through: the engine still says so once it is back.
+        const unheard = late;
         nextStep();
+        dropped = late = unheard;
         return set({ phase: "failed", reason: "not-connected", asked: true });
       }
       if (now) send();
@@ -230,13 +268,29 @@ export function createEngineUpdates(options: {
       set(undefined);
     },
     welcomed(id, version) {
+      const other = ran !== null && version !== ran;
       startId = id;
+      ran = version;
       engineWaits = false;
-      if (!dropped) return;
+      if (!dropped) {
+        // Updated another way since: how the last update ended is no longer so, nor what a check
+        // found. One that is done and running is said until it is put away.
+        const last = store.get().engineUpdate;
+        const ended =
+          last?.phase === "available" ||
+          last?.phase === "failed" ||
+          last?.phase === "rolled-back" ||
+          last?.phase === "current" ||
+          (last?.phase === "updated" && last.atNextStart === true);
+        if (other && ended) set(undefined);
+        return;
+      }
       // The same start: the drop was not its restart, and the update may still run there, which a
-      // second call joins. A new start says by its version whether the update took.
-      if (id === sentTo) return send();
+      // second call joins, unless its wait is over. A new start says by its version whether the
+      // update took.
+      if (id === sentTo && !late) return send();
       nextStep();
+      if (id === sentTo) return set(undefined);
       set(
         version !== from
           ? { phase: "updated", from, to: version }

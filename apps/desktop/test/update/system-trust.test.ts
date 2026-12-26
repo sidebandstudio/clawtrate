@@ -169,6 +169,7 @@ it("#4005: a Windows check of a signed feed accepts a server whose authority is 
   expect(ready).toMatchObject({ kind: "ready", version: "0.3.0" });
   if (ready.kind === "ready") expect(readFileSync(ready.path).equals(installer.body)).toBe(true);
   expect(requests).toEqual([
+    "/windows/feed.signed",
     "/windows/feed.json",
     "/windows/feed.json.sig",
     "/Clawtrate-0.3.0-win-x64.exe",

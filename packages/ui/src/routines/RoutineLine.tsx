@@ -4,9 +4,9 @@
 // refusal is said after the line, and Undo goes, but beside one that says what to delete first:
 // both go once the routine is no longer kept.
 // Undo is offered on the routine's last line in the conversation alone, and on a removed routine's
-// only while it is kept.
+// only while it is kept. What another person's routine says is only theirs to put back.
 import { gatewayStamp, refusedUndoBlocked, type EngineLine } from "@clawtrate/core";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import {
   canChangeBots,
@@ -16,7 +16,7 @@ import {
   UNDO_REFUSED,
   type LineUndo,
 } from "../bots/line-words.ts";
-import { useMinuteClock } from "../cards/context.tsx";
+import { CardEnvContext, useMinuteClock } from "../cards/context.tsx";
 import { routineLineParts, routineLineWords } from "../engine-lines.ts";
 
 export function RoutineLine({
@@ -29,6 +29,9 @@ export function RoutineLine({
   const state = useClawtrateState();
   const bridge = useBridge();
   const now = useMinuteClock();
+  const othersChat = useContext(CardEnvContext)?.othersChat === true;
+  const routine = state.routines.routines.find((each) => each.id === line.checkInId);
+  const theirs = routine === undefined ? othersChat : routine.cantReword === true;
   // What this view's Undo of this line came to: running, or refused in the engine's words. It
   // stays running until the line says it is undone.
   const [pressed, setPressed] = useState<(LineUndo & { messageId: string }) | null>(null);
@@ -36,7 +39,7 @@ export function RoutineLine({
     line,
     pressed?.messageId === line.messageId ? pressed : null,
     now,
-    canChangeBots(state.connection),
+    canChangeBots(state.connection) && !(line.change === "message" && theirs),
     lastRoutineLine(state.transcripts, line),
   );
   const { before, name, after } = routineLineParts(line, bot, shows.undoing);

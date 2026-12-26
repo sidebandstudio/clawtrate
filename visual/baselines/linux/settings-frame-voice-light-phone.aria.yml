@@ -1,6 +1,6 @@
 - status
 - region "Voice":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Voice" [level=3]
   - group "Dictation":
     - heading "Dictation" [level=4]

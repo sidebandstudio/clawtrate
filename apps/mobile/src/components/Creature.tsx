@@ -203,9 +203,9 @@ export function Creature({
   const unit = size / 40;
   // A centred creature's drawing is wider by its overhang on both sides; its box and centre stay.
   const over = scene.overhang ?? 0;
-  const svg = (id: string, closedEyes = false) => (
+  const svg = (id: string, eyes?: AvatarShape) => (
     <Svg
-      ref={closedEyes ? undefined : svgRef}
+      ref={eyes ? undefined : svgRef}
       width={size + 2 * over * unit}
       height={size}
       viewBox={`${-over} 0 ${40 + 2 * over} 40`}
@@ -223,9 +223,9 @@ export function Creature({
             element reused from the previous scene could keep its old pose. */}
         <ShapeElement
           key={`${encodeAvatarChoice(choice)}/${scene.state}`}
-          shape={scene.root}
-          options={closedEyes ? { ...options, clipId: id } : options}
-          closedEyes={closedEyes}
+          shape={eyes ?? scene.root}
+          options={eyes ? { ...options, clipId: id } : options}
+          closedEyes={eyes !== undefined}
         />
       </G>
     </Svg>
@@ -237,15 +237,15 @@ export function Creature({
     ) : (
       drawing
     );
-  const { body, lid } = avatarLayers(scene, native && front, reduce);
+  const { body, lid, eyes } = avatarLayers(scene, native && front, reduce);
   const picture = boxed(svg(clipId));
   const blink = lid?.motion;
   const layered =
-    blink === "blink" || blink === "blink-large" ? (
+    (blink === "blink" || blink === "blink-large") && eyes ? (
       <View style={{ width: size, height: size }}>
         {picture}
         <AvatarBlink name={blink} delay={lid?.delay ?? 0}>
-          {boxed(svg(`${clipId}lid`, true))}
+          {boxed(svg(`${clipId}lid`, eyes))}
         </AvatarBlink>
       </View>
     ) : (

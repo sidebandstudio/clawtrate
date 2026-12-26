@@ -6,10 +6,11 @@
 // The fixture is made the engine's as its
 // client folds it (visual/bots-helpers.ts); the fixture answers each Create, and the starters it
 // holds or fails are named in the address (`starter=`).
-import { test, type Page } from "@playwright/test";
+import { test, type Locator, type Page } from "@playwright/test";
 import type { BridgeCommand, ClawtrateState } from "../packages/core/src/index.ts";
+import { FIRST_REQUEST_EXAMPLE } from "../packages/ui/src/bots/first-request.ts";
 import { onEngine } from "./bots-helpers.ts";
-import { contextFor, expect, openFixture, settle, SIZES } from "./fixture.ts";
+import { contextFor, expect, openFixture, repeatsAlone, settle, SIZES } from "./fixture.ts";
 
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 const JOB = "Keeps my reading list and tells me what to read next.";
@@ -29,6 +30,15 @@ const madeAndAsked = (page: Page) =>
     );
   });
 
+/** How many messages the page sent. */
+const sentMessages = (page: Page) =>
+  page.evaluate(
+    () =>
+      (
+        window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }
+      ).clawtrateFixture.sent.filter((command) => command.type === "sendMessage").length,
+  );
+
 /** First-bot setup on the engine, with Codex's plan chosen as the first bot's account. */
 async function setup(page: Page, query = "") {
   await openFixture(page, `${FIRST}${query}`);
@@ -39,6 +49,34 @@ async function setup(page: Page, query = "") {
   await dialog.getByRole("radio", { name: /^Codex/ }).click();
   return dialog;
 }
+
+test.describe("first bot, with a key held", () => {
+  test.use(contextFor(SIZES.find(({ name }) => name === "1440")!));
+
+  test("#5578: a held Enter in the job field makes no bot, held Space ticks no starter bot, and new presses do", async ({
+    page,
+  }) => {
+    const dialog = await setup(page);
+    const sol = dialog.getByRole("checkbox", { name: /^Sol/ });
+    await sol.focus();
+    await repeatsAlone(page, " ");
+    await settle(page);
+    await expect(sol).not.toBeChecked();
+    await page.keyboard.press("Space");
+    await expect(sol).toBeChecked();
+    const job = dialog.getByRole("textbox", { name: "What is it for?" });
+    await job.fill(JOB);
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    // Creating turns the field off, so one still on has started nothing that ends later.
+    await expect(job).toBeEnabled();
+    expect(await madeAndAsked(page)).toEqual([]);
+    await job.press("Enter");
+    await expect
+      .poll(async () => (await madeAndAsked(page))[0])
+      .toMatchObject({ made: "Juniper", job: JOB });
+  });
+});
 
 for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone")) {
   test.describe(`first bot at ${size.name}`, () => {
@@ -149,6 +187,67 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page.getByTestId("job-line")).toHaveCount(0);
     });
 
+    // The smallest window the Mac app allows, and what is left of it with text at 150%.
+    for (const [name, width, height] of size.phone
+      ? ([["phone", size.width, size.height]] as const)
+      : ([
+          ["900", 900, 560],
+          ["900-large-text", 600, 373],
+        ] as const))
+      test(`#5158: the first bot's fields show whole and stand apart, with a long job and request, ${name}`, async ({
+        page,
+      }) => {
+        await page.setViewportSize({ width, height });
+        const dialog = await setup(page);
+        const job = dialog.getByRole("textbox", { name: "What is it for?" });
+        const request = dialog.getByRole("textbox", { name: "First request" });
+        /** How much of a field's words its box leaves out. */
+        const hidden = (field: Locator) =>
+          field.evaluate((box) => Math.max(0, box.scrollHeight - box.clientHeight));
+        const tall = async (field: Locator) => (await field.boundingBox())!.height;
+        // Empty, the request is one whole line.
+        expect(await tall(request)).toBeGreaterThanOrEqual(44);
+        expect(await hidden(request)).toBe(0);
+        expect(await hidden(job)).toBe(0);
+        await job.fill(JOB);
+        expect(await hidden(job)).toBe(0);
+        const apart = async () => {
+          const field = (await job.boundingBox())!;
+          const plans = (await dialog.getByRole("radiogroup").boundingBox())!;
+          return plans.y - (field.y + field.height);
+        };
+        // Clear of the ring around the field that is typed in.
+        expect(await apart()).toBeGreaterThanOrEqual(8);
+        await settle(page);
+        await expect(page).toHaveScreenshot(`first-bot-fields-dark-${name}.png`);
+        // The longest job is whole, or scrolls in a third of the window's height.
+        await job.fill(
+          "Reads the garden notes and says what to plant next. ".repeat(9).slice(0, 400),
+        );
+        if ((await tall(job)) < height * 0.35 - 1) expect(await hidden(job)).toBe(0);
+        expect(await apart()).toBeGreaterThanOrEqual(8);
+        await job.fill("");
+        // A request of a few lines is whole as it is typed, and when the dialog opens with it.
+        await request.fill(
+          "Tell me which three things to read first, and why each one. ".repeat(2),
+        );
+        expect(await hidden(request)).toBe(0);
+        const typed = await tall(request);
+        expect(typed).toBeGreaterThan(60);
+        await dialog.getByRole("button", { name: "Close" }).click();
+        await expect(dialog).toHaveCount(0);
+        await page.getByRole("button", { name: "Get started" }).click();
+        await expect(request).toHaveValue(/^Tell me which three things/);
+        expect(await tall(request)).toBe(typed);
+        if (!size.phone) return;
+        // In a wide touch window the empty job field is one line, no shorter than Name.
+        await page.setViewportSize({ width: 820, height: 1180 });
+        const named = dialog.getByRole("textbox", { name: "Name", exact: true });
+        await expect.poll(() => tall(job)).toBe(await tall(named));
+        await job.fill(JOB.repeat(4));
+        expect(await hidden(job)).toBe(0);
+      });
+
     test("#3734: first setup's Create and ask sends the first request as shown, once, and nothing else", async ({
       page,
     }) => {
@@ -205,6 +304,40 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(page).toHaveScreenshot(`first-bot-offer-dark-${size.name}.png`);
     });
 
+    test("#5716: a new bot's empty chat fills an example into the message field, unsent, and offers it again once the field is empty", async ({
+      page,
+    }) => {
+      // The fixture reads every bot's job from the address.
+      const dialog = await setup(page, `&job=${encodeURIComponent(JOB)}`);
+      await dialog.getByRole("textbox", { name: "What is it for?" }).fill(JOB);
+      await dialog.getByRole("button", { name: "Create bot" }).click();
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByText("Send a message to start")).toBeVisible();
+      const example = page
+        .getByTestId("transcript")
+        .getByRole("button", { name: "Fill in an example" });
+      await expect(example).toBeInViewport({ ratio: 1 });
+      await settle(page);
+      await expect(page).toHaveScreenshot(`first-bot-example-dark-${size.name}.png`);
+
+      await example.click();
+      const field = page.getByTestId("composer-input");
+      await expect(field).toHaveValue(FIRST_REQUEST_EXAMPLE);
+      await expect(field).toBeFocused();
+      await expect(example).toHaveCount(0);
+      await expect(page.getByText("Send a message to start")).toBeVisible();
+      expect(await madeAndAsked(page)).toEqual([{ made: "Juniper", job: JOB }]);
+      expect(await sentMessages(page)).toBe(0);
+
+      await field.fill("");
+      await expect(example).toBeVisible();
+      const title = page.getByText("Send a message to start");
+      const before = await title.boundingBox();
+      await field.pressSequentially("H");
+      await expect(example).toHaveCount(0);
+      expect(await title.boundingBox()).toEqual(before);
+    });
+
     test("F-676: a connection without admin access is offered no starter bots", async ({
       page,
     }) => {
@@ -231,11 +364,15 @@ for (const size of SIZES.filter((size) => size.name === "1440" || size.name === 
       page,
     }) => {
       const dialog = await setup(page);
-      const jobs = dialog.getByRole("combobox", { name: "Choose a job" });
+      const jobs = dialog.getByRole("button", { name: /^Choose a job: / });
+      const pick = async (job: string) => {
+        await jobs.click();
+        await page.getByRole("menuitemradio", { name: job, exact: true }).click();
+      };
       const field = dialog.getByRole("textbox", { name: "What is it for?" });
-      await jobs.selectOption("Research");
+      await pick("Research");
       await expect(field).toHaveValue(/original sources/);
-      await jobs.selectOption("Daily brief");
+      await pick("Daily brief");
       const job = await field.inputValue();
       expect(job).toContain("Ask before setting up a recurring brief");
       expect(await madeAndAsked(page)).toEqual([]);

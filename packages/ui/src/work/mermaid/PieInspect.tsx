@@ -110,7 +110,7 @@ export function usePieInspect(
         aria-hidden="true"
         data-testid="pie-mark"
       >
-        <path d={outline(pie, shown!)} />
+        {slice.end > slice.start && <path d={outline(pie, shown!)} />}
         <rect
           x={slice.entry.x - 4}
           y={slice.entry.y - 2}

@@ -322,6 +322,25 @@
   flex: 1;
 }
 
+/* Other ways, under a step's button: its words level with the step's. */
+.b-disclosure.fr-other {
+  margin: 8px 0 0 -6px;
+}
+
+/* Straight under a card, whatever comes first stands as far from it as Update's button. */
+.fr-update.fr-under-card > :first-child {
+  margin-top: 10px;
+}
+
+/* A command straight under an agent's row: the row's own space below it. */
+.fr-by-hand {
+  padding-bottom: 13px;
+}
+
+.fr-other > .b-disclosure-body {
+  padding-left: 6px;
+}
+
 .fr-code {
   display: flex;
   align-items: center;
@@ -329,7 +348,7 @@
   margin: 10px 0 2px;
   padding: 8px 8px 8px 14px;
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--bg-inset);
 }
 

@@ -22,16 +22,20 @@ import {
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
+import { runStepKey } from "../cards/raw-reads.ts";
 import { clockTime, machineName, stampTime } from "../format.ts";
-import { BackIcon, CopyIcon, DownloadIcon } from "../icons.tsx";
+import { BackIcon, CopyIcon } from "../icons.tsx";
 import { Markdown } from "../Markdown.tsx";
 import { ARTIFACT_WORDS, contentDigest, isPreviewedPicture, typeWords } from "./artifact.ts";
 import { collect, isShown, type Shown, type Unshown } from "./content.ts";
 import { useCopyForm } from "./copy-form.ts";
+import { useExactCopy } from "./exact-copy.ts";
 import { readMarkdownPreview, type MarkdownPreview } from "./markdown-preview.ts";
+import { useAskAboutThis } from "./ask-about-this.tsx";
 import { downloadBytes } from "./download.ts";
 import type { Line } from "./highlight.ts";
 import {
+  elsewhereSentence,
   engineLimitSentence,
   folderOf,
   formatSize,
@@ -41,9 +45,26 @@ import {
 } from "./files-format.ts";
 import { parseNumberedDiff, parsePatch, patchCounts, type Hunk } from "./patch.ts";
 import { useReaderTools } from "./ReaderFind.tsx";
+import { editable, ReadingBar, selectAllKey, selectPageText } from "./ReadingBar.tsx";
+import type { StepRef } from "./links.tsx";
+import { useReadingView, WideButton, type ReadingFile } from "./reading-view.tsx";
 import { useFileWhere, useReadPlace } from "./useReadPlace.ts";
-import { drawnKind, drawnPdf, hasPreview, kindScope, WorkspaceKind } from "./WorkspaceKind.tsx";
-import { ArtifactBodyView } from "./ArtifactReader.tsx";
+import {
+  drawnKind,
+  drawnPdf,
+  hasPreview,
+  kindScope,
+  sourceWhy,
+  WorkspaceKind,
+} from "./WorkspaceKind.tsx";
+import {
+  ArtifactBodyView,
+  HeadActions,
+  headItems,
+  SaveButton,
+  useHeadWidth,
+  type HeadItem,
+} from "./ArtifactReader.tsx";
 import { ZoomGroup, type PdfZoom } from "./PdfPages.tsx";
 import { headPdfControls, reopenedZoom, zoomAfter, zoomKey, type Zoom } from "./pdf-view.ts";
 import { keepZoom, keptZoom } from "./read-places.ts";
@@ -52,7 +73,8 @@ import { keepZoom, keptZoom } from "./read-places.ts";
 /**
  * On the engine, `name` and `folder` are the file's name and its folder as the engine's names give
  * them, from the row that opened it; its path is never shown. A `folder` of null is outside the
- * bot's folder.
+ * bot's folder, and `worksOn` is the other computer such a file was changed on (`TaskFile.worksOn`)
+ * by the bot `botId`.
  */
 export type ReaderSource =
   | {
@@ -61,6 +83,8 @@ export type ReaderSource =
       path: string;
       name?: string | undefined;
       folder?: string | null | undefined;
+      worksOn?: string | undefined;
+      botId?: string | undefined;
     }
   | {
       kind: "workspace";
@@ -108,6 +132,10 @@ export function Reader({
   onShowInChat,
   announce,
   headingRef,
+  heading,
+  wide = false,
+  onWide = () => {},
+  creature = null,
 }: {
   bridge: ClawtrateBridge;
   source: ReaderSource;
@@ -116,23 +144,38 @@ export function Reader({
   list: TaskFileList | null;
   now: number;
   initialView: View | null;
-  focusStep: string | null;
+  focusStep: StepRef | null;
   backLabel: string;
   onBack: () => void;
   /** Null while the chat draws no steps, with Show commands off (#3888). */
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   announce: (text: string) => void;
   headingRef: React.RefObject<HTMLHeadingElement | null>;
+  /** What the head calls it where that isn't the file's name. */
+  heading?: string;
+  /** The pane has the whole window, which a PDF's reading view asks for. */
+  wide?: boolean;
+  /** `asked` when a question about the file was just sent from the reading view. */
+  onWide?: (wide: boolean, asked?: boolean) => void;
+  /** The bot's creature, for the reading view's title pill. */
+  creature?: ReactNode;
 }) {
   // While it is open, the docked pane is at its reading width (#1370).
   useReading();
   const engine = bridge.getState().connection.engine === true;
-  const listed = list?.files.find((file) => file.path === source.path);
+  // On the engine a changed file outside the bot's folder is never read. It is listed by its name
+  // alone, which one in the folder may share.
+  const outside = engine && source.kind === "task" && source.folder === null;
+  const worksOn = source.kind === "task" ? source.worksOn : undefined;
+  const listed = list?.files.find(
+    (file) =>
+      file.path === source.path &&
+      file.worksOn === worksOn &&
+      (!outside || file.workspacePath === null),
+  );
   const name = source.name ?? (engine ? listed?.name : undefined) ?? nameOf(source.path);
   /** The file's name in the head, which names its preview: "<name>, region". */
   const nameId = `reader-name-${useId()}`;
-  // On the engine a changed file outside the bot's folder is never read.
-  const outside = engine && source.kind === "task" && source.folder === null;
   const [shown, setShown] = useState<Shown | null>(null);
   const [markdown, setMarkdown] = useState<MarkdownPreview | null>(null);
   const [outcome, setOutcome] = useState<FileRead | null>(null);
@@ -145,6 +188,7 @@ export function Reader({
     shownRef.current = shown;
   }, [shown]);
   const generation = useRef(0);
+  const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   // A preview that goes while it has focus (a PDF that fails after it was drawn): focus to Back.
   useFocusAfterLoss(bodyRef, () => backOf(headingRef.current));
@@ -286,7 +330,15 @@ export function Reader({
   const sourceStep = transcript && source.kind === "task" ? fileSource(transcript, path) : null;
 
   const kind = shown?.kind ?? null;
-  const drawn = useMemo(() => drawnKind(name, shown), [name, shown]);
+  const kindPhase = useMemo(() => drawnKind(name, shown), [name, shown]);
+  // A drawing this device couldn't draw is its text, under the line that says so.
+  const [undrawn, setUndrawn] = useState<typeof kindPhase>(null);
+  const failed = undrawn !== null && undrawn === kindPhase;
+  const drawn = failed ? null : kindPhase;
+  const why = useMemo(
+    () => (failed ? ARTIFACT_WORDS.pictureNotDrawn : drawn ? null : sourceWhy(name, shown)),
+    [failed, drawn, name, shown],
+  );
   // A PDF the reader sent whole is drawn by the viewer a handed-over PDF is, until it can't be:
   // then it is the file nothing here draws, with Save, as before.
   const pdf = useMemo(() => drawnPdf(name, held), [name, held]);
@@ -339,6 +391,45 @@ export function Reader({
     bodyRef,
     headingRef,
   });
+  // A PDF has the whole window as a handed-over one does, and a selection in it is quoted in the
+  // message field of the chat the Library is open beside.
+  const hasPdf = pdfShown !== null;
+  const whole = wide && hasPdf;
+  const gatewayId = where?.gateway.gatewayId ?? null;
+  const taskKey = source.key;
+  const asks = useMemo(() => ({ gatewayId, taskKey: taskKey ?? "" }), [gatewayId, taskKey]);
+  const fileKey = `library:${where?.fileKey ?? path}`;
+  const asked = useMemo(
+    (): ReadingFile | null =>
+      pdfShown && { key: fileKey, name, type: "application/pdf", data: pdfShown.data },
+    [pdfShown, fileKey, name],
+  );
+  const readingView = useReadingView({
+    bridge,
+    wide: whole,
+    onWide,
+    rootRef,
+    bodyRef,
+    place: taskKey === null ? null : asks,
+    file: asked,
+    paged: true,
+  });
+  const { action: ask } = useAskAboutThis({
+    bridge,
+    bodyRef,
+    title: name,
+    place: asks,
+    announce,
+  });
+  // The whole window ends when the PDF is closed, or is no longer drawn.
+  const onWideRef = useRef(onWide);
+  useEffect(() => {
+    onWideRef.current = onWide;
+  });
+  useEffect(() => {
+    if (hasPdf) return () => onWideRef.current(false);
+  }, [hasPdf]);
+  const { headRef, headWidth } = useHeadWidth();
   const pdfOpen = tools.pdf?.open ?? null;
   const pdfField = tools.pdf?.fieldRef ?? null;
   const pdfClose = tools.pdf?.onClose ?? null;
@@ -353,12 +444,23 @@ export function Reader({
           ? { open: pdfOpen, fieldRef: pdfField, onClose: pdfClose }
           : null,
       onPlace: setPdfPlace,
+      reading: readingView.pages,
+      onPage: readingView.onPage,
       // The page it was read at, for the same content.
       place: where && pdfVersion !== null ? { where, version: pdfVersion } : null,
     }),
-    [zoom, slot, pdfOpen, pdfField, pdfClose, where, pdfVersion],
+    [
+      zoom,
+      slot,
+      pdfOpen,
+      pdfField,
+      pdfClose,
+      where,
+      pdfVersion,
+      readingView.pages,
+      readingView.onPage,
+    ],
   );
-  const pdfControls = pdfShown ? headPdfControls(pdfPlace) : [];
 
   const facts = shown?.facts ?? (outcome && "facts" in outcome ? outcome.facts : null);
   // A Markdown file's clean form for Copy, built off the page's thread once it is open.
@@ -377,8 +479,9 @@ export function Reader({
     } else {
       const body = bodyRef.current?.querySelector(".code-view, .reader-preview");
       if (body) selectContents(body);
-      setActionNote("Couldn't copy. The text is selected.");
-      announce("Couldn't copy. The text is selected.");
+      const said = body ? "Couldn't copy. The text is selected." : "Couldn't copy.";
+      setActionNote(said);
+      announce(said);
     }
   };
   const bytes = shown?.data ?? held?.data ?? null;
@@ -394,9 +497,23 @@ export function Reader({
     announce(result.announcement);
   };
 
+  // A PDF's head is a handed-over PDF's: what the room doesn't hold folds into More.
+  const pdfControls = headPdfControls(pdfPlace);
+  const pdfActions: HeadItem[] = pdfShown
+    ? [
+        ...(pdfControls.includes("page") ? [headItems.page(setSlot)] : []),
+        ...(pdfControls.includes("zoom") ? [headItems.zoom(pdfZoom, scale)] : []),
+        ...(tools.find ? [headItems.find(tools)] : []),
+        headItems.save(name, () => void save()),
+      ]
+    : [];
+
   return (
     <div
-      className="reader"
+      ref={rootRef}
+      className={pdfShown ? "reader artifact-reader" : "reader"}
+      tabIndex={whole ? -1 : undefined}
+      data-body={pdfShown ? "pdf" : undefined}
       data-testid="file-reader"
       onKeyDown={(event) => {
         // A PDF's zoom keys, from anywhere in the reader, as for a PDF handed over: ⌘ or Ctrl with
@@ -407,64 +524,84 @@ export function Reader({
           setZoom((now) => zoomAfter(now, scale, key));
           return;
         }
-        tools.onKeyDown(event);
+        if (tools.onKeyDown(event)) return;
+        // Select-all takes a PDF's own text, as in one handed over.
+        if (pdfShown && selectAllKey(event) && !editable(event.target)) {
+          event.preventDefault();
+          selectPageText(bodyRef.current);
+          return;
+        }
+        readingView.onEscape(event);
       }}
     >
-      <div className="files-head">
-        <button
-          type="button"
-          className="icon-button"
-          data-variant="quiet"
-          aria-label={backLabel}
-          title={`${backLabel} (⌘[)`}
-          onClick={onBack}
-        >
-          <BackIcon />
-        </button>
-        <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
-          {name}
-        </h3>
-        {pdfControls.includes("page") && <span className="pdf-where-slot" ref={setSlot} />}
-        {pdfControls.includes("zoom") && <ZoomGroup zoom={pdfZoom} scale={scale} />}
-        {tools.button}
-        {bytes && (
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={`Save ${name}`}
-            title="Save"
-            onClick={() => void save()}
-          >
-            <DownloadIcon />
-          </button>
-        )}
-        {shown?.text !== null && shown?.text !== undefined && (
-          <button
-            type="button"
-            className="icon-button"
-            data-variant="quiet"
-            aria-label={`Copy the text of ${name}`}
-            title="Copy"
-            onClick={() => void copy()}
-          >
-            <CopyFace copied={copied}>
-              <CopyIcon />
-            </CopyFace>
-          </button>
-        )}
-      </div>
-      <p className="reader-meta">
-        {[
-          folder || null,
-          formatSize(facts?.size ?? null) || null,
-          facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
-        ]
-          .filter(Boolean)
-          .join(" · ")}
-      </p>
-      {source.kind === "task" && (
-        <SourceLine step={sourceStep} bot={bot} onShowInChat={onShowInChat} />
+      {whole && (
+        <ReadingBar
+          creature={creature}
+          bot={bot}
+          title={name}
+          pill={null}
+          slot={setSlot}
+          find={tools.find}
+          zoom={<ZoomGroup zoom={pdfZoom} scale={scale} />}
+          download={<SaveButton name={name} onSave={() => void save()} />}
+          onClose={() => onWide(false)}
+        />
+      )}
+      {!whole && (
+        <>
+          <div className="files-head" ref={headRef}>
+            <button
+              type="button"
+              className="icon-button"
+              data-variant="quiet"
+              aria-label={backLabel}
+              title={`${backLabel} (⌘[)`}
+              onClick={onBack}
+            >
+              <BackIcon />
+            </button>
+            <h3 id={nameId} tabIndex={-1} ref={headingRef} title={name}>
+              {heading ?? name}
+            </h3>
+            {pdfShown ? (
+              <>
+                <HeadActions actions={pdfActions} width={headWidth} />
+                <WideButton wide={whole} onWide={onWide} />
+              </>
+            ) : (
+              <>
+                {tools.button}
+                {bytes && <SaveButton name={name} onSave={() => void save()} />}
+              </>
+            )}
+            {shown?.text !== null && shown?.text !== undefined && (
+              <button
+                type="button"
+                className="icon-button"
+                data-variant="quiet"
+                aria-label={`Copy the text of ${name}`}
+                title="Copy"
+                onClick={() => void copy()}
+              >
+                <CopyFace copied={copied}>
+                  <CopyIcon />
+                </CopyFace>
+              </button>
+            )}
+          </div>
+          <p className="reader-meta">
+            {[
+              folder || null,
+              formatSize(facts?.size ?? null) || null,
+              facts?.updatedAt ? stampTime(facts.updatedAt, now) : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+          {source.kind === "task" && (
+            <SourceLine step={sourceStep} bot={bot} onShowInChat={onShowInChat} />
+          )}
+        </>
       )}
       {actionNote && (
         <p className="files-alert" role="status">
@@ -532,19 +669,15 @@ export function Reader({
         onSave={bytes ? () => void save() : null}
       />
       {outside && (
-        <div className="reader-cannot" data-testid="reader-cannot">
-          <FactsBlock
-            facts={{
-              name,
-              path,
-              size: null,
-              updatedAt: listed?.updatedAt ?? null,
-              mimeType: null,
-            }}
-            folder={null}
-          />
-          <p className="reader-why">{outsideSentence(name, bot)}</p>
-        </div>
+        <OutsideFile
+          bridge={bridge}
+          name={name}
+          bot={bot}
+          path={path}
+          updatedAt={listed?.updatedAt ?? null}
+          worksOn={source.worksOn}
+          botId={source.botId}
+        />
       )}
       {loading && !shown && !outcome && (
         <div className="files-loading" aria-busy="true" aria-label={`Opening ${name}`}>
@@ -558,7 +691,8 @@ export function Reader({
           ref={bodyRef}
           tabIndex={0}
           role="region"
-          aria-labelledby={nameId}
+          // Named by the file's name in the head; the reading view draws no head, so its own.
+          {...(whole ? { "aria-label": name } : { "aria-labelledby": nameId })}
         >
           {/* Keyed by its content: a new version of the file, read while it is open, is a new viewer
               that keeps its place for that version, as a file opened afresh does. */}
@@ -573,6 +707,9 @@ export function Reader({
           />
         </div>
       )}
+      {pdfShown && taskKey !== null && ask}
+      {/* The conversation's own composer floats here, over the reading view. */}
+      {whole && <div className="reading-composer" ref={readingView.composerSlot} />}
       {shown && (
         <div
           className="reader-body"
@@ -583,7 +720,7 @@ export function Reader({
         >
           {current === "changes" && source.kind === "task" ? (
             <ChangesView
-              key={changes.map((change) => change.stepId).join(" ")}
+              key={changeIds(changes)}
               bridge={bridge}
               engine={engine}
               taskKey={source.key}
@@ -596,7 +733,13 @@ export function Reader({
               now={now}
             />
           ) : drawn && (current === "preview" || drawn.sourceOnly) ? (
-            <WorkspaceKind phase={drawn} name={name} view={current} wrap={tools.wrap} />
+            <WorkspaceKind
+              phase={drawn}
+              name={name}
+              view={current}
+              wrap={tools.wrap}
+              onCannotDraw={() => setUndrawn(drawn)}
+            />
           ) : kind === "text" && markdownWhy ? (
             <>
               <p className="reader-why artifact-cut" data-testid="artifact-source-only">
@@ -614,7 +757,14 @@ export function Reader({
               />
             </div>
           ) : kind === "text" ? (
-            <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
+            <>
+              {why !== null && (
+                <p className="reader-why artifact-cut" data-testid="artifact-source-only">
+                  {why}
+                </p>
+              )}
+              <CodeView text={shown.text ?? ""} wrap={tools.wrap} />
+            </>
           ) : (
             <MediaView
               shown={shown}
@@ -628,6 +778,45 @@ export function Reader({
   );
 }
 
+/**
+ * On the engine, a changed file that is never read: one outside the bot's folder, or one on another
+ * computer. That one says where it is by what the app knows now: the computers, which it may not be
+ * told of, and where the bot works.
+ */
+function OutsideFile({
+  bridge,
+  name,
+  bot,
+  path,
+  updatedAt,
+  worksOn,
+  botId,
+}: {
+  bridge: ClawtrateBridge;
+  name: string;
+  bot: string;
+  path: string;
+  updatedAt: number | null;
+  worksOn: string | undefined;
+  botId: string | undefined;
+}) {
+  const { bots, workMachines } = bridge.getState();
+  const now = { name: bot, worksOn: bots.find((each) => each.id === botId)?.worksOn };
+  return (
+    <div className="reader-cannot" data-testid="reader-cannot">
+      <FactsBlock
+        facts={{ name, path, size: null, updatedAt, mimeType: null }}
+        folder={worksOn === undefined ? null : undefined}
+      />
+      <p className="reader-why">
+        {worksOn === undefined
+          ? outsideSentence(name, bot)
+          : elsewhereSentence({ name, worksOn }, now, workMachines)}
+      </p>
+    </div>
+  );
+}
+
 function SourceLine({
   step,
   bot,
@@ -635,7 +824,7 @@ function SourceLine({
 }: {
   step: FileSource | null;
   bot: string;
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
 }) {
   if (!step)
     return (
@@ -658,12 +847,7 @@ function SourceLine({
         {step.at ? ` at ${clockTime(step.at)}` : ""}
       </span>
       {onShowInChat && (
-        <button
-          type="button"
-          className="button"
-          data-size="sm"
-          onClick={() => onShowInChat(step.stepId)}
-        >
+        <button type="button" className="button" data-size="sm" onClick={() => onShowInChat(step)}>
           Show in chat
         </button>
       )}
@@ -692,7 +876,7 @@ function Outcome({
   hasContent: boolean;
   onRetry: () => void;
   sourceStep: FileSource | null;
-  onShowInChat: ((stepId: string) => void) | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   facts: {
     name: string;
     path: string;
@@ -758,7 +942,7 @@ function Outcome({
             type="button"
             className="button"
             data-size="sm"
-            onClick={() => onShowInChat(sourceStep.stepId)}
+            onClick={() => onShowInChat(sourceStep)}
           >
             Show in chat
           </button>
@@ -779,7 +963,8 @@ function FactsBlock({
     updatedAt: number | null;
     mimeType: string | null;
   };
-  folder: string | null;
+  /** As `Outcome`'s; undefined where it isn't known, for a file on another computer: no row. */
+  folder: string | null | undefined;
 }) {
   const rows: Array<[string, ReactNode]> = [
     ["Name", facts.name],
@@ -787,7 +972,11 @@ function FactsBlock({
     ["Modified", facts.updatedAt ? stampTime(facts.updatedAt) : "Not reported"],
   ];
   if (facts.mimeType) rows.push(["Type", typeWords(facts.name, facts.mimeType)]);
-  rows.push(["Folder", folder === null ? "Outside the workspace" : folder || "The task's folder"]);
+  if (folder !== undefined)
+    rows.push([
+      "Folder",
+      folder === null ? "Outside the workspace" : folder || "The task's folder",
+    ]);
   return (
     <dl className="facts reader-facts">
       {rows.map(([label, value]) => (
@@ -814,8 +1003,14 @@ export function CodeView({
   lines?: Line[] | undefined;
 }) {
   const lines = text.endsWith("\n") ? text.slice(0, -1).split("\n") : text.split("\n");
+  const viewRef = useExactCopy(text);
   return (
-    <pre className="code-view" data-wrap={wrap} data-highlighted={pieces ? true : undefined}>
+    <pre
+      ref={viewRef}
+      className="code-view"
+      data-wrap={wrap}
+      data-highlighted={pieces ? true : undefined}
+    >
       {lines.map((line, index) => (
         <span className="code-line" key={index}>
           <span className="ln" aria-hidden="true">
@@ -938,6 +1133,10 @@ export function stepChange(source: FileSource, read: StepRead | null, engine: bo
   };
 }
 
+/** A change by its run and step: another run can use the same step id. */
+const changeId = (source: StepRef) => runStepKey(source.runId, source.stepId);
+const changeIds = (changes: FileSource[]) => changes.map(changeId).join("\n");
+
 const actionTitle = (source: FileSource, name: string) =>
   source.action === "write"
     ? `Wrote ${name}`
@@ -945,7 +1144,7 @@ const actionTitle = (source: FileSource, name: string) =>
       ? `Edited ${name}`
       : `Patched ${name}`;
 
-function ChangesView({
+export function ChangesView({
   bridge,
   engine,
   taskKey,
@@ -964,14 +1163,14 @@ function ChangesView({
   name: string;
   changes: FileSource[];
   checkout: boolean;
-  focusStep: string | null;
-  onShowInChat: ((stepId: string) => void) | null;
+  focusStep: StepRef | null;
+  onShowInChat: ((step: StepRef) => void) | null;
   now: number;
 }) {
   const [steps, setSteps] = useState<StepChange[]>(() =>
     changes.map((source) => ({ source, hunks: null, state: "loading" })),
   );
-  const ids = changes.map((change) => change.stepId).join("\n");
+  const ids = changeIds(changes);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -982,6 +1181,7 @@ function ChangesView({
             type: "readStepRaw",
             key: taskKey,
             stepId: source.stepId,
+            runId: source.runId,
           });
           next = stepChange(source, read, engine);
         } catch (error) {
@@ -994,7 +1194,7 @@ function ChangesView({
         }
         if (!live) return;
         setSteps((previous) =>
-          previous.map((each) => (each.source.stepId === source.stepId ? next : each)),
+          previous.map((each) => (changeId(each.source) === changeId(source) ? next : each)),
         );
       }
     })();
@@ -1029,7 +1229,7 @@ function ChangesView({
   useEffect(() => {
     if (!focusStep || focused.current) return;
     const block = listRef.current?.querySelector<HTMLElement>(
-      `[data-step="${CSS.escape(focusStep)}"]`,
+      `[data-step="${CSS.escape(changeId(focusStep))}"]`,
     );
     if (block) {
       focused.current = true;
@@ -1052,8 +1252,8 @@ function ChangesView({
             return (
               <section
                 className="change"
-                key={change.source.stepId}
-                data-step={change.source.stepId}
+                key={changeId(change.source)}
+                data-step={changeId(change.source)}
                 aria-label={head}
               >
                 <p className="change-head">
@@ -1069,7 +1269,7 @@ function ChangesView({
                       type="button"
                       className="button"
                       data-size="sm"
-                      onClick={() => onShowInChat(change.source.stepId)}
+                      onClick={() => onShowInChat(change.source)}
                     >
                       Show in chat
                     </button>

@@ -14,7 +14,7 @@ test.afterAll(async () => {
 
 const field = (page: Page) => page.getByTestId("composer-input");
 
-test("#3036: a failed run says Couldn't finish above, in and below its card, counts no failed action, and its Details unfold with a chevron", async ({
+test("#3036: a failed run says Couldn't finish above, in and below its card, counts no failed action, and says its short reason once", async ({
   page,
 }) => {
   const botId = await seedBot(own.url, "Pip");
@@ -42,11 +42,8 @@ test("#3036: a failed run says Couldn't finish above, in and below its card, cou
   await expect(transcript).not.toContainText("Failed");
   await expect(transcript).not.toContainText("Incomplete");
 
-  const details = card.getByRole("button", { name: "Details" });
-  await expect(details.locator(".unfold-chevron")).toHaveCount(1);
-  await details.click();
-  await expect(details).toHaveAttribute("aria-expanded", "true");
-  await expect(card.getByTestId("turn-error-raw")).toContainText(FAILED);
+  await expect(card.getByText(FAILED, { exact: true })).toHaveCount(1);
+  await expect(card.getByRole("button", { name: "Details" })).toHaveCount(0);
 
   // Opened, the list ends in the model it ran on and Copy run id; the id itself is not drawn.
   await summary.click();

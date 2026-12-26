@@ -1,5 +1,6 @@
 // Each fold alone: the engine's frames in, the state's part out.
 import {
+  allowedActionOf,
   callFromStep,
   cutRow,
   engineRowTitle,
@@ -124,6 +125,26 @@ describe("the task record", () => {
     expect(shown(sent).items[0]?.quotes).toEqual(masked);
     expect(sent.messages[0]?.quotes?.[0]?.text).toBe(own);
     expect(shownRecord(sent, (text) => text)).toBe(sent);
+  });
+
+  it("#4187: keeps the service a message came through while it waits and after, and none it doesn't know", () => {
+    const came = (via: string) =>
+      applyEvents(empty, [
+        event("message.sent", {
+          ...{ messageId: "m1", role: "person", ordinal: 1, text: "Hello", startsTurn: "u1" },
+          ...{ via, from: { name: "Sam" } },
+        }),
+      ]);
+    const began = (record: TaskRecord) =>
+      applyEvents(record, [event("turn.began", { turnId: "u1", canSteer: false })]);
+    const slack = came("slack");
+    expect(transcriptOf("t1", slack, 5).outbox).toMatchObject([
+      { id: "m1", via: "slack", from: { name: "Sam" } },
+    ]);
+    expect(transcriptOf("t1", began(slack), 5).items).toMatchObject([{ id: "m1", via: "slack" }]);
+    const other = came("elsewhere");
+    expect(transcriptOf("t1", other, 5).outbox[0]).not.toHaveProperty("via");
+    expect(transcriptOf("t1", began(other), 5).items[0]).not.toHaveProperty("via");
   });
 
   it("applies each event once, and ends what a turn left open with it", () => {
@@ -288,6 +309,67 @@ describe("the task record", () => {
     const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
     const calls = record.items.map((item) => callFromStep(stepOf(item), run));
     expect(calls.map(({ existed }) => existed)).toEqual([true, undefined, undefined]);
+  });
+
+  it("#3617: keeps that a failed draft of someone else's account may be there, only with its tool", () => {
+    const draft = (itemId: string, more: Record<string, unknown>) =>
+      event("item.changed", {
+        ...{ turnId: "u1", itemId, kind: "tool_call", title: "clawtrate: save_gmail_draft" },
+        ...{ status: "failed", detail: null },
+        ...more,
+      });
+    const engineTool = "save_gmail_draft";
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      draft("i1", { status: "running", engineTool }),
+      draft("i1", { engineTool, mayBeSaved: true }),
+      draft("i2", { engineTool, mayBeSaved: true }),
+      draft("i3", { engineTool }),
+      draft("i4", { mayBeSaved: true }),
+    ]);
+    const run = { state: "completed", error: null, ending: null, origin: "gateway" } as const;
+    const calls = record.items.map((item) => callFromStep(stepOf(item), run));
+    expect(calls.map(({ mayBeSaved }) => mayBeSaved)).toEqual([true, true, undefined, undefined]);
+  });
+
+  it("#3617: an open chat's card of someone else's email takes each state the engine tells, and nothing for one it doesn't know", () => {
+    const said = (more: Record<string, unknown>) =>
+      event("request.changed", {
+        ...{ turnId: "u1", requestId: "mail", kind: "approval", status: "answered" },
+        ...{ prompt: "Robin was asked about an email.", options: [] },
+        ...more,
+      });
+    let record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u1",
+      }),
+      event("turn.began", { turnId: "u1", canSteer: false }),
+      said({
+        ...{ status: "open", prompt: "Robin is asked about an email.", byOwner: true },
+        options: [{ id: "decline", label: "Don't send" }],
+      }),
+    ]);
+    const card = () => transcriptOf("t1", record, 5).approvals[0]!;
+    expect(card()).toMatchObject({ status: "pending", byOwner: true });
+    expect(card()).not.toHaveProperty("mailState");
+    for (const mailState of ["sending", "sent", "not-sent", "unconfirmed"]) {
+      record = applyEvents(record, [said({ mailState })]);
+      expect(card().mailState).toBe(mailState);
+      expect(card().action).toBeUndefined();
+    }
+    record = applyEvents(record, [said({ mailState: "lost" })]);
+    expect(card().mailState).toBe("unconfirmed");
   });
 
   it("#3190: hides what the display filter hides in the title of the record an engine call acted on", () => {
@@ -673,6 +755,33 @@ describe("the transcript", () => {
     });
     expect(transcript.items.map((item) => [item.role, item.id])).toEqual([["user", "m1"]]);
   });
+
+  it("#4124: a question that arrives in an open chat keeps its program's mark that the answer is a secret", () => {
+    const asked = (requestId: string, more: Record<string, unknown>) =>
+      event("request.changed", {
+        turnId: "u2",
+        requestId,
+        kind: "question",
+        prompt: "Which key?",
+        options: [],
+        status: "open",
+        ...more,
+      });
+    const record = applyEvents(empty, [
+      event("message.sent", {
+        messageId: "m1",
+        role: "person",
+        text: "Hi",
+        ordinal: 1,
+        startsTurn: "u2",
+      }),
+      event("turn.began", { turnId: "u2", canSteer: false }),
+      asked("key", { secret: true }),
+      asked("other", {}),
+    ]);
+    const { questions } = transcriptOf("t1", record, 5);
+    expect(questions.map((card) => card.questions[0]?.secret)).toEqual([true, undefined]);
+  });
 });
 
 describe("F-721: an approval's action and when it was answered", () => {
@@ -721,6 +830,33 @@ describe("F-721: an approval's action and when it was answered", () => {
       expect.objectContaining({ id: "u3:a", answeredAt: answered.occurredAt }),
     ]);
   });
+});
+
+it("#5046: an approval that arrives in an open chat says why the bot asks and that only the owner may allow it, as after a reload", () => {
+  const options = [
+    { id: "accept", label: "Allow" },
+    { id: "decline", label: "Decline" },
+  ];
+  const asked = (requestId: string, more: Record<string, unknown>) =>
+    event("request.changed", {
+      ...{ turnId: "u3", requestId, kind: "approval", prompt: "Open the garden calendar" },
+      ...{ options, status: "open", ...more },
+    });
+  const record = applyEvents(empty, [
+    event("message.sent", {
+      ...{ messageId: "m1", role: "person", text: "Hi", ordinal: 1, startsTurn: "u3" },
+    }),
+    event("turn.began", { turnId: "u3", canSteer: false }),
+    asked("rule", { ruleAsked: true }),
+    asked("owner", { ownerOnly: true }),
+    asked("other", {}),
+  ]);
+  const cards = transcriptOf("t1", record, 5).approvals;
+  expect(cards.map(({ ruleAsked, ownerOnly }) => [ruleAsked, ownerOnly])).toEqual([
+    [true, undefined],
+    [undefined, true],
+    [undefined, undefined],
+  ]);
 });
 
 it("#4211: a call waiting for approval is its waiting card, then runs again once answered", () => {
@@ -839,6 +975,28 @@ describe("#4144: a bot's card asking to turn its Ask before changes off", () => 
   });
 });
 
+it("#2531: the line of a bot that moved here is drawn from its fields, with no computer where none was named", () => {
+  const line = { kind: "bot-moved", botId: "ada", permissions: "ask", routines: 2 };
+  const said = (more: Record<string, unknown>) =>
+    transcriptOf(
+      "t1",
+      applyEvents(empty, [
+        event("message.sent", {
+          messageId: "m1",
+          role: "system",
+          text: "Moved.",
+          ordinal: 1,
+          line: { ...line, ...more },
+        }),
+      ]),
+      5,
+    ).items.map((item) => [item.blocks, item.engineLine]);
+  const from = { from: "MacBook", rules: true };
+  expect(said({ ...from, later: "field" })).toEqual([[[], { ...line, ...from }]]);
+  expect(said({ decides: "Kiro" })).toEqual([[[], { ...line, decides: "Kiro" }]]);
+  expect(said({})).toEqual([[[], line]]);
+});
+
 it("#3348: Allow on a saved Mac grant waits for the verified installation on that request", () => {
   const ids = { turnId: "u1", requestId: "mac" };
   const action = {
@@ -884,6 +1042,53 @@ it("#3348: Allow on a saved Mac grant waits for the verified installation on tha
   const stopped = applyEvents(record, [closed, result]);
   expect(transcriptOf("t1", stopped, 5).approvals[0]?.action?.macAccess).toBe("checking");
   expect(applyEvents(empty, [result]).requests).toEqual([]);
+});
+
+it("#4187: an open card whose chat's accounts were closed says so, and asks for what it did", () => {
+  const ids = { turnId: "u1", requestId: "a1" };
+  const action = { kind: "command", command: "ls" };
+  const asked = (given?: object) =>
+    event("request.changed", {
+      ...ids,
+      kind: "approval",
+      prompt: "ls",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Don't allow" },
+      ],
+      status: "open",
+      ...(given && { action: given }),
+    });
+  const card = (given?: object) => {
+    const events = [asked(given), event("request.accounts-closed", ids)];
+    return transcriptOf("t1", applyEvents(empty, events), 5).approvals[0]!;
+  };
+  expect(card({ ...action, closesAccounts: true })).toMatchObject({
+    status: "pending",
+    accountsClosed: true,
+  });
+  expect(card({ ...action, closesAccounts: true }).action).toEqual(action);
+  expect(card()).toMatchObject({ status: "pending", accountsClosed: true });
+  expect(card()).not.toHaveProperty("action");
+});
+
+it("#4187: the card that asked for an account, closed with the accounts, keeps that it was", () => {
+  const ids = { turnId: "u1", requestId: "clawtrate:account:c1" };
+  const asked = event("request.changed", {
+    ...ids,
+    kind: "approval",
+    prompt: "Can Ada use ada@example.com for this request from Slack?",
+    options: [
+      { id: "allow_request", label: "Allow for this request" },
+      { id: "decline", label: "Don't allow" },
+    ],
+    status: "open",
+    action: { kind: "access" },
+  });
+  const closed = [event("request.accounts-closed", ids), event("request.closed", ids)];
+  const { approvals, questions } = transcriptOf("t1", applyEvents(empty, [asked, ...closed]), 5);
+  expect(approvals).toEqual([]);
+  expect(questions).toMatchObject([{ status: "closed", raw: { accountsClosed: true } }]);
 });
 
 describe("steps", () => {
@@ -1015,6 +1220,22 @@ describe("approvals", () => {
   });
   const o = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
 
+  it("#5153: a draft a bot asks to save is its card's own, with Allow and Decline and no action", () => {
+    const draft = {
+      from: "desk@example.com",
+      to: ["ferry@example.com"],
+      cc: [],
+      subject: "Berths",
+      body: "From nine.",
+    };
+    const asked = ask(o("allow_once", "decline"), { action: { kind: "access", draft } });
+    const card = approvalCard(asked, null);
+    expect(card.draft).toEqual(draft);
+    expect(card).not.toHaveProperty("action");
+    expect(card.allowedDecisions).toEqual(["allow-once", "deny"]);
+    expect(approvalCard(ask(o("allow_once", "decline")), null)).not.toHaveProperty("draft");
+  });
+
   it("offers only the decisions an agent's own options have, and sends that option", () => {
     const codex = ask(o("accept", "acceptForSession", "decline", "cancel"));
     expect(approvalCard(codex, null).allowedDecisions).toEqual(["allow-once", "deny"]);
@@ -1069,6 +1290,17 @@ describe("approvals", () => {
     });
     const record: TaskRecord = { ...empty, requests: [standing] };
     expect(transcriptOf("t1", record, 1).approvals).toEqual([]);
+  });
+
+  it("#2531: an Always allow given on another computer keeps which one, for the chat's line", () => {
+    const action = { kind: "command" as const, command: "git status", exact: true as const };
+    const given = (answer: object) =>
+      approvalCard(ask(o("accept", "decline"), { action, status: "answered", answer }), null);
+    const always = { optionId: "accept", always: true };
+    expect(allowedActionOf(given({ ...always, on: "studio" }).action)).toEqual({
+      ...{ kind: "command", command: "git status", on: "studio" },
+    });
+    expect(given(always).action).toEqual(action);
   });
 
   it("shows allowed or denied from the option chosen", () => {
@@ -1184,12 +1416,57 @@ describe("the shell and the connection", () => {
     expect(folded({ allowed })).not.toHaveProperty("allowedAt");
   });
 
+  it("#2531: an action allowed on another computer carries which one, and one from the engine's own names none", () => {
+    const frame = shell("Garden");
+    const action = { kind: "command" as const, command: "git status" };
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const allowed = [action, action];
+    expect(folded({ allowed, allowedOn: [null, "studio"] }).allowed).toEqual([
+      action,
+      { ...action, on: "studio" },
+    ]);
+    expect(folded({ allowed }).allowed).toEqual(allowed);
+  });
+
   it("#4315: carries which programs may keep an always of their own, and nothing where none does", () => {
     const frame = shell("Garden");
     const folded = (more: object) =>
       foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
     expect(folded({ keptAlways: ["claude"] }).keptAlways).toEqual(["claude"]);
     expect(folded({})).not.toHaveProperty("keptAlways");
+  });
+
+  it("#4320: carries what a bot asks about first and what else it can be asked about, and nothing from an engine that doesn't say", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const says = {
+      askFirst: ["mcp__mail__send"],
+      canAsk: { without: ["send_file"], connected: "needs-update" as const },
+    };
+    expect(folded(says)).toMatchObject(says);
+    for (const key of ["askFirst", "canAsk"]) expect(folded({})).not.toHaveProperty(key);
+  });
+
+  it("#5080: carries what a bot works without while it asks first, in the engine's words", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    expect(folded({ asksWithout: "Without helpers." }).asksWithout).toBe("Without helpers.");
+    expect(folded({})).not.toHaveProperty("asksWithout");
+  });
+
+  it("#5570: carries why a bot can't have some models, and nothing for one it isn't about", () => {
+    const frame = shell("Garden");
+    const folded = (more: object) =>
+      foldShell(initialState, { ...frame, bots: [{ ...frame.bots[0]!, ...more }] }, read).bots[0]!;
+    const google = {
+      ...{ choice: "Turn off Ada's Google access first.", access: "Ada can't use it." },
+      agents: { kiro: "Not on Kiro." },
+    };
+    expect(folded({ google }).google).toEqual(google);
+    expect(folded({})).not.toHaveProperty("google");
   });
 
   it("keeps every part the shell did not change", () => {
@@ -1268,10 +1545,100 @@ describe("the shell and the connection", () => {
     expect(foldShell(off, shell("Garden"), read).connection).not.toHaveProperty("lan");
   });
 
+  it("#2112: carries Tailscale to the engine's owner alone, without its address or its command", () => {
+    const asOwner = {
+      ...initialState,
+      connection: { ...initialState.connection, scopes: ["read", "operate", "manage", "owner"] },
+    };
+    const name = "desk-pc.pictures-only.ts.net";
+    const command = "tailscale serve --bg --https=443 http://127.0.0.1:4790";
+    const tunnel = {
+      looking: false,
+      working: false,
+      available: true,
+      on: true,
+      host: name,
+      ours: true,
+      command,
+      leftover: { httpsPort: 8443, command },
+    };
+    const on = foldShell(asOwner, { ...shell("Garden"), tunnel }, read);
+    expect(on.connection.tunnel).toEqual({
+      looking: false,
+      working: false,
+      available: true,
+      on: true,
+      ours: true,
+    });
+    expect(JSON.stringify(on)).not.toContain(name);
+    expect(JSON.stringify(on)).not.toContain("tailscale serve");
+    // The same again keeps the state.
+    expect(foldShell(on, { ...shell("Garden"), tunnel }, read)).toBe(on);
+    // A paired device, or any connection without the owner's grant, holds only whether it serves
+    // the engine and could.
+    const paired = foldShell(initialState, { ...shell("Garden"), tunnel }, read);
+    expect(paired.connection.tunnel).toEqual({ on: true, available: true });
+    expect(JSON.stringify(paired)).not.toContain(name);
+    // Only what an engine sends a device, to an owner's connection: no more than it says.
+    const device = { on: true, available: true };
+    const told = foldShell(asOwner, { ...shell("Garden"), tunnel: device }, read);
+    expect(told.connection.tunnel).toStrictEqual(device);
+    // Off: whose entry it was goes with it. A reason this app doesn't know is only `failed`.
+    const off = { looking: false, working: false, available: true, on: false, ours: true, command };
+    expect(foldShell(on, { ...shell("Garden"), tunnel: off }, read).connection.tunnel).toEqual({
+      looking: false,
+      working: false,
+      available: true,
+      on: false,
+    });
+    const unknown = { ...off, available: false, reason: "permission" as never };
+    expect(foldShell(on, { ...shell("Garden"), tunnel: unknown }, read).connection.tunnel).toEqual({
+      looking: false,
+      working: false,
+      available: false,
+      reason: "failed",
+      on: false,
+    });
+    // An engine without a tunnel gives none, and the connection shows none, the local network's kept.
+    const lan = { on: true, listening: true };
+    const both = foldShell(on, { ...shell("Garden"), tunnel, lan }, read);
+    const gone = foldShell(both, { ...shell("Garden"), lan }, read);
+    expect(gone.connection).not.toHaveProperty("tunnel");
+    expect(gone.connection.lan).toEqual(lan);
+  });
+
+  it("#2112: carries to the owner alone that Turn off waits on an add Tailscale may still finish", () => {
+    const asOwner = {
+      ...initialState,
+      connection: { ...initialState.connection, scopes: ["read", "operate", "manage", "owner"] },
+    };
+    const command = "tailscale serve --bg --https=443 http://127.0.0.1:4790";
+    const pending = {
+      looking: false,
+      working: false,
+      offPending: true as const,
+      available: true,
+      on: false,
+      command,
+    };
+    expect(
+      foldShell(asOwner, { ...shell("Garden"), tunnel: pending }, read).connection.tunnel,
+    ).toEqual({ looking: false, working: false, offPending: true, available: true, on: false });
+    expect(
+      foldShell(initialState, { ...shell("Garden"), tunnel: pending }, read).connection.tunnel,
+    ).toEqual({ on: false, available: true });
+    const { offPending: _settled, ...settled } = pending;
+    expect(
+      foldShell(asOwner, { ...shell("Garden"), tunnel: settled }, read).connection.tunnel,
+    ).not.toHaveProperty("offPending");
+  });
+
   it("#4124: carries whether Tailscale serves the engine and could, once the engine has looked", () => {
     const tunnelOf = (state: typeof initialState) => state.connection.tunnel;
     const with$ = (
-      tunnel: { on: boolean; available: boolean; reason?: "not-found" | "failed" } | undefined,
+      tunnel:
+        | { on: boolean; available: boolean; reason?: "not-found" | "failed" | "unavailable" }
+        | undefined,
       from = initialState,
     ) =>
       foldShell(
@@ -1286,6 +1653,8 @@ describe("the shell and the connection", () => {
     expect(with$({ on: false, available: false }).connection).not.toHaveProperty("tunnel");
     const missing = with$({ on: false, available: false, reason: "not-found" });
     expect(tunnelOf(missing)).toEqual({ on: false, available: false });
+    // As a paired device is told it (#5015).
+    expect(with$({ on: false, available: false, reason: "unavailable" }, missing)).toBe(missing);
     const ready = with$({ on: false, available: true }, missing);
     expect(tunnelOf(ready)).toEqual({ on: false, available: true });
     expect(with$({ on: false, available: true }, ready)).toBe(ready);
@@ -1316,6 +1685,17 @@ describe("the shell and the connection", () => {
     expect(foldShell(on, { ...shell("Garden"), work: moved }, read).engineWork).toEqual(moved);
     // An engine that moves no bots of this computer, as another computer's, gives no `work`.
     expect(foldShell(on, shell("Garden"), read)).not.toHaveProperty("engineWork");
+  });
+
+  it("#1649: says whether a bot can check another, as each welcome does", () => {
+    const welcome = {
+      ...{ t: "welcome" as const, protocol: 1, engineId: "engine", startId: "s" },
+      ...{ version: "0.0.0", scopes: [] },
+    };
+    const on = welcomed(initialState.connection, { ...welcome, checksBots: true }, 9);
+    expect(on.checksBots).toBe(true);
+    // An engine from before it says nothing, and leaves none from the one before.
+    expect(welcomed(on, welcome, 10).checksBots).toBe(false);
   });
 
   it("says what the engine let this device do, or why it refused", () => {
@@ -1807,6 +2187,40 @@ describe("a turn's reply's place", () => {
     const older = read(record.messages.map(({ callsBefore: _, ...message }) => message));
     expect(older.runs[0]!.text).toBe("");
     expect(replyRow(older.runs[0]!, older.items)).toBeNull();
+  });
+
+  it("a message brought over with no reply after it has no line that says the bot finished; one sent here has", () => {
+    const people = [
+      { id: "m1", writerUnknown: true, broughtOver: true },
+      { id: "m2", broughtOver: true },
+      { id: "m3" },
+    ] as const;
+    const at = (index: number) => ({ taskId: "t1", createdAt: index, ordinal: index });
+    const record = fromSnapshot({
+      ...{ t: "task.snapshot", taskId: "t1", sequence: 1, task: null, earlier: false },
+      ...{ items: [], requests: [] },
+      messages: people.map((each, index) => ({
+        ...{ role: "person", text: "Hello?", status: "sent", turnId: null, fromBot: null },
+        ...{ file: null, files: [], links: [], checkInId: null, line: null, reactions: [] },
+        ...{ commandId: null, ...at(index), ...each },
+      })),
+      turns: people.map(({ id }, index) => ({
+        ...{ id: `t-${id}`, messageId: id, status: "finished", canSteer: false, handed: true },
+        ...{ stopRequested: false, startedAt: index, endedAt: index, failureKind: null },
+        ...{ failureMessage: null, resetsAt: null, stopReason: null, ...at(index) },
+      })),
+    });
+    const transcript = transcriptOf("t1", record, 5);
+    expect(transcript.runs.map((run) => unansweredMessage(run, transcript))).toEqual([
+      null,
+      null,
+      "m3",
+    ]);
+    expect(transcript.items.map((each) => [each.writerUnknown, each.broughtOver])).toEqual([
+      [true, true],
+      [undefined, true],
+      [undefined, undefined],
+    ]);
   });
 
   it("keeps where a steer came into its turn, and forgets it once the steer gets a turn of its own", () => {
@@ -2849,6 +3263,29 @@ describe("a routine's message", () => {
     expect(items.map((item) => item.missedRun)).toEqual(
       events.map(() => expect.objectContaining({ name: "A_B", wallAt })),
     );
+  });
+
+  it("#5276: a run its bot's plan was used up for carries that plan, and one without it keeps its words", () => {
+    const text = "“A_B” didn't run: Codex was used up.";
+    const row = { role: "system", checkInId: "c1", status: "whole", text };
+    const fields = { name: "A_B", dueAt: 5, timeZone: "UTC", wallAt: 5 };
+    const plan = { id: "codex", name: "Codex", until: 9 };
+    const kind = "routine-plan-out";
+    const missed = [
+      { ...fields, kind, plan },
+      { ...fields, kind },
+      { ...fields, kind: "routine-later-kind", plan },
+    ];
+    const events = missed.map((missedRun, i) =>
+      event("message.sent", { ...row, messageId: `s${i}`, ordinal: i + 1, missedRun }),
+    );
+    const items = transcriptOf("t1", applyEvents(empty, events), 5).items;
+    expect(items.map((item) => item.missedRun)).toEqual([
+      { ...fields, kind, routineId: "c1", plan },
+      undefined,
+      undefined,
+    ]);
+    expect(items[1]?.blocks).toEqual([{ kind: "text", text }]);
   });
 
   it("#3612: a missed run uses its recorded fields alone and an older row keeps its words", () => {

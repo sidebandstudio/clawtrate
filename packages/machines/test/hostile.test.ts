@@ -105,18 +105,20 @@ describe("the second half's commands and results", () => {
           fixtures.PAIR,
           fixtures.TUNNEL_OFF,
           fixtures.UNINSTALL,
+          fixtures.UPDATE,
+          fixtures.UPDATE_NOW,
           fixtures.REMOVE,
         ].map((command) => [command, answers]),
       ),
       forward: "held",
     };
-    const looked = { ...fixtures.LINUX, engine: { version: `1.0.0-${MARK}`, running: true } };
     const transport = fakeTransport(table);
     const results = [
       await install(transport, NAME, fixtures.LINUX, fixtures.PKG),
       await keepRunning(transport, NAME, fixtures.LINUX),
       await connect(transport, NAME),
-      await update(transport, NAME, looked, fixtures.PKG),
+      await update(transport, NAME, { now: true }),
+      await update(transport, NAME, { now: false }),
       await remove(transport, NAME),
     ];
     expect(JSON.stringify(results)).not.toContain(MARK);

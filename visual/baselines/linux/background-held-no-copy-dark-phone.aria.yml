@@ -1,0 +1,19 @@
+- status
+- navigation "Bots":
+  - text: Clawtrate
+  - button "Search"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - status:
+    - heading "Your bots on this Mac couldn't finish updating" [level=2]
+    - paragraph: Your data couldn't be backed up first, so nothing was changed. You can go back to version 1.4.0. To try the update again, make room on this Mac, then restart it.
+  - button "Go back to 1.4.0"
+  - button "Open without them"
+  - button "Routines"
+  - button "This Mac, not connected."
+  - button "Settings"
+- status

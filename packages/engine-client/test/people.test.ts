@@ -1,0 +1,190 @@
+// The people of a shared engine as an app reads and changes them (#3617), against a real engine in
+// this process: nothing of them in any build, and with them on who is listed, what each may be
+// asked for, and the engine's own words for what it refuses. Every person is a stand-in.
+import type { UnclaimedRoutine } from "@clawtrate/core";
+import { PEOPLE } from "@clawtrate/engine/people";
+import { expect, it, onTestFinished } from "vitest";
+import { DEVICE_SESSION_ENDED, RETRY_FIRST_MS } from "../src/index.ts";
+import { bot, connected, engine, peer, until, type Peer } from "./engine.ts";
+
+const listed = async (app: Peer) => {
+  const read = await app.apply({ type: "listPeople" });
+  if (read.kind !== "listed") throw new Error("The people weren't read.");
+  return read;
+};
+
+it("#3617: no build shows the people of a shared engine, and the engine lists none", async () => {
+  expect(PEOPLE).toBe(false);
+  const served = await engine([]);
+  // An app that would show them has none to show from an engine without them.
+  for (const app of [await peer(served.address), await peer(served.address, { people: true })]) {
+    await connected(app.client);
+    expect(app.client.state).not.toHaveProperty("people");
+    expect(await app.apply({ type: "listPeople" })).toEqual({ kind: "failed" });
+  }
+  // And this version of the app shows none from an engine that has them.
+  const shared = await engine([], { people: true });
+  const owner = await peer(shared.address);
+  await connected(owner.client);
+  expect(owner.client.state).not.toHaveProperty("people");
+});
+
+it("#3617: the owner reads who is here, gives a role, and removes someone, each told to the page at once", async () => {
+  const shared = await engine([], { people: true });
+  const owner = await peer(shared.address, { people: true });
+  const version = () => owner.client.state.people;
+  await until(owner.client, (state) => state.people !== undefined);
+  expect(await listed(owner)).toEqual({
+    kind: "listed",
+    people: [{ owner: true, role: "owner", you: true, addsDevice: true, devices: [] }],
+    invites: [],
+    may: { invites: ["owner", "manager", "member"], change: true },
+  });
+  expect(await owner.apply({ type: "setOwnerName", name: "Robin" })).toEqual({ kind: "done" });
+
+  const before = version();
+  const code = (await owner.client.call("person.invite", { name: "Sam", role: "member" })) as {
+    code: string;
+    codeId: string;
+    personId: string;
+    expiresAt: number;
+  };
+  await until(owner.client, (state) => state.people !== before);
+  const { codeId, personId, expiresAt } = code;
+  expect((await listed(owner)).invites).toEqual([
+    { codeId, personId, expiresAt, name: "Sam", role: "member", mine: true },
+  ]);
+
+  // A code taken back is open no more, and there is nothing left of it to take back.
+  const other = (await owner.client.call("person.invite", { name: "Kit", role: "member" })) as {
+    codeId: string;
+  };
+  const cancel = () => owner.apply({ type: "cancelPersonCode", codeId: other.codeId });
+  expect((await listed(owner)).invites).toHaveLength(2);
+  const open = version();
+  expect(await cancel()).toEqual({ kind: "done" });
+  await until(owner.client, (state) => state.people !== open);
+  expect((await listed(owner)).invites.map(({ name }) => name)).toEqual(["Sam"]);
+  expect(await cancel()).toEqual({ kind: "refused", reason: "That code isn't open any more." });
+
+  const invited = version();
+  const sam = await peer(shared.address, {
+    pair: { code: code.code, name: "Sam's phone" },
+    people: true,
+  });
+  await until(owner.client, (state) => state.people !== invited);
+  const joined = await listed(owner);
+  expect(joined.invites).toEqual([]);
+  expect(joined.people).toEqual([
+    { name: "Robin", owner: true, role: "owner", you: true, addsDevice: true, devices: [] },
+    {
+      id: personId,
+      name: "Sam",
+      role: "member",
+      addsDevice: true,
+      devices: [{ id: expect.any(String), name: "Sam's phone" }],
+    },
+  ]);
+  // A Member's app has no list, and no change of theirs is taken.
+  await connected(sam.client);
+  expect(sam.client.state).not.toHaveProperty("people");
+  expect(await sam.apply({ type: "listPeople" })).toEqual({ kind: "failed" });
+  expect(await sam.apply({ type: "removePerson", personId })).toMatchObject({ kind: "refused" });
+
+  expect(await owner.apply({ type: "setPersonRole", personId, role: "manager" })).toEqual({
+    kind: "done",
+  });
+  // Their device connects again, and is told what it may do now.
+  await until(sam.client, (state) => state.connection.status === "reconnecting");
+  sam.clock.advance(RETRY_FIRST_MS);
+  await until(sam.client, (state) => state.people !== undefined);
+  // A Manager reads the same people, with nothing of theirs to change, Members alone to invite and
+  // a device to add for themselves.
+  const theirs = await listed(sam);
+  expect(theirs).toMatchObject({
+    people: [{ name: "Robin" }, { name: "Sam", you: true, role: "manager" }],
+    may: { invites: ["member"], change: false },
+  });
+  expect(theirs.people.map(({ addsDevice }) => addsDevice)).toEqual([undefined, true]);
+
+  expect(await owner.apply({ type: "removePerson", personId })).toEqual({ kind: "done" });
+  expect((await listed(owner)).people).toHaveLength(1);
+  // A refusal comes in the engine's own words.
+  expect(await owner.apply({ type: "setPersonRole", personId, role: "member" })).toEqual({
+    kind: "refused",
+    reason: expect.stringMatching(/\.$/),
+  });
+});
+
+it("#3617: an Owner who is made a Member or removed loses the list with nothing said to have failed", async () => {
+  const shared = await engine([], { people: true });
+  const owner = await peer(shared.address, { people: true });
+  await connected(owner.client);
+  const { code, personId } = (await owner.client.call("person.invite", {
+    name: "Noor",
+    role: "owner",
+  })) as { code: string; personId: string };
+  const noor = await peer(shared.address, { pair: { code, name: "Noor's phone" }, people: true });
+  await until(noor.client, (state) => state.people !== undefined);
+  const seen: unknown[] = [];
+  onTestFinished(noor.client.store.subscribe(() => seen.push(noor.client.state.connection.error)));
+  await owner.apply({ type: "setPersonRole", personId, role: "member" });
+  await until(noor.client, (state) => state.connection.status === "reconnecting");
+  noor.clock.advance(RETRY_FIRST_MS);
+  await until(noor.client, (state) => state.connection.status === "connected" && !state.people);
+  expect(noor.client.state).not.toHaveProperty("people");
+  expect(seen.filter(Boolean)).toEqual([]);
+  await owner.apply({ type: "removePerson", personId });
+  await until(noor.client, (state) => state.connection.status !== "connected");
+  // Their device is told that it is let in no more, and nothing before that.
+  expect(new Set(seen.filter(Boolean))).toEqual(
+    new Set([expect.objectContaining({ code: DEVICE_SESSION_ENDED })]),
+  );
+});
+
+it("#3617: a routine that is nobody's is listed for the owner to take as theirs, and leaves the list once taken", async () => {
+  const shared = await engine([], { people: true });
+  const owner = await peer(shared.address, { people: true });
+  await until(owner.client, (state) => state.people !== undefined);
+  const botId = await bot(owner);
+  const make = (app: Peer, name: string) =>
+    app.client.command("checkin.create", {
+      botId,
+      name,
+      text: "Look at the garden beds.",
+      schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      target: "new-task",
+    });
+  const { code } = (await owner.client.call("device.code.create", {})) as { code: string };
+  const old = await peer(shared.address, { pair: { code, name: "Old phone" }, people: true });
+  await connected(old.client);
+  // One the owner made is theirs already.
+  await make(owner, "Water");
+  await make(old, "Digest");
+  const unclaimed = async (app: Peer) => {
+    const read = await app.apply({ type: "listUnclaimedRoutines" });
+    return read.kind === "listed" ? read.routines : read.kind;
+  };
+  const [digest, ...more] = (await unclaimed(owner)) as UnclaimedRoutine[];
+  expect(more).toEqual([]);
+  expect(digest).toEqual({
+    id: expect.any(String),
+    botId,
+    name: "Digest",
+    schedule: expect.objectContaining({ kind: "every", everyMs: 3_600_000 }),
+    mark: expect.any(String),
+  });
+  // To anyone but the owner the engine says of none that it is nobody's, and gives them none.
+  expect(await unclaimed(old)).toEqual([]);
+  const claim = (mark: string) => ({ type: "claimRoutine", routineId: digest!.id, mark }) as const;
+  expect(await old.apply(claim(digest!.mark))).toMatchObject({ kind: "refused" });
+  // Changed since it was listed: it is taken only as the list has it now.
+  await old.client.command("checkin.update", { checkInId: digest!.id, text: "Look at the pond." });
+  expect(await owner.apply(claim(digest!.mark))).toEqual({
+    kind: "refused",
+    reason: "the routine has changed since.",
+  });
+  const [now] = (await unclaimed(owner)) as UnclaimedRoutine[];
+  expect(await owner.apply(claim(now!.mark))).toEqual({ kind: "done" });
+  expect(await unclaimed(owner)).toEqual([]);
+});

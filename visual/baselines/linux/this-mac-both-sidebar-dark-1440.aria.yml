@@ -13,7 +13,7 @@
       - list "Bot list":
         - listitem:
           - button "Otto's chats, This Mac, while Clawtrate is open" [expanded]
-          - button "Otto, working, 14 tasks, unread, home server operations, This Mac, while Clawtrate is open": Otto home server operations This Mac, while Clawtrate is open
+          - button "Otto, working, 14 tasks, unread, home server operations, This Mac, while Clawtrate is open": Otto home server operations This Mac while Clawtrate is open
           - button "New task with Otto, This Mac, while Clawtrate is open"
           - list "Otto's tasks, This Mac, while Clawtrate is open":
             - listitem:

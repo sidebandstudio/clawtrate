@@ -1,0 +1,29 @@
+- status
+- region "homelab Your bots":
+  - button "Back to Computers": Computers
+  - heading "homelab Your bots" [level=3]
+  - text: Connected · over SSH
+  - button "Bring your bots over None found on homelab yet"
+  - heading "Phones and other computers" [level=4]
+  - text: Connect a phone or computer Makes a setup code for homelab.
+  - button "Make a code"
+  - region "Paired devices":
+    - heading "Paired devices" [level=4]
+    - paragraph: Remove any you don't know.
+    - text: MacBook ProThis device Connected · Joined Oct 7, 6:40 PM
+    - button "Rename MacBook Pro": Rename
+    - text: Phone Yours · Connected · Joined Nov 14, 5:40 PM
+    - 'button "Not mine: Phone"': Not mine
+    - button "Rename Phone": Rename
+    - button "Remove Phone": Remove
+    - text: iPad Yours · Last seen Wed, Nov 11 5:40 PM · Joined Nov 4, 5:40 PM
+    - 'button "Not mine: iPad"': Not mine
+    - button "Rename iPad": Rename
+    - button "Remove iPad": Remove
+    - text: iPhone Last seen yesterday 5:40 PM · Joined Oct 17, 6:40 PM
+    - button "Rename iPhone": Rename
+    - button "Remove iPhone": Remove
+  - button "Details"
+  - button "Remove Clawtrate from homelab…"
+  - status
+- status

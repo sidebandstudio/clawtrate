@@ -1,7 +1,8 @@
-// The reading view's one bar (a handed-over file in the whole window): the chat's title pill in the
-// middle, the creature, the bot's name and the file's title, which opens the file's facts, Show in
-// chat and the steps to the previous and next file; and at the right only what acts on the file:
-// the page count, Find, the zoom, Download and Close. Its words are not text to select (rule 7).
+// The reading view's one bar (an open file in the whole window): the chat's title pill in the
+// middle, the creature, the bot's name and the file's title, which for a file handed over opens its
+// facts, Show in chat and the steps to the previous and next file; and at the right only what acts
+// on the file: the page count, Find, the zoom, Download and Close. Its words are not text to select
+// (rule 7).
 
 import { useRef, useState, type ReactNode } from "react";
 import { CloseIcon } from "../icons.tsx";
@@ -65,9 +66,7 @@ export function ReadingBar({
   creature,
   bot,
   title,
-  facts,
-  onShowInChat,
-  steps,
+  pill,
   slot,
   find,
   zoom,
@@ -79,11 +78,14 @@ export function ReadingBar({
   bot: string;
   /** The file's title, as the reader names it. */
   title: string;
-  /** What the reader's "i" says of the file: its rows, label and value. */
-  facts: ReadonlyArray<[string, string]>;
-  onShowInChat: () => void;
-  /** Where the file stands among the task's files, and the step; none with a single file. */
-  steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+  /** What the title opens; null for a file no message handed over, whose title opens nothing. */
+  pill: {
+    /** What the reader's "i" says of the file: its rows, label and value. */
+    facts: ReadonlyArray<[string, string]>;
+    onShowInChat: () => void;
+    /** Where the file stands among the task's files, and the step; none with a single file. */
+    steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+  } | null;
   /** Where the viewer puts its page count (a kind with pages). */
   slot: ((node: HTMLElement | null) => void) | null;
   find: ReactNode;
@@ -91,64 +93,18 @@ export function ReadingBar({
   download: ReactNode;
   onClose: () => void;
 }) {
-  const pill = useRef<HTMLButtonElement>(null);
-  /** The pill, while its menu is open: where the menu hangs, and the trigger it leaves to. */
-  const [menu, setMenu] = useState<HTMLElement | null>(null);
-  const entries = pillMenu({
-    title,
-    facts,
-    onShowInChat: () => {
-      setMenu(null);
-      onShowInChat();
-    },
-    steps: steps && {
-      place: steps.place,
-      onStep: (step) => {
-        setMenu(null);
-        steps.onStep(step);
-      },
-    },
-  });
   const left = slot !== null || find !== null;
   return (
     <div className="reading-bar" data-testid="reading-bar">
       <div className="reading-pill">
-        <button
-          type="button"
-          ref={pill}
-          className="title-pill"
-          aria-haspopup="menu"
-          aria-expanded={menu !== null}
-          aria-label={`${bot}, ${title}`}
-          title={title}
-          onClick={(event) => {
-            const trigger = event.currentTarget;
-            setMenu((open) => (open ? null : trigger));
-          }}
-          data-testid="reading-pill"
-        >
-          {creature}
-          <bdi className="title-pill-name">{bot}</bdi>
-          <span className="title-pill-task">{title}</span>
-        </button>
-        {menu && (
-          <Menu
-            label={title}
-            entries={entries}
-            onClose={(refocus) => {
-              setMenu(null);
-              if (refocus) pill.current?.focus();
-            }}
-            trigger={menu}
-            className="b-menu reading-menu"
-            fitWindow
-            style={{
-              position: "fixed",
-              left: Math.max(8, rectOf(menu).left + rectOf(menu).width / 2 - 140),
-              top: rectOf(menu).bottom + 6,
-              width: 280,
-            }}
-          />
+        {pill ? (
+          <TitlePill creature={creature} bot={bot} title={title} {...pill} />
+        ) : (
+          <div className="title-pill" title={title} data-testid="reading-pill">
+            {creature}
+            <bdi className="title-pill-name">{bot}</bdi>
+            <span className="title-pill-task">{title}</span>
+          </div>
         )}
       </div>
       <div className="reading-tools">
@@ -174,6 +130,83 @@ export function ReadingBar({
         </button>
       </div>
     </div>
+  );
+}
+
+/** A handed-over file's title: it opens the file's facts and what goes from it. */
+function TitlePill({
+  creature,
+  bot,
+  title,
+  facts,
+  onShowInChat,
+  steps,
+}: {
+  creature: ReactNode;
+  bot: string;
+  title: string;
+  facts: ReadonlyArray<[string, string]>;
+  onShowInChat: () => void;
+  steps: { place: ReaderPlace; onStep: (step: Step) => void } | null;
+}) {
+  const pill = useRef<HTMLButtonElement>(null);
+  /** The pill, while its menu is open: where the menu hangs, and the trigger it leaves to. */
+  const [menu, setMenu] = useState<HTMLElement | null>(null);
+  const entries = pillMenu({
+    title,
+    facts,
+    onShowInChat: () => {
+      setMenu(null);
+      onShowInChat();
+    },
+    steps: steps && {
+      place: steps.place,
+      onStep: (step) => {
+        setMenu(null);
+        steps.onStep(step);
+      },
+    },
+  });
+  return (
+    <>
+      <button
+        type="button"
+        ref={pill}
+        className="title-pill"
+        aria-haspopup="menu"
+        aria-expanded={menu !== null}
+        aria-label={`${bot}, ${title}`}
+        title={title}
+        onClick={(event) => {
+          const trigger = event.currentTarget;
+          setMenu((open) => (open ? null : trigger));
+        }}
+        data-testid="reading-pill"
+      >
+        {creature}
+        <bdi className="title-pill-name">{bot}</bdi>
+        <span className="title-pill-task">{title}</span>
+      </button>
+      {menu && (
+        <Menu
+          label={title}
+          entries={entries}
+          onClose={(refocus) => {
+            setMenu(null);
+            if (refocus) pill.current?.focus();
+          }}
+          trigger={menu}
+          className="b-menu reading-menu"
+          fitWindow
+          style={{
+            position: "fixed",
+            left: Math.max(8, rectOf(menu).left + rectOf(menu).width / 2 - 140),
+            top: rectOf(menu).bottom + 6,
+            width: 280,
+          }}
+        />
+      )}
+    </>
   );
 }
 

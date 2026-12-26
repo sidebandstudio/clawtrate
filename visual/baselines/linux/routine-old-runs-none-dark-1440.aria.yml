@@ -1,0 +1,91 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - button "Fold all bots"
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - list "Bot list":
+        - listitem:
+          - button "Otto's chats" [expanded]
+          - button "Otto, working, 14 tasks, unread, home server operations": Otto home server operations
+          - button "New task with Otto"
+          - list "Otto's tasks":
+            - listitem:
+              - button "Main"
+            - listitem:
+              - button "Rotate the logs on every machine in the rack before the disks fill up again, working": Rotate the logs on every machine in the rack before the disks fill up again
+              - button "Settle Rotate the logs on every machine in the rack before the disks fill up again" [disabled]
+            - listitem:
+              - button "Disk almost full on the media box"
+              - button "Settle Disk almost full on the media box"
+            - listitem:
+              - button "Weekly backup check, unread": Weekly backup check
+              - button "Settle Weekly backup check"
+            - listitem:
+              - button "Show 12 more"
+            - listitem:
+              - button "Settled"
+        - listitem:
+          - button "Juniper's chats"
+          - button "Juniper, 3 tasks, unread, research": Juniper research
+          - button "New task with Juniper"
+        - listitem:
+          - button "Marlow's chats"
+          - button "Marlow, editing": Marlow editing
+          - button "New task with Marlow"
+        - listitem:
+          - button "Pip's chats"
+          - button "Pip, a run failed, 4 tasks, unread, planning": Pip planning
+          - button "New task with Pip"
+        - listitem:
+          - button "Quartermaster of the Family Calendar and Errands's chats"
+          - button "Quartermaster of the Family Calendar and Errands, 2 tasks, household logistics": Quartermaster of the Family Calendar and Errands
+          - button "New task with Quartermaster of the Family Calendar and Errands"
+    - listitem:
+      - button "Show all 5 bots": All 5 bots
+  - status
+  - button "Routines"
+  - button "This Mac, running."
+  - button "Settings"
+- separator "Sidebar width"
+- main "Routines":
+  - button "Back to routines"
+  - heading "Morning digest" [level=1]
+  - paragraph: Marlow
+  - button "Run now"
+  - button "Pause"
+  - button "Edit"
+  - button "More"
+  - status: Runs weekdays at 8:00 AM, New York.
+  - heading "Instruction" [level=3]
+  - paragraph: Summarise the notes I added yesterday, and list anything I need to answer today.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Weekdays at 8:00 AM
+  - term: Time zone
+  - definition: New York
+  - term: Next run
+  - definition: Tomorrow, Tue Nov 17, 8:00 AM New York time
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - list "Runs":
+      - listitem:
+        - button "today 8:00 AM, Done": Today 8:00 AM Done
+      - listitem:
+        - button "yesterday 4:40 AM, Done": Yesterday 4:40 AM Done
+      - listitem:
+        - 'button "Nov 14 8:00 AM, Failed: That bot is not ready."': "Nov 14 8:00 AM Failed: That bot is not ready."
+      - listitem:
+        - 'button "Nov 13 8:00 AM, Skipped: Its last run has not finished."': "Nov 13 8:00 AM Skipped: Its last run has not finished."
+      - listitem:
+        - button "Nov 12 8:00 AM, Done": Nov 12 8:00 AM Done
+      - listitem:
+        - button "Nov 11 8:00 AM, Done": Nov 11 8:00 AM Done
+  - status
+- status

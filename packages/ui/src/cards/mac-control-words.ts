@@ -5,11 +5,11 @@ import type { ApprovalCard } from "@clawtrate/core";
 
 export const macControlTitle = (bot: string, mac = "this Mac") => `Let ${bot} control ${mac}?`;
 
-export const macControlWords = (bot: string, mac = "this Mac") => ({
+export const macControlWords = (bot: string, mac = "this Mac", kind = "Mac") => ({
   title: macControlTitle(bot, mac),
   line: `${bot} could click and type on it, not only look. It asks before it uses ${mac} again.`,
   /** On a device that may not change a bot's Mac access. */
-  notHere: `Only someone who can change ${bot}'s Mac access can allow this.`,
+  notHere: `Only someone who can change ${bot}'s ${kind} access can allow this.`,
   /** The settled card's line, beside its tag. */
   settled: `Let ${bot} control ${mac}`,
 });

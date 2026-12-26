@@ -20,38 +20,6 @@ export const LIVE_VIEWS: Array<{
     ready: (page) => expect(page.getByTestId("access-bar")).toContainText("Read-only."),
   },
   {
-    scene: "access-asking",
-    rows: "F-456",
-    ready: (page) => expect(page.getByTestId("access-bar")).toContainText("Asking the gateway"),
-  },
-  {
-    scene: "access-requested",
-    rows: "F-456",
-    ready: (page) =>
-      expect(page.getByTestId("access-bar")).toContainText("Waiting for the gateway's owner"),
-  },
-  {
-    scene: "access-denied",
-    rows: "F-456",
-    ready: (page) => expect(page.getByTestId("access-bar")).toContainText("denied"),
-  },
-  {
-    scene: "access-expired",
-    rows: "F-456",
-    ready: (page) => expect(page.getByTestId("access-bar")).toContainText("expired"),
-  },
-  {
-    scene: "access-error",
-    rows: "F-456",
-    ready: (page) =>
-      expect(page.getByTestId("access-bar")).toContainText("Couldn't send the request"),
-  },
-  {
-    scene: "access-granted",
-    rows: "F-456",
-    ready: (page) => expect(page.getByTestId("status-strip")).toContainText("Access granted"),
-  },
-  {
     scene: "steer-no-reply",
     rows: "F-616",
     ready: (page) =>

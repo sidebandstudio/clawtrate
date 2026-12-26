@@ -5,7 +5,8 @@
 import type { Bot, ClawtrateState } from "@clawtrate/core";
 import { engineMachine } from "../../../../packages/ui/src/format.ts";
 import { ENGINE_CONNECT_WORDS } from "../presentation/connect-words.ts";
-import { GATEWAY_APPEARANCE, gatewayState } from "../presentation/gateway-state.ts";
+import { engineRestarting, restartingOn } from "../presentation/engine-update.ts";
+import { GATEWAY_APPEARANCE, stripState } from "../presentation/gateway-state.ts";
 import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
 import { AccessibilityInfo, Pressable, View, type ViewStyle } from "react-native";
 import { S, TOUCH, useTheme } from "../theme/index.ts";
@@ -14,7 +15,7 @@ import { BackIcon, SearchIcon, SettingsIcon } from "./icons.tsx";
 import { TASK_INFO_HINT } from "../presentation/vertical-bar.ts";
 import { useRuntime } from "../runtime.ts";
 import { StatusStrip } from "./Strip.tsx";
-import { Dot, RoundButton, Txt } from "./ui.tsx";
+import { Dot, RoundButton, Txt, type DotTone } from "./ui.tsx";
 
 const HEADER_BAND = 56;
 // Single-line labels can grow within the fixed header band at accessibility sizes.
@@ -68,18 +69,20 @@ export function Top({
 export function settingsButtonLabel(state: ClawtrateState): string {
   // On the engine the button is only "Settings"; its value says how the machine is.
   if (engineMachine(state.connection) !== undefined) return "Settings";
-  const { label } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const { label } = GATEWAY_APPEARANCE[stripState(state.connection)];
   return `Settings. Gateway ${label.toLowerCase()}.`;
 }
 
 /**
  * On the engine, what VoiceOver reads after "Settings": the connection to the machine, in the
- * connection screens' words (no ellipsis in speech). Undefined on a gateway, whose label says it.
+ * connection screens' words (no ellipsis in speech), or the strip's while the engine restarts for
+ * its update. Undefined on a gateway, whose label says it.
  */
 export function settingsButtonValue(state: ClawtrateState): string | undefined {
   const machine = engineMachine(state.connection);
   if (machine === undefined) return undefined;
-  switch (gatewayState(state.connection)) {
+  if (engineRestarting(state)) return restartingOn(machine);
+  switch (stripState(state.connection)) {
     case "connected":
       return `Connected to ${machine}`;
     case "connecting":
@@ -88,6 +91,13 @@ export function settingsButtonValue(state: ClawtrateState): string | undefined {
     default:
       return ENGINE_CONNECT_WORDS.cantReach(machine);
   }
+}
+
+/** The Settings button's dot: the strip's state, and grey as the strip is while the engine restarts. */
+export function settingsDotTone(state: ClawtrateState): DotTone {
+  if (engineRestarting(state)) return "off";
+  const { dot } = GATEWAY_APPEARANCE[stripState(state.connection)];
+  return dot === "disconnected" ? "off" : dot;
 }
 
 /** Home's round Settings button, with the gateway's presence on it as the dot. */
@@ -101,7 +111,7 @@ export function SettingsButton({
   showConnection?: boolean;
 }) {
   const { c, scheme } = useTheme();
-  const { dot } = GATEWAY_APPEARANCE[gatewayState(state.connection)];
+  const dot = settingsDotTone(state);
   return (
     <View>
       <RoundButton
@@ -126,7 +136,7 @@ export function SettingsButton({
             backgroundColor: c.bg,
           }}
         >
-          <Dot tone={dot === "disconnected" ? "off" : dot} />
+          <Dot tone={dot} />
         </View>
       )}
     </View>

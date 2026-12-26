@@ -57,7 +57,7 @@ function standIn() {
 }
 
 /** An engine on `platform` with Ada, whose turns run until they are stopped, its owner and a paired device. */
-async function engineOn(platform: NodeJS.Platform, host: ComputerHost | null) {
+async function engineOn(platform: NodeJS.Platform, host: ComputerHost | null, embedded = false) {
   const opened: OpenSessionInput[] = [];
   const agent = new ScriptedAgent({
     turns: Array.from({ length: 4 }, () => [{ type: "pause", ms: 1 }] as const),
@@ -74,10 +74,10 @@ async function engineOn(platform: NodeJS.Platform, host: ComputerHost | null) {
     agents: new Map([["codex", adapter]]),
     env: {},
     ...(host && { computerHost: host }),
-    control: { platform },
+    ...(!embedded && { control: { platform } }),
     computer: {
       host: "studio",
-      os: platform === "win32" ? "Windows 11" : "macOS 15.6",
+      os: platform === "win32" ? "Windows 11" : platform === "darwin" ? "macOS 15.6" : "Linux",
       arch: "x64",
     },
   });
@@ -157,8 +157,10 @@ async function engineOn(platform: NodeJS.Platform, host: ComputerHost | null) {
 describe("#2880: the engine on a PC words its own sentences for it", () => {
   it("#2880: a Windows engine with a computer host says so in every welcome, and no other engine says it", async () => {
     const windows = await engineOn("win32", standIn());
-    for (const welcome of windows.welcomes)
-      expect(welcome).toMatchObject({ t: "welcome", ownComputer: "windows" });
+    for (const welcome of windows.welcomes) {
+      expect(welcome.t).toBe("welcome");
+      expect(welcome.ownComputer).toBe("windows");
+    }
     for (const [platform, host] of [
       ["win32", null],
       ["darwin", standIn()],
@@ -169,6 +171,17 @@ describe("#2880: the engine on a PC words its own sentences for it", () => {
         expect(welcome).not.toHaveProperty("ownComputer");
       }
     }
+  });
+
+  it("#2880: an embedded Windows engine has no control socket and still needs a host to name a PC", async () => {
+    const embedded = await engineOn("win32", standIn(), true);
+    for (const welcome of embedded.welcomes) {
+      expect(welcome.ownComputer).toBe("windows");
+      expect(welcome).not.toHaveProperty("macComputer");
+    }
+    expect((await embedded.working()).instructions).toContain(WINDOWS_COMPUTER_RULES);
+    const ordinary = await engineOn("win32", null, true);
+    for (const welcome of ordinary.welcomes) expect(welcome).not.toHaveProperty("ownComputer");
   });
 
   it("#2880: a bot on a PC is given the Windows rules, with PowerShell as the fallback, in its session and its tool", async () => {
@@ -190,6 +203,13 @@ describe("#2880: the engine on a PC words its own sentences for it", () => {
       const work = await (await engineOn(platform, host)).working();
       expect(work.instructions).toContain(COMPUTER_RULES);
       expect(work.instructions).not.toContain(WINDOWS_COMPUTER_RULES);
+      if (!host) {
+        const { tools } = await work.mcp.listTools();
+        const names = tools.map(({ name }) => name);
+        expect(names).not.toContain("computer");
+        expect(names).not.toContain("set_mac_level");
+        expect(names).not.toContain("set_mac_access");
+      }
     }
   });
 
@@ -249,7 +269,7 @@ describe("#2880: the words for each computer", () => {
     expect(computerRules()).toBe(COMPUTER_RULES);
     expect(macLevelWords()).toBe(MAC_LEVEL_WORDS);
     expect(computerWords("studio", undefined)).toEqual(computerWords("studio"));
-    // The text on main at 3803c16f24, before this change.
+    // The text on main at 89e3309b1a, before this change.
     expect({
       rules: sha(COMPUTER_RULES),
       tools: sha(TOOLS_RULES),
@@ -261,13 +281,17 @@ describe("#2880: the words for each computer", () => {
     }).toEqual(MAIN_PINS);
   });
 
-  it("#2880: no sentence of the engine on a PC names a Mac, its permissions, folders or scripts", () => {
+  it("#2880: no computer or level instruction on a PC names a Mac, its permissions, folders or scripts", () => {
     expect(WINDOWS_COMPUTER_RULES).not.toMatch(MAC_ONLY);
     expect(WINDOWS_COMPUTER_RULES).toContain(
       "Use PowerShell from the shell only if computer is unavailable or cannot do the job.",
     );
     expect(WINDOWS_COMPUTER_RULES).toContain(
       "Only the person answers a Windows administrator prompt. Never answer one yourself.",
+    );
+    expect(WINDOWS_COMPUTER_RULES).toContain("ask in a routine's run too.");
+    expect(WINDOWS_COMPUTER_RULES).toContain(
+      "If the answer comes later as a new message, look again first, and ask again if anything has changed",
     );
     expect(computerRules("windows")).toBe(WINDOWS_COMPUTER_RULES);
     expect(TOOLS_RULES_WINDOWS).toContain(WINDOWS_COMPUTER_RULES);
@@ -296,11 +320,11 @@ describe("#2880: the words for each computer", () => {
 });
 
 const MAIN_PINS = {
-  rules: "5a2d9e0eb5dbd098",
-  tools: "683e3ca689613409",
-  elsewhere: "5cb84811b4420c8b",
+  rules: "a9aedcf132da7529",
+  tools: "270610b57830fc95",
+  elsewhere: "a4c4d9cf777fc82f",
   level: "f276c5b56f7fa052",
   words: "fa0078da97d1117e",
   unnamed: "4351ca5db53ef7cf",
-  tool: "71288690b26ec622",
+  tool: "bf68188682596cce",
 };

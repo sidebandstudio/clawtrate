@@ -1,6 +1,7 @@
 // What waits for the person from Slack and Discord in the open task (#4187), with its words. The
 // engine gives those only when asked, so they are read as the task opens, after each reconnect, and
-// each time the task list tells of a change; a press reads them again. Kept nowhere but here.
+// each time the task list tells of a change; a press reads them again, and so does a read that tells
+// of more than the list. Kept nowhere but here.
 
 import {
   gatewayStamp,
@@ -11,6 +12,7 @@ import {
   type ServiceWaitCard,
   type ServiceWaitDecision,
   type Task,
+  type TaskServiceWait,
   type Transcript,
 } from "@clawtrate/core";
 import { createContext, useCallback, useEffect, useMemo, useState } from "react";
@@ -42,6 +44,20 @@ export function waitsAfter(
   return [...now, ...left].sort((a, b) => a.seq - b.seq);
 }
 
+/**
+ * Whether a read tells of something waiting, or going out, that the task list doesn't. The list is
+ * about to, or it never will: what is settled at once is gone from it before it was told.
+ */
+export const unlisted = (
+  read: readonly ServiceWaitCard[],
+  listed: readonly TaskServiceWait[],
+): boolean =>
+  read.some(
+    ({ seq, stands }) =>
+      (waitsForAnswer(stands) || stands === "posting") &&
+      !listed.some((each) => each.seq === seq && each.stands === stands),
+  );
+
 /** Without each late message that has its answer under way or given: its run shows that. */
 export const drawnWaits = (
   waits: readonly ShownWait[],
@@ -68,6 +84,8 @@ export const ServiceWaitsContext = createContext<ServiceWaits>(NO_WAITS);
 
 /** A read that failed while something waits is tried again after this long. */
 const RETRY_MS = 5_000;
+/** One that tells of more than the task list does is followed by another after this long. */
+const AGAIN_MS = 2_000;
 
 type Held = { key: string | null; waits: readonly ShownWait[]; answered: ReadonlySet<number> };
 
@@ -102,14 +120,21 @@ export function useServiceWaits(
     }
     let over = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
+    const listed = JSON.parse(told) as TaskServiceWait[];
+    // Something waits, by the list or by the last read.
+    let waits = listed.length > 0;
     const stamp = { ...gatewayStamp({ gatewayId, target }), hello };
     const read = () =>
       void invoke({ type: "readServiceWaits", key, stamp }).then(
         (cards) => {
-          if (!over) take(cards);
+          if (over) return;
+          take(cards);
+          const more = unlisted(cards, listed);
+          waits = more || listed.length > 0;
+          if (more) retry = setTimeout(read, AGAIN_MS);
         },
         () => {
-          if (!over && told !== "[]") retry = setTimeout(read, RETRY_MS);
+          if (!over && waits) retry = setTimeout(read, RETRY_MS);
         },
       );
     read();

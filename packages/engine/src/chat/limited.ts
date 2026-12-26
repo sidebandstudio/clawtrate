@@ -4,6 +4,7 @@
 // go with the message.
 import { join } from "node:path";
 import { guardMarks, mark, quotedName } from "@clawtrate/agents";
+import type { ChatReadOf } from "@clawtrate/core/chat-service";
 import { joinParts, turnParts } from "../bots/index.ts";
 import { readReferenceFile } from "../bots/references.ts";
 import type { EngineRecord } from "../record.ts";
@@ -12,6 +13,7 @@ import { SERVICE_NAMES } from "../turns/speaker.ts";
 import { buildHandoff, type HandoffEntry } from "../turns/handoff.ts";
 import type { Message } from "../types.ts";
 import type { TaskFile } from "../wire/frames.ts";
+import { readGiven, readRule, type ChannelReads } from "./reading.ts";
 
 /** At most this many of the files the person gave the bot, the newest, each whole. */
 export const FILES_MAX = 4;
@@ -72,6 +74,11 @@ export interface LimitedInput {
   instructions: string;
   /** Goes with the message. `ids` are the files that are in it. */
   attached?: { text: string; ids: readonly string[] };
+  /**
+   * What the turn goes on with in a second session, once its bot's whole answer was a line that asks
+   * for the messages of the channel or the thread (`reading.ts`). Only for a message from there.
+   */
+  more?(asks: ChatReadOf, signal: AbortSignal): Promise<LimitedInput>;
 }
 
 /** The bytes of a file on a message. */
@@ -194,6 +201,7 @@ export function limitedInput(
   botsRoot: string,
   turn: LimitedTurn,
   read: ReadFile,
+  channel?: ChannelReads,
 ): LimitedInput {
   const { botId, now, taskId, timeZone } = turn;
   const { files, name, via } = record.view((state) => {
@@ -206,16 +214,37 @@ export function limitedInput(
   });
   const { attached, room } = attachedText(files, (id) => read(taskId, id));
   const from = via === undefined ? "" : `, sent from ${SERVICE_NAMES[via]}`;
-  const instructions = [
+  const known = [
     `You are ${name}, a bot in Clawtrate, working for the person who made you.`,
     joinParts(turnParts(botsRoot, botId, { agentsMd: true, taskId })).trim(),
     ...filesText(record, join(botsRoot, botId), botId, room),
     historyText(record, turn),
-    [when(now, timeZone), `The message you are given is from the person${from}.`, ...RULES].join(
-      "\n",
-    ),
-  ]
-    .filter((part) => part)
-    .join("\n\n");
-  return { instructions, ...(attached && { attached }) };
+  ].filter((part) => part);
+  const told = (...more: string[]): string =>
+    [
+      ...known,
+      [
+        when(now, timeZone),
+        `The message you are given is from the person${from}.`,
+        ...RULES,
+        ...more,
+      ].join("\n"),
+    ].join("\n\n");
+  const there = channel?.from(turn.id);
+  if (channel === undefined || there === undefined)
+    return { instructions: told(), ...(attached && { attached }) };
+  return {
+    instructions: told(readRule(there)),
+    ...(attached && { attached }),
+    async more(asks, signal) {
+      const { rule, text } = readGiven(await channel.read(turn.id, asks, signal), timeZone);
+      const texts = [attached?.text, text].filter((part) => part !== undefined);
+      return {
+        instructions: told(rule),
+        ...(texts.length > 0 && {
+          attached: { text: texts.join("\n\n"), ids: attached?.ids ?? [] },
+        }),
+      };
+    },
+  };
 }

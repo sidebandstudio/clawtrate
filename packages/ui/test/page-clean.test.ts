@@ -17,7 +17,7 @@ describe("a page's styles, cleaned", () => {
       clean(
         `@import url(https://outside.example/a.css); p { background: url('https://outside.example/b.png') } i { background: URL( "data:image/png;base64,AA==" ) }`,
       ).out,
-    ).toBe(` p { background: none } i { background: URL( "data:image/png;base64,AA==" ) }`);
+    ).toBe(`  p { background: none } i { background: URL( "data:image/png;base64,AA==" ) }`);
     const paint = "path { fill: url(#sun); clip-path: url('#ridge') }";
     expect(clean(paint).out).toBe(paint);
     expect(clean("a { b: url(relative.png) }").out).toBe("a { b: none }");
@@ -25,6 +25,35 @@ describe("a page's styles, cleaned", () => {
     expect(clean("a { b: url(https://outside.example/c.png; } p { color: red }").out).toBe(
       "a { b: none",
     );
+  });
+
+  it("#1417: an import or an address named in a comment leaves the rules after it, and nothing outside comes through", () => {
+    const rules = " p { color: red } i { color: blue }";
+    expect(clean(`/* was: @import "a.css" */${rules}`).out).toBe(`/* was:  */${rules}`);
+    expect(clean(`/* @import "a.css"; then more */${rules}`).out).toBe(`/*   then more */${rules}`);
+    expect(clean(`/* url(a.png */${rules}`).out).toBe(`/* none*/${rules}`);
+    expect(clean(`/*/ @import x */${rules}`).out).toBe(`/*/  */${rules}`);
+    // After the comment, and where its marks are a string's, both are taken out as ever.
+    for (const css of [
+      `/* a */ @import "https://outside.example/a.css"; p { color: red }`,
+      `/* a */ p { background: url(https://outside.example/a.png) }`,
+      `p { content: "/*" } @import "https://outside.example/a.css"; i { content: "*/" }`,
+      `p { content: "/*"; background: url(https://outside.example/*/a.png) }`,
+      `p { background: url(/*https://outside.example/a.png*/) }`,
+    ])
+      expect(clean(css).out).not.toMatch(/@import|url\(|outside/);
+  });
+
+  it("an import is taken out of a page's styles wherever it stands", () => {
+    for (const css of [
+      `@im@import x;port "https://outside.example/a.css"; p { color: red }`,
+      `@@import x;import "https://outside.example/a.css"; p { color: red }`,
+      `@im/* */@import x;port "https://outside.example/a.css"; p { color: red }`,
+    ]) {
+      const { out } = clean(css);
+      expect(out).not.toMatch(/@import/i);
+      expect(out).toContain("p { color: red }");
+    }
   });
 
   it("look at each character of a malformed style of the size limit once", () => {
@@ -36,6 +65,8 @@ describe("a page's styles, cleaned", () => {
       "url(x)".repeat(Math.floor(size / 6)),
       // Imports with no end.
       "@import ".repeat(Math.floor(size / 8)),
+      // Comments that open and never close, and an import in each.
+      "/*@import ".repeat(Math.floor(size / 10)),
       // Words that start like an address and aren't one.
       "ur".repeat(size / 2),
     ]) {

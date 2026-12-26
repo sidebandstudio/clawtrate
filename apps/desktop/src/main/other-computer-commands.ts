@@ -11,7 +11,7 @@ import {
   NEWER_LINK,
   parseEngineLink,
 } from "@clawtrate/engine-client";
-import { isOnItself, type OtherComputerRuntime } from "../host/other-computer.ts";
+import { isOnItself, pinOn, type OtherComputerRuntime } from "../host/other-computer.ts";
 
 export type OtherComputerCommand = Extract<
   BridgeCommand,
@@ -25,7 +25,8 @@ export type OtherComputerCommand = Extract<
       | "otherComputerUse"
       | "otherComputerForget"
       | "otherComputerRename"
-      | "otherComputerPhoneCode";
+      | "otherComputerPhoneCode"
+      | "otherComputerLocalNetwork";
   }
 >;
 
@@ -44,11 +45,19 @@ const nameOf = (text: string) => {
 export function givenSetupLink(text: string): string | null {
   if (isNewerLink(text)) return NEWER_LINK;
   const link = isEngineLink(text) ? parseEngineLink(text) : null;
-  // The key goes along where it is what says which computer the link is for.
+  // The key goes along where it is what says which computer the link is for, and the pin of a code
+  // for the same Wi-Fi, without which nothing is said there.
   return link === null
     ? null
-    : engineLink(link.host, link.code, undefined, isOnItself(link) ? link.key : undefined);
+    : engineLink(link.host, link.code, pinOn(link), isOnItself(link) ? link.key : undefined);
 }
+
+/**
+ * Local Network in System Settings › Privacy & Security. A macOS that doesn't know the page's name
+ * opens Privacy & Security, where it is listed.
+ */
+export const LOCAL_NETWORK_SETTINGS =
+  "x-apple.systempreferences:com.apple.preference.security?Privacy_LocalNetwork";
 
 export const isOtherComputerCommand = (command: BridgeCommand): command is OtherComputerCommand =>
   command.type.startsWith("otherComputer") ||
@@ -60,6 +69,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
   command: C,
   computers: OtherComputerRuntime | null,
   caller: () => boolean,
+  /** On a Mac: opens an address of System Settings. */
+  openSettings?: (url: string) => Promise<void>,
 ): Promise<BridgeResultFor<C>> {
   type Answer = BridgeResultFor<C>;
   // Refused, as a value of the command's own kind.
@@ -94,6 +105,8 @@ export async function answerOtherComputerCommand<C extends OtherComputerCommand>
         return (await computers.forget(command.homeId)) as Answer;
       case "otherComputerRename":
         return (await computers.rename(command.homeId, command.name)) as Answer;
+      case "otherComputerLocalNetwork":
+        return (await openSettings?.(LOCAL_NETWORK_SETTINGS)) as Answer;
       default:
         return (await computers.phoneCode(command.retry === true)) as Answer;
     }

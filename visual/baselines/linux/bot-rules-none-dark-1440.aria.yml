@@ -142,10 +142,7 @@
     - paragraph: Clawtrate stops Otto from doing these, whatever its instructions say. A blocked call shows in the chat.
     - paragraph: Instructions only ask. Rules are enforced.
     - heading "Add a rule" [level=4]
-    - combobox "Rule to add":
-      - option "Choose…" [selected]
-      - option "Can't run programs on this computer — Blocks commands and scripts."
-      - option "Can't browse the web — Blocks web searches, opening pages and its other tools that go online."
+    - 'button "Rule to add: Choose…"': Choose…
     - button "Add" [disabled]
     - paragraph: Otto's tool servers show here after its next run.
     - heading "Only these files" [level=4]

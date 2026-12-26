@@ -1,7 +1,9 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
 import { broughtByCalls, broughtByYes } from "../chat/tables.ts";
+import { passGoogleRead } from "../connections/google-models.ts";
 import { localPerson } from "../connections/record.ts";
 import { callOf } from "../calls/record.ts";
 import { ITEM_CHANGES_MAX, recordChanges } from "./changes.ts";
@@ -32,6 +34,7 @@ import { keepRunUse } from "./use.ts";
 import { T3_CALL_OF_ITEM, toT3Call } from "../t3code/record.ts";
 import {
   recoveryOf,
+  serviceOfCall,
   type ReferenceRead,
   type RequestAction,
   type TargetEnd,
@@ -98,14 +101,14 @@ const TARGET_END = `CASE WHEN h.tool <> 'message_bot' OR t.id IS NULL THEN NULL
  * The items' rows as `toItem` reads them, each a call that started a task with that task's first
  * turn, as the handoff made by this very turn's call bound it.
  */
-export const ITEMS = `SELECT items.*, (SELECT json_object(
+export const ITEMS = `SELECT items.*, CASE WHEN items.started_task_id IS NULL THEN NULL ELSE (SELECT json_object(
     'turnId', h.turn_id, 'botId', CASE WHEN h.tool = 'message_bot' THEN h.bot_id END,
     'state', CASE WHEN t.id IS NULL THEN 'gone' WHEN t.archived_at IS NOT NULL THEN 'archived' ELSE 'open' END,
     'end', ${TARGET_END},
     'files', json((SELECT m.files_json FROM turns r JOIN messages m ON m.id = r.message_id
       WHERE r.id = h.turn_id AND h.tool = 'message_bot')))
     FROM handoffs h LEFT JOIN tasks t ON t.id = h.task_id
-    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id)
+    WHERE h.task_id = items.started_task_id AND h.source_turn_id = items.turn_id) END
   AS handoff,
   CASE WHEN items.started_task_id IS NULL THEN NULL
     WHEN EXISTS (SELECT 1 FROM handoffs h WHERE h.task_id = items.started_task_id
@@ -153,6 +156,10 @@ function recoveryOfRow(row: Row): { recovery?: TurnRecovery } {
   return recovery === undefined ? {} : { recovery };
 }
 
+/** Why a retry in `state` was cancelled, from its row's `why`: null on one that wasn't. */
+export const whyOf = (state: unknown, why: unknown): RetryWhy | null =>
+  why == null ? (state === "cancelled" ? "missed" : null) : (String(why) as RetryWhy);
+
 /** A row's retry, without the parts it does not have. */
 function retryOfRow(row: Row): { retry?: TurnRetry } {
   if (row.retry_json == null) return {};
@@ -160,15 +167,16 @@ function retryOfRow(row: Row): { retry?: TurnRetry } {
     at: number;
     subscriptionId: string;
     state: TurnRetry["state"];
-    why: RetryWhy | null;
+    why: string | null;
     retryTurnId: string | null;
   };
+  const why = whyOf(kept.state, kept.why);
   return {
     retry: {
       at: kept.at,
       subscriptionId: kept.subscriptionId,
       state: kept.state,
-      ...(kept.why === null ? {} : { why: kept.why }),
+      ...(why === null ? {} : { why }),
       ...(kept.retryTurnId === null ? {} : { retryTurnId: kept.retryTurnId }),
     },
   };
@@ -222,6 +230,18 @@ const askedOfRow = (row: Row): Asked =>
         : ((JSON.parse(String(row.handoff)) as { files: TaskFile[] | null }).files ?? []),
   });
 
+/** What a row's call used of a connected service: the one rule the live event uses. */
+function serviceOfRow(row: Row): Pick<WorkItem, "service"> {
+  const service = serviceOfCall({
+    id: row.id,
+    kind: row.kind,
+    title: row.title,
+    engineTool: row.engine_tool,
+    input: () => keptInput(row.input_json),
+  });
+  return service === undefined ? {} : { service };
+}
+
 /**
  * items.engine_existed: 1 when the call found its item already there, this when it was refused. A
  * refused call has no title: its engine_title is its `refusedFiles` as JSON, when it has one.
@@ -243,10 +263,12 @@ export const toItem = (row: Row): WorkItem => ({
   ...askedOfRow(row),
   ...(row.started_at == null ? {} : { startedAt: Number(row.started_at) }),
   ...(row.ended_at == null ? {} : { endedAt: Number(row.ended_at) }),
-  ...(row.changes_json == null
+  // A command's are what its program says of it, for `checkins/unread.ts` alone.
+  ...(row.changes_json == null || row.kind === "command"
     ? {}
     : { changes: JSON.parse(String(row.changes_json)) as TaskChange[] }),
   ...(row.engine_tool == null ? {} : { engineTool: String(row.engine_tool) }),
+  ...serviceOfRow(row),
   ...(row.engine_tool == null || row.engine_title == null
     ? {}
     : row.engine_existed === REFUSED
@@ -279,7 +301,7 @@ export const toRequest = (row: Row): AgentRequest => ({
 /**
  * What a request keeps beside its words, in `action_json`: its action, and the whole text its
  * words cut (`text`, `textCut`), which only an approval with no action has, `ownerOnly`,
- * `stopAsking` and the files a yes would send.
+ * `accountsClosed`, `stopAsking` and the files a yes would send.
  */
 function keptDetails(
   json: unknown,
@@ -289,7 +311,10 @@ function keptDetails(
   | "text"
   | "textCut"
   | "ownerOnly"
+  | "accountsClosed"
+  | "address"
   | "ruleAsked"
+  | "secret"
   | "unanswered"
   | "byOwner"
   | "t3Code"
@@ -298,14 +323,17 @@ function keptDetails(
 > {
   if (json == null) return {};
   const kept = JSON.parse(String(json)) as Record<string, unknown>;
-  const { text, textCut, ownerOnly, ruleAsked, unanswered, byOwner, ...more } = kept;
-  const { t3Code, stopAsking, files, ...action } = more;
+  const { text, textCut, ownerOnly, accountsClosed, address, ruleAsked, secret, ...more } = kept;
+  const { unanswered, byOwner, t3Code, stopAsking, files, ...action } = more;
   return {
     ...("kind" in action ? { action: action as unknown as RequestAction } : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut: true as const } : {}),
     ...(ownerOnly === true ? { ownerOnly: true as const } : {}),
+    ...(accountsClosed === true ? { accountsClosed: true as const } : {}),
+    ...(typeof address === "string" ? { address } : {}),
     ...(ruleAsked === true ? { ruleAsked: true as const } : {}),
+    ...(secret === true ? { secret: true as const } : {}),
     ...(unanswered === true ? { unanswered: true as const } : {}),
     ...(byOwner === true ? { byOwner: true as const } : {}),
     ...(t3Code === "send" || t3Code === "start" ? { t3Code } : {}),
@@ -318,15 +346,19 @@ function keptDetails(
 function detailsJson(payload: Record<string, unknown>): string | null {
   const { action, text, textCut, ownerOnly, ruleAsked, byOwner, t3Code, stopAsking, files } =
     payload;
+  const { address } = payload;
   const kept = {
     ...(typeof action === "object" && action !== null ? action : {}),
     ...(typeof text === "string" ? { text } : {}),
     ...(textCut === true ? { textCut } : {}),
     ...(ownerOnly === true ? { ownerOnly } : {}),
     ...(byOwner === true ? { byOwner } : {}),
-    // The engine's own marks: never from an action, which an agent's program words.
+    // The engine's own: never from an action, which an agent's program words.
+    address,
     ruleAsked: ruleAsked === true ? true : undefined,
+    secret: payload.secret === true ? true : undefined,
     unanswered: undefined,
+    accountsClosed: undefined,
     t3Code,
     stopAsking,
     ...(Array.isArray(files) ? { files } : {}),
@@ -351,9 +383,12 @@ type TurnView = Pick<
   | "conversationUsage"
   | "turn"
   | "runningTurn"
+  | "runningTurnsOf"
   | "activeTurns"
+  | "tasksAtWork"
   | "turnsAt"
   | "turnOfMessage"
+  | "sentElsewhere"
   | "lastTurn"
   | "turnsOfMessage"
   | "callCount"
@@ -363,13 +398,17 @@ type TurnView = Pick<
   | "pendingHandoffsTo"
   | "handoffOf"
   | "targetEnd"
+  | "item"
   | "itemInput"
   | "startingCalls"
   | "itemStartedTask"
   | "request"
   | "answeredBy"
   | "personSpokeIn"
+  | "newestFailed"
   | "openRequests"
+  | "routineQuestions"
+  | "everyOpenRequest"
   | "requestsOf"
   | "stopAskingCard"
   | "stopAskingRefused"
@@ -389,7 +428,7 @@ type TurnView = Pick<
 
 export function turnView(db: DatabaseSync): TurnView {
   const turn = (sql: string, ...values: string[]): Turn | undefined => {
-    const row = db.prepare(sql).get(...values);
+    const row = stmt(db, sql).get(...values);
     return row === undefined ? undefined : toTurn(row);
   };
   return {
@@ -407,11 +446,26 @@ export function turnView(db: DatabaseSync): TurnView {
     turn: (id) => turn(`${TURNS} WHERE id = ?`, id),
     runningTurn: (taskId) =>
       turn(`${TURNS} WHERE task_id = ? AND status = 'running' LIMIT 1`, taskId),
+    runningTurnsOf: (botId) =>
+      db
+        .prepare(
+          `${TURNS} WHERE status = 'running' AND task_id IN (SELECT id FROM tasks WHERE bot_id = ?)`,
+        )
+        .all(botId)
+        .map(toTurn),
     activeTurns: (taskId) =>
       db
         .prepare(`${TURNS} WHERE task_id = ? AND status IN ('queued', 'running') ORDER BY rowid`)
         .all(taskId)
         .map(toTurn),
+    tasksAtWork: () =>
+      db
+        .prepare(
+          `SELECT task_id FROM turns WHERE status IN ('queued', 'running')
+           UNION SELECT task_id FROM retries WHERE state = 'scheduled' ORDER BY task_id`,
+        )
+        .all()
+        .map((row) => String(row.task_id)),
     turnsAt: (taskId, at) =>
       db
         .prepare(
@@ -427,6 +481,13 @@ export function turnView(db: DatabaseSync): TurnView {
            SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) ORDER BY rowid LIMIT 1`,
         messageId,
       ),
+    // Asked once for the task, never once a message: a long chat has thousands.
+    sentElsewhere: (taskId) =>
+      stmt(
+        db,
+        `SELECT 1 FROM turns WHERE task_id = ? AND works_on IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM retries WHERE retries.retry_turn_id = turns.id) LIMIT 1`,
+      ).get(taskId) !== undefined,
     lastTurn: (taskId) => turn(`${TURNS} WHERE task_id = ? ORDER BY rowid DESC LIMIT 1`, taskId),
     turnsOfMessage: (messageId) =>
       db.prepare(`${TURNS} WHERE message_id = ? ORDER BY rowid`).all(messageId).map(toTurn),
@@ -489,6 +550,10 @@ export function turnView(db: DatabaseSync): TurnView {
         .get(taskId);
       return row?.ended == null ? undefined : (String(row.ended) as TargetEnd);
     },
+    item(turnId, itemId) {
+      const row = db.prepare(`${ITEMS} WHERE turn_id = ? AND id = ?`).get(turnId, itemId);
+      return row === undefined ? undefined : toItem(row);
+    },
     itemInput(turnId, itemId) {
       const row = db
         .prepare("SELECT input_json FROM items WHERE turn_id = ? AND id = ?")
@@ -532,6 +597,29 @@ export function turnView(db: DatabaseSync): TurnView {
                AND COALESCE(requests.answered_at, 0) > ?))`,
         )
         .get(turnId, after, after) !== undefined,
+    newestFailed(botId) {
+      const failed = db
+        .prepare(
+          `SELECT turns.id, turns.ended_at, turns.subscription_id FROM tasks
+             JOIN turns ON turns.task_id = tasks.id AND turns.status = 'failed'
+           WHERE tasks.bot_id = ? ORDER BY turns.ended_at DESC, turns.rowid DESC LIMIT 1`,
+        )
+        .get(botId);
+      if (failed === undefined) return undefined;
+      // Asked for that one alone, never for each run of the bot's that failed.
+      const later = db
+        .prepare(
+          `SELECT EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status = 'finished'
+             WHERE tasks.bot_id = ?1 AND turns.started_at > ?2) AS since,
+             EXISTS (SELECT 1 FROM tasks JOIN turns ON turns.task_id = tasks.id
+               AND turns.status IN ('finished', 'running') AND turns.id <> ?3
+             WHERE tasks.bot_id = ?1 AND turns.started_at >= ?2
+               AND turns.subscription_id IS ?4 AND ${MODEL} IS (SELECT ${MODEL} FROM turns WHERE turns.id = ?3)) AS same`,
+        )
+        .get(botId, Number(failed.ended_at), failed.id!, failed.subscription_id!)!;
+      return { id: String(failed.id), since: later.since === 1, same: later.same === 1 };
+    },
     stopAskingCard(botId) {
       const row = db
         .prepare(
@@ -593,6 +681,26 @@ export function turnView(db: DatabaseSync): TurnView {
       db
         .prepare("SELECT * FROM requests WHERE task_id = ? AND status = 'open' ORDER BY rowid")
         .all(taskId)
+        .map(toRequest),
+    routineQuestions: (turnId) =>
+      db
+        .prepare(
+          `SELECT requests.* FROM turns JOIN messages ON messages.id = turns.message_id
+             JOIN check_in_runs AS runs ON runs.check_in_id = messages.check_in_id
+             JOIN requests ON requests.turn_id = runs.turn_id
+           WHERE turns.id = ?1 AND requests.turn_id <> ?1 AND requests.status = 'open'
+             AND requests.kind = 'question' ORDER BY requests.rowid`,
+        )
+        .all(turnId)
+        .map(toRequest),
+    everyOpenRequest: () =>
+      db
+        .prepare(
+          `SELECT requests.* FROM requests JOIN turns ON turns.id = requests.turn_id
+           WHERE requests.status = 'open'
+           ORDER BY turns.status = 'running' DESC, requests.rowid`,
+        )
+        .all()
         .map(toRequest),
     mailAsked: (turnId) =>
       db
@@ -971,7 +1079,7 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     ).run(value(event, "turnId"));
     // Its bot is told the task's name here, which stays in what it was given when it changes later.
     db.prepare(
-      `UPDATE turns SET read_unproven = 1 WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
+      `UPDATE turns SET read_unproven = MAX(read_unproven, 1) WHERE id = ? AND EXISTS (SELECT 1 FROM tasks
          WHERE tasks.id = turns.task_id AND title_person IS NOT NULL AND title_person IS NOT ?)`,
     ).run(value(event, "turnId"), localPerson(db));
     // Given again, in a new conversation that holds them too: what was given late with the turn's
@@ -987,9 +1095,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     // Written, and flushed with this commit, before the input goes: from here a restart can't
     // know whether the agent has it.
     attemptTo(db, value(event, "turnId"), "sending", event.occurredAt);
-    // The replies that came back late, given with the turn.
-    const replies = Array.isArray(event.payload.replies) ? event.payload.replies : [];
-    for (const id of replies) {
+    // The replies that came back late, given with the turn, and the lines its note told of.
+    const { replies = [], lines = [] } = event.payload as Record<string, string[] | undefined>;
+    for (const id of [...replies, ...lines]) {
       db.prepare("UPDATE messages SET handed_at = ? WHERE id = ?").run(
         event.occurredAt,
         String(id),
@@ -1035,8 +1143,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
        WHERE turn_id = ? AND status = 'open' AND kind = 'approval'`,
     ).run(event.payload.failureKind === "engine-restarted" ? 1 : null, turnId);
     db.prepare(
-      "UPDATE messages SET status = 'whole' WHERE turn_id = ? AND role = 'bot' AND status = 'streaming'",
-    ).run(turnId);
+      `UPDATE messages SET status = 'whole'
+       WHERE task_id = ? AND turn_id = ? AND role = 'bot' AND status = 'streaming'`,
+    ).run(event.taskId, turnId);
   },
   "turn.cancelled"(db, event) {
     const messageId = value(event, "messageId");
@@ -1228,7 +1337,12 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       // An item first reported already done was never seen start: it has an end and no start.
       event.payload.status === "running" ? event.occurredAt : null,
       event.payload.status === "running" ? null : event.occurredAt,
-      event.payload.changes === undefined ? null : JSON.stringify(event.payload.changes),
+      event.payload.changes !== undefined
+        ? JSON.stringify(event.payload.changes)
+        : // A command said to have only read is kept as one that changed no file.
+          event.payload.onlyReads === true
+          ? "[]"
+          : null,
       typeof event.payload.engineTool === "string" ? event.payload.engineTool : null,
       typeof event.payload.engineTool !== "string"
         ? null
@@ -1335,6 +1449,13 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
       optionId: (event.payload.answer as { optionId?: unknown } | null)?.optionId,
     });
   },
+  "request.accounts-closed"(db, event) {
+    db.prepare(
+      `UPDATE requests SET action_json = json_set(
+         json_remove(COALESCE(action_json, '{}'), '$.closesAccounts'), '$.accountsClosed', json('true'))
+       WHERE turn_id = ? AND id = ?`,
+    ).run(value(event, "turnId"), value(event, "requestId"));
+  },
   "request.closed"(db, event) {
     db.prepare(
       `UPDATE requests SET status = 'closed'
@@ -1343,8 +1464,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
   },
   // The target task's own event projects its state. This copy reaches the sender's followers, and
   // keeps that a call was given the reply, and whose words it holds, which nothing else says.
-  "handoff.target"(db, { payload, occurredAt }) {
+  "handoff.target"(db, { taskId, payload, occurredAt }) {
     if (payload.targetEnd !== "replied") return;
+    passGoogleRead(db, payload.taskId, taskId);
     db.prepare(
       `UPDATE handoffs SET reply_back = ?, person_id = ?, allowed = ?, unproven = ?, given_at = ?
        WHERE task_id = ?`,
@@ -1358,7 +1480,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
     if (changed.changes !== 1) throw new Error(`${event.kind} names no started task`);
   },
   "request.skipped"(db, event) {
-    db.prepare("UPDATE requests SET status = 'skipped' WHERE turn_id = ? AND id = ?").run(
+    db.prepare(
+      "UPDATE requests SET status = 'skipped', answered_by = ? WHERE turn_id = ? AND id = ?",
+    ).run(
+      speakerColumns(db, event.payload.speaker)[0],
       value(event, "turnId"),
       value(event, "requestId"),
     );

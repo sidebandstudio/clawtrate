@@ -3,6 +3,7 @@ import {
   type BridgeCommand,
   type ReplyQuote,
   unansweredSend,
+  unsureSend,
   type QuestionAnswer,
 } from "@clawtrate/core";
 import type { AgentRequest } from "@clawtrate/engine/wire";
@@ -267,17 +268,20 @@ export const TASK_COMMANDS = {
     if (byId.size > MAX_SETUPS) byId.delete(byId.keys().next().value!);
     // Refused or never sent: the next press sends it. One whose outcome is unknown isn't sent again.
     going.catch((error: unknown) => {
-      if (!(error instanceof OutcomeUnknownError) && byId.get(id) === going) byId.delete(id);
+      const unknown = error instanceof OutcomeUnknownError || unsureSend(error);
+      if (!unknown && byId.get(id) === going) byId.delete(id);
     });
     return going;
   },
   async stopRun(command, { client, mine }) {
-    mine(command.key);
-    await client.command("turn.stop", { turnId: command.runId });
+    await client.stopTurn(mine(command.key), command.runId);
   },
   // One still waiting here behind the ones before it (`Shown.queue`) never reaches the engine.
   async cancelQueued(command, { client, mine }) {
-    if (client.endWait(mine(command.key), command.messageId, new Withdrawn())) return;
+    const key = mine(command.key);
+    // One on its way goes back to the composer it came from, by its own send's end.
+    if (client.takeBack(key, command.messageId)) return;
+    if (client.endWait(key, command.messageId, new Withdrawn())) return;
     await client.command("queued.cancel", { messageId: command.messageId });
   },
   async sendQueuedNow(command, { client, mine }) {

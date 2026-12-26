@@ -16,8 +16,7 @@
     - button "Sunday": S
   - text: Time
   - textbox "Time": 08:30
-  - combobox "Time zone":
-    - option "Auto-detect (New York)"
+  - 'button "Time zone: New York"': New York
   - text: Reads
   - paragraph: Your bots' work since the last brief, questions waiting on you and tasks that need you.
   - text: Nothing new

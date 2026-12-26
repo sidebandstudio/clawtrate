@@ -1,4 +1,5 @@
 import ExpoModulesCore
+import Photos
 import UIKit
 
 /// The share sheet for one file a bot handed over (`src/host/share.ts`; docs/decisions.md, The
@@ -71,6 +72,13 @@ public final class ClawtrateShareModule: Module {
     AsyncFunction("cancel") { (id: String) in
       if !self.presented.contains(id) { self.cancelled.insert(id) }
     }.runOnQueue(.main)
+
+    /// Save Image failed: whether iOS has adding to Photos off for the app. Reads the add-only
+    /// status, which asks nothing.
+    Function("photosOff") { () -> Bool in
+      let status = PHPhotoLibrary.authorizationStatus(for: .addOnly)
+      return status == .denied || status == .restricted
+    }
   }
 
   /// The top-most view controller that is in a window and not being dismissed, or nil.

@@ -7,15 +7,13 @@ import {
   connectionEnded,
   type BackgroundEngine,
   type BackgroundEngineAnswer,
-  type BackgroundEngineDrawn,
   type BridgeCommand,
   type ClawtrateState,
 } from "@clawtrate/core";
-import { useContext, useEffect, useRef, useState, type Ref } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { Creature } from "./Avatar.tsx";
 import { useBridge, useClawtrateState } from "./bridge.tsx";
 import { useAnnouncer } from "./bots/parts.tsx";
-import { CommandLine } from "./ConnectScreen.tsx";
 import { CREW, useEnterLink, useFocusOnShow, useHeldPress } from "./OtherComputer.tsx";
 import { waitingJoin } from "./join-words.ts";
 import { JoinButtons, JoinWaiting } from "./JoinWait.tsx";
@@ -23,10 +21,17 @@ import { OpenSettings } from "./settings-close.ts";
 import {
   BACKGROUND_WORDS as W,
   backgroundRow,
+  BESIDE_ROW,
   botsOnScreen,
+  drawnOf,
   isBareOffer,
+  RUNNING_LABELS,
+  startFailedWords,
+  unfinishedWords,
+  updateFailedWords,
   type BackgroundButton,
   type BackgroundRow,
+  type Failed,
 } from "./background-engine.ts";
 
 /** Whether the window lists other computers, one of which may be this engine. */
@@ -67,6 +72,13 @@ export function useBackgroundScreen(
   return are ? "bots" : covered ? "cover" : null;
 }
 
+/** A press the host gave no answer, in its own words. */
+const FAILED: Partial<Record<BackgroundButton["send"], string>> = {
+  start: startFailedWords({ kind: "not-started", why: "failed" }).words,
+  update: updateFailedWords({ state: "failed" }),
+  back: updateFailedWords({ state: "failed", back: true }),
+};
+
 const sameWords = (a: BackgroundRow | null, b: BackgroundRow) =>
   a !== null && a.title === b.title && a.line === b.line && a.main?.label === b.main?.label;
 
@@ -75,6 +87,8 @@ type Said = {
   /** The row as the state gives it, without what an answer changed in it. */
   row: BackgroundRow;
   words?: string | undefined;
+  /** With the words, the way to Login Items. */
+  loginItems?: true | undefined;
   again?: BackgroundButton;
   sharing?: true;
 };
@@ -100,7 +114,8 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
     held !== null &&
     (held.under ||
       isBareOffer(row) ||
-      (held.button.send !== "look" && (engine?.app === "on" || sameWords(row, held.row))));
+      (!["look", "start", "update", "back"].includes(held.button.send) &&
+        (engine?.app === "on" || sameWords(row, held.row))));
   useEffect(() => {
     if (held !== null && !keep) setHeld(null);
   }, [held, keep]);
@@ -117,23 +132,25 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
   if (shown !== null && saying?.again && shown.main !== null)
     shown = { ...shown, main: { ...saying.again, label: W.tryAgain } };
   const press = (button: BackgroundButton) => {
-    if (running.current || (keep && !held.under)) return;
+    if (button.busy || running.current || (keep && !held.under)) return;
     if (button.send === "updates") return openSettings?.("updates");
     if (engine === undefined || drawn === null) return;
     const on = drawn;
     // What earlier answers changed in it stays, but for the words.
-    const still: Said = { ...saying, row: on, words: undefined };
-    const what: BackgroundEngineDrawn = {
-      state: engine.state,
-      app: engine.app,
-      ...(engine.offer !== undefined && { offer: engine.offer }),
-    };
+    const still: Said = { ...saying, row: on, words: undefined, loginItems: undefined };
+    const what = drawnOf(engine);
     const command: BridgeCommand =
       button.send === "look"
         ? { type: "backgroundEngineLook" }
-        : button.send === "connect"
-          ? { type: "backgroundEngineConnect", drawn: what, sharing: button.sharing }
-          : { type: "backgroundEngineWithout", drawn: what };
+        : button.send === "start"
+          ? { type: "backgroundEngineStart", drawn: what }
+          : button.send === "update"
+            ? { type: "backgroundEngineUpdate", drawn: what }
+            : button.send === "back"
+              ? { type: "backgroundEngineBack", drawn: what, to: button.to }
+              : button.send === "connect"
+                ? { type: "backgroundEngineConnect", drawn: what, sharing: button.sharing }
+                : { type: "backgroundEngineWithout", drawn: what };
     running.current = true;
     setSaid(still);
     setHeld({ row: on, button, under: true });
@@ -141,26 +158,92 @@ function usePresses(engine: BackgroundEngine | undefined, row: BackgroundRow | n
       running.current = false;
       if (answer?.kind === "done") return setHeld({ row: on, button, under: false });
       setHeld(null);
-      if (answer === null || answer.kind === "failed")
+      if (answer?.kind === "not-started")
+        setSaid({ ...still, ...startFailedWords(answer), again: button });
+      else if (answer === null || answer.kind === "failed")
         setSaid({
           ...still,
           // Open without them stays its own button, and is never what the filled one sends.
           ...(button.send === "without"
             ? { words: W.withoutFailed }
-            : { words: W.failed, again: button }),
+            : { words: FAILED[button.send] ?? W.failed, again: button }),
         });
       // The host's own words for a press that did nothing.
       else if (answer.kind === "busy" || answer.kind === "refused")
         setSaid({ ...still, words: answer.message });
-      else if (answer.kind === "working") setSaid({ ...still, words: W.working });
+      else if (answer.kind === "working")
+        setSaid({ ...still, words: unfinishedWords(bridge.getState()) });
+      else if (answer.kind === "sending") setSaid({ ...still, words: W.sending });
       else if (answer.kind === "sharing-off") setSaid({ row: on, sharing: true });
       else setSaid(null);
     };
     bridge.invoke(command).then(settle, () => settle(null));
   };
   const pressed = (button: BackgroundButton) =>
-    keep && held.button.send === button.send && held.button.label === button.label;
-  return { shown, words: saying?.words ?? null, press, pressed };
+    button.busy === true ||
+    (keep && held.button.send === button.send && held.button.label === button.label);
+  // Why the last one failed goes while another runs.
+  const words = saying?.words ?? (keep ? null : (shown?.failed ?? null));
+  const failed: Failed | null = words === null ? null : { words, loginItems: saying?.loginItems };
+  return { shown, failed, press, pressed };
+}
+
+/** The way to the page of System Settings that lists what may run in the background. */
+export function OpenLoginItems() {
+  const bridge = useBridge();
+  return (
+    <button
+      type="button"
+      className="button"
+      data-size="sm"
+      onClick={() => void bridge.invoke({ type: "backgroundEngineLoginItems" }).catch(() => {})}
+    >
+      {W.openLoginItems}
+    </button>
+  );
+}
+
+/** Why a press didn't go through, under what was pressed; `children`: what else can be pressed then. */
+export function FailedNote({ failed, children }: { failed: Failed | null; children?: ReactNode }) {
+  if (failed === null) return null;
+  return (
+    <div className="form-error">
+      <p role="alert">{failed.words}</p>
+      {failed.loginItems && <OpenLoginItems />}
+      {children}
+    </div>
+  );
+}
+
+/** Start, over a chat of these bots once they stopped: what it says of itself, and its press. */
+export type StartHere = { running: boolean; failed: Failed | null; press: () => void };
+
+/** Start for the strip over the chat; what a press ended in is said while they stay stopped. */
+export function useStartHere(engine: BackgroundEngine | undefined): StartHere {
+  const bridge = useBridge();
+  const going = useRef(false);
+  const [running, setRunning] = useState(false);
+  const [failed, setFailed] = useState<Failed | null>(null);
+  const stopped = engine?.state === "stopped";
+  if (!stopped && failed !== null) setFailed(null);
+  const press = () => {
+    if (going.current || engine === undefined) return;
+    going.current = true;
+    setRunning(true);
+    setFailed(null);
+    const settle = (answer: BackgroundEngineAnswer | null) => {
+      going.current = false;
+      setRunning(false);
+      if (answer?.kind === "not-started") setFailed(startFailedWords(answer));
+      else if (answer?.kind === "busy" || answer?.kind === "refused")
+        setFailed({ words: answer.message });
+      else if (answer === null || answer.kind === "failed") setFailed({ words: FAILED.start! });
+    };
+    bridge
+      .invoke({ type: "backgroundEngineStart", drawn: drawnOf(engine) })
+      .then(settle, () => settle(null));
+  };
+  return { running, failed, press };
 }
 
 /** A screen's one look as it opens, which only tells: never a press's. */
@@ -224,16 +307,15 @@ function Buttons({
       aria-disabled={pressed(row.main) || undefined}
       onClick={() => press(row.main!)}
     >
-      {row.main.label}
+      {(pressed(row.main) && RUNNING_LABELS[row.main.send]) || row.main.label}
     </button>
   );
   return { grey, main };
 }
 
 /**
- * One card: the state's or the offer's title, its one grey line, the command to run and its
- * buttons, at the page's `size`. `cover`: in the cover's place, where the keyboard starts on its
- * button as it shows.
+ * One card: the state's or the offer's title, its one grey line and its buttons, at the page's
+ * `size`. `cover`: in the cover's place, where the keyboard starts on its button as it shows.
  */
 function Card({
   engine,
@@ -247,12 +329,28 @@ function Card({
   size?: "sm" | undefined;
 }) {
   const [announcer, announce] = useAnnouncer();
+  const beside = row === BESIDE_ROW;
+  useEffect(() => {
+    if (beside) announce(W.nowBeside);
+  }, [beside, announce]);
+  const focused = useRef(false);
   const { main: mainRef, title } = useFocusOnShow(cover, announce);
-  const { shown, words, press, pressed } = usePresses(engine, row);
+  const { shown, failed, press, pressed } = usePresses(engine, row);
   const bridge = useBridge();
   const enterLink = useEnterLink();
   const waitTitle = useRef<HTMLParagraphElement>(null);
   const join = waitingJoin(engine?.join);
+  const waits = join !== undefined;
+  // The wait went with the button the keyboard was on: its place stays on the card.
+  useEffect(() => {
+    if (!waits && focused.current && document.activeElement === document.body)
+      title.current?.focus({ preventScroll: true });
+  }, [waits, title]);
+  const place = {
+    onFocus: () => void (focused.current = true),
+    // The window going to the back takes nothing from the card.
+    onBlur: () => void (focused.current = !document.hasFocus()),
+  };
   const drawn = shown ?? row;
   const held = useHeldPress({
     said: `${drawn.title}${drawn.line ?? ""}`,
@@ -260,9 +358,16 @@ function Card({
     place: () => waitTitle.current ?? title.current,
   });
   const { grey, main } = Buttons({ row: drawn, pressed, press, mainRef, size });
+  // One button and only a title: they share the row, as in the page's other rows.
+  const inRow = !grey && drawn.line === null;
   if (join)
     return (
-      <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
+      <div
+        className="facts settings-card"
+        data-testid="background-engine"
+        onClickCapture={held}
+        {...place}
+      >
         <JoinWaiting join={join} computer="this Mac" title={waitTitle} />
         <div key="wait" className="settings-card-row other-actions">
           <JoinButtons
@@ -275,7 +380,12 @@ function Card({
       </div>
     );
   return (
-    <div className="facts settings-card" data-testid="background-engine" onClickCapture={held}>
+    <div
+      className="facts settings-card"
+      data-testid="background-engine"
+      onClickCapture={held}
+      {...place}
+    >
       <div className="settings-card-row">
         <span className="settings-card-text" role={cover ? "status" : undefined}>
           <span className="settings-card-title other-wrap" ref={title} tabIndex={-1}>
@@ -283,24 +393,16 @@ function Card({
           </span>
           {drawn.line && <small>{drawn.line}</small>}
         </span>
+        {inRow && main}
       </div>
-      {drawn.command && (
-        <div className="other-code">
-          <CommandLine command={drawn.command} label="Copy command" />
-        </div>
-      )}
-      {(grey || main) && (
+      {(grey || main) && !inRow && (
         <div className="settings-card-row other-actions">
           {grey}
           {main}
         </div>
       )}
-      {words !== null && (
-        <p className="form-error" role="alert">
-          {words}
-        </p>
-      )}
-      {cover && announcer}
+      <FailedNote failed={failed} />
+      {(cover || beside) && announcer}
     </div>
   );
 }
@@ -323,7 +425,7 @@ export function BackgroundEngineCover({ read }: { read: boolean }) {
   });
   // Loading this long: a way out too, while it goes on loading.
   const row = long && told?.moving && engine?.app === "on" ? { ...told, without: true } : told;
-  const { shown, words, press, pressed } = usePresses(engine, row);
+  const { shown, failed, press, pressed } = usePresses(engine, row);
   const title = useRef<HTMLHeadingElement>(null);
   const drawn = shown ?? row;
   const held = useHeldPress({
@@ -360,18 +462,9 @@ export function BackgroundEngineCover({ read }: { read: boolean }) {
           </h2>
           {drawn.line && <p>{drawn.line}</p>}
         </div>
-        {drawn.command && (
-          <div className="other-code loading-code">
-            <CommandLine command={drawn.command} label="Copy command" />
-          </div>
-        )}
         {main}
         {grey}
-        {words !== null && (
-          <p className="form-error" role="alert">
-            {words}
-          </p>
-        )}
+        <FailedNote failed={failed} />
       </div>
     </div>
   );
@@ -388,11 +481,17 @@ export function BackgroundEngineCard({ wrap, size }: { wrap?: string; size?: "sm
   const engine = state.connection.backgroundEngine;
   const beside = engine?.app === "beside" ? engine : undefined;
   useLookOnOpen(beside);
-  const row = backgroundRow(beside, {
+  const drawn = backgroundRow(beside, {
     read: true,
     listed: listedOf(state),
     app: bridge.info?.version ?? "",
   });
+  // Listed after a wait for a yes, or by Connect after one, while this card was on screen.
+  const [cameIn, setCameIn] = useState(false);
+  const comesIn = waitingJoin(beside?.join) !== undefined || beside?.offer === "let-in";
+  if (comesIn && !cameIn) setCameIn(true);
+  const listed = state.botHomes?.some((home) => home.thisMac && !home.current) === true;
+  const row = drawn ?? (cameIn && beside?.state === "open" && listed ? BESIDE_ROW : null);
   if (row === null) return null;
   const card = <Card engine={beside} row={row} size={size} />;
   return wrap === undefined ? card : <div className={wrap}>{card}</div>;

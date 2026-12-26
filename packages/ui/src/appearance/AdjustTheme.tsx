@@ -8,9 +8,10 @@ import {
   type CSSProperties,
 } from "react";
 import { createPortal } from "react-dom";
+import { Select } from "../bots/parts.tsx";
 import { useBridge } from "../bridge.tsx";
 import { haptic } from "../haptics.ts";
-import { ChevronIcon, CloseIcon, DownloadIcon } from "../icons.tsx";
+import { CloseIcon, DownloadIcon } from "../icons.tsx";
 import {
   canKeepLook,
   changedLook,
@@ -98,16 +99,14 @@ function LayoutRow({
     <div className="ap-adjust-row">
       <span>{name}</span>
       {values.length > 4 ? (
-        <label className="ap-adjust-select">
-          <select aria-label={name} value={layout[field]} onChange={(e) => pick(e.target.value)}>
-            {values.map((value) => (
-              <option key={value} value={value}>
-                {layoutValue(field, value)}
-              </option>
-            ))}
-          </select>
-          <ChevronIcon />
-        </label>
+        <Select
+          label={name}
+          labelShown={false}
+          field={{ className: "ap-adjust-select" }}
+          value={layout[field]}
+          choices={values.map((value) => ({ value, label: layoutValue(field, value) }))}
+          onChoose={pick}
+        />
       ) : (
         <div role="group" aria-label={name}>
           {values.map((value) => (

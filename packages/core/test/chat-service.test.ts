@@ -27,16 +27,23 @@ describe("the address of a person's own conversation with the app", () => {
     );
   });
 
-  it("#4187: is none without the app's id, for an id that isn't Slack's, and in Discord", () => {
+  it("#5450: is the app's profile in Discord, or without an id of Discord's the person's own messages", () => {
+    const at = { service: "discord", workspaceId: "@me" } as const;
+    expect(chatDirectAddress({ ...at, appId: "900000000000000001" })).toBe(
+      "https://discord.com/users/900000000000000001",
+    );
+    for (const appId of [undefined, "", "@me", "A0CLAWTRATE", "9000000000000001/../1", "1\n"])
+      expect(chatDirectAddress({ ...at, appId }), appId).toBe("https://discord.com/channels/@me");
+  });
+
+  it("#4187: is none in Slack without the app's id, or for an id that isn't Slack's", () => {
     const { appId: _, ...without } = at;
     expect(chatDirectAddress(without)).toBeNull();
     for (const appId of ["", "A", "T0HARBOUR", "a0clawtrate", "A0&team=T1", "../A0", "A0CLAW\n"])
       expect(chatDirectAddress({ ...at, appId }), appId).toBeNull();
     for (const workspaceId of ["", "@me", "T0/..", "T0&app=A1"])
       expect(chatDirectAddress({ ...at, workspaceId }), workspaceId).toBeNull();
-    expect(
-      chatDirectAddress({ ...at, service: "discord", workspaceId: "880000000000000001" }),
-    ).toBeNull();
+    expect(chatDirectAddress({ ...at, service: "resting" as "slack" })).toBeNull();
   });
 });
 

@@ -1182,6 +1182,16 @@
   color: var(--text-muted);
 }
 
+/* Over a command, three lines at most, with "…" where it is cut: however long it is, the command
+   under it stays in view with the card's buttons. Details has all of it. */
+.card .request-reason[data-leads] {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
 /* After "Always allow": one line in place of the card, and the way to take it back. */
 .request-always {
   margin: 8px 0;
@@ -1274,7 +1284,7 @@
   height: 30px;
   padding: 0 8px;
   border: 0;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--bg-bubble);
   font: inherit;
   font-variant-numeric: tabular-nums;
@@ -1977,7 +1987,7 @@ button.draft-head {
   }
 }
 
-/* An email a bot asks to send (MailCard.tsx): the exact email, whole. */
+/* An email a bot asks to send (MailCard.tsx) or to save as a draft (SaveDraftCard.tsx): all of it. */
 .card .mail-line {
   color: var(--text-muted);
 }

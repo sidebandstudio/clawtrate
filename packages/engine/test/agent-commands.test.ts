@@ -292,6 +292,47 @@ describe("what a bot's agent offers by name", () => {
   });
 });
 
+describe("a tool server's prompts", () => {
+  const prompt = (name: string): AgentCommand => ({ name, kind: "command", description: "Greets" });
+  const MAIL = prompt("mcp__mail__greet");
+  const DOCS = prompt("mcp__docs__greet");
+
+  it("#5080: are not offered or run by name while the bot's rules turn the server off", async () => {
+    const e = await engine();
+    const { botId, taskId } = await newBot(e.peer);
+    const listed = async () =>
+      ((await read(e.peer, "bot.commands", { botId })).commands as AgentCommand[]).map(
+        ({ name }) => name,
+      );
+    const all = offers([REVIEW, MAIL, DOCS]);
+    // Each change of the rules opens a session of its own.
+    e.scripts.push([[all, SAY]], [[SAY], [all, SAY], [SAY]], [[all, SAY], [SAY]]);
+    await turn(e.peer, taskId, 1);
+    expect(await listed()).toEqual(["review", MAIL.name, DOCS.name]);
+
+    await command(e.peer, "bot.update", {
+      botId,
+      rules: { deny: ["mcp__mail", "mcp__docs__greet"] },
+    });
+    // From the first message on, before a session has reported again.
+    await turn(e.peer, taskId, 2, `/${MAIL.name} Bo`);
+    await turn(e.peer, taskId, 3, "Go");
+    expect(await listed()).toEqual(["review", DOCS.name]);
+    await turn(e.peer, taskId, 4, `/${DOCS.name} Bo`);
+
+    await command(e.peer, "bot.update", { botId, rules: null });
+    await turn(e.peer, taskId, 5);
+    expect(await listed()).toEqual(["review", MAIL.name, DOCS.name]);
+    await turn(e.peer, taskId, 6, `/${MAIL.name} Bo`);
+
+    const [, words, , other, , again] = e.started();
+    expect(words).toMatchObject({ text: `/${MAIL.name} Bo`, context: expect.any(String) });
+    expect(words?.command).toBeUndefined();
+    expect(other).toMatchObject({ text: `/${DOCS.name} Bo`, command: true });
+    expect(again).toMatchObject({ text: `/${MAIL.name} Bo`, command: true });
+  });
+});
+
 describe("a listed skill's source, and a bot's own skill read", () => {
   const NOTES: AgentCommand = { name: "notes", kind: "skill", description: "Keeps notes" };
   const LINKED: AgentCommand = { name: "linked", kind: "skill" };
@@ -330,6 +371,7 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       text: TEXT,
       hash: expect.any(String),
       file: "skills/notes/SKILL.md",
+      made: expect.any(String),
     });
     for (const name of ["pdf", "review", "linked"]) {
       expect(await read(e.peer, "bot.skill", { botId: e.botId, name })).toEqual({
@@ -444,9 +486,14 @@ describe("a listed skill's source, and a bot's own skill read", () => {
     e.scripts.push([[offers([NOTES, MADE, PDF, VIA, HARD]), SAY]]);
     await turn(e.peer, taskId, 1);
     // The engine linked the bot's skill into the place it was free in, and the agent's into the other.
-    expect(readlinkSync(join(folder, ".claude", "skills", "notes"))).toBe("../../skills/notes");
+    // On Windows the link is a junction, which holds the whole path its target resolves to.
+    const linked = (link: string, target: string) =>
+      process.platform === "win32" ? join(folder, link, "..", target) : target;
+    expect(readlinkSync(join(folder, ".claude", "skills", "notes"))).toBe(
+      linked(".claude/skills/notes", "../../skills/notes"),
+    );
     expect(readlinkSync(join(folder, ".agents", "skills", "made"))).toBe(
-      "../../.claude/skills/made",
+      linked(".agents/skills/made", "../../.claude/skills/made"),
     );
     expect(await read(e.peer, "bot.commands", { botId })).toEqual({
       commands: [
@@ -465,6 +512,7 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       text: TEXT,
       hash: expect.any(String),
       file: "skills/notes/SKILL.md",
+      made: expect.any(String),
     });
     expect(await read(e.peer, "bot.skill", { botId, name: "made" })).toEqual({
       name: "made",
@@ -472,6 +520,7 @@ describe("a listed skill's source, and a bot's own skill read", () => {
       text: made,
       hash: expect.any(String),
       file: expect.stringMatching(/^\.(claude|agents)\/skills\/made\/SKILL\.md$/),
+      made: expect.any(String),
     });
     for (const name of ["pdf", "via-link", "hard"]) {
       expect(await read(e.peer, "bot.skill", { botId, name })).toEqual({ refused: AGENTS });

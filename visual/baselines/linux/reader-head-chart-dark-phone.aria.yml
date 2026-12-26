@@ -99,14 +99,7 @@
         - radio "Bars" [checked]
         - radio "Line"
       - text: By
-      - combobox "By category":
-        - option "leg" [selected]
-        - option "stop"
-        - option "km"
-        - option "climb_m"
-        - option "surface"
-        - option "note"
-        - option "Row number"
+      - 'button "By category: leg"': leg
       - group "Values drawn":
         - button "km values" [pressed]: km
         - button "climb_m values": climb_m

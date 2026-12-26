@@ -1,6 +1,6 @@
 // Discord through the channel service (#4187): what Discord signed is what counts, whatever the
 // service says beside it. Its key and signatures are made for the test; nothing is Discord's.
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   chatEngine,
   chatService,
@@ -37,6 +37,18 @@ it("#4187: a question asked with a command is answered at that command's own add
     threadId: asked.eventId,
   });
   expect(await engine.waiting()).toEqual([]);
+});
+
+it("#5841: a command is answered at its address by a computer whose clock is twenty minutes ahead", async () => {
+  const { at, engine, linkId, service } = await linked(DISCORD_DIRECT.placeId);
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(20 * 60_000);
+  await soon(() => expect(engine.links()?.reachable).toBe(true));
+  const asked = at.interaction();
+  service.deliver(linkId, asked);
+  expect(await service.got(asked.eventId)).toBe("running");
+  await soon(() => expect(service.texts()).toEqual(["The light is on."]));
 });
 
 it("#4187: the words, the sender and the time are Discord's own, never the service's", async () => {
@@ -146,6 +158,69 @@ it("#4187: in a server's channel the card is pressed with Discord's own signatur
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
 });
 
+describe("an answer at a command's own address, whose press may have come too late", () => {
+  /** The service gave the press up while the line was cut, and this is how the post ended here. */
+  const pressed = async (ended: "uncertain" | "failed") => {
+    const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+    const asked = at.interaction();
+    service.deliver(linkId, asked);
+    await soon(() => expect(service.cards()).toHaveLength(1));
+    const { card } = service.cards()[0]!;
+    const press = () => {
+      const { eventId, ...more } = at.interaction({ type: 3, data: { custom_id: `post ${card}` } });
+      service.deliver(linkId, { ...more, eventId, kind: "press", card, press: "post" });
+      return eventId;
+    };
+    const { taskId } = (await engine.waiting())[0]!;
+    const stands = async (now: string) =>
+      expect(await engine.call("waiting", { taskId })).toMatchObject([{ stands: now }]);
+    service.sending = ({ what }) =>
+      what.as === "post" && ended === "uncertain"
+        ? { outcome: "uncertain" }
+        : { outcome: "failed", why: "too-late" };
+    const first = press();
+    await soon(() => stands(ended));
+    return { asked, engine, first, linkId, press, service, stands };
+  };
+
+  it.each(["uncertain", "failed"] as const)(
+    "#5427: keeps that address until this is known (%s)",
+    async (ended) => {
+      const { asked, first, linkId, press, service, stands } = await pressed(ended);
+      service.sending = () => ({ outcome: "posted" });
+      service.frame({ t: "late", linkId, eventId: first });
+      await soon(() => stands("post"));
+      expect(await service.got(press())).toBe("running");
+      await soon(() => expect(service.texts()).toEqual(["The light is on."]));
+      expect(service.posted.find(({ what }) => what.as === "post")).toMatchObject({
+        reply: asked.reply.token,
+      });
+    },
+  );
+
+  it("#5427: loses that address when its time is over, though nothing else happens then", async () => {
+    const { asked, engine } = await pressed("uncertain");
+    const forgets = () =>
+      engine.clock.due().filter((at) => Math.abs(at - asked.reply.until) < 1_000);
+    expect(forgets()).toHaveLength(1);
+    engine.clock.advance(16 * 60_000);
+    expect(forgets()).toEqual([]);
+  });
+
+  it("#5427: loses it in time too while its message only waits for Start", async () => {
+    const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
+    const asked = at.interaction();
+    service.ahead += 11 * 60_000;
+    engine.clock.advance(11 * 60_000);
+    await soon(() => expect(service.signedIn).toHaveLength(2));
+    await soon(() => expect(engine.links()?.reachable).toBe(true));
+    service.deliver(linkId, asked);
+    expect(await service.got(asked.eventId)).toBe("waiting");
+    const { until } = asked.reply;
+    expect(engine.clock.due().filter((one) => Math.abs(one - until) < 1_000)).toHaveLength(1);
+  });
+});
+
 it("#4187: after its fifteen minutes an answer is in Clawtrate alone", async () => {
   const { at, engine, linkId, service } = await linked(DISCORD_CHANNEL.placeId);
   service.deliver(linkId, at.interaction());
@@ -172,6 +247,7 @@ it("#4187: an answer whose address went with a restart is in Clawtrate alone", a
   // Eleven minutes on, it waits for Start, and its address is still good for four. To the engine
   // that was a sleep, so it signs in again.
   const asked = f.at.interaction();
+  f.service.ahead += 11 * 60_000;
   f.engine.clock.advance(11 * 60_000);
   await soon(() => expect(f.service.signedIn).toHaveLength(2));
   await soon(() => expect(f.engine.links()?.reachable).toBe(true));
@@ -217,6 +293,7 @@ it("#4187: a direct message is answered there, and one older than ten minutes wa
   service.deliver(linkId, written("direct"));
   await soon(() => expect(service.texts()).toEqual(["The light is on."]));
   // The time is the message's own, whatever the service says.
+  service.ahead += 12 * 60_000;
   engine.clock.advance(12 * 60_000);
   // To the engine that was a sleep, so it signs in again.
   await soon(() => expect(service.signedIn).toHaveLength(2));

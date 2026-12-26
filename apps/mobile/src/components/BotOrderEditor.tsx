@@ -43,15 +43,16 @@ export function BotOrderEditor({
   const [draft, setDraft] = useState(groups);
   const centers = useSharedValue<Record<string, number>>({});
   const drag = useSharedValue<Drag | null>(null);
-  const move = (groupIndex: number, from: number, to: number) => {
-    if (from === to) return;
+  const move = (groupIndex: number, id: string, to: number) =>
     setDraft((was) => {
       const group = was[groupIndex]!;
+      // A drop can come before the list draws the one before it, so the row's own index may be old.
+      const from = group.bots.findIndex((bot) => bot.id === id);
+      if (from === to) return was;
       const bots = [...group.bots];
       bots.splice(to, 0, bots.splice(from, 1)[0]!);
       return was.map((entry, index) => (index === groupIndex ? { ...group, bots } : entry));
     });
-  };
   const done = () => {
     if (finished.current) return;
     finished.current = true;
@@ -105,7 +106,7 @@ export function BotOrderEditor({
                   ids={ids}
                   centers={centers}
                   drag={drag}
-                  move={(to) => move(groupIndex, index, to)}
+                  move={(to) => move(groupIndex, bot.id, to)}
                 />
               ))}
             </View>

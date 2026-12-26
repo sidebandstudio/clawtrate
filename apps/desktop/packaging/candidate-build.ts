@@ -20,6 +20,7 @@ import { parseVersion } from "../src/main/update/version.ts";
 import { artifactName, sha512Base64 } from "./feed.ts";
 import { releaseDate } from "./update-defines.ts";
 import { requireUnsignedEnvironment } from "./unsigned-environment.ts";
+import { signingPlan } from "./signing.ts";
 import { buildTrack, compiledAddresses } from "./candidate-addresses.ts";
 import { takeConnections } from "./connections.ts";
 import { packageOutput } from "./output.ts";
@@ -63,6 +64,8 @@ function build(dir: string, version: string) {
     throw new Error(`Start from a clean checkout and an absent ${output.label} folder.`);
   const win = process.platform === "win32";
   if (!win && process.platform !== "darwin") throw new Error("Build on macOS or Windows.");
+  // How the Windows build is signed: a later signing job refuses a build not made to be signed.
+  const windowsSigning = win ? signingPlan(process.env).windows : null;
   if (!freshReservation(dir, reservation)) mkdirSync(dir);
   const temp = mkdtempSync(join(tmpdir(), "clawtrate-pack-"));
   const log = join(temp, "pack.log");
@@ -109,6 +112,7 @@ function build(dir: string, version: string) {
         sha512: sha512Base64(path),
         packagerReadback: win ? null : macReadback(readFileSync(log, "utf8"), key, output.label),
         feedAddresses,
+        ...(win && { windowsSigning }),
       };
       writeFileSync(join(dir, key + ".json"), JSON.stringify(receipt, null, 2) + "\n");
     }

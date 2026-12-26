@@ -1,52 +1,9 @@
 import { expect, test } from "@playwright/test";
-import { defaultApprovalInstructions, type ClawtrateState } from "../packages/core/src/index.ts";
-import { contextFor, openFixture, OTTO_DISK, pictureOnly, settingsPage, SIZES } from "./fixture.ts";
+import { contextFor, openFixture, OTTO_DISK, settingsPage, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 
 test.use(contextFor(WIDE, "light"));
-
-for (const size of SIZES.filter((size) => size.name === "1440" || size.phone)) {
-  test.describe(`OpenClaw profiles at ${size.name}`, () => {
-    test.use(contextFor(size, "dark"));
-
-    test("F-002: the desktop step-up shows the approval note with profile help", async ({
-      page,
-    }) => {
-      await openFixture(page, `gateway=on&scene=main&${OTTO_DISK}&panel=closed`, "dark");
-      await page.evaluate(
-        (approval) => {
-          const fixture = (
-            window as unknown as {
-              clawtrateFixture: {
-                setState(change: (state: ClawtrateState) => ClawtrateState): void;
-              };
-            }
-          ).clawtrateFixture;
-          fixture.setState((state) => ({
-            ...state,
-            connection: {
-              ...state.connection,
-              canOperate: false,
-              upgrade: {
-                ...state.connection.upgrade,
-                status: "pending",
-                requestId: "fixture-0001",
-                approveCommand: approval.command,
-                approveNote: approval.note,
-              },
-            },
-          }));
-        },
-        defaultApprovalInstructions("ws://192.0.2.10:18789", "fixture-0001"),
-      );
-      const bar = page.getByTestId("access-bar");
-      await expect(bar.getByText(/open http:\/\/127\.0\.0\.1:18789/)).toBeVisible();
-      await expect(bar.getByRole("button", { name: "About OpenClaw profiles" })).toBeVisible();
-      await pictureOnly(page).toHaveScreenshot(`1881-step-up-dark-${size.name}.png`);
-    });
-  });
-}
 
 test("F-003: the app opens, read-only, as soon as the bots have loaded, before the tasks have", async ({
   page,

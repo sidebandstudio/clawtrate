@@ -2,9 +2,18 @@
 // give the test runner the error that preceded the first file request.
 import { writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { prepareUpdateDirectory as prepare } from "../../src/main/private-update-directory.ts";
+import {
+  clearUpdateDirectory as clear,
+  prepareUpdateDirectory as prepare,
+} from "../../src/main/private-update-directory.ts";
+import { timePhase } from "./screen-test-phases.ts";
 import { timeStep } from "./screen-test-steps.ts";
-export { clearUpdateDirectory } from "../../src/main/private-update-directory.ts";
+
+export function clearUpdateDirectory(root: string) {
+  return process.platform === "win32"
+    ? timePhase(dirname(root), "cleanup", () => clear(root))
+    : clear(root);
+}
 
 export async function prepareUpdateDirectory(root: string, offerId: string) {
   try {

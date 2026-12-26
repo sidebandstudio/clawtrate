@@ -1,47 +1,140 @@
 // What a restart would lose: files added to a composer and passages chosen with "Ask about this"
-// live only in this window's memory. A draft's words are kept (Composer.tsx), so they are not
-// counted here; a shown composer's words still keep an update from installing by itself (#4317), and
-// so does a dictation under way or a recording that waits for its words.
+// live only in this window's memory, as do a dictation under way or a recording that waits for its
+// words, and words typed in a field that keeps them nowhere (`followTyped`), such as a key. Words
+// kept for the next start, a message's draft's among them (kept-drafts.ts), are lost by none, so
+// they aren't counted, but for those the browser's storage didn't take.
 
 import { useSyncExternalStore } from "react";
-import { heldQuoteCount, onQuotes } from "./quotes.ts";
+import { onUnkept, unkeptDrafts } from "./kept-drafts.ts";
+import { heldQuoteCount, onQuotes, quotePlaces } from "./quotes.ts";
+import { followTyped } from "./typed-words.ts";
 
 /** Files waiting in each shown composer, by its draft's key. */
 const files = new Map<string, number>();
-/** The draft keys of shown composers holding words. */
-const words = new Set<string>();
-let recording = false;
+/** The forms holding words on a step that isn't drawn, and since when. */
+const words = new Map<string, number>();
+/** The recording: under way or waiting on screen, or the key of the draft it waits for. */
+let recording: string | boolean = false;
 const listeners = new Set<() => void>();
+const tellAll = () => {
+  for (const listener of [...listeners]) listener();
+};
 
 /** A composer's files not yet sent; zero when it is cleared or leaves the screen. */
 export function holdFiles(key: string, count: number): void {
   if ((files.get(key) ?? 0) === count) return;
   if (count) files.set(key, count);
   else files.delete(key);
-  for (const listener of [...listeners]) listener();
+  tellAll();
 }
 
-/** A shown composer's words not yet sent; false when it is cleared or leaves the screen. */
+/** A shown form's words that no field on screen has and nothing keeps; false once they are gone. */
 export function holdWords(key: string, holds: boolean): void {
   if (words.has(key) === holds) return;
-  if (holds) words.add(key);
+  if (holds) words.set(key, Date.now());
   else words.delete(key);
-  for (const listener of [...listeners]) listener();
+  tellAll();
 }
 
-/** A dictation under way, or a recording that waits, on screen or for a draft that isn't. */
-export function holdRecording(holds: boolean): void {
+/** A dictation under way, or a recording that waits: on screen, or for a draft that isn't. */
+export function holdRecording(holds: string | boolean): void {
   if (recording === holds) return;
   recording = holds;
-  for (const listener of [...listeners]) listener();
+  tellAll();
 }
+
+/** The engines whose chats are listed here; null while one hasn't said which it is. */
+let listed: ReadonlySet<string> | null = null;
+/** The draft keys of tasks deleted here, each with its bot where the bot went too. */
+const deleted = new Map<string, string | null>();
+const engineKey = (engineId: string, taskKey: string) => `engine:${engineId}|${taskKey}`;
+
+/** Tells which engines' chats are listed here (`listed`). */
+export function listEngines(ids: readonly (string | null | undefined)[]): void {
+  const known = ids.filter((id) => typeof id === "string");
+  listed = known.length === ids.length ? new Set(known) : null;
+  tellAll();
+}
+
+/** The task was deleted here: what still waits for it can't be sent or taken back any more. */
+export function taskDeleted(
+  engineId: string | null,
+  taskKey: string,
+  botId: string | null = null,
+): void {
+  if (engineId === null) return;
+  deleted.set(engineKey(engineId, taskKey), botId);
+  tellAll();
+}
+
+/** Undo brought a deleted bot back, and its tasks with it. */
+export function botRestored(engineId: string | null, botId: string): void {
+  for (const [key, its] of deleted)
+    if (its === botId && key.startsWith(engineKey(engineId ?? "", ""))) deleted.delete(key);
+  tellAll();
+}
+
+/** The tasks each engine listed in this window's time. */
+const seen = new Map<string, Set<string>>();
+/** The draft keys of tasks deleted elsewhere. */
+const gone = new Set<string>();
+const under = (key: string, task: string) =>
+  `${key.replace(/^kept\//, "")}|`.startsWith(`${task}|`);
+
+/**
+ * The tasks `keys` are listed on the engine now, `whole` when that is all it has. Answers those it
+ * listed before and doesn't any more, which something here still waits for, but those already
+ * known as gone.
+ */
+export function tasksListed(engineId: string, keys: readonly string[], whole: boolean): string[] {
+  const before = seen.get(engineId) ?? new Set<string>();
+  seen.set(engineId, before);
+  let back = false;
+  for (const key of keys) {
+    before.add(key);
+    back = gone.delete(engineKey(engineId, key)) || back;
+  }
+  if (back) tellAll();
+  if (!whole) return [];
+  const now = new Set(keys);
+  const waiting = [
+    ...files.keys(),
+    ...unkeptDrafts().keys(),
+    ...(typeof recording === "string" ? [recording] : []),
+    ...quotePlaces().map(({ gatewayId, taskKey }) => engineKey(gatewayId, taskKey)),
+  ];
+  return [...before].filter(
+    (key) =>
+      !now.has(key) &&
+      !gone.has(engineKey(engineId, key)) &&
+      waiting.some((each) => under(each, engineKey(engineId, key))),
+  );
+}
+
+/** Those tasks were deleted, by another device or with their bot, until they are listed again. */
+export function tasksGone(engineId: string, keys: readonly string[]): void {
+  for (const key of keys) gone.add(engineKey(engineId, key));
+  if (keys.length > 0) tellAll();
+}
+
+/** Whether the person can still open the chat of a draft: only then does it hold anything back. */
+const reachable = (key: string): boolean => {
+  const engineId = /^(?:kept\/)?engine:([^|]*)\|/.exec(key)?.[1];
+  if ([...deleted.keys(), ...gone].some((task) => under(key, task))) return false;
+  return engineId === undefined || listed === null || listed.has(engineId);
+};
+
+const holdsAny = () =>
+  (typeof recording === "string" ? reachable(recording) : recording) ||
+  [...files.keys()].some(reachable) ||
+  quotePlaces().some(({ gatewayId, taskKey }) => reachable(engineKey(gatewayId, taskKey)));
 
 function subscribe(listener: () => void) {
   listeners.add(listener);
-  const stop = onQuotes(listener);
+  const stops = [onQuotes(listener), onUnkept(listener)];
   return () => {
     listeners.delete(listener);
-    stop();
+    for (const stop of stops) stop();
   };
 }
 
@@ -53,13 +146,28 @@ export function useUnsentHere(): { files: number; passages: number } {
   return { files: count!, passages: passages! };
 }
 
-/** Tells whether words, files, passages or a recording wait to be sent: now, then each change. */
-export function followUnsent(tell: (holds: boolean) => void): () => void {
-  let told: boolean | undefined;
+const HOUR_MS = 60 * 60_000;
+/**
+ * Tells what a restart would lose now, then each change: `true` while files, passages, a recording
+ * or words the browser's storage didn't take wait to be sent; else the hour words were last typed
+ * in a field of the page `doc` that keeps them nowhere, in epoch ms; else false.
+ */
+export function followUnsent(
+  tell: (unsent: boolean | number) => void,
+  doc: Document | undefined = globalThis.document,
+): () => void {
+  let told: boolean | number | undefined;
+  const typed = doc && followTyped(doc, () => look());
   const look = () => {
-    const holds = recording || words.size > 0 || files.size > 0 || heldQuoteCount() > 0;
-    if (holds !== told) tell((told = holds));
+    const unkept = [...unkeptDrafts()].flatMap(([key, at]) => (reachable(key) ? [at] : []));
+    const since = Math.max(typed?.since() ?? 0, ...words.values(), ...unkept);
+    const unsent = holdsAny() || since === Infinity || (since > 0 && since - (since % HOUR_MS));
+    if (unsent !== told) tell((told = unsent));
   };
   look();
-  return subscribe(look);
+  const stop = subscribe(look);
+  return () => {
+    stop();
+    typed?.stop();
+  };
 }

@@ -34,6 +34,7 @@ test("#4322: a person describes a bot team, reviews the bot's proposal, and save
     .click();
   const settings = page.getByTestId("settings");
   await settings.getByRole("button", { name: "Describe a team" }).click();
+  await page.getByTestId("describe-team-sheet").getByRole("button", { name: "Open chat" }).click();
 
   // The start of a sentence, for the person to finish: nothing is sent.
   const box = page.getByTestId("composer-input");

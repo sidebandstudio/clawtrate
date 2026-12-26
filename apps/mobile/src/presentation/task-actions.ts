@@ -7,6 +7,7 @@
 
 import {
   type ArchivedTask,
+  type Bot,
   type ConnectionState,
   type GatewayStamp,
   type Task,
@@ -42,6 +43,8 @@ export type HeldTaskAction =
  * Regenerate name follows Rename on the engine (`engine`, the connection's own word), as on the
  * desktop: every task there is one Clawtrate made, and its session is its id. Pin and Unpin are
  * offered on the engine where the connection writes. A bot's main row offers only Copy link.
+ * With a team, a Member is offered no Rename, Pin or Settle on a chat that isn't theirs
+ * (`cantChange`), and no Delete on any (`cantDelete`): the engine would refuse them.
  */
 export function heldTaskActions(
   task: Task,
@@ -51,6 +54,8 @@ export function heldTaskActions(
   engine: boolean,
 ): HeldTaskAction[] {
   return taskMenuItems(task, writes && !task.isMain).flatMap<HeldTaskAction>((item) => {
+    if (task.cantDelete && item === "delete") return [];
+    if (task.cantChange && (item === "rename" || item === "pin" || item === "archive")) return [];
     if (item === "rename" && engine && liveWrite && task.sessionId) return ["rename", "regenerate"];
     if ((item === "pin" && !engine) || (item === "copy" && !linkOffered(task, listed))) return [];
     return [item];
@@ -144,9 +149,14 @@ export function taskMenu(
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-/** A settled task's choices: Reopen and Delete where the connection writes. */
-export const archivedTaskActions = (writes: boolean): ArchivedMenuItem[] =>
-  archivedMenuItems(writes);
+/**
+ * A settled task's choices: Reopen and Delete where the connection writes. With a team, a Member
+ * has no Reopen of a chat that isn't theirs (`cantChange`), and no Delete (`cantDelete`).
+ */
+export const archivedTaskActions = (task: ArchivedTask, writes: boolean): ArchivedMenuItem[] =>
+  archivedMenuItems(writes).filter((action) =>
+    action === "restore" ? !task.cantChange : !task.cantDelete,
+  );
 
 export const archivedTaskWords = (action: ArchivedMenuItem) =>
   action === "restore" ? TASK_MENU_WORDS.restore : TASK_MENU_WORDS.delete;
@@ -250,11 +260,16 @@ export function pendingRenames(renames: readonly Renaming[], tasks: readonly Tas
 }
 
 /**
- * Whether the bot is left without a task once `key` has gone from its list: the bot's Main follows
- * (F-424), which the gateway makes once however many devices ask.
+ * Whether the bot's Main follows once `key` has gone from its list (F-424): when the bot is left
+ * without a task, which the gateway makes once however many devices ask; never where the engine
+ * would refuse the person a new main chat (`cantStartMain`), which they never asked for.
  */
-export function leavesNoTask(tasks: readonly Task[], key: string): boolean {
-  return tasks.every((task) => task.key === key);
+export function mainFollows(
+  bot: Pick<Bot, "cantStartMain">,
+  tasks: readonly Task[],
+  key: string,
+): boolean {
+  return !bot.cantStartMain && tasks.every((task) => task.key === key);
 }
 
 /** The archived tasks still shown: one this phone deleted or restored goes at once (`archivedAt`). */

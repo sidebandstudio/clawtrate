@@ -108,6 +108,7 @@ export function StartedTaskCardView({ card, read }: { card: StartedTaskCard; rea
       role="group"
       aria-label={`${verb}: ${title}`}
       data-call={card.toolCallId ?? undefined}
+      data-call-run={card.runId}
       data-state={card.state}
       data-connection={lost ? "lost" : undefined}
       id={domId}

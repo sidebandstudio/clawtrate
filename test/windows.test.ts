@@ -19,7 +19,7 @@ it("bounds each taskbar overlay read with a timeout", () => {
   const reads: OverlayRead[] = [];
   expect(taskbarOverlayDescription("app.id", reads)).toBe("3 unread");
   expect(vi.mocked(execFileSync).mock.calls[0]![2]).toMatchObject({
-    timeout: 5_000,
+    timeout: 20_000,
     killSignal: "SIGKILL",
   });
   expect(reads).toEqual([{ at: expect.any(String), ms: expect.any(Number), value: "3 unread" }]);

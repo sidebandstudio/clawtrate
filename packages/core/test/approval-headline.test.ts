@@ -36,6 +36,14 @@ describe("F-721: an engine approval in plain words, with its call under them", (
     });
   });
 
+  it("#5080: says what is read from a connected service, or that what it offers is listed", () => {
+    for (const asked of ["Read from shelf: note://one", "List what shelf offers"])
+      expect(approvalHeadline({ kind: "tool", tool: "mcp__shelf" }, asked)).toEqual({
+        words: "Use shelf",
+        call: asked,
+      });
+  });
+
   it("#4315: says what a built-in tool does, not the agent program's name for it", () => {
     const asked = (tool: string) => approvalHeadline({ kind: "tool", tool }, "x").words;
     expect(asked("WebSearch")).toBe("Search the web");

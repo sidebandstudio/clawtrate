@@ -14,6 +14,7 @@ import {
   settingsPage,
   settle,
   SIZES,
+  unevenShortcuts,
 } from "./fixture.ts";
 
 const open = (page: Page, scene: string, extra = "") =>
@@ -147,7 +148,7 @@ test.describe("sending", () => {
     await expect(field(page)).toHaveValue("The next thought");
   });
 
-  test("F-106: Enter while the prior send is still being taken leaves the draft with an explicit notice", async ({
+  test("F-106: Enter while the prior send is still being taken sends the next message behind it", async ({
     page,
   }) => {
     await open(page, "composer");
@@ -179,18 +180,13 @@ test.describe("sending", () => {
     await expect(field(page)).toHaveValue("");
     await page.keyboard.type("Second words");
     await page.keyboard.press("Enter");
-    await expect(page.locator(".composer-shelf [role=alert]")).toContainText(
-      "This message is still in the composer.",
-    );
-    await expect(field(page)).toHaveValue("Second words");
-    expect(await sent()).toEqual(["First words"]);
-    await page.evaluate(() => (window as unknown as { releaseFirst: () => void }).releaseFirst());
-    await expect(page.getByTestId("outgoing")).toHaveCount(1);
-    await field(page).focus();
-    await page.keyboard.press("Enter");
+    // Its words are out, each once and in the order they were pressed, and the box is free.
     await expect.poll(sent).toEqual(["First words", "Second words"]);
     await expect(field(page)).toHaveValue("");
-    // The draft went: the notice that it was still in the composer goes with it.
+    await page.evaluate(() => (window as unknown as { releaseFirst: () => void }).releaseFirst());
+    await expect(page.getByTestId("outgoing")).toHaveCount(2);
+    expect(await sent()).toEqual(["First words", "Second words"]);
+    await expect(field(page)).toHaveValue("");
     await expect(page.locator(".composer-shelf [role=alert]")).toHaveCount(0);
   });
 
@@ -770,7 +766,6 @@ test.describe("the status line", () => {
           ...state,
           connection: {
             ...state.connection,
-            fullPairing: true,
             scopes: ["operator.read", "operator.questions"],
             canOperate: false,
             canApprove: false,
@@ -1063,6 +1058,31 @@ test.describe("the status line", () => {
 });
 
 test.describe("Stop", () => {
+  test("#103: Cmd/Ctrl+. still stops while an input method composes, unless the input method took it", async ({
+    page,
+  }) => {
+    await open(page, "run-working");
+    await expect(page.getByRole("button", { name: "Stop Otto" })).toBeVisible();
+    await field(page).focus();
+    const mac = await page.evaluate(() => /Mac/.test(navigator.platform));
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    const press = (windowsVirtualKeyCode: number) =>
+      cdp.send("Input.dispatchKeyEvent", {
+        type: "rawKeyDown",
+        key: ".",
+        code: "Period",
+        windowsVirtualKeyCode,
+        modifiers: mac ? 4 : 2,
+      });
+    await press(229);
+    await settle(page);
+    expect(await stopsSent(page)).toBe(0);
+    await press(190);
+    await expect.poll(() => stopsSent(page)).toBe(1);
+    await expect(field(page)).toHaveValue("に");
+  });
+
   test("F-097: Stop sits beside Send; Cmd/Ctrl+. stops; Stopping… replaces it, then the run ends as stopped", async ({
     page,
   }) => {
@@ -1609,6 +1629,22 @@ test.describe("steering, queueing and holding", () => {
     await expect(announcer(page)).toHaveText("Sends when it's done");
   });
 
+  test("F-061: the shortcuts in the Send menu end on one line, with the tick's column free beside them", async ({
+    page,
+  }) => {
+    await open(page, "run-working", "&gateway=on");
+    await field(page).fill("Then send me a summary");
+    await page.getByRole("button", { name: "How to send: Now" }).click();
+    const menu = page.getByRole("menu", { name: "How to send" });
+    await expect(menu.locator(".menu-hint")).toHaveText(["↵", "⌥↵", "⇧⌘↵"]);
+    expect(await unevenShortcuts(page)).toEqual([]);
+    const tick = (await menu.locator('[aria-checked="true"] .glyph').boundingBox())!;
+    for (const hint of await menu.locator(".menu-hint").all()) {
+      const box = (await hint.boundingBox())!;
+      expect(box.x + box.width).toBeLessThan(tick.x);
+    }
+  });
+
   test("F-061: Alt+Enter queues one message without changing the mode", async ({ page }) => {
     // The gateway's choice: on the engine a turn that takes steers offers no queue.
     await open(page, "run-working", "&gateway=on");
@@ -1820,6 +1856,46 @@ test.describe("keyboard", () => {
     await expect(page.getByRole("button", { name: "Dismiss this error" })).toBeFocused();
   });
 
+  test("#531: a dialog gives focus back to what opened it as the chat redraws, though a control used in the chat before has gone", async ({
+    page,
+  }) => {
+    await open(page, "main", "&commands=show&engine=on&access=admin");
+    const card = page.getByTestId("transcript").locator("[data-call] > summary:visible").first();
+    await card.focus();
+    await expect(card).toBeFocused();
+    const plus = page.getByTestId("plus");
+    await plus.focus();
+    // The chat's next snapshot, down to its first message. With a dialog open, it comes in the
+    // same task as Escape closes it.
+    const redraw = () =>
+      page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as {
+          clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+        };
+        document
+          .querySelector("dialog[open]")
+          ?.dispatchEvent(new Event("cancel", { cancelable: true }));
+        clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const transcript = state.transcripts[key]!;
+          const items = transcript.items.slice(0, 1);
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, items } },
+          };
+        });
+      });
+    await redraw();
+    await expect(card).toHaveCount(0);
+    await expect(plus).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(page.getByTestId("new-bot")).toBeVisible();
+    await redraw();
+    await expect(page.getByTestId("new-bot")).toHaveCount(0);
+    await settle(page);
+    await expect(plus).toBeFocused();
+  });
+
   test("F-075 F-089 #4730: focus moves to the field when a failed message's Delete or Resend goes, and from the working line to the line its run ends with", async ({
     page,
   }) => {
@@ -1896,65 +1972,7 @@ test("F-467: Cmd/Ctrl+/ shows every keyboard shortcut; Escape closes the list an
 });
 
 test.describe("access", () => {
-  test("F-456: Request access asks once, shows the host's command and request id, and is never made silently", async ({
-    page,
-  }) => {
-    await open(page, "main", "&gateway=on");
-    const bar = page.getByRole("region", { name: "Access" });
-    await expect(bar).toContainText(
-      "Read-only. You can follow Otto's work here. Approvals and questions aren't shown on this connection.",
-    );
-    await expect(page.getByTestId("composer-input")).toHaveCount(0);
-    await bar.getByRole("button", { name: "Request access" }).click();
-    await expect(bar).toContainText("Waiting for the gateway's owner.");
-    await expect(bar.locator(".command code")).toHaveText(
-      "openclaw devices approve 7c41d09e-52b3-4e8a-9f10-3d6b2a7e9c41",
-    );
-    await expect(bar).toContainText("Request 7c41d09e");
-    // The gateway's answer is waited for continuously: no countdown, Check now or Cancel.
-    await expect(bar.getByTestId("access-wait")).toHaveText(
-      "This changes by itself as soon as the owner approves or denies the request, or it expires.",
-    );
-    await expect(bar.getByRole("button", { name: /Check now|Cancel request/ })).toHaveCount(0);
-    await expect(bar.getByRole("button", { name: "Copy approve command" })).toBeVisible();
-    await expect(bar.getByRole("button", { name: "Copy request id" })).toBeVisible();
-    await expect(announcer(page)).toHaveText("Access requested");
-  });
-
-  test("F-456: denied and expired requests keep the read tier and offer to ask again", async ({
-    page,
-  }) => {
-    await open(page, "access-denied");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request was denied. Nothing changed. This device can still read.",
-    );
-    await expect(page.getByRole("button", { name: "Request again" })).toBeVisible();
-    await open(page, "access-expired");
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "The request expired before it was approved.",
-    );
-    await expect(page.getByRole("button", { name: "Request again" })).toBeVisible();
-  });
-
-  test("F-456: when access arrives the composer takes the bar's place and the strip says Access granted", async ({
-    page,
-  }) => {
-    await open(page, "access-granted");
-    // The scene grants access 300 ms after it opens, and the request's controls go with
-    // it. Focus one if it is still there; on a loaded machine it may already be gone.
-    await page
-      .getByRole("button", { name: "Copy request id" })
-      .focus({ timeout: 200 })
-      .catch(() => {});
-    await expect(page.getByTestId("status-strip")).toContainText(
-      "Access granted· you can send, stop and answer",
-    );
-    await expect(page.getByRole("region", { name: "Access" })).toHaveCount(0);
-    await expect(field(page)).toBeVisible();
-    await expect(announcer(page)).toHaveText("You can now send, stop and answer");
-  });
-
-  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for; Request access is the strip's", async ({
+  test("F-456: while a bot waits on the read tier, a note says this device can't see what it waits for", async ({
     page,
   }) => {
     await open(page, "read-wait", "&gateway=on");
@@ -1969,15 +1987,8 @@ test.describe("access", () => {
       return note.compareDocumentPosition(line) & Node.DOCUMENT_POSITION_FOLLOWING;
     });
     expect(order).toBeTruthy();
-    // The note asks for nothing itself: the read-only strip under the chat carries Request access.
+    // The note asks for nothing.
     await expect(note.getByRole("button")).toHaveCount(0);
-    await page
-      .getByRole("region", { name: "Access" })
-      .getByRole("button", { name: "Request access" })
-      .click();
-    await expect(page.getByRole("region", { name: "Access" })).toContainText(
-      "Waiting for the gateway's owner.",
-    );
   });
 
   test("#4212: on the engine, a read-only device is told it can read a bot's approvals and questions but not answer them", async ({
@@ -2231,6 +2242,101 @@ test.describe("errors and resync", () => {
     );
     await page.getByRole("button", { name: "Clear all" }).click();
     await expect(notices).toHaveCount(0);
+  });
+
+  test("#1313: a dismissed refusal of Stop stays away as Stop is pressed again, and the next one is said in the same words", async ({
+    page,
+  }) => {
+    await open(page, "stop-failed", "&gateway=on");
+    // A Stop from here waits for its answer: `answer` gives what the client then says of the run.
+    await page.evaluate(() => {
+      const fixture = (window as unknown as { clawtrateFixture: { send: unknown } })
+        .clawtrateFixture as { send: (c: unknown) => Promise<unknown> };
+      const original = fixture.send;
+      fixture.send = (command: unknown) =>
+        (command as { type: string }).type === "stopRun"
+          ? new Promise(() => {})
+          : original(command);
+    });
+    /** The run with a refusal that came at `at`, always in the same words, or with none. */
+    const answer = (at: number | null) =>
+      page.evaluate((at) => {
+        const said = at === null ? { stopError: null } : { stopError: "Busy.", stopErrorAt: at };
+        (
+          window as unknown as {
+            clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+          }
+        ).clawtrateFixture.setState((state) => {
+          const key = "agent:otto:disk-space";
+          const transcript = state.transcripts[key]!;
+          const runs = transcript.runs.map((run: Run) => ({ ...run, ...said }));
+          return {
+            ...state,
+            transcripts: { ...state.transcripts, [key]: { ...transcript, runs } },
+          };
+        });
+      }, at);
+    const notice = page.getByRole("alert").filter({ hasText: "Couldn't stop Otto. Busy." });
+    const dismiss = async () => {
+      await expect(notice).toHaveCount(1);
+      await notice.getByRole("button", { name: "Dismiss" }).click();
+      await expect(notice).toHaveCount(0);
+    };
+    await answer(1);
+    await dismiss();
+    await page.getByTestId("stop").click();
+    // The page has the old words until the client says they are over: they aren't said again.
+    await expect(page.getByText("Stopping", { exact: true })).not.toHaveCount(0);
+    await expect(notice).toHaveCount(0);
+    await answer(null);
+    await expect(notice).toHaveCount(0);
+    await answer(2);
+    await dismiss();
+    // Refused so fast that the page hears of the new refusal alone, never that the old one is over.
+    await field(page).press("Escape");
+    await answer(3);
+    await expect(notice).toHaveCount(1);
+  });
+
+  test("#1313: a Stop no answer came to says the bot may still be working, and Try again stops that run, never a newer one", async ({
+    page,
+  }) => {
+    await open(page, "stop-failed", "&gateway=on");
+    const asked = await page.evaluate(() => {
+      const fixture = (
+        window as unknown as {
+          clawtrateFixture: { setState: (f: (s: ClawtrateState) => ClawtrateState) => void };
+        }
+      ).clawtrateFixture;
+      let id = "";
+      fixture.setState((state) => {
+        const [key, transcript] = Object.entries(state.transcripts).find(([, each]) =>
+          each.runs.some((run: Run) => run.stopError !== null),
+        )!;
+        const run = transcript.runs.find((each: Run) => each.stopError !== null)!;
+        id = run.id;
+        const runs = [
+          { ...run, stopError: "The engine didn't confirm it.", stopUnconfirmed: true as const },
+          { ...run, id: "newer", stopError: null },
+        ];
+        return { ...state, transcripts: { ...state.transcripts, [key]: { ...transcript, runs } } };
+      });
+      return id;
+    });
+    const notice = page.getByRole("group", { name: "Notifications" }).getByRole("alert");
+    await expect(notice).toHaveCount(1);
+    await expect(notice.locator(".shelf-text")).toHaveText(
+      "Otto may still be working. Clawtrate couldn't confirm that it stopped.",
+    );
+    await notice.getByRole("button", { name: "Try again" }).click();
+    const stopped = await page.evaluate(() =>
+      (
+        window as unknown as { clawtrateFixture: { sent: { type: string; runId?: string }[] } }
+      ).clawtrateFixture.sent
+        .filter((each) => each.type === "stopRun")
+        .map((each) => each.runId),
+    );
+    expect(stopped).toEqual([asked]);
   });
 
   test("F-103: a notice belongs to its task: another task does not show it, and it is there on return", async ({

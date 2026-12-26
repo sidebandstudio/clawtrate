@@ -1,7 +1,7 @@
 // `bot.update`'s `edit`: what a person added to and took off a bot's lists, put on the lists as the
 // record has them when the command commits. So one that arrives late, sent again after a dropped
 // connection, leaves what another device changed since.
-import { sameAllowed, type AllowedAction } from "@clawtrate/agents";
+import { allowedNamed } from "@clawtrate/agents";
 import type { Payload } from "../types.ts";
 import { BotError } from "./files.ts";
 import type { BotRow } from "./record.ts";
@@ -61,9 +61,8 @@ export function withEdit(row: BotRow | undefined, payload: Payload): Payload {
   }
   if (edit.allowed !== undefined) {
     const gone = entries(fields(edit.allowed, ["remove"]).remove);
-    rest.allowed = row.allowed.filter(
-      (each) => !gone.some((one) => one != null && sameAllowed(each, one as AllowedAction)),
-    );
+    const named = gone.flatMap((one) => allowedNamed(row.allowed, one));
+    rest.allowed = row.allowed.filter((each) => !named.includes(each));
   }
   return rest;
 }

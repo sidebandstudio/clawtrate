@@ -1,0 +1,11 @@
+- main "Routines":
+  - button "Back to Nightly backup check, all runs"
+  - heading "Nightly backup check" [level=1]
+  - paragraph: Otto · Today 8:30 AM
+  - paragraph:
+    - strong: Failed
+  - paragraph: The model didn't answer within 120 seconds.
+  - 'button "Run now: Nightly backup check"': Run now
+  - button "Open chat"
+  - button "Get help"
+  - status

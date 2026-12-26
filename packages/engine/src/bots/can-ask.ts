@@ -56,7 +56,9 @@ export const canAsk = (where: AskingWhere) => (): ((bot: AskingBot) => CanAsk) =
     if (!held.includes("connected")) return can(bot.worksOn == null ? false : "needs-update-there");
     // Not looked at yet: a turn asks it as it opens.
     const asks = says?.asksEveryTime ?? "unknown";
-    return can(asks === "unknown" || asks);
+    const connected = can(asks === "unknown" || asks);
+    // The engine there asks about connected tools, but is from before commands and the web.
+    return held.includes("shell") ? connected : { ...connected, shellAndWeb: "needs-update-there" };
   };
 };
 
@@ -80,12 +82,14 @@ export function askRefused(
     .flatMap((pattern) => (heldByEngine(pattern) ? (serverOf(pattern).tool ?? []) : []))
     .filter((tool) => can.without?.includes(tool));
   if (missing.length > 0) return `${name} isn't given ${missing.join(", ")}.`;
-  const connected = notAsked(added, ["own"]);
-  if (connected.length === 0 || can.connected === true) return undefined;
+  const [cannot, why] =
+    can.connected === true
+      ? [notAsked(added, ["own", "connected"]), can.shellAndWeb ?? true]
+      : [notAsked(added, ["own"]), can.connected];
+  if (cannot.length === 0 || why === true) return undefined;
   const until = {
     "needs-update": ` until ${AGENT_NAMES[agent]} is updated`,
     "needs-update-there": " until Clawtrate is updated on the computer it works on",
   };
-  const when = can.connected === false ? "" : until[can.connected];
-  return `${name} can't be held to ${connected.join(", ")}${when}.`;
+  return `${name} can't be held to ${cannot.join(", ")}${why === false ? "" : until[why]}.`;
 }

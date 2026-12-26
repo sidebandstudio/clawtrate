@@ -230,6 +230,14 @@ describe("bootDevice when the first command finds the device shut down", () => {
     expect(simctl.boot).toThrow(new Error(`${LIGHT}: Invalid device or device pair.`));
     expect(simctl.runs).toHaveLength(3);
   });
+
+  it("#2067: fails at once when the locale write fails for another reason, naming it, and writes nothing more", () => {
+    const simctl = simulator(ok(), ok(ALREADY), ok(), failure("Unable to write\n"), ok(), ok());
+    expect(() => simctl.boot(SETUP)).toThrow(
+      new Error(`simctl ${LOCALE[0].join(" ")}: Unable to write`),
+    );
+    expect(simctl.runs).toEqual([BOOT, WAIT, UI, LOCALE]);
+  });
 });
 
 describe("bootDevice when the first command finds the device shutting down", () => {
@@ -1031,11 +1039,53 @@ describe("bootDevice when a post-boot spawn is refused by launchd (#2043)", () =
     expect(simctl.runs).toEqual([BOOT, WAIT, SHUTDOWN, BOOT, WAIT, UI, LOCALE, LANGUAGES, LIST]);
   });
 
-  it.each([
+  const FALLBACKS: [string, SimctlResult, string][] = [
     ["simctl list fails", failure("CoreSimulator unavailable\n"), "state unknown"],
     ["simctl list omits the device", ok(JSON.stringify({ devices: {} })), "not listed"],
     ["simctl list returns non-state text", listed(`${HOME} ${TOKEN}`), "state unknown"],
-  ])("falls back safely when %s", (_, listResult, detail) => {
+  ];
+
+  it.each(FALLBACKS)(
+    "#2067: on the first refusal, shuts the device down and boots it once more when %s",
+    (_, listResult, detail) => {
+      const simctl = simulator(
+        ok(),
+        ok(ALREADY),
+        ok(),
+        ok(),
+        LAUNCHD_NOT_BOOTED,
+        listResult,
+        ok(),
+        ok(),
+        ok(ALREADY),
+        ok(),
+        ok(),
+        ok(),
+      );
+      simctl.boot(SETUP);
+      expect(simctl.runs).toEqual([
+        BOOT,
+        WAIT,
+        UI,
+        LOCALE,
+        LANGUAGES,
+        LIST,
+        SHUTDOWN,
+        BOOT,
+        WAIT,
+        UI,
+        LOCALE,
+        LANGUAGES,
+      ]);
+      expect(simctl.logged).toContain(
+        `The device ${UDID} is not booted (${WRITE_LANGUAGES} found it not booted (${detail}) after its boot); shutting it down and booting it once more…`,
+      );
+      for (const secret of [HOME, HOME_DIR, TOKEN])
+        expect(simctl.logged.join("\n")).not.toContain(secret);
+    },
+  );
+
+  it.each(FALLBACKS)("falls back safely when %s", (_, listResult, detail) => {
     const simctl = simulator(
       ok(),
       stopped(ok(WAITING)),

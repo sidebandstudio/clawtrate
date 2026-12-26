@@ -92,6 +92,8 @@ it("#4187: why an answer waits is on its card as the engine said it", async () =
   const card = (readFirst?: { accounts: string[]; canAllow?: true }) =>
     serviceWaitCardOf({ ...waits!, ...(readFirst && { readFirst }) }, [], (text) => text);
   expect(card()).not.toHaveProperty("readFirst");
+  expect(card()).not.toHaveProperty("read");
+  expect(serviceWaitCardOf({ ...waits!, read: "thread" }, [], String)?.read).toBe("thread");
   const accounts = ["desk@example.com"];
   expect(card({ accounts, canAllow: true })?.readFirst).toEqual({ accounts, canAllow: true });
   expect(card({ accounts })?.readFirst).toEqual({ accounts, canAllow: false });
@@ -223,6 +225,7 @@ it("#4187: a late message waits in a chat of its own, and Answer starts it", asy
     credential: SECRET,
     showsServiceWaits: true,
   });
+  service.ahead += 20 * 60_000;
   engine.clock.advance(20 * 60_000);
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));
@@ -250,6 +253,12 @@ it("#4187: a message from Slack says so in its chat, and one written there in Cl
     return all?.length === 2 ? all : undefined;
   });
   expect(items.map(({ via }) => via)).toEqual(["slack", undefined]);
+  // A search says the same of each it finds, by the message's id.
+  const { hits } = await me.apply({ type: "searchMessages", query: "the", botId: null });
+  const found = hits.filter(({ role }) => role === "user");
+  expect(new Map(found.map(({ messageId, via }) => [messageId, via]))).toEqual(
+    new Map(items.map(({ messageId, via }) => [messageId, via])),
+  );
 });
 
 it("#4187: an app that has no place for it says nothing waits, and so does one before an engine that doesn't tell", async () => {

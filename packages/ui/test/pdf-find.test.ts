@@ -6,9 +6,9 @@ import { MAX_PDF_SEARCH_CHARS } from "@clawtrate/core";
 import { describe, expect, it } from "vitest";
 import { FOLD_ORDER, foldHead, HEAD_FIXED, MORE_WIDTH, NAME_MIN } from "../src/work/head-fold.ts";
 import {
+  drawnPlaces,
   PdfSearch,
   searchCount,
-  searchedQuery,
   searchedText,
   searchNote,
   stepMatch,
@@ -198,9 +198,46 @@ describe("#1370 F-307: Find searches every page of a PDF", () => {
     );
   });
 
-  it("F-307: the marks are found for the query the search matched: trimmed, its spaces one", () => {
-    expect(searchedQuery("  ridge   top ")).toBe("ridge top");
-    expect(searchedQuery("ridge\ttop")).toBe("ridge top");
+  it("#1530: each match counted is marked where it is, over a line's end and past runs of spaces too", async () => {
+    const items = [
+      { str: "Follow the ridge", hasEOL: true },
+      { str: "" },
+      { str: "top.  The  RIDGE  " },
+      { str: "", hasEOL: true },
+      { str: " top and the ridge top" },
+    ];
+    // As the text layer draws them: each string, and a break at a line's end.
+    const parts = items.flatMap(({ str, hasEOL }) => [
+      ...(str ? [str] : []),
+      ...(hasEOL ? ["\n"] : []),
+    ]);
+    const marked = async (query: string) => {
+      const { matches } = await settled(new PdfSearch(1, pages([searchedText(items)]).read), query);
+      return drawnPlaces(parts, matches).map((place) => {
+        const [[from, start], [to, end]] = [place!.start, place!.end];
+        return from === to
+          ? parts[from]!.slice(start, end)
+          : [
+              parts[from]!.slice(start),
+              ...parts.slice(from + 1, to),
+              parts[to]!.slice(0, end),
+            ].join("");
+      });
+    };
+    expect(await marked("  ridge   top ")).toEqual(["ridge\ntop", "RIDGE  \n top", "ridge top"]);
+    expect(await marked("the ridge")).toEqual(["the ridge", "The  RIDGE", "the ridge"]);
+    expect(await marked("p")).toEqual(["p", "p", "p"]);
+    // Text drawn shorter than the text searched has no place for a match past it.
+    const past = [{ page: 0, from: 11, length: 9 }];
+    expect(drawnPlaces(["Follow the ridge"], past)).toEqual([null]);
+  });
+
+  it("#1546: past the document's budget, the sentence still says which pages were cut", async () => {
+    const texts = ["a".repeat(60), "b".repeat(60), "c".repeat(60)];
+    const state = await settled(new PdfSearch(3, pages(texts, [1]).read, 130), "a");
+    expect(searchNote(state)).toBe(
+      "The search covers pages 1 to 2 of 3: the rest is past the text Clawtrate reads of a document. The search covers the first part of page 2's text, as much as Clawtrate reads of a page.",
+    );
   });
 
   it("F-307: a PDF with no text, and one whose page text was cut, say so in one sentence", async () => {

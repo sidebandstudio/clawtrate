@@ -4,9 +4,27 @@
 // it larger. A line shows only when it can't be shown, with Try again when the read failed. Any
 // other file is its name and size.
 
-import type { SentAttachment } from "@clawtrate/core";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Image, Modal, Pressable, StyleSheet, View, type ViewStyle } from "react-native";
+import { pictureBytes, pictureFileName, type SentAttachment } from "@clawtrate/core";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
+import {
+  AccessibilityInfo,
+  Image,
+  Modal,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  View,
+  type PressableStateCallbackType,
+  type ViewStyle,
+} from "react-native";
 import { ClockRow, ScreenFrame } from "./ScreenFrame.tsx";
 import { NameValueRow } from "./NameValueRow.tsx";
 import { useRuntime } from "../runtime.ts";
@@ -21,11 +39,13 @@ import {
   type SentPictureShown,
 } from "../presentation/sent-files.ts";
 import { loadSentPicture } from "../sent-pictures.ts";
+import { createViewer } from "../host/share.ts";
 import { S, useTheme, type Theme } from "../theme/index.ts";
 import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.ts";
-import { CloseIcon, FileIcon } from "./icons.tsx";
+import { CloseIcon, FileIcon, ShareIcon } from "./icons.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 import { useMachine } from "../machine.ts";
+import { useReduceMotion } from "./motion.ts";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
 export const pictureFrame = (c: Theme["c"], ratio: number): ViewStyle => ({
@@ -90,30 +110,98 @@ function FileLine({
         )}
       </View>
       {onRetry && (
-        <Button
-          label="Try again"
-          onPress={onRetry}
-          testID="sent-picture-retry"
-          style={{ backgroundColor: c.bg }}
-        />
+        <Button label="Try again" onPress={onRetry} testID="sent-picture-retry" fill="bg" />
       )}
     </View>
   );
 }
 
-/** A picture over the whole app, at its own size and never larger; Close or the backdrop closes it. */
+/**
+ * A picture over the whole app. It opens fitted, at its own size and never larger; a pinch zooms it
+ * up to 4x around the fingers and a drag pans it, and a double tap switches between fit and 2.5x
+ * around the tap. Close or the backdrop beside the picture closes it. Share offers the bytes it was
+ * drawn from to the share sheet, under `name` with the extension of their real type, or as
+ * "picture" for one a bot made.
+ */
 export function PictureViewer({
   uri,
   alt,
+  name = null,
   size,
   onClose,
 }: {
   uri: string;
   alt: string;
+  name?: string | null;
   size: { width: number; height: number } | null;
   onClose: () => void;
 }) {
   const { c } = useTheme();
+  const { shareFile } = useRuntime();
+  const picture = useMemo(() => pictureBytes(uri), [uri]);
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState<string | null>(null);
+  // Closed before its sheet is presented, the share presents nothing (`host/share.ts`).
+  const viewer = useRef(createViewer());
+  useLayoutEffect(() => {
+    if (viewer.current.gone()) viewer.current = createViewer();
+    const shown = viewer.current;
+    return () => shown.leave();
+  }, []);
+  const share = () => {
+    if (!picture) return;
+    const shown = viewer.current;
+    setSharing(true);
+    setShareError(null);
+    void shareFile(pictureFileName(name, picture.type), picture.bytes, shown)
+      .catch((error: unknown) => {
+        if (shown.gone()) return;
+        const message = error instanceof Error ? error.message : String(error);
+        setShareError(message);
+        AccessibilityInfo.announceForAccessibility(message);
+      })
+      .finally(() => {
+        if (!shown.gone()) setSharing(false);
+      });
+  };
+  const reduce = useReduceMotion(true);
+  const zoomer = useRef<ComponentRef<typeof ScrollView>>(null);
+  const zoom = useRef(1);
+  const room = useRef({ width: 0, height: 0 });
+  // Where the picture sits in what zooms, for a double tap's point in it.
+  const box = useRef({ x: 0, y: 0 });
+  const lastTap = useRef(0);
+  const doubleTap = (tapX: number, tapY: number) => {
+    const now = Date.now();
+    if (now - lastTap.current > 500) {
+      lastTap.current = now;
+      return;
+    }
+    lastTap.current = 0;
+    const { width, height } = room.current;
+    const closer = { width: width / 2.5, height: height / 2.5 };
+    const rect =
+      zoom.current > 1
+        ? { x: 0, y: 0, width, height }
+        : {
+            x: box.current.x + tapX - closer.width / 2,
+            y: box.current.y + tapY - closer.height / 2,
+            ...closer,
+          };
+    // React Native reads `animated` from the second argument, and warns unless the rect has it too.
+    zoomer.current?.scrollResponderZoomTo({ ...rect, animated: !reduce }, !reduce);
+  };
+  const pill = ({ pressed }: PressableStateCallbackType): ViewStyle => ({
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: c.border,
+    backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
+  });
   return (
     <Modal
       supportedOrientations={SHEET_TURNS}
@@ -128,49 +216,85 @@ export function PictureViewer({
           onPress={() => onClose()}
           style={[StyleSheet.absoluteFill, { backgroundColor: c.bg, opacity: 0.96 }]}
         />
-        {/* Close at the top, inside the safe area: the system's bar takes taps above it. */}
+        {/* Share and Close at the top, inside the safe area: the system's bar takes taps above it. */}
         <ClockRow
           pointerEvents="box-none"
-          style={{ alignItems: "flex-end", paddingTop: 12, paddingHorizontal: 16 }}
+          style={{ alignItems: "flex-end", gap: 8, paddingTop: 12, paddingHorizontal: 16 }}
+        >
+          <View pointerEvents="box-none" style={{ flexDirection: "row", gap: 8 }}>
+            {picture && (
+              <Pressable
+                testID="picture-viewer-share"
+                accessibilityRole="button"
+                accessibilityLabel="Share"
+                accessibilityHint="Opens the share sheet"
+                accessibilityState={{ busy: sharing }}
+                disabled={sharing}
+                onPress={() => share()}
+                style={pill}
+              >
+                <ShareIcon color={c.text} />
+                <Txt size={S["text-sm"]}>Share</Txt>
+              </Pressable>
+            )}
+            <Pressable
+              testID="picture-viewer-close"
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              onPress={() => onClose()}
+              style={pill}
+            >
+              <CloseIcon color={c.text} />
+              <Txt size={S["text-sm"]}>Close</Txt>
+            </Pressable>
+          </View>
+          {shareError !== null && (
+            <Txt testID="picture-viewer-share-error" size={S["text-sm"]} color="text-muted">
+              {shareError}
+            </Txt>
+          )}
+        </ClockRow>
+        {/* Below Share and Close, so a zoomed picture never covers them. */}
+        <ScrollView
+          ref={zoomer}
+          testID="picture-viewer-zoom"
+          contentContainerStyle={{ flexGrow: 1 }}
+          minimumZoomScale={1}
+          maximumZoomScale={4}
+          bouncesZoom
+          centerContent
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          onLayout={({ nativeEvent }) => (room.current = nativeEvent.layout)}
+          onScroll={({ nativeEvent }) => (zoom.current = nativeEvent.zoomScale ?? 1)}
         >
           <Pressable
-            testID="picture-viewer-close"
-            accessibilityRole="button"
-            accessibilityLabel="Close"
+            accessible={false}
             onPress={() => onClose()}
-            style={({ pressed }) => ({
-              flexDirection: "row",
-              alignItems: "center",
-              gap: 6,
-              paddingVertical: 8,
-              paddingHorizontal: 12,
-              borderRadius: 999,
-              borderWidth: 1,
-              borderColor: c.border,
-              backgroundColor: pressed ? c["bg-selected"] : c["button-fill"],
-            })}
+            style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 16 }}
           >
-            <CloseIcon color={c.text} />
-            <Txt size={S["text-sm"]}>Close</Txt>
+            <Pressable
+              accessible={false}
+              onLayout={({ nativeEvent }) => (box.current = nativeEvent.layout)}
+              onPress={({ nativeEvent }) => doubleTap(nativeEvent.locationX, nativeEvent.locationY)}
+              style={{
+                width: "100%",
+                height: "100%",
+                ...(size ? { maxWidth: size.width, maxHeight: size.height } : {}),
+              }}
+            >
+              <Image
+                testID="picture-viewer-picture"
+                source={{ uri }}
+                accessible
+                accessibilityRole="image"
+                accessibilityLabel={alt}
+                resizeMode="contain"
+                style={{ width: "100%", height: "100%" }}
+              />
+            </Pressable>
           </Pressable>
-        </ClockRow>
-        <View
-          pointerEvents="box-none"
-          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}
-        >
-          <Image
-            source={{ uri }}
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel={alt}
-            resizeMode="contain"
-            style={{
-              width: "100%",
-              height: "100%",
-              ...(size ? { maxWidth: size.width, maxHeight: size.height } : {}),
-            }}
-          />
-        </View>
+        </ScrollView>
       </ScreenFrame>
     </Modal>
   );
@@ -261,7 +385,13 @@ function SentPicture({
           />
         </Pressable>
         {open && (
-          <PictureViewer uri={shown.uri} alt={alt} size={size} onClose={() => setOpen(false)} />
+          <PictureViewer
+            uri={shown.uri}
+            alt={alt}
+            name={file.fileName}
+            size={size}
+            onClose={() => setOpen(false)}
+          />
         )}
       </>
     );

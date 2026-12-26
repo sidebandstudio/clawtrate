@@ -317,6 +317,13 @@ kbd {
 .table :is(th, td, a, code) {
   overflow-wrap: normal;
 }
+/* A command to paste breaks where it must: cut at a phone's edge, it would read as whole. */
+.table td code {
+  overflow-wrap: anywhere;
+}
+.table td code span {
+  white-space: nowrap;
+}
 .sec h3 {
   font-size: var(--t-m);
 }

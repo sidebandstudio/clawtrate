@@ -44,9 +44,13 @@ export interface UpdateServiceOptions {
   };
   changed: (snapshot: DesktopUpdateSnapshot) => void;
   installer?: UpdateInstaller;
+  /** Only a packaged Windows build reads the installer's machine registration. */
+  windowsRegistration?: (signal: AbortSignal) => Promise<"all" | "absent" | null>;
   /** The keys a Windows build checks its feed's signature with (windows-feed.ts). */
   signedFeedKeys?: readonly string[];
   quitAfterLaunch?: () => void;
+  /** Whether installing asks for an administrator's password: then nothing installs by itself. */
+  asksPassword?: () => boolean;
   loopbackHttpForTests?: LoopbackHttpForTests;
 }
 
@@ -96,6 +100,15 @@ export class DesktopUpdateService {
   private quietChecks: ReturnType<typeof setInterval> | null = null;
   /** The quiet check's feed read while it runs: one read at a time, whoever asked. */
   private quietRead: Promise<unknown> | null = null;
+  private windowsRegistration: UpdateServiceOptions["windowsRegistration"];
+  private windowsRead: Promise<void> | null = null;
+  private windowsPress = false;
+  private deferredWindowsOffer: string | null = null;
+  /**
+   * Set while the quiet check's result shows and the older downloads still clear. `pressed`: the
+   * person already pressed Download on the offer it shows.
+   */
+  private quietClear: { pressed: boolean } | null = null;
   private idleChecks: ReturnType<typeof setInterval> | null = null;
   /** The look at an idle Mac while it runs, and the install it may begin. */
   private idleLook: Promise<void> | null = null;
@@ -108,6 +121,7 @@ export class DesktopUpdateService {
   private snapshot: DesktopUpdateSnapshot;
   private constructor(options: UpdateServiceOptions, snapshot: DesktopUpdateSnapshot) {
     this.options = options;
+    this.windowsRegistration = options.windowsRegistration;
     this.snapshot = snapshot;
   }
 
@@ -175,7 +189,8 @@ export class DesktopUpdateService {
       preferenceIssue = "preferences-not-read";
     }
     try {
-      await clearUpdateDirectory(options.downloadDir);
+      // Until the first check knows which copy this is, leave any earlier download alone.
+      if (!options.windowsRegistration) await clearUpdateDirectory(options.downloadDir);
     } catch {
       preferenceIssue ??= "update-folder-unavailable";
     }
@@ -272,6 +287,28 @@ export class DesktopUpdateService {
     }
   }
 
+  /**
+   * Whether the update there is installs with no press once the Mac is idle: what `installIfIdle`
+   * goes by, and what a snapshot says as `installsByItself`. A version that began once, in this run
+   * or an earlier one, is left for Restart to Update.
+   */
+  private installsByItself(at: DesktopUpdateSnapshot): boolean {
+    const { state, install, idleInstall, backgroundDownload, lastAttempt } = at;
+    if (state.kind !== "offered" && state.kind !== "downloading" && state.kind !== "verified")
+      return false;
+    if (!idleInstall || !backgroundDownload || !this.installs) return false;
+    if (state.kind === "verified" && install.kind !== "restart-available") return false;
+    if (this.idleTried === state.version || lastAttempt?.target === state.version) return false;
+    return this.options.asksPassword?.() !== true;
+  }
+
+  /** The snapshot with what follows from the rest of it. */
+  private complete(snapshot: DesktopUpdateSnapshot): DesktopUpdateSnapshot {
+    const rest = this.withNotes(snapshot);
+    delete rest.installsByItself;
+    return this.installsByItself(rest) ? { ...rest, installsByItself: true } : rest;
+  }
+
   private publish(state: DesktopUpdateState) {
     let install = idleCapability(this.options.installer);
     if (state.kind === "verified") install = this.pendingInstall ?? install;
@@ -294,7 +331,7 @@ export class DesktopUpdateService {
       install = { kind: "unavailable-in-this-build", reason: "artifact-changed" };
       state = { kind: "failed", stage: "download", reason: "artifact-changed", retry: "check" };
     }
-    this.snapshot = this.withNotes({
+    this.snapshot = this.complete({
       ...this.snapshot,
       state,
       install,
@@ -309,12 +346,19 @@ export class DesktopUpdateService {
 
   /** The same state and install with a new fact beside them, such as the last check's time. */
   private republish() {
-    this.snapshot = this.withNotes({ ...this.snapshot, revision: this.snapshot.revision + 1 });
+    this.snapshot = this.complete({ ...this.snapshot, revision: this.snapshot.revision + 1 });
     try {
       this.options.changed(this.snapshot);
     } catch {
       // A closing renderer cannot change what the service holds.
     }
+  }
+
+  /** Why nothing installs where this copy runs from, once that has changed (#5730). */
+  misplaced(reason: UpdateInstallRefusal): void {
+    if (this.closed || !this.options.installer) return;
+    this.options.installer.unavailable = reason;
+    this.publish(this.snapshot.state);
   }
 
   /** The installer's record of why an inspection failed, for that refusal only. */
@@ -452,7 +496,50 @@ export class DesktopUpdateService {
   }
 
   private clearDownloads() {
+    if (this.windowsRegistration) return;
     return clearUpdateDirectory(this.options.downloadDir);
+  }
+
+  /** A bot must not queue a download behind a Windows check. A person's own press can wait. */
+  get checkingWindowsInstallation(): boolean {
+    return (
+      this.windowsRead !== null ||
+      (!!this.windowsRegistration &&
+        this.snapshot.state.kind === "offered" &&
+        !this.options.installer?.unavailable)
+    );
+  }
+
+  /** A check and a press can share the same read. Only a definite answer lasts. */
+  private checkWindows(): Promise<void> {
+    if (this.windowsRead) return this.windowsRead;
+    const read = this.windowsRegistration;
+    const installer = this.options.installer;
+    if (!read || !installer || this.closed) return Promise.resolve();
+    this.windowsRead = (async () => {
+      const result = await read(this.shutdownSignal.signal).catch(() => null);
+      if (this.closed) return;
+      if (result === "all") {
+        installer.unavailable = "windows-all-users";
+        try {
+          await clearUpdateDirectory(this.options.downloadDir);
+        } catch {
+          this.snapshot = { ...this.snapshot, preferenceIssue: "update-folder-unavailable" };
+        }
+      } else if (
+        !installer.unavailable ||
+        installer.unavailable === "windows-registration-failed"
+      ) {
+        installer.unavailable = result === "absent" ? null : "windows-registration-failed";
+      }
+      if (result !== null) this.windowsRegistration = undefined;
+      else if (this.snapshot.state.kind === "offered")
+        this.deferredWindowsOffer = this.snapshot.state.offerId;
+      if (!this.closed) this.publish(this.snapshot.state);
+    })().finally(() => {
+      this.windowsRead = null;
+    });
+    return this.windowsRead;
   }
 
   private runWork(
@@ -467,6 +554,7 @@ export class DesktopUpdateService {
       .then((state) => {
         // Observers can act on the terminal state as soon as they receive it.
         this.work = null;
+        this.quietClear = null;
         if (this.engine === engine && state) this.publish(state);
       });
     this.work = work;
@@ -596,6 +684,18 @@ export class DesktopUpdateService {
     if (!changed || !result) {
       engine.cancel();
       if (checkedAt) this.republish();
+      if (this.windowsRegistration) await this.checkWindows();
+      // Registration can recover while the feed is down. Wait for the feed to confirm that offer.
+      if (
+        result?.kind === "available" &&
+        state.kind === "offered" &&
+        state.offerId === this.deferredWindowsOffer &&
+        this.snapshot.backgroundDownload &&
+        this.installs &&
+        !this.windowsPress &&
+        this.engine === current
+      )
+        await this.download(state.offerId, true);
       return;
     }
     this.retireFile();
@@ -611,7 +711,10 @@ export class DesktopUpdateService {
       result.kind === "available"
         ? { kind: "offered", version: result.version, releaseDate: result.releaseDate, offerId }
         : { kind: "nothing-newer" };
-    // The older download goes before anything else may start: no Download until it is gone.
+    // The older download goes before anything else may start: a Download pressed on the offer
+    // meanwhile waits until it is gone.
+    const clear = { pressed: false };
+    this.quietClear = clear;
     await this.runWork(
       engine,
       next,
@@ -626,8 +729,11 @@ export class DesktopUpdateService {
       },
       next,
     );
+    if (this.windowsRegistration) await this.checkWindows();
     if (
       next.kind === "offered" &&
+      !clear.pressed &&
+      !this.windowsPress &&
       this.snapshot.backgroundDownload &&
       this.installs &&
       this.engine === engine
@@ -637,13 +743,15 @@ export class DesktopUpdateService {
 
   /** Whether this build can install what it downloads: only then does it download unasked. */
   private get installs(): boolean {
-    return !!this.options.installer && !this.options.installer.unavailable;
+    return (
+      !this.windowsRegistration && !!this.options.installer && !this.options.installer.unavailable
+    );
   }
 
   /** Whether a newer build the app finds by itself downloads without a press. */
   async setBackgroundDownload(on: unknown): Promise<DesktopUpdateReply> {
     if (this.closed || typeof on !== "boolean") return this.reply("invalid");
-    if (on && !this.installs) return this.reply("invalid");
+    if (on && !this.installs && !this.windowsRegistration) return this.reply("invalid");
     try {
       await this.write("backgroundDownload", String(on));
     } catch {
@@ -655,7 +763,20 @@ export class DesktopUpdateService {
     this.snapshot = on ? { ...rest, backgroundDownload: true } : rest;
     this.republish();
     const { state } = this.snapshot;
-    if (on && state.kind === "offered") void this.download(state.offerId, true);
+    if (on && state.kind === "offered") {
+      const start = () => {
+        if (
+          this.snapshot.state === state &&
+          this.snapshot.backgroundDownload &&
+          this.installs &&
+          !this.windowsPress
+        )
+          void this.download(state.offerId, true);
+      };
+      // A manual check can show an offer before Windows answers. The switch stays usable meanwhile.
+      if (this.windowsRead) void this.windowsRead.then(start);
+      else start();
+    }
     return this.reply("accepted");
   }
 
@@ -689,20 +810,18 @@ export class DesktopUpdateService {
   }
 
   /**
-   * Restart to Update with no press and no dialog, while the person's switch and background
-   * downloads are on, a downloaded update waits and `idle` holds: `idle` is read again just before
-   * the update goes to macOS. A version that began once, in this run or an earlier one, is left for
-   * Restart to Update.
+   * Restart to Update with no press and no dialog, while a downloaded update waits that
+   * `installsByItself`, and `idle` holds: `idle` is read again just before the update goes to macOS.
    */
   async installIfIdle(
     idle: () => Promise<boolean>,
     working: () => "keep" | undefined,
   ): Promise<void> {
-    const { state, install, idleInstall, backgroundDownload, lastAttempt } = this.get();
+    const at = this.get();
+    const { state, install } = at;
     if (this.closed || this.idleLook || this.restarting || this.switching || this.work) return;
-    if (!idleInstall || !backgroundDownload || state.kind !== "verified") return;
+    if (state.kind !== "verified" || !this.installsByItself(at)) return;
     if (install.kind !== "restart-available" || install.offerId !== state.offerId) return;
-    if (this.idleTried === state.version || lastAttempt?.target === state.version) return;
     // A look that fails holds the update, as a condition would; the next minute looks again.
     const holds = () => idle().catch(() => false);
     const look = (async () => {
@@ -710,7 +829,10 @@ export class DesktopUpdateService {
       this.idleTried = state.version;
       await this.restart(state.offerId, working, holds);
       // Held just before the handoff: nothing began, and a later minute may try again.
-      if (this.snapshot.state.kind === "verified") this.idleTried = null;
+      if (this.snapshot.state.kind === "verified") {
+        this.idleTried = null;
+        this.republish();
+      }
     })();
     this.idleLook = look;
     await look.finally(() => {
@@ -796,6 +918,8 @@ export class DesktopUpdateService {
       failed("unreachable"),
     );
     if (this.engine !== engine) return this.reply("superseded");
+    // Release the Check button's command now so Download can share the pending lookup.
+    if (this.windowsRegistration) void this.checkWindows();
     return this.reply("accepted");
   }
 
@@ -804,9 +928,31 @@ export class DesktopUpdateService {
     const { state } = this.snapshot;
     const engine = this.engine;
     if (this.closed) return this.reply("invalid");
-    if (this.restarting || this.switching || this.work) return this.reply("busy");
+    if (this.options.installer?.unavailable === "windows-all-users") return this.reply("invalid");
+    if (this.restarting || this.switching) return this.reply("busy");
+    if (this.quietClear && !background) {
+      // The offer already shows, so the press counts: it waits for the clearing, then starts
+      // only if that offer still stands.
+      if (state.kind === "offered" && state.offerId === id) this.quietClear.pressed = true;
+      await this.work;
+      if (this.closed) return this.reply("invalid");
+      if (this.engine !== engine) return this.reply("stale");
+    }
+    if (this.work) return this.reply("busy");
     if (typeof id !== "string" || !id) return this.reply("invalid");
     if (!engine || state.kind !== "offered" || state.offerId !== id) return this.reply("stale");
+    if (this.windowsRegistration) {
+      if (background || this.windowsPress) return this.reply("busy");
+      this.windowsPress = true;
+      try {
+        await this.checkWindows();
+      } finally {
+        this.windowsPress = false;
+      }
+      if (!this.installs) return this.reply("invalid");
+      // A track change, another check or a shutdown may have retired the offer meanwhile.
+      return this.download(id);
+    }
     const expected = engine.offeredBytes;
     if (expected === null) return this.reply("stale");
     const downloadFailure = (reason: DesktopUpdateFailure): DesktopUpdateState => ({
@@ -829,6 +975,9 @@ export class DesktopUpdateService {
       async () => {
         if (this.engine !== engine) return;
         try {
+          // The first check deferred cleanup. Replace the old file only for a new download.
+          if (this.options.windowsRegistration) await this.clearDownloads();
+          if (this.engine !== engine) return;
           await prepareUpdateDirectory(this.options.downloadDir, state.offerId);
         } catch {
           if (this.engine === engine)
@@ -842,16 +991,21 @@ export class DesktopUpdateService {
           const installer = this.options.installer;
           let install = idleCapability(this.options.installer);
           if (installer && !installer.unavailable) {
+            // Watched before its bytes are read again: the watch compares with its first look, so
+            // one that began after the read would take a change made in between for the download.
+            try {
+              this.fileWatch = watchUpdateFile(result.path, () => this.changedFile());
+            } catch {
+              return downloadFailure("artifact-changed");
+            }
             const file = await engine.verifiedArtifact(
               id,
               this.snapshot.selectedTrack,
               result.version,
             );
             if (this.engine !== engine) return;
-            if (!file) return downloadFailure("artifact-changed");
-            try {
-              this.fileWatch = watchUpdateFile(file.path, () => this.changedFile());
-            } catch {
+            if (!file) {
+              this.retireFile();
               return downloadFailure("artifact-changed");
             }
             const reason = await installer.inspect(file).catch(() => "inspection-failed" as const);

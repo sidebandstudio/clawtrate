@@ -52,10 +52,46 @@
   margin: 14px 0 0;
 }
 
+/* In place of the bots, on a device that waits to be marked: the words, its code and where to type
+   it, and under them the way out. */
+.unclaimed {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  text-align: center;
+}
+
+.unclaimed .loading-words h2:focus {
+  outline: none;
+}
+
+.other-screen .unclaimed-card {
+  width: min(400px, 100%);
+  padding: 0;
+}
+
+.unclaimed-card p {
+  font-size: var(--text-md);
+  line-height: 1.5;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+
+.other-sheet.unclaimed-card > p:last-child {
+  margin-bottom: 0;
+}
+
 /* Copy code first, Make a new code at the other end; Remove first, Done at the other end. */
 .phone-sheet .b-actions.phone-sheet-foot {
   justify-content: space-between;
   margin-top: 4px;
+}
+
+/* One under the other on a narrow window, Copy code stays under the line that speaks of it. */
+@media (max-width: 687px) {
+  .phone-sheet[data-screen="code"] .b-actions.phone-sheet-foot {
+    flex-direction: column;
+  }
 }
 
 .phone-sheet .b-actions.phone-sheet-foot > .button:only-of-type {
@@ -66,6 +102,27 @@
 .phone-sheet-foot .button svg {
   width: 14px;
   height: 14px;
+}
+
+/* Under the code: where a person without the app gets it. */
+.phone-sheet-app {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--text-muted);
+}
+
+.phone-sheet-app a {
+  color: var(--text);
+  white-space: nowrap;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
 }
 
 /* The phone joined: the mark, then what it can do, arriving in place. */
@@ -126,6 +183,13 @@
   text-wrap: pretty;
 }
 
+/* The second choice under a key that can't be read. */
+.phone-new-key {
+  display: flex;
+  width: fit-content;
+  margin-top: 10px;
+}
+
 /* Words that unfold the typed address in place: no fill, a small chevron that turns. */
 .phone-address-toggle {
   display: inline-flex;
@@ -169,6 +233,11 @@
 
 .other-sheet .phone-address p.other-fine {
   margin: 6px 0 0;
+}
+
+/* Focus the Sharing card gives its title shows no box, as on the sheets' titles. */
+[data-testid="this-mac-sharing"] .settings-card-title:focus {
+  outline: none;
 }
 
 /* The Sharing card's two pills under its long title: left-aligned, together. */

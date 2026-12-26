@@ -68,6 +68,31 @@ describe("Settings › Skills' commands", () => {
       expect(() => parseBridgeCommand(command), JSON.stringify(command).slice(0, 80)).toThrow();
   });
 
+  it("#5249: a bot's skill is opened, saved, removed and put back under any name its folder has", () => {
+    const commands = (name: string) => [
+      { type: "readBotSkill", botId: "otto", name },
+      { type: "readSkillFiles", of: { botId: "otto", name } },
+      {
+        ...{ type: "saveBotSkill", botId: "otto", name, description: "", text: "Ask." },
+        ...{ hash: "a".repeat(64), stamp },
+      },
+      { type: "removeBotSkill", botId: "otto", name, stamp },
+      { type: "restoreBotSkill", botId: "otto", archived: name, stamp },
+      { ...share, name },
+    ];
+    for (const name of ["tide", "Caf\u00e9 orders (new)", "\u6f6e\u6c50 & table", "_tide"])
+      for (const command of commands(name)) expect(parseBridgeCommand(command)).toEqual(command);
+    for (const name of ["", "../tide", "a/b", "a\\b", ".tide", "ti\nde", "a".repeat(256)])
+      for (const command of commands(name))
+        expect(() => parseBridgeCommand(command), `${command.type} ${name}`).toThrow();
+    // A new one gets a plain name.
+    const add = { type: "addBotSkill", botId: "otto", description: "", text: "Ask.", stamp };
+    expect(parseBridgeCommand({ ...add, name: "tide" })).toMatchObject({ name: "tide" });
+    expect(() => parseBridgeCommand({ ...add, name: "Caf\u00e9 orders" })).toThrow(
+      "invalid skill name",
+    );
+  });
+
   it("#4321: that a bot has its own skill of the name is told by the refusal's own field, never its words", () => {
     const refused = Object.assign(new Error("Refused."), { kind: "own-skill" });
     expect(refusalFields(refused)).toMatchObject({ kind: "own-skill" });

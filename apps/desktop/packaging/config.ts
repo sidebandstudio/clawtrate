@@ -23,6 +23,8 @@ import { APP_ENTITLEMENTS, electronBuilderSign, signAdHoc, signDeveloperId } fro
 import { packageOutput } from "./output.ts";
 import { linkTeam, macSigningRequested, notarizeWith, signingPlan, type Env } from "./signing.ts";
 import { buildSpeech, SPEECH_FILE, USAGE_STRINGS } from "./speech.ts";
+import { ENGINE_LAUNCHER } from "../src/host/engine-launcher.ts";
+import { buildLauncher } from "./engine-launcher.ts";
 
 export { APP_ID, macSigningRequested, PRODUCT_NAME, type Env };
 
@@ -62,12 +64,13 @@ export function afterPack(env: Env, proof?: ComputerProof) {
     const problem = platform === "darwin" && connectionVariableProblem(env);
     if (problem) throw new Error(problem);
     await context.packager.addElectronFuses(context, fuses(platform));
-    // Built before the app is signed, so its signature covers the modules and the speech helper too.
+    // Built before the app is signed, so its signature covers the modules and the helpers too.
     if (platform === "darwin") {
       const helpers = join(context.appOutDir, PRODUCT_NAME + ".app", "Contents", "Helpers");
       buildModules(helpers);
       await buildConnections(join(helpers, "connections.node"), env);
       buildSpeech(helpers);
+      buildLauncher(helpers);
       // The release passes the team it pinned for this engine. Other builds have no trusted peer.
       const team = linkTeam(env);
       buildLinkModule(helpers, team, proof);
@@ -103,6 +106,7 @@ export function afterPack(env: Env, proof?: ComputerProof) {
         ...MODULE_FILES,
         "connections.node",
         SPEECH_FILE,
+        ENGINE_LAUNCHER,
         LINK_MODULE,
         ...(COMPUTER_USE ? ["ClawtrateConsole", "cua-driver"] : []),
       ]);
@@ -113,6 +117,11 @@ export function afterPack(env: Env, proof?: ComputerProof) {
 export function macHostOnlyRequested(env: Env): boolean {
   return !macSigningRequested(env) && env.CLAWTRATE_PACKAGE_HOST_ONLY === "1";
 }
+
+/** What macOS shows as it asks whether the app may connect to a computer on the local network. */
+export const LAN_USAGE = {
+  NSLocalNetworkUsageDescription: "Clawtrate connects to your other computers on this network.",
+} as const;
 
 /**
  * Whether this unsigned Windows build uses fast 7z compression instead of maximum level-9
@@ -144,7 +153,8 @@ export function builderConfig(
     // need no node_modules. Nothing else is shipped: not the web preview's or
     // the fixture mode's builds, and no source. resources/icon.png, generated
     // from the logo, is the window icon on Windows and Linux (the main process
-    // reads it from the archive); macOS takes its icon from the bundle.
+    // reads it from the archive); macOS takes its icon from the bundle, and shows
+    // this one while Clawtrate moves to Applications.
     files: [
       "package.json",
       "out/main/**",
@@ -178,7 +188,11 @@ export function builderConfig(
       // The app's alone: nested code keeps electron-builder's default entitlements.
       entitlements: APP_ENTITLEMENTS,
       // What macOS shows when the speech helper asks for the microphone and speech recognition.
-      extendInfo: { ...USAGE_STRINGS, ...(linkTeam(env) && { ClawtrateComputerLink: "1" }) },
+      extendInfo: {
+        ...USAGE_STRINGS,
+        ...LAN_USAGE,
+        ...(linkTeam(env) && { ClawtrateComputerLink: "1" }),
+      },
       notarize: signMac && notarizeWith(env) !== null,
       // A trial shares the regular app's identifier and could take its links.
       ...(!proof && { protocols: [{ name: "Clawtrate link", schemes: [CHAT_LINK_SCHEME] }] }),

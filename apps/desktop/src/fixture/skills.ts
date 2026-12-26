@@ -4,6 +4,7 @@
 //
 // Settings › Skills (#4321), with an engine that keeps the skills bots share:
 //   &skills=shared   two shared ones, one of them changed by a bot, and what each bot has of its own
+//   &skills=removal  two shared copies that could not be removed, one after Off and one after Delete
 //   &skills=left     as shared, with one that didn't reach two of its bots, each saying why
 //   &skills=own      only the bots' own
 //   &skills=none     no skill at all
@@ -33,6 +34,7 @@ type SkillCommand = Extract<
   {
     type:
       | "listBotSkills"
+      | "listUnusedSkills"
       | "readBotSkill"
       | "addBotSkill"
       | "saveBotSkill"
@@ -59,6 +61,7 @@ type LibraryCommand = Extract<
 
 export const SKILL_COMMANDS: readonly string[] = [
   "listBotSkills",
+  "listUnusedSkills",
   "readBotSkill",
   "addBotSkill",
   "saveBotSkill",
@@ -79,10 +82,14 @@ export const LIBRARY_COMMANDS: readonly string[] = [
   "restoreSharedSkill",
 ] satisfies LibraryCommand["type"][];
 
-export type SkillsParam = "shared" | "left" | "own" | "none";
+export type SkillsParam = "shared" | "left" | "own" | "none" | "removal";
 export const skillsParam = (params: URLSearchParams): SkillsParam | null => {
   const value = params.get("skills");
-  return value === "shared" || value === "left" || value === "own" || value === "none"
+  return value === "removal" ||
+    value === "shared" ||
+    value === "left" ||
+    value === "own" ||
+    value === "none"
     ? value
     : null;
 };
@@ -167,7 +174,7 @@ export function skillCommands(
   let made = 0;
   const written = (name: string, description: string, text: string) =>
     kept(joinSkill("", name, { description, body: text }));
-  if (param !== null && param !== "none")
+  if (param !== null && param !== "none" && param !== "removal")
     for (const [botId, skills] of Object.entries(OWN))
       for (const [name, ...rest] of skills) of(botId).own.set(name, written(name, ...rest));
   const standing = (botId: string, more: Partial<SkillStanding> = {}): [string, SkillStanding] => [
@@ -210,6 +217,33 @@ export function skillCommands(
         bots: new Map([standing("otto", { current: false, left: LEFT_OWN })]),
         copies: new Map(),
       });
+  }
+  if (param === "removal") {
+    for (const [name, list, left] of [
+      [
+        "tide-table",
+        shared,
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.",
+      ],
+      [
+        "trip-costs",
+        deleted,
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot may still be able to use it. The next run tries again.",
+      ],
+    ] as const) {
+      const now =
+        name === "tide-table"
+          ? written(name, "Reads the tide table of a harbor", "Ask which harbor.")
+          : written(name, "Adds up what a trip cost", TRIP_COSTS);
+      list.set(name, {
+        name,
+        now,
+        files: {},
+        copies: new Map(),
+        bots: new Map([standing("otto", { on: false, left })]),
+      });
+      of("otto").own.set(name, now);
+    }
   }
   /** What each change an Undo can take back was before it, by what the Undo names. */
   const before = new Map<string, () => void>();
@@ -271,16 +305,19 @@ export function skillCommands(
             }),
           ),
           own: [...bots].flatMap(([botId, { own }]) =>
-            (nameOf(botId) === undefined ? [] : [...own]).map(([name, { text, hash }]) => ({
-              botId,
-              name,
-              editable: true,
-              description: splitSkill(text).description,
-              hash,
-            })),
+            (nameOf(botId) === undefined || param === "removal" ? [] : [...own]).map(
+              ([name, { text, hash }]) => ({
+                botId,
+                name,
+                editable: true,
+                description: splitSkill(text).description,
+                hash,
+              }),
+            ),
           ),
           deleted: [...deleted].map(([id, { name, bots: on }]) => ({
             ...{ id, name, wasOn: [...on.keys()] },
+            ...(param === "removal" && { bots: [...on.values()] }),
           })),
         } satisfies SkillLibrary;
       case "readSharedSkill": {
@@ -387,16 +424,25 @@ export function skillCommands(
       [...bot.own.keys()].some((each) => each.toLowerCase() === name.toLowerCase());
     switch (command.type) {
       case "listBotSkills": {
-        const missed = [...shared.values()].flatMap(({ name, bots: on }) => {
+        const listed =
+          param === "removal" ? [...shared.values(), ...deleted.values()] : [...shared.values()];
+        const missed = listed.flatMap(({ name, bots: on }) => {
           const why = on.get(command.botId)?.left;
           return why === undefined ? [] : [{ name, why }];
         });
         return {
-          own: [...bot.own.keys()].map((name) => ({ name, editable: true })),
+          own: [...bot.own.keys()].map((name) => ({
+            name,
+            editable: true,
+            ...(param === "removal" &&
+              missed.some((each) => each.name === name) && { shared: true as const }),
+          })),
           agent: [],
           ...(missed.length > 0 && { left: missed }),
         };
       }
+      case "listUnusedSkills":
+        return { names: [] };
       case "readBotSkill": {
         const skill = bot.own.get(command.name);
         if (!skill) throw new Error("That bot has no such skill.");

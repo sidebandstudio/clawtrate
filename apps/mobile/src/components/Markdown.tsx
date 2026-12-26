@@ -50,10 +50,19 @@ import {
   type Inline,
 } from "../markdown.ts";
 import { FileLinksContext } from "../file-links.ts";
+import { ThreadLinksContext } from "../thread-links.ts";
+import type { Passage } from "../reply-quotes.ts";
+import {
+  buildSelectableDoc,
+  passageFromSelection,
+  type SelectableLink,
+  type SelectableRun,
+} from "../selectable-markdown.ts";
 import { useHeldPress, useHeldText } from "../screens/ReplyThread.tsx";
 import { useRuntime } from "../runtime.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { useInFront, useReduceMotion } from "./motion.ts";
+import { SelectableText } from "./SelectableText.tsx";
 import { ThreadLine } from "./ThreadLink.tsx";
 import { Txt } from "./ui.tsx";
 
@@ -318,6 +327,7 @@ function StreamingCaret({ onScreen }: { onScreen: boolean }) {
 
 function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
   const { c } = useTheme();
+  const { fontScale, width } = useWindowDimensions();
   const held = useHeldText();
   const preview = useContext(FilePreview);
   const { redact } = useRuntime();
@@ -376,7 +386,10 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                 key={index}
                 style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
               >
-                <HeldContent style={{ padding: S["space-3"] }}>
+                {/* The caret is beside the text, not in it, so Copy takes the code alone. */}
+                <HeldContent
+                  style={{ padding: S["space-3"], flexDirection: "row", alignItems: "flex-end" }}
+                >
                   <Txt
                     size={S["text-sm"]}
                     style={{ fontFamily: FONTS.mono }}
@@ -385,8 +398,8 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                     {...busy}
                   >
                     {preview ? redact(block.text) : block.text}
-                    {tail}
                   </Txt>
+                  {tail}
                 </HeldContent>
               </SidewaysScroll>
             );
@@ -406,7 +419,9 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
           case "rule":
             return <View key={index} style={{ height: 1, backgroundColor: c.border }} />;
           case "table": {
-            const widths = columnWidths(block, S["text-base"]);
+            // Less the transcript's and the reply's own padding on each side, in Chat.tsx.
+            const visible = width - 2 * (S["space-4"] + 14);
+            const widths = columnWidths(block, S["text-base"], fontScale, visible);
             return (
               // A horizontal scroller keeps the base style's flexGrow, which lets it grow
               // down the bubble; it is as tall as its rows.
@@ -430,18 +445,22 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
                             paddingRight: S["space-4"],
                           }}
                         >
+                          {/* In the last cell, so the table is as tall streaming as complete. */}
                           <ThreadLine
                             nodes={cell}
                             plain={preview}
                             spoken={held}
-                            renderText={(nodes) => (
+                            tail={r === block.rows.length && k === row.length - 1 && tail}
+                            renderText={(nodes, tail) => (
                               <Txt
                                 size={S["text-base"]}
                                 weight={r === 0 ? "medium" : "regular"}
                                 {...spoken(nodes)}
                                 {...held}
+                                {...(tail ? busy : {})}
                               >
                                 <Inlines nodes={nodes} />
+                                {tail}
                               </Txt>
                             )}
                           />
@@ -455,8 +474,14 @@ function Blocks({ blocks, caret }: { blocks: Block[]; caret?: ReactNode }) {
           }
         }
       })}
-      {caret && (!blocks.length || blocks.at(-1)?.t === "rule" || blocks.at(-1)?.t === "table") && (
-        <View accessible accessibilityLabel="Reply is streaming" {...streamingText}>
+      {caret && (!blocks.length || blocks.at(-1)?.t === "rule") && (
+        // Its label says the reply streams, so no hint says it again.
+        <View
+          accessible
+          testID={streamingText.testID}
+          accessibilityState={streamingText.accessibilityState}
+          accessibilityLabel={streamingText.accessibilityHint}
+        >
           {caret}
         </View>
       )}
@@ -486,12 +511,148 @@ export function QuestionText({
   );
 }
 
+function SelectableMarkdown({
+  text,
+  mark,
+  onSelectQuote,
+}: {
+  text: string;
+  mark: { start: number; end: number } | null;
+  onSelectQuote: ((passage: Passage) => void) | null;
+}) {
+  const { c } = useTheme();
+  const { redact } = useRuntime();
+  const held = useHeldText();
+  const fileLinks = useContext(FileLinksContext);
+  const threadLinks = useContext(ThreadLinksContext);
+  const fileOpenerVersion = useSyncExternalStore(
+    fileLinks?.subscribe ?? noSubscribe,
+    () => fileLinks?.version() ?? 0,
+  );
+  const hasThreadLinks = Boolean(threadLinks);
+  const doc = useMemo(
+    () =>
+      buildSelectableDoc(text, mark, {
+        redact,
+        hasThreadLinks,
+        hasFileLink: (url) => Boolean(fileLinks?.opener(url)),
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- by mark's place and link availability
+    [text, mark?.start, mark?.end, redact, hasThreadLinks, fileLinks, fileOpenerVersion],
+  );
+
+  const openSelectableLink = (links: readonly SelectableLink[], index: number) => {
+    const link = links[index];
+    if (!link) return;
+    if (link.kind === "file") {
+      fileLinks?.opener(link.url)?.();
+    } else {
+      openLink(link.url, redact);
+    }
+  };
+  const holdSelectableLink = (links: readonly SelectableLink[], index: number) => {
+    const link = links[index];
+    if (!link || link.kind !== "url") return;
+    showAddress(link.url, redact);
+  };
+
+  const codeRun = (codeText: string): SelectableRun[] => [
+    {
+      text: codeText,
+      style: "mono",
+      color: "text",
+      fill: "none",
+      strikethrough: false,
+      underline: false,
+      linkIndex: -1,
+      paragraphSpacing: 0,
+      headIndent: 0,
+      firstLineHeadIndent: 0,
+      blockquote: false,
+    },
+  ];
+
+  return (
+    <View style={{ gap: S["space-2"] }}>
+      {doc.segments.map((segment, segIndex) => {
+        if (segment.kind === "selectable") {
+          return (
+            <SelectableText
+              key={segIndex}
+              runs={segment.runs}
+              canQuote={Boolean(onSelectQuote)}
+              spokenLabel={segment.spoken}
+              accessibilityActions={held?.accessibilityActions}
+              onAccessibilityAction={held?.onAccessibilityAction}
+              onQuote={
+                onSelectQuote
+                  ? (range) => {
+                      const passage = passageFromSelection(doc.words, segment.wordOffsets, range);
+                      if (passage) onSelectQuote(passage);
+                    }
+                  : undefined
+              }
+              onLinkPress={(index) => openSelectableLink(segment.links, index)}
+              onLinkLongPress={(index) => holdSelectableLink(segment.links, index)}
+              fallback={<Blocks blocks={segment.blocks} />}
+            />
+          );
+        }
+        if (segment.kind === "code") {
+          return (
+            <SidewaysScroll
+              key={segIndex}
+              style={{ flexGrow: 0, backgroundColor: c.bg, borderRadius: S["radius-sm"] }}
+            >
+              <View style={{ padding: S["space-3"] }}>
+                <SelectableText
+                  runs={codeRun(segment.text)}
+                  baseSize={S["text-sm"]}
+                  noWrap
+                  canQuote={Boolean(onSelectQuote)}
+                  accessibilityActions={held?.accessibilityActions}
+                  onAccessibilityAction={held?.onAccessibilityAction}
+                  onQuote={
+                    onSelectQuote
+                      ? (range) => {
+                          const passage = passageFromSelection(
+                            doc.words,
+                            segment.wordOffsets,
+                            range,
+                          );
+                          if (passage) onSelectQuote(passage);
+                        }
+                      : undefined
+                  }
+                  fallback={
+                    <Txt
+                      size={S["text-sm"]}
+                      style={{ fontFamily: FONTS.mono }}
+                      selectable={held === null}
+                      {...held}
+                    >
+                      {segment.text}
+                    </Txt>
+                  }
+                />
+              </View>
+            </SidewaysScroll>
+          );
+        }
+        return <Blocks key={segIndex} blocks={[segment.block]} />;
+      })}
+    </View>
+  );
+}
+
 export function Markdown({
   text,
   filePreview = false,
   streaming = false,
   onScreen = false,
   mark = null,
+  selectable = false,
+  onSelectQuote = null,
 }: {
   text: string;
   filePreview?: boolean;
@@ -499,12 +660,23 @@ export function Markdown({
   onScreen?: boolean;
   /** Where in `text` a sent quote's passage is, highlighted (`passageRange`). */
   mark?: { start: number; end: number } | null;
+  /** Render finished bot text inside a native selectable view so long-press selects a word. */
+  selectable?: boolean;
+  /** Called when the person picks Quote on a native text selection inside this reply. */
+  onSelectQuote?: ((passage: Passage) => void) | null;
 }) {
   const blocks = useMemo(
-    () => parseMarkdown(text, mark),
+    () => (selectable && !streaming && !filePreview ? [] : parseMarkdown(text, mark)),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- by its place, not its object
-    [text, mark?.start, mark?.end],
+    [text, mark?.start, mark?.end, selectable, streaming, filePreview],
   );
+  if (selectable && !streaming && !filePreview) {
+    return (
+      <FilePreview.Provider value={false}>
+        <SelectableMarkdown text={text} mark={mark} onSelectQuote={onSelectQuote} />
+      </FilePreview.Provider>
+    );
+  }
   return (
     <FilePreview.Provider value={filePreview}>
       <Blocks blocks={blocks} caret={streaming && <StreamingCaret onScreen={onScreen} />} />

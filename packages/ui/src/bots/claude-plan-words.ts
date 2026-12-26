@@ -29,7 +29,7 @@ export const CLAUDE_PLAN_WORDS = {
   changes: [
     "It answers through Claude Code on this Mac, using your plan and its limits.",
     "Tools that need their own API key, such as making pictures, won't work for it.",
-    "It answers only while this Mac is on and Claude Code stays signed in.",
+    "It answers only while this Mac is awake and Claude Code stays signed in.",
     "Its routines run on your plan too.",
   ],
   botLabel: "Bot",

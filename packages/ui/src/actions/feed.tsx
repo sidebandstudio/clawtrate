@@ -14,6 +14,7 @@ import {
   drawsDraftCard,
   askUserQuestionId,
   callFromBlock,
+  callSteps,
   callsOf,
   callFromStep,
   groupFeed,
@@ -24,6 +25,7 @@ import {
   readingContextOf,
   retentionAccount,
   type ActionCall,
+  type CallSteps,
   type RetentionAccount,
   runLineOf,
   staysInView,
@@ -43,13 +45,13 @@ import {
   type ChatFile,
   type ChatPicture,
   type RoutineBrief,
+  waitsForWords,
 } from "@clawtrate/core";
 import {
   createContext,
   memo,
   useContext,
   useEffect,
-  useLayoutEffect,
   useMemo,
   useRef,
   type ComponentProps,
@@ -69,6 +71,7 @@ import { scrollToMessage } from "../reading-line.ts";
 import { WithDrafts } from "../cards/DraftCard.tsx";
 import { fullDate } from "../format.ts";
 import { Markdown } from "../Markdown.tsx";
+import { MessageBoundary, MessageWords } from "../MessageBoundary.tsx";
 import { MessageUnit, useMessageEnv } from "../Messages.tsx";
 import { CutMarkdown, CutNotice, cutOf, type CutRef } from "../whole-text.tsx";
 import { BotFiles } from "../BotFiles.tsx";
@@ -90,6 +93,7 @@ import {
   type ActionEnv,
 } from "./ActionCards.tsx";
 import { useEngineMachine } from "../bridge.tsx";
+import { callSelector, type CallRef } from "../work/links.tsx";
 import { callsClawtrateTool, failedCallEndedOn, failedCallKept } from "../live.ts";
 import { MemoryReceipts } from "../memory/MemoryReceipt.tsx";
 import { BriefReply } from "../brief/BriefReply.tsx";
@@ -168,15 +172,6 @@ function useFeeds(): Feeds {
   return feeds;
 }
 
-/** Every call of the task's runs, by tool call id, with its run. */
-function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
-  const index = new Map<string, { step: Step; run: Run }>();
-  for (const run of runs)
-    for (const step of run.steps)
-      if (step.kind === "tool" && step.toolCallId) index.set(step.toolCallId, { step, run });
-  return index;
-}
-
 /**
  * The run an assistant history item belongs to: by its calls, else by the run it names, else by
  * the user message before it, which after a steer is the steer, never the run's own message.
@@ -184,12 +179,12 @@ function stepIndex(runs: Run[]): Map<string, { step: Step; run: Run }> {
 function runOfItem(
   item: TranscriptItem,
   previousUser: string | null,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   runs: Run[],
 ): Run | undefined {
   for (const block of item.blocks) {
     if (block.kind === "tool-call") {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, item.runId);
       if (found) return found.run;
     }
   }
@@ -371,7 +366,7 @@ export function placeFiles(
 function itemEntries(
   item: TranscriptItem,
   run: Run | undefined,
-  index: Map<string, { step: Step; run: Run }>,
+  index: CallSteps,
   skip: ReadonlySet<string>,
   cards: CardsFor,
   tally: Tally,
@@ -429,18 +424,22 @@ function itemEntries(
       entries.push({
         type: "reasoning",
         segment: step
-          ? { ...segmentFromStep(step), text: block.text }
+          ? { ...segmentFromStep(step, run?.id), text: block.text }
           : { id: `${item.id}:r${i}`, text: block.text, startedAt: null, endedAt: null },
       });
     } else if (!skip.has(block.callId)) {
-      const found = index.get(block.callId);
+      const found = index.get(block.callId, run?.id);
       // Calls the engine holds that history's rows here no longer do come first, in the run's order.
       if (record && found) record.before(found.step, entries);
       record?.drawn.add(block.callId);
       const drawn = callEntries(
         block.callId,
         block.name,
-        () => ({ type: "action", call: callFromBlock(block, found?.step, found?.run) }),
+        () => ({
+          type: "action",
+          // Of its run without its step too, so what is open of it stays when the step goes or comes.
+          call: { ...(run && { runId: run.id }), ...callFromBlock(block, found?.step, found?.run) },
+        }),
         cards,
         run?.id ?? found?.run.id ?? null,
       );
@@ -491,7 +490,7 @@ function engineRecord(
     for (const step of these) {
       drawn.add(key(step));
       if (step.kind === "reasoning") {
-        entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+        entries.push({ type: "reasoning", segment: segmentFromStep(step, run.id) });
         continue;
       }
       const entry: FeedEntry<FeedRef> = { type: "action", call: callFromStep(step, run) };
@@ -528,7 +527,7 @@ function runEntries(
     entries.push({ type: "bubble", id: `preamble:${p.id}`, ref: { t: "preamble", preamble: p } });
   for (const step of run.steps) {
     if (step.kind === "reasoning") {
-      entries.push({ type: "reasoning", segment: segmentFromStep(step) });
+      entries.push({ type: "reasoning", segment: segmentFromStep(step, run.id) });
       continue;
     }
     // Text written before this call, by its call id: dropping older steps never moves it.
@@ -764,6 +763,7 @@ export function ActionScope({
   readOnly,
   effort = null,
   runEfforts,
+  quick,
   ctx: given,
   children,
 }: {
@@ -776,11 +776,13 @@ export function ActionScope({
   effort?: string | null;
   /** The effort each run asked for, by run id, as recorded when it was first seen under way (F-044). */
   runEfforts?: ReadonlyMap<string, string | null>;
+  /** The calls that have just ended and still say they run (`useQuickSteps`). */
+  quick?: ReadonlySet<string> | undefined;
   ctx: ReadingContext;
   children: ReactNode;
 }) {
   // The gateway's name map, tool inventory and workspace root: what the reading may know at a start.
-  const { mcpTools, builtinTools, workspaceRoot, runsOn } = transcript;
+  const { mcpTools, builtinTools, workspaceRoot, runsOn, approvals, questions } = transcript;
   // Commands and raw calls only when the person chose to see them (7.11).
   const [commandsShown] = useShowCommands();
   const quiet = !commandsShown;
@@ -801,7 +803,7 @@ export function ActionScope({
   const { placement, startedTasks, lateQuestions } = scope;
 
   const feeds = useMemo(() => {
-    const index = stepIndex(transcript.runs);
+    const index = callSteps(transcript);
     // On the engine a card goes where it arrived among the rows (`placeCards`), one a call names
     // too: its call doesn't draw it again.
     const taken = new Set<string>(
@@ -816,19 +818,17 @@ export function ActionScope({
             ? (transcript.questions.find((card) => card.id === ref.id)?.createdAt ?? null)
             : null,
       card: (callId, runId) => {
-        const message = selected.botMessages.find((card) => card.toolCallId === callId);
+        // By its run and call, since a call's id can repeat in another run.
+        const its = (card: { toolCallId: string | null; runId: string }) =>
+          card.toolCallId === callId && (runId === null || card.runId === runId);
+        const message = selected.botMessages.find(its);
         if (message) return { kind: "bot-message", id: message.id };
-        const started = startedTasks.find((card) => card.toolCallId === callId);
+        const started = startedTasks.find(its);
         if (started) return { kind: "started-task", id: started.id };
-        // A question past the gateway's wait is its late card, drawn from the call itself: by its
-        // run and call, since a call's id can repeat in another run.
-        const late = lateQuestions.find(
-          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
-        );
+        // A question past the gateway's wait is its late card, drawn from the call itself.
+        const late = lateQuestions.find(its);
         if (late) return { kind: "late-question", id: late.id };
-        const t3 = selected.mcpCalls.find(
-          (card) => card.toolCallId === callId && (runId === null || card.runId === runId),
-        );
+        const t3 = selected.mcpCalls.find(its);
         return t3 ? { kind: "t3-code", id: t3.id } : null;
       },
       approvals: (callId) =>
@@ -884,7 +884,7 @@ export function ActionScope({
     for (const item of transcript.items) {
       if (item.role === "user") previousUser = item.id;
       if (item.role !== "assistant") {
-        if (item.followsCall) runOf.set(item.id, index.get(item.followsCall)?.run);
+        if (item.followsCall) runOf.set(item.id, index.get(item.followsCall, item.intoRun)?.run);
         continue;
       }
       const run = runOfItem(item, previousUser, index, transcript.runs);
@@ -957,7 +957,7 @@ export function ActionScope({
       const drawnCalls = ids.flatMap((id) => {
         const entry = tally.entryOf(run.id, id);
         if (entry?.type === "action") return [entry.call];
-        const found = index.get(id);
+        const found = index.get(id, run.id);
         return found ? [callFromStep(found.step, found.run)] : [];
       });
       accounts.set(run.id, { account, calls: drawnCalls });
@@ -1091,30 +1091,40 @@ export function ActionScope({
 
   const on = useEngineMachine();
   const env: ActionEnv = useMemo(() => {
-    const index = stepIndex(transcript.runs);
+    const index = callSteps({ runs: transcript.runs, queueAliases: transcript.queueAliases });
     return {
       taskKey,
       sessionKey: transcript.sessionKey,
       ctx,
-      stepOf: (callId) => {
-        const found = index.get(callId);
+      stepOf: (call) => {
+        const found = index.of(call);
         return found ? { step: found.step, runId: found.run.id } : undefined;
       },
       rawState,
       lost,
       readOnly,
+      waits: (call) => {
+        const id = index.of(call)?.step.approvalId ?? null;
+        const card = id && [...approvals, ...questions].find((each) => each.id === id);
+        return card ? waitsForWords(card) : undefined;
+      },
       effort,
       ...(runEfforts ? { runEfforts } : {}),
-      arriving: (callId: string) =>
-        arrived.current.has(callId) ? "again" : drawn.current ? "new" : "first",
-      drew: (callId: string) => void arrived.current.add(callId),
+      arriving: (key: string) =>
+        arrived.current.has(key) ? "again" : drawn.current ? "new" : "first",
+      drew: (key: string) => void arrived.current.add(key),
       on,
+      quick,
     };
   }, [
     on,
+    quick,
     taskKey,
     transcript.runs,
+    transcript.queueAliases,
     transcript.sessionKey,
+    approvals,
+    questions,
     ctx,
     rawState,
     lost,
@@ -1123,7 +1133,7 @@ export function ActionScope({
     runEfforts,
   ]);
 
-  useKeepFocus(env.stepOf);
+  useKeepFocus();
   // Cards drawn with the feed's first drawing are not arrivals; later ones are, once.
   const drawn = useRef(false);
   const arrived = useRef(new Set<string>());
@@ -1144,13 +1154,13 @@ export function ActionScope({
  * When the control that held focus is replaced (a card becoming a fold, a
  * fold splitting), focus moves to the same control in what replaced it, or
  * to the replacement's line (section 2, Input). Controls are found by their
- * call and their own name, never by position. A card that left the
+ * call, of its run, and their own name, never by position. A card that left the
  * conversation for its run's block (#4730) gives focus to the closed line that
  * holds it, or, without one, to the transcript. A working line gives it to the
  * line its run ends with.
  */
-function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
-  const last = useRef<{ element: HTMLElement; call: string; control: string } | null>(null);
+function useKeepFocus() {
+  const last = useRef<{ element: HTMLElement; call: CallRef; control: string } | null>(null);
   const working = useRef<{ element: HTMLElement; run: string } | null>(null);
   useEffect(() => {
     const onFocus = (event: FocusEvent) => {
@@ -1167,12 +1177,13 @@ function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
             : element.getAttribute("aria-label")
               ? `[aria-label="${CSS.escape(element.getAttribute("aria-label")!)}"]`
               : ":scope > summary";
-      last.current = { element, call: holder.dataset.call!, control };
+      const call = { id: holder.dataset.call!, runId: holder.dataset.callRun };
+      last.current = { element, call, control };
     };
     document.addEventListener("focusin", onFocus);
     return () => document.removeEventListener("focusin", onFocus);
   }, []);
-  useLayoutEffect(() => {
+  useEffect(() => {
     const active = document.activeElement;
     const line = working.current;
     if (line && !line.element.isConnected) {
@@ -1184,8 +1195,8 @@ function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
     if (!held || held.element.isConnected) return;
     if (active && active !== document.body) return;
     const holder =
-      document.querySelector<HTMLElement>(`[data-call="${CSS.escape(held.call)}"]`) ??
-      document.querySelector<HTMLElement>(`[data-first="${CSS.escape(held.call)}"]`);
+      document.querySelector<HTMLElement>(callSelector(held.call)) ??
+      document.querySelector<HTMLElement>(callSelector(held.call, "data-first"));
     const closedPanel = holder?.closest<HTMLElement>(LIVE_FOLD);
     if (closedPanel) {
       document
@@ -1195,7 +1206,7 @@ function useKeepFocus(stepOf: ActionEnv["stepOf"]) {
     }
     const closedLine = holder?.closest<HTMLElement>("details.run-line:not([open])");
     if (!holder || closedLine) {
-      const runId = stepOf(held.call)?.runId;
+      const { runId } = held.call;
       const line =
         closedLine ??
         (runId
@@ -1242,10 +1253,33 @@ function Bubble({
   );
 }
 
+function HistoryWords(ref: Extract<FeedRef, { t: "text" }>) {
+  const title = ref.sentAt == null ? undefined : fullDate(ref.sentAt);
+  if (ref.brief)
+    return <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />;
+  // Its drafts are cards between bubbles of the bot's own words.
+  if (drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }))
+    return (
+      <WithDrafts
+        text={ref.text}
+        messageId={ref.messageId ?? null}
+        bubble={(text, first) => (
+          <Bubble title={first ? title : undefined}>
+            <Markdown text={text} reply />
+          </Bubble>
+        )}
+      />
+    );
+  return (
+    <Bubble title={title}>
+      <CutMarkdown text={ref.text} cut={ref.cut} />
+    </Bubble>
+  );
+}
+
 // A new feed can carry the same text and attachments for hundreds of earlier replies.
 // Pass the fields separately so unchanged bubbles keep their Markdown and message tools.
 const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "text" }>) {
-  const title = ref.sentAt == null ? undefined : fullDate(ref.sentAt);
   return (
     <MessageUnit
       message={
@@ -1255,28 +1289,21 @@ const HistoryBubble = memo(function HistoryBubble(ref: Extract<FeedRef, { t: "te
       }
     >
       <WithLinkSites>
-        {ref.brief ? (
-          <BriefReply brief={ref.brief} sentAt={ref.sentAt ?? null} words={ref.text} />
-        ) : drawsDraftCard({ role: "assistant", text: ref.text, cut: ref.cut }) ? (
-          // Its drafts are cards between bubbles of the bot's own words.
-          <WithDrafts
-            text={ref.text}
-            messageId={ref.messageId ?? null}
-            bubble={(text, first) => (
-              <Bubble title={first ? title : undefined}>
-                <Markdown text={text} reply />
-              </Bubble>
-            )}
-          />
-        ) : (
-          <Bubble title={title}>
-            <CutMarkdown text={ref.text} cut={ref.cut} />
-          </Bubble>
-        )}
+        <MessageWords text={ref.text} bubble={(words) => <Bubble>{words}</Bubble>}>
+          <HistoryWords {...ref} />
+        </MessageWords>
         <CutNotice text={ref.text} cut={ref.cut} />
       </WithLinkSites>
-      {ref.pictures && <BubblePictures pictures={ref.pictures} />}
-      {ref.files && <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />}
+      {ref.pictures && (
+        <MessageBoundary shows={ref.pictures}>
+          <BubblePictures pictures={ref.pictures} />
+        </MessageBoundary>
+      )}
+      {ref.files && (
+        <MessageBoundary shows={ref.files}>
+          <BubbleFiles files={ref.files} sentAt={ref.sentAt ?? null} />
+        </MessageBoundary>
+      )}
     </MessageUnit>
   );
 });
@@ -1319,9 +1346,14 @@ function GroupView({
           return <HistoryBubble {...ref} />;
         case "preamble":
           return (
-            <Bubble live={!ref.preamble.ended}>
-              <Markdown text={ref.preamble.text} reply />
-            </Bubble>
+            <MessageWords
+              text={ref.preamble.text}
+              bubble={(words) => <Bubble live={!ref.preamble.ended}>{words}</Bubble>}
+            >
+              <Bubble live={!ref.preamble.ended}>
+                <Markdown text={ref.preamble.text} reply />
+              </Bubble>
+            </MessageWords>
           );
         case "reply":
           return <>{reply(ref.run)}</>;
@@ -1349,16 +1381,16 @@ function Groups({
   return (
     <>
       {groups.map((group) => (
-        <GroupView
+        <MessageBoundary
           key={
             group.type === "action" || group.type === "fold"
               ? `a:${group.key}`
               : `${group.type}:${group.key}`
           }
-          group={group}
-          revision={revision}
-          reply={reply}
-        />
+          shows={group}
+        >
+          <GroupView group={group} revision={revision} reply={reply} />
+        </MessageBoundary>
       ))}
     </>
   );
@@ -1576,12 +1608,11 @@ function openHolders(element: Element): void {
  * it (7.8). A call in a closed fold brings the fold's line. Returns whether
  * a card was found.
  */
-export function showAction(callId: string, root: ParentNode = document): boolean {
+export function showAction(call: CallRef, root: ParentNode = document): boolean {
   // An action card or row, else the Messaged line or T3 Code card the call is drawn as.
-  const call = CSS.escape(callId);
   const element =
-    root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(callId))}`) ??
-    root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)[data-call="${call}"]`);
+    root.querySelector<HTMLElement>(`#${CSS.escape(actionDomId(call))}`) ??
+    root.querySelector<HTMLElement>(`:is(.card.messaged, .peer-line)${callSelector(call)}`);
   if (!element) return false;
   openHolders(element);
   const fold = element.closest<HTMLDetailsElement>(".action[data-fold]");

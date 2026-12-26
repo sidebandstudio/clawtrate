@@ -30,7 +30,7 @@ for (const width of [390, 1440]) {
     const main = page.getByRole("main");
     await expect(main).toHaveScreenshot(`site-privacy-${width}.png`);
     const topics = main.getByRole("navigation", { name: "On this page" });
-    await expect(topics.getByRole("link")).toHaveCount(8);
+    await expect(topics.getByRole("link")).toHaveCount(10);
     await expect(topics.getByRole("link", { name: "iPhone" })).toHaveAttribute("href", "#iphone");
     for (const link of await topics.getByRole("link").all()) {
       const id = await link.getAttribute("href");

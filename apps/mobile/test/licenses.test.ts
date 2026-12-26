@@ -37,12 +37,9 @@ describe("the fonts' licenses travel with the app", () => {
   });
 });
 
-it("carries the desktop viewer's licenses and notices", () => {
+it("carries React Native WebView's license", () => {
   expect(DESKTOP_LICENSES).toEqual(desktopNotices());
-  expect(DESKTOP_LICENSES[0]?.text).toContain("Mozilla Public License Version 2.0");
-  expect(DESKTOP_LICENSES[0]?.text).toContain("Exhibit B -");
-  expect(DESKTOP_LICENSES[0]?.text).toContain("noVNC's core/crypto/des.js:");
-  expect(DESKTOP_LICENSES[0]?.text).toContain("pako, in noVNC's vendor/pako:\n\n(The MIT License)");
+  expect(DESKTOP_LICENSES.map((entry) => entry.name)).toEqual(["React Native WebView"]);
 });
 
 it("carries ported-code and bundled runtime library notices for iPhone", () => {

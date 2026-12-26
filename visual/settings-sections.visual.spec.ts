@@ -117,9 +117,9 @@ const MACHINE_WORDS = [
 function rowRule(view: Element) {
   const shown = (each: Element) => (each as HTMLElement).offsetParent !== null;
   const outsideI = (each: Element) => !each.closest(".info-tip-card");
-  const rows = [
-    ...view.querySelectorAll(".facts > div, .b-choices > li, .b-models-bots > li"),
-  ].filter((row) => shown(row) && outsideI(row));
+  const rows = [...view.querySelectorAll(".facts > div, .b-choices > li")].filter(
+    (row) => shown(row) && outsideI(row),
+  );
   // A row's grey lines, and its values: a row's action is neither.
   const LINES = "small, .b-choice-sub, .b-hint";
   const VALUES = ".b-open-value, .b-choice-id, dd:not(.settings-actions)";
@@ -362,12 +362,10 @@ test.describe("settings sections, how they move and where they open", () => {
   });
 
   // Accounts as cards: each group a card under its label, then the found accounts, Connect an
-  // account with the page's one filled button and an existing sign-in, then New bots. An account
-  // is its provider's mark, its provider, its label and who uses it, and its state, a dot and
-  // words; what it says to a screen reader is unchanged.
-  test("Accounts is cards: one row an account, one filled button, and the default model last", async ({
-    page,
-  }) => {
+  // account with the page's one filled button and an existing sign-in. An account is its
+  // provider's mark, its provider, its label and who uses it, and its state, a dot and words; what
+  // it says to a screen reader is unchanged.
+  test("Accounts is cards: one row an account, and one filled button", async ({ page }) => {
     await openFixture(page, ADMIN, "dark");
     const settings = await open(page);
     const body = settings.locator(".b-section-body");
@@ -375,7 +373,6 @@ test.describe("settings sections, how they move and where they open", () => {
       "Subscriptions",
       "API keys",
       "Kept by one bot",
-      "New bots",
     ]);
     const filled = body.locator('.button[data-variant="primary"]');
     await expect(filled).toHaveCount(1);
@@ -395,10 +392,6 @@ test.describe("settings sections, how they move and where they open", () => {
     await expect(copilot.locator(".settings-card-state")).toHaveText("Expires in 3 days");
     await expect(copilot.locator(".settings-card-dot")).toHaveAttribute("data-tone", "ok");
     await expect(copilot.locator(".b-choice-sub")).toHaveText("Not used yet");
-    const model = body.getByRole("button", { name: "Default model gpt-5.5, OpenAI" });
-    await expect(model).toHaveAccessibleDescription(
-      "A new bot starts on this unless you choose another.",
-    );
     await filled.click();
     await expect(heading(page)).not.toHaveText("Accounts");
     await page.getByTestId("settings").getByRole("button", { name: /^Back/ }).first().click();
@@ -462,50 +455,5 @@ test.describe("settings sections, how they move and where they open", () => {
     await account.click();
     await settings.getByRole("button", { name: "Back to accounts" }).click();
     await expect(account).toBeFocused();
-  });
-});
-
-// A long default model's name wraps beside its line at phone width: the whole value and the
-// chevron stay on the screen.
-test.describe("a long default model at phone width", () => {
-  test.use(contextFor(PHONE, "dark"));
-  test("the value wraps and the chevron stays on the screen", async ({ page }) => {
-    await openFixture(page, ADMIN, "dark");
-    await page.evaluate(() =>
-      (
-        window as unknown as {
-          clawtrateFixture: {
-            setState(
-              change: (state: {
-                accounts: { models: Array<{ id: string; name: string }> };
-              }) => unknown,
-            ): void;
-          };
-        }
-      ).clawtrateFixture.setState((state) => ({
-        ...state,
-        accounts: {
-          ...state.accounts,
-          models: state.accounts.models.map((model) =>
-            model.id === "gpt-5.5"
-              ? { ...model, name: "GPT-5.5 Enterprise Preview with Extended Context" }
-              : model,
-          ),
-        },
-      })),
-    );
-    const settings = await open(page);
-    await settings.getByRole("button", { name: "Accounts", exact: true }).click();
-    const model = settings.getByRole("button", { name: /^Default model GPT-5\.5 Enterprise/ });
-    await model.scrollIntoViewIfNeeded();
-    const chevron = (await model.locator(".icon").last().boundingBox())!;
-    expect(chevron.x + chevron.width).toBeLessThanOrEqual(PHONE.width);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
-      PHONE.width,
-    );
-    await expect(model.locator(".b-open-value")).toHaveText(
-      "GPT-5.5 Enterprise Preview with Extended Context, OpenAI",
-    );
-    await picture(page, "settings-accounts-long-model-dark-phone.png");
   });
 });

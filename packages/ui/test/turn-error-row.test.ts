@@ -69,7 +69,6 @@ const liveOptions = {
   current: true,
   interactive: true,
   may: { canApprove: true, canAnswer: true },
-  onRequestAccess: null,
   onShowAction: () => false,
   onReview: () => {},
   leaving: null,
@@ -142,7 +141,6 @@ function renderConversation(transcript: Transcript): string {
           connection: state.connection,
           online: true,
           current: true,
-          granted: false,
         }),
       }),
     );

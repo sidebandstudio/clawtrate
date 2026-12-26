@@ -131,6 +131,10 @@ async function capture(
       // A container's /dev/shm is often 64 MB, too small for a large capture. Chrome then keeps
       // its shared memory in TMPDIR, the disposable folder, and the page gains no access.
       ...(process.platform === "linux" ? ["--disable-dev-shm-usage"] : []),
+      // The disposable folder is also the browser's home. macOS finds no keychain in it and opens a
+      // "Keychain Not Found" window. The preview keeps nothing, so it needs none. Chrome, Chromium
+      // and Edge share this switch, on a Mac only.
+      ...(process.platform === "darwin" ? ["--use-mock-keychain"] : []),
       "--remote-debugging-pipe",
       "--user-data-dir=" + folder,
       "about:blank",

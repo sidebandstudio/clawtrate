@@ -31,12 +31,14 @@ export type EngineMove = {
   waitsForAllow?: true;
   /** Why it stopped, in the engine's words. */
   reason?: string;
+  /** The bot of several that can't go, which kept the others here: they go without it. */
+  cantGo?: string;
 };
 
 /** The most bots one move takes, and one allowing lets a computer bring. */
 export const MOVE_BOTS_MAX = 100;
-/** The longest reason a stopped move keeps: the engine's sentence, or the other engine's. */
-export const MAX_MOVE_REASON_CHARS = 500;
+/** The longest reason a stopped move keeps: an engine's sentence, and what to do for the others. */
+export const MAX_MOVE_REASON_CHARS = 700;
 
 /** A move asked for: the shell says how it goes from here. */
 export type MoveStart =

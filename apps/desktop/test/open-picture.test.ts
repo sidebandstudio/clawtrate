@@ -22,6 +22,7 @@ import { describe, expect, it } from "vitest";
 import {
   MAX_OPENED_PICTURES,
   MAX_WAITING_PICTURE_OPENS,
+  NO_ANSWER,
   NOT_A_PICTURE,
   NOT_NOW,
   OpenedPictures,
@@ -411,6 +412,26 @@ describe("a picture opened in the default app", () => {
     // Opened again after a clear, it starts over.
     await pictures.open({ name: "again.png", data: buffer(PNG) });
     expect(readdirSync(root)).toHaveLength(1);
+  });
+
+  it("#1412: a system that never answers holds no place: the open says so, and the next one has its turn", async () => {
+    const { data } = setUp();
+    let never = true;
+    const pictures = new OpenedPictures(
+      join(data, "opened-pictures"),
+      REAL,
+      () => (never ? new Promise<string>(() => {}) : Promise.resolve("")),
+      30,
+    );
+    const open = (name: string) => pictures.open({ name, data: buffer(PNG) });
+    const waiting = Array.from({ length: MAX_WAITING_PICTURE_OPENS }, (_, each) =>
+      open(`picture ${each}.png`),
+    );
+    expect(await Promise.all(waiting)).toEqual(
+      waiting.map(() => ({ status: "failed", message: NO_ANSWER })),
+    );
+    never = false;
+    expect(await open("next.png")).toEqual({ status: "opened" });
   });
 
   it("#1385: the system's refusal is the answer", async () => {

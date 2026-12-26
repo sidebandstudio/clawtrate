@@ -1,5 +1,5 @@
-// What a bot is told when a routine the person made runs: a note of its own asking for a reply that
-// leads with what needs them. Only that run gets it, and the reply is kept as the bot wrote it.
+// What a bot is told when a routine runs: in every run not to stop for a question, and in one the
+// person made a note asking for a reply that leads with what needs them, kept as the bot wrote it.
 // Each check runs on a bot of each agent kind, every kind's agent a scripted one of its own.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +7,7 @@ import { ScriptedAgent, type ScriptStep } from "@clawtrate/agents";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { type From } from "../src/turns/speaker.ts";
 import { createTurnRunner, Live, type CheckIn, type ListedRun } from "../src/index.ts";
-import { NOTE_OPEN, ROUTINE_REPLY_NOTE } from "../src/situation.ts";
+import { NOTE_OPEN, ROUTINE_REPLY_NOTE, routineRunNote } from "../src/situation.ts";
 import { checkInText } from "../src/tools/record.ts";
 import { addPerson, recordPath, testRecord } from "./helpers.ts";
 
@@ -125,7 +125,7 @@ describe.each(["codex", "claude"] as const)("a routine's run on %s", (kind) => {
     expect(e.agent.started[0]?.context).toContain(ROUTINE_REPLY_NOTE);
   });
 
-  it("#3733: an ordinary message and a check-in the bot scheduled for itself are given no note", async () => {
+  it("#3733: an ordinary message is given no note, and a check-in the bot scheduled for itself not that one", async () => {
     const e = engine(kind);
     const task = e.command("task.create", { botId: "ada", title: "Plan" });
     const taskId = String(task.events[0]?.taskId);
@@ -145,7 +145,10 @@ describe.each(["codex", "claude"] as const)("a routine's run on %s", (kind) => {
       "What's on today?",
       checkInText("Look again.", "Look again."),
     ]);
-    for (const turn of e.agent.started) expect(turn.context ?? "").not.toContain(NOTE_OPEN);
+    const [ordinary, checkIn] = e.agent.started.map((turn) => turn.context ?? "");
+    expect(ordinary).not.toContain(NOTE_OPEN);
+    // #5347: only that it isn't to stop for a question.
+    expect(checkIn).toBe(routineRunNote("check-in"));
   });
 
   it("#3733: a brief routine is handed its material, never the note", async () => {
@@ -155,6 +158,25 @@ describe.each(["codex", "claude"] as const)("a routine's run on %s", (kind) => {
     const context = e.agent.started[0]?.context ?? "";
     expect(context).toContain("<brief-material>");
     expect(context).not.toContain(ROUTINE_REPLY_NOTE);
+  });
+
+  it("#5347: every run of a routine is told, for that run alone, to finish what it can instead of stopping to ask", async () => {
+    const e = engine(kind);
+    const id = e.routine({ target: "one-task" });
+    const taskId = await e.run(id);
+    // The person's own message after it, in the same chat, is given nothing of it.
+    e.command("message.send", { taskId, text: "Which one did you mean?" });
+    await e.drain();
+    await e.run(id);
+    const brief = { purpose: "brief", reads: [{ kind: "overnight" }] };
+    await e.run(e.routine({ ...brief, deliver: { chat: true, phone: false } }));
+    const [run, person, next, briefRun] = e.agent.started.map((turn) => turn.context ?? "");
+    const said = (what: string) =>
+      `\nThis is only about the message below, a ${what}'s run.\nNobody may be there to answer, so don't stop to ask a question. Finish what you can, then say what's missing and what you need to know. A step that needs approval still asks.\n`;
+    for (const context of [run, next]) expect(context!.split(said("routine"))).toHaveLength(2);
+    expect(briefRun!.split(said("brief"))).toHaveLength(2);
+    expect(routineRunNote("check-in")).toContain(said("check-in"));
+    expect(person).not.toContain("Nobody may be there");
   });
 
   it("#3733: a reply that comes as one paragraph is kept whole, in the chat and the run's preview", async () => {

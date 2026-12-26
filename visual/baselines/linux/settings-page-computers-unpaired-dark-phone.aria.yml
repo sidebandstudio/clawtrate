@@ -1,6 +1,6 @@
 - status
 - region "Computers":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Computers" [level=3]
   - button "Add computer"
   - group "Where your bots live":

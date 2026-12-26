@@ -3,11 +3,14 @@
 // shows both as the engine has them, and says why where this device may not turn it.
 
 import type { ClawtrateState, T3CodeLook } from "@clawtrate/core";
-import { useEffect, useState, type ReactNode } from "react";
+import { useContext, useEffect, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { AgentMark } from "../cards/parts.tsx";
-import { machineName } from "../format.ts";
+import { hereOf, machineName } from "../format.ts";
+import { OpenSettings } from "../settings-close.ts";
 import { RowState, SettingsRow, SettingsSwitchRow } from "../settings/parts.tsx";
+import { useMarkOffered } from "../setup/mark-offered.ts";
+import { OWN_MARK_FROM_CONNECTIONS, OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import { changeFailed, T3_WORDS } from "./words.ts";
 
 export type T3CodeSetting = {
@@ -22,6 +25,12 @@ export type T3CodeSetting = {
   /** The computer T3 Code would be installed on: it isn't there, and the switch is off. */
   missingOn: string | null;
 };
+
+/** Whether its row is enough to list Connections: not where only the owner of the engine turns it. */
+export const t3CodeListed = (
+  { row }: T3CodeSetting,
+  { ownersAlone }: Pick<ClawtrateState["connection"], "ownersAlone">,
+): boolean => row !== null && (row.why === undefined || ownersAlone !== true);
 
 /**
  * What the engine says of T3 Code, read once on each connection and again when this device is marked
@@ -69,29 +78,54 @@ export function useT3Code({
 }
 
 /**
- * T3 Code's row on the list: its switch, or on a device that may not turn it, how it stands. And
- * what a press was refused with, for under the list.
+ * T3 Code's row on the list: its switch, or on a device that may not turn it, how it stands, with
+ * the way to mark this device as the owner's where it can be. And what a press was refused with, for
+ * under the list.
  */
 export function useT3CodeRow(
   { row }: T3CodeSetting,
   announce: (text: string) => void,
 ): { row: ReactNode; refused: ReactNode } {
   const bridge = useBridge();
-  const { gatewayId, target, hello } = useClawtrateState().connection;
+  const { connection } = useClawtrateState();
+  const { gatewayId, target, hello } = connection;
+  const openSettings = useContext(OpenSettings);
+  const marks = useMarkOffered(row?.why !== undefined, connection) && openSettings !== null;
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   if (!row) return { row: null, refused: null };
   const { on, why, computer } = row;
   const title = computer === undefined ? T3_WORDS.name : T3_WORDS.nameOn(computer);
-  if (why !== undefined)
+  if (why !== undefined) {
+    const here = hereOf(connection, bridge.info.setup?.platform);
     return {
       row: (
-        <SettingsRow icon={<AgentMark />} tile title={title} line={why} testId="t3-code">
+        <SettingsRow
+          icon={<AgentMark />}
+          tile
+          title={title}
+          line={marks ? T3_WORDS.markFirst(why, here) : why}
+          testId="t3-code"
+          beside={
+            marks && (
+              <button
+                type="button"
+                className="button"
+                data-size="sm"
+                aria-label={OWN_MARK_WORDS.title(here)}
+                onClick={() => openSettings("gateway", false, OWN_MARK_FROM_CONNECTIONS)}
+              >
+                {OWN_MARK_WORDS.makeCode}
+              </button>
+            )
+          }
+        >
           <RowState tone={on ? "ok" : "off"}>{on ? T3_WORDS.on : T3_WORDS.off}</RowState>
         </SettingsRow>
       ),
       refused: null,
     };
+  }
   const turn = async () => {
     if (busy) return;
     setBusy(true);

@@ -15,10 +15,16 @@
 // - `kiro-cli whoami` prints "Logged in with …" first when signed in. UNVERIFIED: signed out,
 //   every request after `initialize` is refused with the protocol's auth-required error, as its
 //   documentation says; no run signed out.
+// - `kiro-cli login --use-device-flow` prints "Code: …" and "Open this URL: …", then waits.
 // - Nothing it offers holds "asks first" in a way the folder it works in can't undo, so it is
 //   given no permission mode and asks as its own settings say.
+// - Its Windows installer puts it at `%LOCALAPPDATA%\Kiro-Cli\kiro-cli.exe` and adds that folder to
+//   the person's PATH. The script it comes with (cli.kiro.dev/install.ps1) prints another folder,
+//   in Program Files, but Kiro's own diagnostics name this one (kirodotdev/Kiro#12776).
 
+import { win32 } from "node:path";
 import type { AgentModel } from "../adapter.ts";
+import { isQualified } from "../find.ts";
 import type { AcpAgent } from "./launch.ts";
 
 /** A terminal's escape sequence, taken out whole. */
@@ -55,10 +61,28 @@ export function kiroModels(
   return ids.map((id) => ({ id, name: id, isDefault: id === current, efforts: [], fast: false }));
 }
 
+/**
+ * Where Kiro's Windows installer puts its program: `Kiro-Cli\kiro-cli.exe` in the person's local
+ * app data, or in the profile's own when `env` names none. Undefined when that isn't a path with its
+ * drive or share, since any other could lead to a bot's folder.
+ */
+export function kiroWindowsInstall(env: Readonly<Record<string, string>>): string | undefined {
+  const variable = (name: string) =>
+    Object.entries(env)
+      .findLast(([key]) => key.toUpperCase() === name)?.[1]
+      .trim() || undefined;
+  const profile = variable("USERPROFILE");
+  const local =
+    variable("LOCALAPPDATA") ?? (profile && win32.join(profile, "AppData", "Local")) ?? "";
+  return isQualified(local) ? win32.join(local, "Kiro-Cli", "kiro-cli.exe") : undefined;
+}
+
 export const KIRO: AcpAgent = {
   kind: "kiro",
   name: "Kiro",
   program: "kiro-cli",
+  windowsInstall: kiroWindowsInstall,
+  ownCommands: "words",
   // Its V3 engine whatever the person's `acp.agentEngine` says; a Kiro older than 2.36, which has
   // no such flag, does not start.
   args: ["acp", "--agent-engine=v3"],
@@ -74,6 +98,18 @@ export const KIRO: AcpAgent = {
   // in the person's own Kiro settings, past the bot and past Clawtrate: only the one-time ones
   // are offered.
   permissionKinds: ["allow_once", "reject_once"],
+  // Its plain `login` prints neither its page nor a code. This one prints both and waits; seen on
+  // 3.14.0 up to there, on the same host for each kind of account. It isn't known that the page
+  // lets a person choose another kind, so the program is told which.
+  deviceSignIn: {
+    args: ["login", "--use-device-flow"],
+    accounts: {
+      google: ["--social", "google"],
+      github: ["--social", "github"],
+      "builder-id": ["--license", "free"],
+    },
+    host: "view.awsapps.com",
+  },
   signInList: { args: ["whoami"], read: kiroSignedIn },
   sessionModels: kiroModels,
 };

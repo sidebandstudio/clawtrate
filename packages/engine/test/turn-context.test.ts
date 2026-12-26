@@ -93,7 +93,8 @@ async function read(peer: Peer, payload: Frame): Promise<TurnContext | { refused
 
 async function botAndTask(peer: Peer, name: string, agent = "codex") {
   peer.send({ t: "follow", stream: "shell" });
-  const { made } = await command(peer, "bot.create", { name, job: "Plans.", agent });
+  const bot = { name, job: "Plans.", agent, permissions: "full" };
+  const { made } = await command(peer, "bot.create", bot);
   const botId = (made as string[])[0] as string;
   await until(
     peer,
@@ -261,10 +262,13 @@ describe("previewing a task's next turn", () => {
     expect(agent.started[0]?.context).toBe(context.note);
   });
 
-  it("#4320: has the instructions of a bot on Codex with rules in its text, once, and names no file its program loads", async () => {
+  it.each([
+    ["#4320: has the instructions of a bot on Codex with rules", { rules: { deny: ["web"] } }],
+    ["#5080: has the instructions of a bot on Codex that asks first", { permissions: "ask" }],
+  ])("%s in its text, once, and names no file its program loads", async (_which, set) => {
     const { home, agent, peer, botId, taskId } = await setUp();
     writeFileSync(join(home, "bots", botId, "AGENTS.md"), "Sign every reply as Pip.");
-    await command(peer, "bot.update", { botId, rules: { deny: ["web"] } });
+    await command(peer, "bot.update", { botId, ...set });
     const context = (await read(peer, { botId, taskId })) as TurnContext;
     expect(context.loads).toEqual([]);
     expect(context.parts[0]?.kind).toBe("instructions");
@@ -556,19 +560,24 @@ describe("previewing a task's next turn", () => {
       const first = await engineOn(home, true, turns);
       const { botId, taskId } = await botAndTask(first.peer, "Ada");
       await turn(first.peer, taskId, "Hello");
+      // The phone is from before the team.
+      first.peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
+      const made = await until(first.peer, (frame) => frame.t === "answer" && frame.id === "code");
+      const paired = await connect(first.engine.port);
+      const pair = { code: (made.value as Frame).code, name: "Phone" };
+      paired.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      const { device } = await until(paired, (frame) => frame.t === "welcome");
+      const credential = (device as Frame).token;
       mkdirSync(join(home, "profile"), { recursive: true });
       change(home, join(home, "bots", botId));
       // With a team, the profile is the owner's alone.
       await first.engine.close();
       const db = new DatabaseSync(join(home, "record.sqlite"));
-      addPerson(db);
+      addPerson(db, "sam", "member", Date.now() + 1);
       db.close();
       const { engine, agent, peer } = await engineOn(home, true, turns);
-      peer.send({ t: "call", id: "code", kind: "device.code.create", payload: {} });
-      const made = await until(peer, (frame) => frame.t === "answer" && frame.id === "code");
       const phone = await connect(engine.port);
-      const pair = { code: (made.value as Frame).code, name: "Phone" };
-      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair });
+      phone.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential });
       await until(phone, (frame) => frame.t === "welcome");
 
       const mine = (await read(peer, { botId, taskId })) as TurnContext;

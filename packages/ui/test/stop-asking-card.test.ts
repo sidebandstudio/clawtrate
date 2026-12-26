@@ -2,7 +2,12 @@
 // web preview, as the engine client folds it, on a connection that may change bots and on one that
 // may not, and what it says once settled. How it looks is in
 // visual/stop-asking-engine.visual.spec.ts.
-import { initialState, type EngineLine } from "@clawtrate/core";
+import {
+  initialState,
+  type ApprovalCard,
+  type ConnectionState,
+  type EngineLine,
+} from "@clawtrate/core";
 import { createRequire } from "node:module";
 import { createElement } from "react";
 import { expect, it, vi } from "vitest";
@@ -58,7 +63,13 @@ const textOf = (node: Instance | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
 /** The card of `asked` on a connection with `scopes`: its texts, its buttons, and what it sends. */
-async function shown(asked: AgentRequest, scopes: string[], restarted = false) {
+async function shown(
+  asked: AgentRequest,
+  scopes: string[],
+  restarted = false,
+  told: Partial<ConnectionState> = {},
+  more: Partial<ApprovalCard> = {},
+) {
   const sent: unknown[] = [];
   const bot = { id: "ada", name: "Ada" };
   const env = {
@@ -72,12 +83,13 @@ async function shown(asked: AgentRequest, scopes: string[], restarted = false) {
       scopes,
       canApprove: scopes.includes("operate"),
       canManage: scopes.includes("manage"),
+      ...told,
     },
     connected: true,
     runOf: () => undefined,
     invoke: async (command: { decision?: unknown }) => void sent.push(command.decision),
   } as unknown as CardEnv;
-  const card = approvalCard(asked, "ada");
+  const card = { ...approvalCard(asked, "ada"), ...more };
   let view!: Renderer;
   await act(() => {
     view = create(
@@ -107,7 +119,13 @@ async function shown(asked: AgentRequest, scopes: string[], restarted = false) {
           all((node) => node.props["data-testid"] === "approval-card")[0]!.props.onKeyDown as (
             event: unknown,
           ) => void
-        )({ key: "Enter", metaKey: true, preventDefault() {}, stopPropagation() {} }),
+        )({
+          key: "Enter",
+          metaKey: true,
+          nativeEvent: { isComposing: false },
+          preventDefault() {},
+          stopPropagation() {},
+        }),
       ),
     close: () => act(() => view.unmount()),
   };
@@ -148,6 +166,23 @@ it("#4144: where bots can't be changed there is no Allow, ⌘↵ sends nothing, 
   const reads = await shown(request(), ["read"]);
   expect(reads.buttons).toEqual([]);
   await reads.close();
+});
+
+it("#3617: on a device nobody marked the card says how it comes to allow this, and no other line why not", async () => {
+  const told = { onlyReads: true, canManage: false, computer: "studio" } as const;
+  const UNMARKED =
+    "This device isn't marked as yours, so it can't allow this. Mark it in Settings › Computers on studio.";
+  const elses: Partial<ApprovalCard>[] = [{}, { byOwner: true }, { ownerOnly: true }];
+  for (const more of elses) {
+    const card = await shown(request(), MANAGES, false, told, more);
+    expect(card.text.split(UNMARKED)).toHaveLength(2);
+    expect(card.text).not.toContain(NOT_HERE);
+    expect(card.text).not.toMatch(/Only the owner|only be allowed/);
+    expect(card.buttons).toEqual(["Don't allow"]);
+    await card.commandEnter();
+    expect(card.sent).toEqual([]);
+    await card.close();
+  }
 });
 
 it.each([

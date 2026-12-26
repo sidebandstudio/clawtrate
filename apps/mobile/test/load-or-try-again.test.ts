@@ -93,9 +93,10 @@ function run(steps: Step[], loads: Load[], retrying: Retrying = "loading") {
         clock = at ?? clock + timeout;
         lines.push(`${named} ${at === undefined ? "WARNED" : "COMPLETED"}`);
       } else if (name === "runFlow") {
-        const flow = args as { when: { visible: unknown }; commands: Step[] };
-        const named = `${pad}${label ?? `Run flow when ${JSON.stringify(flow.when.visible)} is visible`}...`;
-        if (!shows(flow.when.visible, clock)) {
+        const flow = args as { when?: { visible: unknown }; commands: Step[] };
+        const when = flow.when && ` when ${JSON.stringify(flow.when.visible)} is visible`;
+        const named = `${pad}${label ?? `Run flow${when ?? ""}`}...`;
+        if (flow.when && !shows(flow.when.visible, clock)) {
           lines.push(`${named} SKIPPED`);
           continue;
         }
@@ -152,7 +153,11 @@ describe("F-020: the first open of a task whose history comes late", () => {
       taps: 1,
     });
     const waits = JSON.stringify(loadOrTryAgain(SHOWN)).match(/"timeout":\d+/g);
-    expect(waits).toEqual([`"timeout":${LOAD_WAIT_MS}`, `"timeout":${LOAD_WAIT_MS}`]);
+    expect(waits).toEqual([
+      `"timeout":${LOAD_WAIT_MS}`,
+      `"timeout":0`,
+      `"timeout":${LOAD_WAIT_MS}`,
+    ]);
   });
 
   it("warns when Maestro's output doesn't say whether it tapped", () => {

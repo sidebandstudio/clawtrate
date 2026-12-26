@@ -7,11 +7,13 @@ import {
   changedFields,
   fieldsOf,
   gatewayStamp,
+  isTerminal,
   lineOf,
   MAX_CALENDAR_RUNS,
   MAX_ROUTINE_RUNS,
   MAX_ENGINE_ROUTINE_TEXT_BYTES,
   MAX_ROUTINES,
+  onlyOthers,
   ROUTINE_FAILURES,
   sameStamp,
   savedAs,
@@ -27,7 +29,7 @@ import {
   type RoutineSchedule,
   type RoutineWrite,
 } from "@clawtrate/core";
-import { WEEK_SKIPPED } from "@clawtrate/engine/wire";
+import { PLAN_SKIPPED, WEEK_SKIPPED } from "@clawtrate/engine/wire";
 import type { EngineClient } from "../client.ts";
 import { NotAvailable, OutcomeUnknownError } from "../errors.ts";
 import { shownRecord } from "../fold/record.ts";
@@ -60,7 +62,7 @@ type Schedule =
   | { kind: "once"; at: number }
   | { kind: "every"; ms: number; anchor: number }
   | { kind: "cron"; expression: string; timeZone: string };
-interface CheckIn {
+export interface CheckIn {
   changeId?: string;
   id: string;
   botId: string;
@@ -84,6 +86,9 @@ interface CheckIn {
   purpose?: "brief";
   reads?: BriefRead[];
   deliver?: BriefDelivery;
+  /** On an engine several people share: its words are another person's, and whose. */
+  cantReword?: true;
+  whose?: { name?: string; owner?: true };
 }
 /** The turn a run started, as the record has it now: null when it started none or it is gone. */
 type Turn = {
@@ -92,6 +97,8 @@ type Turn = {
   failureKind?: string;
   failureMessage?: string;
   waiting?: true;
+  /** Not begun yet, and sent for this other computer; absent from an engine before it said so. */
+  waitsFor?: string;
   /** The opening of the bot's last reply in the turn; absent from an engine before it kept one. */
   reply?: string;
 } | null;
@@ -102,18 +109,19 @@ interface CheckInRun {
   slot?: number;
   firedAt: number;
   taskId: string | null;
+  turnId: string | null;
   status: string;
   reason: string | null;
   turn: Turn;
 }
 /** A run as `checkins.runs` gives it: with its check-in's bot and name. */
 type HistoryRun = CheckInRun & { botId: string; name: string };
-type Cursor = { at: number; id: string };
-type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
+export type Cursor = { at: number; id: string };
+export type Page<K extends string, T> = Record<K, T[]> & { next: Cursor | null };
 
 const NO_FIELDS = { expr: null, tz: null, everyMs: null, at: null, name: null };
 
-function scheduleOf(schedule: Schedule): RoutineSchedule {
+export function scheduleOf(schedule: Schedule): RoutineSchedule {
   if (schedule.kind === "cron")
     return { ...NO_FIELDS, kind: "cron", expr: schedule.expression, tz: schedule.timeZone };
   if (schedule.kind === "every")
@@ -149,9 +157,12 @@ const SKIPS: Record<string, RoutineSkip> = {
   "skipped-away": "away",
   "skipped-run-limit": "run-limit",
 };
-/** The daily and the weekly limit skip under one status, told apart by the engine's own sentence. */
-const skipFor = (status: string | null, reason: string | null): RoutineSkip | undefined =>
-  status === "skipped-run-limit" && reason === WEEK_SKIPPED ? "week-limit" : own(SKIPS, status);
+/** The daily, the weekly and the plan's limit skip under one status, told apart by the engine's own sentence. */
+const skipFor = (status: string | null, reason: string | null): RoutineSkip | undefined => {
+  if (status !== "skipped-run-limit") return own(SKIPS, status);
+  if (reason === WEEK_SKIPPED) return "week-limit";
+  return reason?.endsWith(PLAN_SKIPPED) ? "plan-out" : "run-limit";
+};
 const skipOf = (
   status: string | null,
   reason: string | null,
@@ -197,6 +208,9 @@ export function withDue(routine: Routine, status: string, run: CheckInRun | unde
 /** A turn that did not fail, as a routine or a run says it; a failed one is an error. */
 const turnOf = (turn: Turn) =>
   turn === null || turn.state === "failed" ? {} : { state: turn.state };
+/** The computer a run that hasn't begun waits for, as a routine or a run says it. */
+const waitOf = (turn: Turn): { waitsFor?: string } =>
+  turn?.waitsFor === undefined ? {} : { waitsFor: turn.waitsFor };
 
 /** A brief's purpose, reads and delivery, as `checkin.get` gave them; none for any other. */
 function briefFieldsOf(checkIn: CheckIn): Pick<Routine, "purpose" | "reads" | "deliver"> {
@@ -235,10 +249,13 @@ export function routineOf(checkIn: CheckIn, last: Turn = null): Routine {
     lastError: failed ? (last.failureMessage ?? null) : checkIn.lastError,
     ...(checkIn.notRun === undefined ? {} : { notRun: checkIn.notRun }),
     ...(state === undefined ? {} : { lastTurn: state }),
+    ...waitOf(last),
     ...(checkIn.madeBy === "bot" ? { madeBy: "bot" as const } : {}),
     ...(checkIn.pausedReason === "imported" ? { pausedReason: "imported" as const } : {}),
     ...(checkIn.importedFrom === undefined ? {} : { importedFrom: checkIn.importedFrom }),
     ...briefFieldsOf(checkIn),
+    ...(checkIn.cantReword === true && { cantReword: true as const }),
+    ...(checkIn.cantReword === true && checkIn.whose && { whose: checkIn.whose }),
     runningAt: null,
     deleteAfterRun: false,
     gated: false,
@@ -257,6 +274,7 @@ export function runOf(run: CheckInRun): RoutineRun {
     status:
       run.status === "failed" || failedTurn ? "error" : run.status === "sent" ? "ok" : "skipped",
     ...(skip === undefined ? {} : { skip }),
+    ...(failedTurn && run.turn?.failureKind === "machine-away" ? { cutOff: true } : {}),
     completion: null,
     error: failedTurn ? (run.turn?.failureMessage ?? null) : run.reason,
     summary: run.turn?.reply ?? null,
@@ -269,6 +287,8 @@ export function runOf(run: CheckInRun): RoutineRun {
     sessionKey: run.taskId,
     manual: false,
     ...(state === undefined ? {} : { turn: state }),
+    ...(run.turnId === null ? {} : { turnId: run.turnId }),
+    ...waitOf(run.turn),
     ...(run.turn?.waiting ? { waiting: true } : {}),
   };
 }
@@ -333,7 +353,7 @@ async function wholeOne(client: EngineClient, id: string): Promise<Routine | nul
     >;
     return withDue(routineOf(checkIn), checkIn.lastStatus, runs[0]);
   }
-  if (checkIn.lastStatus !== "sent" && checkIn.lastStatus !== "skipped-busy")
+  if (!["sent", "skipped-busy", "skipped-away"].includes(checkIn.lastStatus ?? ""))
     return routineOf(checkIn);
   const { runs } = (await client.read("checkin.runs", {
     checkInId: id,
@@ -598,6 +618,19 @@ export const ROUTINE_COMMANDS = {
     byStart.set(`${command.id}\n${nextOffset}`, page.next);
     return { runs: page.runs.map(runOf), nextOffset };
   },
+  async readOldRuns(command, { client }) {
+    const old = await client.read("checkin.runs.old", { checkInId: command.id });
+    return (old as { taskIds: string[] }).taskIds;
+  },
+  async readUnreadRoutines(_command, { client }) {
+    const unread = (await client.read("checkins.unread", {})) as {
+      routines: { checkInId: string; changeId?: string; runs: number }[];
+    };
+    return unread.routines.map(({ checkInId, changeId, runs }) => ({
+      ...{ id: checkInId, runs },
+      ...(changeId === undefined ? {} : { change: changeId }),
+    }));
+  },
   async readRoutineHistory(command, { client }) {
     const byStart = historyCursors.get(client) ?? new Map<string, Cursor>();
     historyCursors.set(client, byStart);
@@ -669,6 +702,21 @@ export const ROUTINE_COMMANDS = {
         return prompt.checkInId !== command.id || prompt.ordinal >= asked.ordinal;
       });
     });
+    // A line beside the run, such as a warning, is not newer than it. A bot's message shown
+    // nowhere here is, whenever it came.
+    const here = new Set(items.map((item) => item.id));
+    const readsChat =
+      turn !== undefined &&
+      isTerminal(turn.state) &&
+      items.length > 0 &&
+      !items.some((item) => item.truncated || item.cut) &&
+      !record.messages.some(
+        (each) =>
+          each.ordinal > asked.ordinal &&
+          each.turnId !== turn.id &&
+          !here.has(each.id) &&
+          (each.role === "bot" || turn.endedAt === null || each.createdAt > turn.endedAt),
+      );
     const actions =
       turn?.steps
         .filter((step) => step.kind === "tool")
@@ -678,8 +726,9 @@ export const ROUTINE_COMMANDS = {
       message: asked.text,
       messageCut: false,
       items,
-      waiting: turn?.state === "waiting",
+      waiting: turn?.state === "waiting" && !onlyOthers(turn, transcript),
       actions,
+      ...(readsChat && { readsChat }),
       omitted: 0,
     };
   },
@@ -847,6 +896,16 @@ export const ROUTINE_COMMANDS = {
     // The engine that keeps deleted routines marks each change, for an Undo of it.
     if (back.status !== "saved" || client.state.connection.routineRestore !== true) return back;
     return { ...back, change: made[0] ?? null };
+  },
+  async keepRoutine(command, { client }) {
+    const held = notSent(client, command.stamp, "canManage", command.listedOn);
+    if (held !== null) return held;
+    try {
+      await client.command("checkin.keep", { checkInId: command.id });
+      return { status: "kept" };
+    } catch (error) {
+      return failed(error);
+    }
   },
   async runRoutineNow(command, { client }) {
     const held = notSent(client, command.stamp, "canOperate", command.listedOn);

@@ -4,6 +4,10 @@
 // Its session id says the folder it was started in. No model is behind it.
 import { createInterface } from "node:readline";
 
+if (process.argv[2] === "--version") {
+  console.log("1.19.6");
+  process.exit(0);
+}
 if (process.argv[2] !== "acp") process.exit(2);
 const send = (frame) => process.stdout.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
 const say = (sessionId, text) =>
@@ -23,7 +27,7 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       result: {
         protocolVersion: 1,
         agentCapabilities: { loadSession: true },
-        agentInfo: { name: "fake", version: "1.0.0" },
+        agentInfo: { name: "fake", version: "1.19.6" },
         authMethods: [],
       },
     });

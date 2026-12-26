@@ -78,7 +78,8 @@ function world({
       heard.add(listener);
       return () => void heard.delete(listener);
     },
-    use: async () => null,
+    use: async () => ({ used: true, says: null }),
+    stopUse() {},
     leave: async () => null,
     disconnect: async () => null,
   };
@@ -203,7 +204,7 @@ describe("a recording that waits", () => {
 
   it("#4658: from the press until Discard an update doesn't install by itself, whichever task is open and with the microphone hidden", async () => {
     const at = world({ finish: [REFUSED[0]!, { ...REFUSED[1]!, after: 1_000 }] });
-    const told: boolean[] = [];
+    const told: (boolean | number)[] = [];
     await at.open();
     const stop = followUnsent((holds) => told.push(holds));
     expect(told).toEqual([false]);
@@ -229,7 +230,7 @@ describe("a recording that waits", () => {
     await at.open();
     await at.fail();
     await at.go("roses");
-    const told: boolean[] = [];
+    const told: (boolean | number)[] = [];
     const stop = followUnsent((holds) => told.push(holds));
     await at.press("dictate");
     await at.press("dictate-discard");

@@ -102,7 +102,10 @@ for (const [size, theme] of [
       await settings.getByRole("button", { name: "About you None yet" }).click();
       const about = settings.getByTestId("about-you-page");
       await expect(about.getByText("Nothing saved yet.")).toBeVisible();
-      await expect(about.getByRole("button", { name: "Add something about you" })).toBeVisible();
+      await expect(settings.getByRole("button", { name: "Add fact" })).toBeVisible();
+      await expect(
+        about.getByText("A detail meant for just one bot belongs in its own memory."),
+      ).toBeVisible();
       await picture(page, `settings-page-about-you-none-${theme}-${size.name}.png`);
     });
 
@@ -116,6 +119,8 @@ for (const [size, theme] of [
       await expect(settings.getByTestId("about-you-page").getByRole("alert")).toHaveText(
         "Couldn't read this. The file is too large. Try again",
       );
+      // Nothing can be saved to it either.
+      await expect(settings.getByRole("button", { name: "Add fact" })).toHaveCount(0);
       await picture(page, `settings-page-about-you-unread-${theme}-${size.name}.png`);
     });
   });
@@ -167,12 +172,21 @@ test.describe("settings page general, about you", () => {
     await picture(page, "settings-page-about-you-forgot-dark-1440.png");
     await about.getByRole("button", { name: "Undo" }).click();
     await expect(about.getByRole("listitem").filter({ hasText: fact })).toBeVisible();
-    await about.getByRole("button", { name: "Add something about you" }).click();
+    const add = settings.getByRole("button", { name: "Add fact" });
+    await add.click();
     const editor = about.getByLabel("Memory text");
+    // One at a time: the button waits until this one is saved or cancelled.
+    await expect(add).toBeDisabled();
     await expect(editor).toBeFocused();
     await editor.fill("Moving to a new flat in May.");
     await about.getByRole("button", { name: "Save memory" }).click();
     await expect(about.getByRole("listitem")).toHaveCount(3);
+    // The keyboard goes back to what opened the form, saved or cancelled.
+    await expect(add).toBeFocused();
+    await add.press("Enter");
+    await expect(editor).toBeFocused();
+    await about.getByRole("button", { name: "Cancel" }).press("Enter");
+    await expect(add).toBeFocused();
   });
 
   test("#4658: Escape waits while a Forget is out, then goes back to General", async ({ page }) => {

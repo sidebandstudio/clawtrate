@@ -33,8 +33,6 @@
     - group "main":
       - paragraph: Yes. The porch light turns on at sunset and off at 11 PM.
     - status
-  - region "Access":
-    - text: Read-only. You can follow main's work here. Approvals and questions aren't shown on this connection.
-    - button "Request access"
+  - region "Access": Read-only. You can follow main's work here. Approvals and questions aren't shown on this connection.
   - status
 - status

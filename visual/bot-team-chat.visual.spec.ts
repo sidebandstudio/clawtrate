@@ -12,7 +12,17 @@ import type {
 import type { StoredEvent, Task } from "../packages/engine/src/wire/frames.ts";
 import { applyEvents, fromSnapshot } from "../packages/engine-client/src/fold/record.ts";
 import { transcriptOf } from "../packages/engine-client/src/fold/transcript.ts";
-import { contextFor, expect, NOW, openFixture, picture, settingsPage, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  NOW,
+  openFixture,
+  picture,
+  repeatsAlone,
+  settingsPage,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 import { onEngine, OPEN, TASK, type Fixture } from "./link-chips-helpers.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -426,6 +436,20 @@ for (const [size, theme] of [
 
 test.describe("a bot team's chat", () => {
   test.use(contextFor(WIDE));
+
+  test("#5578: a held Enter or Space allows nothing a helper asks for in the team's chat, and a new press does", async ({
+    page,
+  }) => {
+    await open(page, "approval");
+    await page.locator('[data-decision="allow-once"]').focus();
+    for (const key of ["Enter", " "] as const) await repeatsAlone(page, key);
+    await settle(page);
+    expect(await sent(page, "resolveApproval")).toEqual([]);
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => sent(page, "resolveApproval"))
+      .toMatchObject([{ key: MARLOW_TASK, decision: "allow-once" }]);
+  });
 
   test("#4322: Stop is there while a helper works, though the lead is done, and stops the team by button and by key", async ({
     page,

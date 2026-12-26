@@ -127,6 +127,16 @@ const message = (change: Partial<OutgoingMessage>): OutgoingMessage => ({
 const live = { connected: true, interactive: true };
 
 describe("the status line", () => {
+  it("#5810: a run that waits for the person's tools to load says so, until the wait is over", () => {
+    const waiting = run({});
+    const words = "OpenCode is loading the tools you added to it…";
+    const at = (options: Partial<Parameters<typeof statusLineFor>[2]>) =>
+      statusLineFor(waiting, transcript([waiting]), { ...live, ...options });
+    expect(at({ loadsTools: true })).toMatchObject({ phrase: words, state: "thinking" });
+    expect(at({}).phrase).not.toBe(words);
+    expect(at({ loadsTools: true, connected: false }).phrase).toContain("Last seen");
+  });
+
   it("#4626: a run that waits while someone uses its Mac says so, until the wait is over", () => {
     const using = run({ steps: [step("computer", { action: "click", x: 1, y: 2 })] });
     const shown = transcript([using]);

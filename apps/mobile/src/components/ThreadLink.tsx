@@ -31,9 +31,10 @@ function ThreadLinkChip({
   const chip = threadChip(link, title, links?.gatewayId ?? null, links?.tasks ?? []);
   const bot =
     chip.state === "open" ? links?.bots.find((each) => each.id === chip.botId) : undefined;
-  // The phone draws chats only on an engine: a link it can't place is another computer's.
+  // Until the engine's list is read, a link can't be placed, so it says nothing of where it is.
+  // Then, as the phone draws chats only on an engine, one it can't place is another computer's.
   const why =
-    chip.state === "open"
+    chip.state === "open" || !links?.read
       ? null
       : THREAD_LINK_WORDS[onRemove || chip.state === "gone" ? "gone" : "computer"];
   const stack = !onRemove && why !== null && stacked(fontScale);
@@ -100,13 +101,13 @@ function ThreadLinkChip({
         </Pressable>
       </View>
     );
-  if (why)
+  if (chip.state !== "open")
     return (
       <View
         {...spoken}
         accessible
-        accessibilityLabel={`${label}, ${why}`}
-        testID={`thread-link-${chip.state}`}
+        accessibilityLabel={why ? `${label}, ${why}` : label}
+        testID={why ? `thread-link-${chip.state}` : "thread-link-loading"}
         style={style}
       >
         {content}

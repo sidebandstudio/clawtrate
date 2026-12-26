@@ -1,0 +1,21 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "studio, not connected."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Can't reach studio." [level=2]
+  - paragraph: Clawtrate may be switched off for your local network. Switch it on in System Settings › Privacy & Security › Local Network, then press Try again.
+- button "Try again"
+- button "Open System Settings"
+- status

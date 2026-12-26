@@ -1,23 +1,28 @@
 // New bot (bots.md sections 3 and 4): the picture, the name and what it is for, then the
-// Runs on step, then Create. What was entered is kept until the app quits, through a request for
-// access; Create clears it. First-bot setup names the bot, takes what it is for if the person gives
-// it, and chooses its subscription in one step, with the starter bots beside it.
+// Runs on step, then Create. What was entered is kept until the app quits, its words past that,
+// through a request for access; Create clears it. First-bot setup names the bot, takes what it is
+// for if the person gives it, and chooses its subscription in one step, with the starter bots
+// beside it.
 
 import type {
   ClawtrateState,
   ConnectionState,
   CreatedBot,
+  EngineAgentKind,
   HostInfo,
   ReadStamp,
 } from "@clawtrate/core";
 import {
   cleanJob,
   firstChoice,
+  isProposalRefused,
   MADE_THEN_REMOVED,
   MAX_BOT_JOB_CHARS,
   nameTaken,
   NEEDS_A_JOB,
   STARTER_BOTS,
+  waitsForMark,
+  withModelsOf,
   type StarterBot,
   type StarterBotId,
 } from "@clawtrate/core";
@@ -36,15 +41,21 @@ import { BackIcon, CloseIcon, LockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
 import { AvatarPicker, PicturePreview, pictureFor, type PictureDraft } from "./AvatarPicker.tsx";
 import { chooseJob, JOB_IDEAS, type JobDrafts } from "./job-ideas.ts";
+import { decidesItself } from "./decides-itself.ts";
+import { DecidesItselfRow } from "./DecidesItself.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { useFindAccounts } from "./FoundAccounts.tsx";
 import { Note, Select, useAnnouncer, Wait } from "./parts.tsx";
+import { homeInside } from "../computer-title.ts";
+import { homeLabel } from "../format.ts";
 import { systemName } from "../help-prompt.ts";
 import { ModelPair, rowFor, useModelList } from "./ModelPair.tsx";
 import { Segments } from "../appearance/Segments.tsx";
 import "../appearance/appearance.css";
 import { recall, remember } from "./memory.ts";
+import { makesBots } from "../whose.ts";
 import { requestAgentsPage } from "../setup/agents-page.ts";
+import { OWN_MARK_WORDS } from "../setup/own-mark-words.ts";
 import {
   createFirstAndStarters,
   createLabel,
@@ -79,7 +90,11 @@ import {
   createWaits,
   DRAFT as KEPT,
   firstDraft,
+  keepTyped,
+  moveTyped,
+  takeTyped,
   holdCreate,
+  isSuggested,
   type CreateChoices,
   CREATE,
   askLabel,
@@ -94,12 +109,15 @@ import {
   requestGiven,
   unconfirmedWords,
   unsentDraft,
+  type SuggestedBot,
   type UnsentDraft,
 } from "./first-request.ts";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { FirstRequestField } from "./FirstRequestField.tsx";
 import {
   ASK_FIRST_CHOICES,
   ASK_FIRST_LABEL,
+  cantAskLine,
   effortFor,
   engineCreateLine,
   engineState,
@@ -126,17 +144,21 @@ type Draft = {
   account: string | null;
   model: string | null;
   effort: string | null;
+  /** The model and effort the person last chose, for a subscription chosen again that lists it. */
+  picked?: { provider: string; model: string; effort: string | null } | undefined;
   /** Unset: it asks before changes. */
   permissions?: "full" | "ask";
   /** New bot's optional first request, kept as typed: sent only by Create and ask. */
   request?: string;
+  /** The card it was opened from. Its words are the card's to keep, never New bot's own. */
+  suggested?: Pick<SuggestedBot, "proposal" | "on"> | undefined;
 };
 
 /** What New bot shows before the picture is changed: an example, not what is sent. */
 const STARTER: PictureDraft = { choice: firstChoice("clawling", "blue"), upload: null };
 const PICTURE_FAILED = "Couldn't draw that picture. Choose it again, or choose another.";
 
-const unchosen = { chosenOn: null, account: null, model: null, effort: null };
+const unchosen = { chosenOn: null, account: null, model: null, effort: null, picked: undefined };
 const freshDraft = (homeId: string | undefined): Draft => ({
   homeId,
   name: "",
@@ -152,8 +174,9 @@ const accountsReady = ({ accounts, connection }: ClawtrateState) =>
   sameShown(accounts.readOn, connection);
 
 /**
- * Kept until the app quits: closing the dialog does not lose what was entered. A draft kept on the
- * gateway's Connect page, by an earlier build, opens on Runs on.
+ * Kept until the app quits: closing the dialog does not lose what was entered. Its words are kept
+ * longer (`keepTyped`). A draft kept on the gateway's Connect page, by an earlier build, opens on
+ * Runs on.
  */
 type Kept = { draft: Draft; step: "look" | "account" | "connect" };
 
@@ -172,7 +195,19 @@ type FirstDraft = {
 };
 
 function firstDraftFor(connection: ConnectionState): FirstDraft | null {
-  const kept = recall<FirstDraft>(firstDraft(connection.gatewayId));
+  const { gatewayId, target, gatewayUrl: url } = connection;
+  const at = firstDraft(gatewayId);
+  const typed = recall(at) === null ? takeTyped(gatewayId) : null;
+  if (typed !== null)
+    remember(at, {
+      ...typed,
+      name: typed.name || FIRST_BOT_NAME,
+      target,
+      url,
+      gatewayId,
+      account: null,
+    });
+  const kept = recall<FirstDraft>(at);
   // An engine is the same one by its id, on a new connection too.
   return kept !== null &&
     kept.gatewayId === connection.gatewayId &&
@@ -221,7 +256,10 @@ export function NewBot({
           jobs: firstDraftFor(connection)?.jobs,
           request: firstDraftFor(connection)?.request ?? "",
         }
-      : { ...freshDraft(botHomeId), ...openedDraft<Kept>()?.draft },
+      : {
+          ...freshDraft(botHomeId),
+          ...openedDraft<Kept>(bots, connection.gatewayId, botHomeId)?.draft,
+        },
   );
   // A kept draft without a job (from an earlier build) starts where the job is asked.
   const [stepState, setStepState] = useState<"look" | "account" | "connect">(() =>
@@ -252,8 +290,10 @@ export function NewBot({
   // draft as it is now, and whether a Create is being prepared or sent.
   const open = useRef(true);
   const { homeId } = draft;
-  // A computer whose session ended takes no bot until it is connected again.
-  const homes = botHomes?.filter((each) => !each.ended);
+  // A computer whose session ended takes no bot until it is connected again, nor one where this
+  // person makes none.
+  const homes = botHomes?.filter((each) => !each.ended && makesBots(each));
+  const nowhere = waitsForMark(connection) && !homes?.length;
   const home = homes?.find((each) => each.id === homeId);
   const onHome = (now: ClawtrateState) =>
     now.botHomeId === homeId &&
@@ -380,17 +420,33 @@ export function NewBot({
       ...(starters.length > 0 ? { starters } : {}),
       ...(request ? { request } : {}),
     });
+    keepTyped({ name, job, request }, openedOn);
   };
   const chooseFirstAccount = (account: string) => {
     if (stuck) attemptDone(stuck, first);
     setSignedIn(account);
     keepFirstDraft(draft, account);
   };
+  /** The engine of the computer a draft is for. */
+  const engineAt = (id: string | undefined) =>
+    (id === opening.homeId ? openedOn : null) ??
+    botHomes?.flatMap((each) => (each.id === id ? [each.gatewayId ?? each.engineId] : []))[0] ??
+    null;
+  // The engine its words are kept for. They go with it to another computer, once it is known
+  // which engine that one has.
+  const typedOn = useRef(engineAt(draft.homeId) ?? openedOn);
+  const keepFor = (typed: Draft, on: string | null, sent?: string) => {
+    if (typed.suggested) return;
+    typedOn.current = moveTyped(typed, typedOn.current, on, sent);
+  };
   const setDraft = (change: (draft: Draft) => Draft) =>
     setDraftState((was) => {
       const next = change(was);
       if (first) keepFirstDraft(next, signedIn);
-      else remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
+      else {
+        remember(KEPT, { draft: next, step: recall<Kept>(KEPT)?.step ?? step });
+        keepFor(next, engineAt(next.homeId));
+      }
       return next;
     });
   const chooseHome = async (id: string) => {
@@ -430,6 +486,9 @@ export function NewBot({
       if (ready && !heldUsable) attemptDone(own, first);
       else attemptHeld(own, first);
     }
+    // One opened from a card leaves nothing behind but a Create that waits, which has its draft.
+    const waits = keptAttempt(openedOn, first);
+    if (isSuggested(recall(KEPT)) && !(waits && createWaits(waits))) remember(KEPT, null);
     // Closed while the starters are added, or before the first bot was opened: its request and
     // its unsent words still go to it.
     if (madeFirst)
@@ -440,50 +499,16 @@ export function NewBot({
       });
     onClose();
   };
-  // The new step's first field or heading takes focus once that step is drawn, in the frame after,
-  // but only if nothing else has taken it since the step changed: a person who tabs or clicks in at
-  // once keeps their place. The button that changed the step going away moves no focus, so it
-  // doesn't count, and neither does a focus that is gone by then or one on a step's heading.
-  const [stepFocus, setStepFocus] = useState<{
-    watch: { taken: boolean };
-    stop: () => void;
-  } | null>(null);
-  const focusStep = () => {
-    const watch = { taken: false };
-    const onFocus = () => {
-      watch.taken = true;
-    };
-    document.addEventListener("focusin", onFocus);
-    setStepFocus({ watch, stop: () => document.removeEventListener("focusin", onFocus) });
-  };
-  useEffect(() => {
-    if (stepFocus === null) return;
-    const frame = requestAnimationFrame(() => {
-      stepFocus.stop();
-      const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
-      const held = document.activeElement;
-      if (
-        stepFocus.watch.taken &&
-        held instanceof HTMLElement &&
-        held !== document.body &&
-        dialog?.contains(held) &&
-        !held.matches("h2[tabindex], h3[tabindex]")
-      )
-        return;
-      (
-        dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
-        dialog?.querySelector<HTMLElement>("h2")
-      )?.focus();
-    });
-    return () => {
-      cancelAnimationFrame(frame);
-      stepFocus.stop();
-    };
-  }, [stepFocus]);
+  // The new step's first field or heading takes focus in the press that shows it, never a frame
+  // later: a Tab pressed straight after goes on from there (#531).
   const setStep = (next: "look" | "account") => {
     remember(KEPT, { draft, step: next });
-    setStepState(next);
-    focusStep();
+    flushSync(() => setStepState(next));
+    const dialog = document.querySelector<HTMLElement>('[data-testid="new-bot"]');
+    (
+      dialog?.querySelector<HTMLElement>("[data-b-focus]") ??
+      dialog?.querySelector<HTMLElement>("h2")
+    )?.focus();
   };
 
   // Past the look only with a job: the bot is never made without one by this path.
@@ -551,6 +576,7 @@ export function NewBot({
       effort,
       job: job ?? left?.job ?? was.job,
       permissions,
+      suggested: typed?.draft?.suggested,
       chosenOn: homeId ? accounts.readOn : null,
     }));
     if (first) setTicked(starters ?? []);
@@ -636,29 +662,46 @@ export function NewBot({
     : showAccounts
       ? providerOf(draft.account)
       : null;
-  // Refresh for this dialog, and the effort resolved once from the model's row: what Effort
-  // shows and what Create sends.
-  const list = useModelList(provider ?? "", connection, !first && step === "account");
-  const shownEffort = effortFor(rowFor(accounts, provider, draft.model), draft.effort);
-  // An agent the engine can't hold to ask first keeps working without asking, as it always has.
-  const canAskFirst =
-    state.engineAgents?.find((each) => each.agent === provider)?.canAskFirst !== false;
+  // The models of the subscription chosen, where it lists its own; Refresh for this dialog; and the
+  // effort resolved once from the model's row: what Effort shows and what Create sends.
+  const offered = withModelsOf(accounts, first ? firstChoice?.account.id : draft.account);
+  const list = useModelList(
+    provider ?? "",
+    draft.account,
+    connection,
+    !first && step === "account",
+  );
+  const shownEffort = effortFor(rowFor(offered, provider, draft.model), draft.effort);
+  // On an agent that decides by itself when it asks, a line says so in the choice's place.
+  const canAskFirst = !decidesItself(state.engineAgents, provider);
 
   function choose(value: string) {
     const nextProvider = providerOf(value);
+    const next = withModelsOf(accounts, value);
+    // One chosen from a list stays only where the next subscription lists it too.
     const modelGone =
-      stuck !== null && !choicesUsable({ ...stuck.choices, account: value }, accounts, computer);
+      (stuck !== null &&
+        !choicesUsable({ ...stuck.choices, account: value }, accounts, computer)) ||
+      (rowFor(offered, provider, draft.model) !== undefined &&
+        rowFor(next, nextProvider, draft.model) === undefined);
     if (stuck) attemptDone(stuck, first);
     setDraft((was) => {
       const keepModel =
         nextProvider && providerOf(was.account) === nextProvider && !modelGone ? was.model : null;
-      const model = keepModel ?? (nextProvider ? firstModel(accounts, nextProvider) : null);
+      const { picked } = was;
+      const back =
+        picked?.provider === nextProvider && rowFor(next, nextProvider, picked.model)?.available
+          ? picked
+          : null;
+      const model =
+        back?.model ?? keepModel ?? (nextProvider ? firstModel(next, nextProvider) : null);
+      const effort = back?.effort ?? was.effort;
       return {
         ...was,
         account: value,
         chosenOn: homeId ? accounts.readOn : null,
         model,
-        effort: nextProvider ? firstEffort(accounts, nextProvider, model, was.effort) : null,
+        effort: nextProvider ? firstEffort(next, nextProvider, model, effort) : null,
       };
     });
   }
@@ -666,14 +709,14 @@ export function NewBot({
   // An account chosen before its provider's rows arrived gets its first model when they do.
   // A model the person chose is never null, so it is never replaced.
   const lateModel =
-    draft.account && provider && !draft.model ? firstModel(accounts, provider) : null;
+    draft.account && provider && !draft.model ? firstModel(offered, provider) : null;
   if (lateModel && provider)
     setDraft((was) =>
       was.model === null && was.account === draft.account
         ? {
             ...was,
             model: lateModel,
-            effort: firstEffort(accounts, provider, lateModel, was.effort),
+            effort: firstEffort(offered, provider, lateModel, was.effort),
           }
         : was,
     );
@@ -699,13 +742,23 @@ export function NewBot({
     showAccounts &&
     accounts.status === "ready" &&
     accounts.accounts.some((a) => a.id === draft.account && engineState(a, computer) === null);
+  /** Why this bot can't ask before changes, while it is to: Create waits for it. */
+  const cantAsk =
+    canAskFirst && (draft.permissions ?? "ask") === "ask"
+      ? cantAskLine(
+          first
+            ? (firstChoice?.account ?? null)
+            : (accounts.accounts.find((each) => each.id === draft.account) ?? null),
+          computer,
+        )
+      : null;
   /** The first bot as Create sends it: the account and model first setup chose. */
   const firstSent = (): Draft => ({
     ...draft,
     name,
     account: firstChoice?.account.id ?? null,
     model: firstChoice?.model ?? null,
-    effort: provider ? firstEffort(accounts, provider, firstChoice?.model ?? null) : null,
+    effort: provider ? firstEffort(offered, provider, firstChoice?.model ?? null) : null,
   });
   /**
    * `ask`: Create and ask, which sends the first request as the field shows it; Create sends none.
@@ -728,11 +781,15 @@ export function NewBot({
             ...(jobGiven(sent.job) ? { job: cleanJob(sent.job) } : {}),
             permissions: canAskFirst ? (sent.permissions ?? "ask") : "full",
             ...(first && startersShown && ticked.length > 0 ? { starters: ticked } : {}),
+            // On another computer it is a bot like any other: the card isn't there.
+            ...(sent.suggested && sent.suggested.on === openedOn
+              ? { proposal: sent.suggested.proposal }
+              : {}),
           }
         : null;
     const choices = heldChoices ?? pressed;
     if (!choices) return;
-    if (heldChoices ? !heldUsable : !(first || listedChoice)) return;
+    if (heldChoices ? !heldUsable : !(first || listedChoice) || cantAsk !== null) return;
     if (!first && !heldChoices && !jobGiven(sent.job)) return;
     // One Create at a time, for this opening of the dialog and the connection it was opened on.
     if (pending.current || !canSubmitHere || !admin) return;
@@ -821,6 +878,7 @@ export function NewBot({
             connectionKey(connection),
           );
     if (tried) setLoaded(tried.id);
+    keepFor(draft, openedOn, choices.name);
     try {
       const made =
         already ??
@@ -843,6 +901,7 @@ export function NewBot({
         attemptDone(tried, first);
       } else if (!sameDraft(bridge.getState())) return null;
       remember(first ? firstDraft(openedOn) : KEPT, null);
+      if (!draft.suggested) keepTyped(null, openedOn);
       announce(`Created ${name}`);
       // The first message goes on the connection this dialog was read on, or not at all: the
       // person's own request, if Create and ask sent one. Nothing else is sent, in first setup
@@ -885,9 +944,13 @@ export function NewBot({
         }
       }
       if (tried || stands()) {
+        keepFor(draft, openedOn);
         if (first) setFirstRequestFailed(true);
         else {
           const said = error instanceof Error ? error.message : String(error);
+          // Its card can't be used any more: what stands here is the person's own from now on, and
+          // the next press makes an ordinary bot of it.
+          if (isProposalRefused(said)) setDraft((was) => ({ ...was, suggested: undefined }));
           // A name another bot has, by the list the app holds, is said under the name, which
           // takes focus on its step. Anything else stays above Create, where it was pressed: a
           // bot made, then removed, too, whatever bot has its name since.
@@ -1051,23 +1114,17 @@ export function NewBot({
   const jobLabel = (
     <div className="b-job-label">
       <label htmlFor="b-job">{JOB_PROMPT}</label>
-      <select
-        className="b-select"
-        aria-label="Choose a job"
+      <Select
+        label="Choose a job"
+        labelShown={false}
         value={idea ?? ""}
+        choices={[
+          { value: "", label: "Write my own" },
+          ...JOB_IDEAS.map(({ title }) => ({ value: title, label: title })),
+        ]}
         disabled={preparing || held}
-        onChange={(event) => {
-          const title = event.currentTarget.value;
-          setDraft((was) => ({ ...was, ...chooseJob(was, title) }));
-        }}
-      >
-        <option value="">Write my own</option>
-        {JOB_IDEAS.map(({ title }) => (
-          <option key={title} value={title}>
-            {title}
-          </option>
-        ))}
-      </select>
+        onChoose={(title) => setDraft((was) => ({ ...was, ...chooseJob(was, title) }))}
+      />
     </div>
   );
   // New bot's job field. First setup offers the same one, which may be left empty there.
@@ -1076,6 +1133,7 @@ export function NewBot({
       ref={jobRef}
       className="input b-job"
       id="b-job"
+      data-keeps-words=""
       rows={optional ? 1 : 2}
       maxLength={MAX_BOT_JOB_CHARS}
       placeholder={JOB_EXAMPLE}
@@ -1087,6 +1145,8 @@ export function NewBot({
       onKeyDown={(event) => {
         if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
           event.preventDefault();
+          // A held key makes no bot (#5578).
+          if (event.repeat) return;
           if (optional) void create();
           else toAccount();
         }
@@ -1098,6 +1158,12 @@ export function NewBot({
       <BackIcon />
     </button>
   );
+  // An agent whose own step is still open is set up there, and the page comes back here.
+  const onSetUp = canSetUp
+    ? (agent: EngineAgentKind) => {
+        if (requestAgentsPage(agent, "new-bot")) onClose();
+      }
+    : undefined;
   // Where no agent is ready, the way to the welcome's list of agents to set up: the one thing the
   // dialog asks for then, filled, while Create stays off.
   const setUpAgents = canSetUp && (
@@ -1114,7 +1180,21 @@ export function NewBot({
     </button>
   );
 
-  if (first && madeFirst !== null) {
+  if (nowhere) {
+    // As a sentence names this computer; the bots' own is this one too where they run on it.
+    const here = connection.otherComputer?.here ?? computer;
+    const on = botHomes?.find((each) => each.current);
+    const there = on === undefined || on.thisMac || on.kind === "here" ? here : on.name;
+    head = (
+      <header className="b-head">
+        <h2 id="create-title" tabIndex={-1}>
+          New bot
+        </h2>
+        {close}
+      </header>
+    );
+    body = <p className="b-lead">{OWN_MARK_WORDS.noBots(here, there)}</p>;
+  } else if (first && madeFirst !== null) {
     // The first bot is made: each starter ticked is added in turn, then its conversation opens.
     head = (
       <header className="b-head">
@@ -1167,7 +1247,11 @@ export function NewBot({
     const plainCreate = createLabel(startersShown ? ticked.length : 0);
     const making = startersShown ? ticked.length + 1 : 1;
     const asking = requestGiven(draft.request ?? "");
-    const createOff = preparing || !canSubmitHere || !admin || (held ? !heldUsable : !firstChoice);
+    const createOff =
+      preparing ||
+      !canSubmitHere ||
+      !admin ||
+      (held ? !heldUsable : !firstChoice || cantAsk !== null);
     head = (
       <header className="b-head">
         <h2 id="create-title" tabIndex={-1}>
@@ -1189,6 +1273,7 @@ export function NewBot({
               Name
               <input
                 className="input"
+                data-keeps-words=""
                 autoComplete="off"
                 maxLength={40}
                 placeholder={FIRST_BOT_NAME}
@@ -1213,7 +1298,7 @@ export function NewBot({
               disabled={preparing || (held && !stuck)}
               gatewayLine=""
               now={now}
-              engine={{ computer }}
+              engine={{ computer, onSetUp }}
             />
             {accounts.accounts.length > 0 && (
               <FirstRequestField
@@ -1255,12 +1340,10 @@ export function NewBot({
     // Create stands where an account is to be chosen, off until one that can answer is: the line
     // under it says why.
     const offered = ready && canSubmitHere && admin;
+    const firstAccount =
+      firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null;
     const line = offered
-      ? engineCreateLine(
-          firstChoice?.account ?? accounts.accounts.find((each) => each.id === firstPick) ?? null,
-          candidates.length > 0,
-          computer,
-        )
+      ? (engineCreateLine(firstAccount, candidates.length > 0, computer) ?? cantAsk)
       : null;
     foot = (
       <>
@@ -1306,6 +1389,9 @@ export function NewBot({
             {line}
           </p>
         )}
+        {line && !preparing && firstAccount?.programNeeds === "asks" && (
+          <AgentUpdate agent={firstAccount.provider} />
+        )}
         {offered && candidates.length === 0 && !preparing && setUpAgents}
       </>
     );
@@ -1328,6 +1414,7 @@ export function NewBot({
           className="input b-name"
           id="b-name"
           data-b-focus=""
+          data-keeps-words=""
           autoComplete="off"
           maxLength={40}
           placeholder={suggestedName || "Name"}
@@ -1401,11 +1488,18 @@ export function NewBot({
         ? engineCreateLine(chosenAccount, anyReady, computer)
         : null;
     // An agent that listed its models offers them; one with only its default says it in words.
-    const listed = provider !== null && modelsOf(accounts, provider).length > 1;
+    const listed = provider !== null && modelsOf(offered, provider).length > 1;
     const machines =
       homes ??
       (homeId !== botHomeId && botHomeId
-        ? [{ id: botHomeId, name: computer, connected: connection.status === "connected" }]
+        ? [
+            {
+              id: botHomeId,
+              name: computer,
+              kind: "here" as const,
+              connected: connection.status === "connected",
+            },
+          ]
         : null);
     const intro = (
       <>
@@ -1438,9 +1532,9 @@ export function NewBot({
                 label="Machine"
                 value={homeId ?? ""}
                 none="Choose a machine"
-                choices={machines.map(({ id, name, connected }) => ({
-                  value: id,
-                  label: connected ? name : `${name} · Offline`,
+                choices={machines.map((each) => ({
+                  value: each.id,
+                  label: each.connected ? homeLabel(each) : `${homeLabel(each)} · Offline`,
                 }))}
                 onChoose={(id) => void chooseHome(id)}
                 disabled={preparing || held}
@@ -1500,14 +1594,14 @@ export function NewBot({
           disabled={!admin || (holding && !stuck)}
           gatewayLine=""
           now={now}
-          engine={{ computer }}
+          engine={{ computer, onSetUp }}
         />
         {provider && !listed && (
           // The one model an account has, in words: nothing to open.
           <>
             <h4 className="b-group">Model</h4>
             <p className="b-model-plain" data-testid="model-plain">
-              {modelsOf(accounts, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
+              {modelsOf(offered, provider).find((m) => m.id === draft.model)?.name ?? draft.model}
             </p>
           </>
         )}
@@ -1515,7 +1609,7 @@ export function NewBot({
           <>
             <h4 className="b-group">Model</h4>
             <ModelPair
-              accounts={accounts}
+              accounts={offered}
               provider={provider}
               announce={announce}
               model={draft.model}
@@ -1523,12 +1617,26 @@ export function NewBot({
               effort={shownEffort}
               disabled={!admin || holding}
               onModel={(model, row) =>
-                setDraft((was) => ({ ...was, model, effort: effortFor(row, was.effort) }))
+                setDraft((was) => {
+                  const effort = effortFor(row, was.effort);
+                  return { ...was, model, effort, picked: { provider, model, effort } };
+                })
               }
-              onEffort={(effort) => setDraft((was) => ({ ...was, effort }))}
+              onEffort={(effort) =>
+                setDraft((was) => {
+                  const { model, picked } = was;
+                  // Under another model, as where this subscription doesn't list the one picked.
+                  const other =
+                    picked !== undefined &&
+                    (picked.provider !== provider || picked.model !== model);
+                  if (!model || other) return { ...was, effort };
+                  return { ...was, effort, picked: { provider, model, effort } };
+                })
+              }
             />
           </>
         )}
+        {provider && !canAskFirst && <DecidesItselfRow agent={provider} />}
         {provider && canAskFirst && (
           <>
             <h4 className="b-group">{ASK_FIRST_LABEL}</h4>
@@ -1540,6 +1648,12 @@ export function NewBot({
               onChoose={(permissions) => setDraft((was) => ({ ...was, permissions }))}
               disabled={holding}
             />
+            {cantAsk !== null && (
+              <p className="b-hint" role="status">
+                {cantAsk}
+              </p>
+            )}
+            {cantAsk !== null && <AgentUpdate agent={provider} />}
           </>
         )}
         {admin && !loading && accounts.accounts.length > 0 && (
@@ -1584,7 +1698,7 @@ export function NewBot({
           </>
         );
       if (focus === "pending" || focus === "accepted")
-        return <Wait>Connecting to {home?.name ?? computer}…</Wait>;
+        return <Wait>Connecting to {home ? homeInside(home) : computer}…</Wait>;
       if (!canSubmitHere) {
         const resume = !focus && home && homeId !== botHomeId;
         return (
@@ -1595,7 +1709,7 @@ export function NewBot({
               </p>
             )}
             <button type="button" className="button" onClick={() => void chooseHome(homeId)}>
-              {resume ? `Use ${home.name}` : "Try again"}
+              {resume ? `Use ${homeInside(home)}` : "Try again"}
             </button>
           </>
         );
@@ -1624,7 +1738,11 @@ export function NewBot({
       !canSubmitHere ||
       (held
         ? !heldUsable
-        : !draft.account || !listedChoice || !draft.model || !jobGiven(draft.job));
+        : !draft.account ||
+          !listedChoice ||
+          !draft.model ||
+          !jobGiven(draft.job) ||
+          cantAsk !== null);
     foot = !showAccounts ? (
       waitingForHome()
     ) : !admin ? (

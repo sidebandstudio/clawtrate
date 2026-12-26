@@ -8,6 +8,7 @@ import {
   notHeldLine,
   RulesNotHeldError,
   ScriptedAgent,
+  type ScriptStep,
   type AgentAdapter,
   type OpenSessionInput,
 } from "@clawtrate/agents";
@@ -69,7 +70,7 @@ async function engineWith(
   kind: string,
   agent: ScriptedAgent,
   before: (input: OpenSessionInput) => void | Promise<void> = () => {},
-  others: string[] = [],
+  others: Record<string, AgentAdapter> = {},
 ) {
   const home = join(tempDir("engine-bot-rules-"), "home");
   const opened: OpenSessionInput[] = [];
@@ -85,7 +86,7 @@ async function engineWith(
   const engine = await startEngine({
     home,
     ownerSecret: SECRET,
-    agents: new Map([kind, ...others].map((each) => [each, adapter])),
+    agents: new Map([[kind, adapter], ...Object.entries(others)]),
     env: {},
   });
   onTestFinished(() => engine.close());
@@ -307,7 +308,7 @@ describe("#3548: a bot's rules on the engine", () => {
     const tools = ["mcp__mail", "mcp__mail__read", "mcp__mail__send"];
     const report = { type: "tools" as const, tools, unheld: [] };
     const agent = new ScriptedAgent({ turns: [[report, { type: "say", pieces: ["Hi."] }]] });
-    const { peer, botId, opened } = await engineWith("codex", agent, undefined, ["claude"]);
+    const { peer, botId, opened } = await engineWith("codex", agent, undefined, { claude: agent });
     const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
     await command(peer, "message.send", { taskId, text: "Hello" });
     await ended(peer, taskId);
@@ -523,6 +524,8 @@ describe("#3548: a bot's rules on the engine", () => {
     const checking = Promise.withResolvers<void>();
     const checked = Promise.withResolvers<void>();
     const agent = new ScriptedAgent({ turns: [] });
+    // Only the first program refuses the rule. The requeued message goes to the new one.
+    const claude = new ScriptedAgent({ turns: [[{ type: "say", pieces: ["Hi."] }]] });
     const { peer, botId } = await engineWith(
       "codex",
       agent,
@@ -531,7 +534,7 @@ describe("#3548: a bot's rules on the engine", () => {
         await checked.promise;
         throw new RulesNotHeldError(notHeldLine("Codex", ["using docs"]), ["mcp__docs"]);
       },
-      ["claude"],
+      { claude },
     );
     await command(peer, "bot.update", { botId, rules: { deny: ["mcp__docs"] } });
     const taskId = made(await command(peer, "task.create", { botId, title: "Notes" }));
@@ -541,10 +544,123 @@ describe("#3548: a bot's rules on the engine", () => {
       ok: true,
     });
     checked.resolve();
-    await ended(peer, taskId);
+    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect(agent.started).toHaveLength(0);
+    expect(claude.opened.map((input) => input.rules)).toEqual([{ deny: ["mcp__docs"] }]);
+    expect(claude.prompts).toHaveLength(1);
+    expect(claude.prompts[0]).toContain("Hello");
     const moved = await shownBot(peer, botId, (each) => each.agent === "claude");
     expect(moved.ruleStatus).toEqual({ deny: { mcp__docs: "bypassable" } });
     expect(moved.tools).toBeUndefined();
+  });
+});
+
+describe("#5080: Ask first for running commands and going online", () => {
+  it("#5080: running commands and going online can be set to Ask first for a bot on Claude Code, and the engine keeps the choice, reads it back and gives it to the next session", async () => {
+    const agent = new ScriptedAgent({
+      turns: [[{ type: "say", pieces: ["Done."] }]],
+      capabilities: { askFirst: true, asksShellAndWeb: true },
+    });
+    const { peer, botId, opened } = await engineWith("claude", agent);
+    const update = (askFirst: Frame) => command(peer, "bot.update", { botId, edit: { askFirst } });
+    expect(await update({ add: ["shell", "web"] })).toMatchObject({ ok: true });
+    const bot = await shownBot(peer, botId, (each) => each.askFirst !== undefined);
+    expect(bot).toMatchObject({ askFirst: ["shell", "web"], canAsk: { connected: true } });
+    const taskId = made(await command(peer, "task.create", { botId, title: "Repo" }));
+    await command(peer, "message.send", { taskId, text: "Check the repo" });
+    expect((await ended(peer, taskId)).turns).toMatchObject([{ status: "finished" }]);
+    expect(opened[0]?.askFirst).toEqual(["shell", "web"]);
+    expect(opened[0]?.instructions).toContain(
+      "The person is asked before each use of a command and a tool that goes online:",
+    );
+    expect(await update({ remove: ["shell"] })).toMatchObject({ ok: true });
+    const left = await shownBot(peer, botId, (each) => (each.askFirst as string[]).length === 1);
+    expect(left.askFirst).toEqual(["web"]);
+  });
+
+  it("#5080: a bot on Codex can't be set to ask before running commands, going online or using a connected tool, and the engine says why", async () => {
+    const agent = new ScriptedAgent({ turns: [], capabilities: { askFirst: true } });
+    const { peer, botId } = await engineWith("codex", agent);
+    for (const [pattern, words] of [
+      ["shell", "running commands"],
+      ["web", "using the web"],
+      ["mcp__mail__send", "using mail's send"],
+    ]) {
+      expect(
+        await command(peer, "bot.update", { botId, edit: { askFirst: { add: [pattern] } } }),
+      ).toMatchObject({ ok: false, reason: `Codex can't be held to asking before ${words}.` });
+    }
+    const bot = await shownBot(peer, botId, () => true);
+    expect(bot.askFirst).toBeUndefined();
+    expect(bot.canAsk).toMatchObject({ connected: false });
+  });
+
+  it("#5080: the welcome says which programs can ask before running commands and going online, in the list an older app reads", async () => {
+    const { engine } = await engineWith("claude", new ScriptedAgent({ turns: [] }));
+    const peer = await connect(engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: SECRET });
+    const { askFirst } = await until(peer, (frame) => frame.t === "welcome");
+    expect((askFirst as Frame).on).toEqual({
+      claude: ["own", "connected", "shell", "web"],
+      codex: ["own"],
+      opencode: ["own"],
+    });
+  });
+
+  it("#5080: a routine's run of a bot in full access waits at the card of a command it asks about first, and goes on only once the person says yes", async () => {
+    const asked: ScriptStep = {
+      type: "ask",
+      id: "asked",
+      kind: "approval",
+      prompt: "git status",
+      options: [
+        { id: "allow_once", label: "Allow" },
+        { id: "decline", label: "Decline" },
+      ],
+      action: { kind: "command", command: "git status", exact: true },
+      ruleAsked: true,
+    };
+    const agent = new ScriptedAgent({
+      turns: [[asked, { type: "say", pieces: ["Clean."] }]],
+      capabilities: { askFirst: true, asksShellAndWeb: true },
+    });
+    const { peer, botId } = await engineWith("claude", agent);
+    const set = { permissions: "full", edit: { askFirst: { add: ["shell"] } } };
+    expect(await command(peer, "bot.update", { botId, ...set })).toMatchObject({ ok: true });
+    const checkInId = made(
+      await command(peer, "checkin.create", {
+        botId,
+        name: "Repo",
+        text: "Check the repo.",
+        schedule: { kind: "every", ms: 3_600_000, anchor: 0 },
+      }),
+    );
+    await command(peer, "checkin.run", { checkInId });
+    const open = async () => {
+      for (;;) {
+        peer.send({ t: "follow", stream: "shell" });
+        const shell = await until(peer, (each) => each.t === "shell");
+        peer.send({ t: "unfollow", stream: "shell" });
+        const run = (shell.tasks as Frame[]).find((task) => task.botId === botId && !task.isMain);
+        if (run) {
+          const taskId = String(run.id);
+          peer.send({ t: "follow", stream: "task", taskId });
+          const shown = await until(peer, (each) => each.t === "task.snapshot");
+          peer.send({ t: "unfollow", stream: "task", taskId });
+          if ((shown.requests as Frame[]).length > 0) return { taskId, shown };
+        }
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    };
+    const { taskId, shown } = await open();
+    expect(shown.requests).toMatchObject([{ id: "asked", status: "open", ruleAsked: true }]);
+    expect(shown.turns).toMatchObject([{ status: "running" }]);
+    const turnId = (shown.turns as Frame[])[0]!.id;
+    const answer = { turnId, requestId: "asked", answer: { optionId: "allow_once" } };
+    expect(await command(peer, "request.answer", answer)).toMatchObject({ ok: true });
+    const done = await ended(peer, taskId);
+    expect(done.turns).toMatchObject([{ status: "finished" }]);
+    expect((done.messages as Frame[]).at(-1)).toMatchObject({ text: "Clean." });
   });
 });
 

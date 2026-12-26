@@ -82,6 +82,9 @@ const LIMIT: ScriptStep = {
   failure: { kind: "usage_limit", resetsAt: new Date(RESET).toISOString() },
 };
 
+/** A rule the engine holds itself: a session opened anew for it goes on with its conversation. */
+const HELD_RULE = "mcp__clawtrate__send_gmail";
+
 /**
  * A stand-in for the agent: each session plays `SAY` turns and reports an id of its own (or the
  * one it resumed), or, once `limit` is called, each turn of a session opened after it ends at a
@@ -405,8 +408,8 @@ describe("a named subscription's folder replaced at the same path", () => {
       const { botId, taskId } = await e.task("Ada", work.id);
       await e.turn(taskId);
       expect(e.saved(taskId)).toMatchObject({ id: "session-1", home: e.identity(work.id) });
-      // Another permission opens the session anew: the open one is closed first, and that waits.
-      e.ok("bot.update", { botId, permissions: "full" });
+      // A new rule opens the session anew: the open one is closed first, and that waits.
+      e.ok("bot.update", { botId, rules: { deny: [HELD_RULE] } });
       const release = e.stand.holdClose();
       e.ok("message.send", { taskId, text: "Hello" });
       const running = e.drain();
@@ -429,7 +432,7 @@ describe("a named subscription's folder replaced at the same path", () => {
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
     await e.turn(taskId);
-    e.ok("bot.update", { botId, permissions: "full" });
+    e.ok("bot.update", { botId, rules: { deny: [HELD_RULE] } });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -451,8 +454,10 @@ describe("a named subscription's folder replaced at the same path", () => {
     const e = engine();
     const work = e.subscription("Work");
     const { botId, taskId } = await e.task("Ada", work.id);
-    await e.turn(taskId);
+    // The report below doesn't say who gave the instructions: its program loaded them, then.
     e.ok("bot.update", { botId, permissions: "full" });
+    await e.turn(taskId);
+    e.ok("bot.update", { botId, rules: { deny: [HELD_RULE] } });
     const release = e.stand.holdClose();
     e.ok("message.send", { taskId, text: "Hello" });
     const running = e.drain();
@@ -683,8 +688,8 @@ for (const as of ["kept", "coarse", "absent"] as const)
       const inoA = statSync(work.home, { bigint: true }).ino;
       if (boundary === "close") {
         await e.turn(taskId);
-        // Another permission opens the session anew: the open one is closed first.
-        e.ok("bot.update", { botId, permissions: "full" });
+        // A new rule opens the session anew: the open one is closed first.
+        e.ok("bot.update", { botId, rules: { deny: [HELD_RULE] } });
       }
       e.stand.limit();
       const release = boundary === "open" ? e.stand.hold(work.home) : e.stand.holdClose();
@@ -832,6 +837,8 @@ describe("#4320: the instructions of a bot on Codex whose rules change during a 
       );
       const rules = (deny: string[] | null) =>
         e.ok("bot.update", { botId, rules: deny && { deny } });
+      // One that asks first is given it by the engine too.
+      e.ok("bot.update", { botId, permissions: "full" });
       /** The session the next message opens: what it goes on with, and how often it is told `OWN`. */
       const next = async () => {
         const before = e.stand.opened.length;
@@ -861,7 +868,7 @@ describe("#4320: the instructions of a bot on Codex whose rules change during a 
       expect(await next()).toEqual({ given: 0, on: undefined });
       expect(e.lines(taskId)).toHaveLength(2);
       // A rule the engine holds itself changes nothing of it.
-      rules(["mcp__clawtrate__send_gmail"]);
+      rules([HELD_RULE]);
       expect(await next()).toEqual({ given: 0, on: "session-3" });
     },
   );

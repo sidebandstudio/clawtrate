@@ -57,7 +57,7 @@ const FROM_STATUS: Record<TaskStatus, StartedTaskState> = {
 };
 
 export type StartedTaskCard = {
-  /** The step id, `tool:<toolCallId>`; one card per call. */
+  /** Its run and its step: one card per call, though an agent may name calls alike in two runs. */
   id: string;
   stepId: string;
   toolCallId: string | null;
@@ -334,7 +334,7 @@ function reportOf(
  * Every report this conversation's own calls can bring, as `announce:v1:<task key>:<run>`: each
  * accepted start's (hidden helpers' included) and each follow-up's, from the gateway's results.
  */
-function reportCandidates(runs: Run[], rawOf: (step: Step) => StepRaw | null): string[] {
+function reportCandidates(runs: Run[], rawOf: (step: Step, run: Run) => StepRaw | null): string[] {
   const out: string[] = [];
   for (const run of runs) {
     for (const step of run.steps) {
@@ -345,7 +345,7 @@ function reportCandidates(runs: Run[], rawOf: (step: Step) => StepRaw | null): s
         step.toolName !== BOT_MESSAGE_TOOL
       )
         continue;
-      const result = resultOf(step, rawOf(step));
+      const result = resultOf(step, rawOf(step, run));
       const key = str(result?.childSessionKey) ?? str(result?.sessionKey);
       const child = str(result?.runId);
       if (key && child) out.push(`${REPORT_RUN_PREFIX}${key}:${child}`);
@@ -367,7 +367,7 @@ function engineStartedCard(
 ): StartedTaskCard {
   const task = startedTaskOf(input.tasks, taskKey, input.taskKey);
   return {
-    id: step.id,
+    id: `${run.id}:${step.id}`,
     stepId: step.id,
     toolCallId: step.toolCallId,
     runId: run.id,
@@ -436,7 +436,7 @@ function startedTaskCard(
   } else state = "unknown";
 
   return {
-    id: step.id,
+    id: `${run.id}:${step.id}`,
     stepId: step.id,
     toolCallId: step.toolCallId,
     runId: run.id,
@@ -464,13 +464,13 @@ function startedTaskCard(
 /** The "Started a task" cards of a conversation, in the order of its calls. */
 export function selectStartedTasks(
   input: StartedTaskInput,
-  rawOf: (step: Step) => StepRaw | null = (step) => step.raw,
+  rawOf: (step: Step, run: Run) => StepRaw | null = (step) => step.raw,
 ): StartedTaskCard[] {
   const cards: StartedTaskCard[] = [];
   const candidates = reportCandidates(input.runs, rawOf);
   for (const run of input.runs) {
     for (const step of run.steps) {
-      const raw = rawOf(step);
+      const raw = rawOf(step, run);
       if (isTaskStart(step, raw)) cards.push(startedTaskCard(step, run, raw, input, candidates));
     }
   }

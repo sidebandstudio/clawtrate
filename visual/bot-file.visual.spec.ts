@@ -237,7 +237,7 @@ for (const size of SHOWN) {
       // The whole text, as text, behind Show.
       await agents.getByRole("button", { name: "Show" }).click();
       await expect(rows).toContainText("Water on Tuesdays.");
-      await rows.getByText("Settings · 3 to write").click();
+      await rows.getByText("Settings · 2 to write").click();
       await expect(rows).toContainText("How hard it thinks: low · Will be written");
       await expect(rows).toContainText(
         "Personality · Not in the file. Nothing is written; the new bot keeps what it starts with.",
@@ -556,6 +556,337 @@ for (const size of SHOWN)
     });
   });
 
+type Connection = ClawtrateState["connection"];
+/** The app's connection changes, as a drop, a reconnect or a switch of computers changes it. */
+const connection = (page: Page, change: Partial<Connection>) =>
+  page.evaluate((change) => {
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(next: (state: ClawtrateState) => ClawtrateState): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, ...change },
+    }));
+  }, change);
+const sentOf = (page: Page, type: BridgeCommand["type"]) =>
+  page.evaluate(
+    (type) =>
+      (
+        window as unknown as { clawtrateFixture: { sent: BridgeCommand[] } }
+      ).clawtrateFixture.sent.filter((command) => command.type === type) as {
+        commandId?: string;
+        again?: true;
+        stamp?: { gatewayId: string | null; target: number };
+      }[],
+    type,
+  );
+/** From now on the page's `type` waits until "goOn", and answers `answer` then. */
+const holds = (page: Page, type: BridgeCommand["type"], answer: object) =>
+  page.evaluate(
+    ({ type, answer }) => {
+      const w = window as unknown as { clawtrateFixture: ClawtrateBridge; goOn(): void };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      const until = new Promise<void>((resolve) => (w.goOn = resolve));
+      w.clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+        command.type === type
+          ? until.then(() => answer)
+          : invoke(command as never)) as ClawtrateBridge["invoke"];
+    },
+    { type, answer },
+  );
+const goOn = (page: Page) => page.evaluate(() => (window as unknown as { goOn(): void }).goOn());
+/** Import a bot, on the engine, with Wren's file added: what stopped half way, or the bot. */
+async function added(page: Page, query: string, file: object = FILE) {
+  const dialog = await openImport(page, `engine=on&access=admin&${query}`);
+  await giveFiles(page, []);
+  await dialog.getByTestId("import-input").setInputFiles(asFile(file));
+  await dialog.getByTestId("import-add").click();
+  return dialog;
+}
+/** What a screen reader hears of it. */
+const statusLine = (dialog: Locator) => dialog.locator(".visually-hidden[role='status']");
+const NO_ANSWER = "No answer came from this Mac. Wren may have been made.";
+const listed = (page: Page) =>
+  page.getByTestId("bot-list").getByRole("button", { name: /^Wren(,|$)/ });
+
+for (const size of SHOWN)
+  test.describe(`half way ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#1458: an Add Bot without an answer says the bot may have been made, and a look that finds none says nothing was made", async ({
+      page,
+    }) => {
+      const dialog = await added(page, "importresult=unconfirmed");
+      const note = dialog.getByTestId("half-way");
+      await expect(note).toHaveText(NO_ANSWER);
+      await expect(dialog.getByRole("button", { name: "Close", exact: true })).toHaveCount(2);
+      await expect(dialog.getByRole("button", { name: "Try again" })).toHaveCount(0);
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-no-answer-${size.name}.png`);
+
+      await dialog.getByRole("button", { name: "Check again" }).click();
+      await expect(note).toHaveText("Wren isn't on this Mac. Nothing was made.");
+      await expect(dialog.getByRole("button", { name: "Try again" })).toBeEnabled();
+      await settle(page);
+      await expect(page).toHaveScreenshot(`import-bot-not-there-${size.name}.png`);
+      expect(await sentOf(page, "importBot")).toHaveLength(1);
+    });
+  });
+
+test.describe("half way", () => {
+  test.use(contextFor(SIZES[0]!, "dark"));
+
+  test("#1458: once the connection is back the app looks by itself, says the bot is still being made, and opens it", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed&became=making,made");
+    const note = dialog.getByTestId("half-way");
+    await expect(note).toHaveText(NO_ANSWER);
+    await connection(page, { status: "reconnecting" });
+    await expect(note).toHaveText(
+      `${NO_ANSWER} Clawtrate looks by itself once it's connected again.`,
+    );
+    await expect(dialog.getByRole("button", { name: "Check again" })).toBeDisabled();
+    expect(await sentOf(page, "readBotMade")).toHaveLength(0);
+
+    // The host brings the app back to its own engine as a new target.
+    await connection(page, { status: "connected", connectedAt: 1, target: 7 });
+    await expect(dialog.getByText("This Mac is still making Wren…")).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(listed(page)).toHaveAttribute("aria-current", "true");
+    await expect(page.getByTestId("chat-link-announcer")).toHaveText("Wren was made.");
+    // One request to make it, and each look by its id.
+    const [create, ...others] = await sentOf(page, "importBot");
+    expect(others).toEqual([]);
+    expect(create!.commandId).toEqual(expect.any(String));
+    for (const look of await sentOf(page, "readBotMade")) {
+      expect(look.commandId).toBe(create!.commandId);
+      expect(look.stamp!.target).toBe(7);
+    }
+  });
+
+  test("#1458: a bot found is given its files before the dialog can close, and those it goes without are named", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed&became=made", COMES_WITH);
+    await expect(dialog.getByTestId("half-way")).toBeVisible();
+    await holds(page, "giveBotFiles", { notAdded: [NOTES.name] });
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog.getByTestId("import-add")).toHaveText("Adding…");
+    await expect(dialog.getByTestId("half-way")).toHaveCount(0);
+    await expect(statusLine(dialog)).toHaveText("");
+    for (const button of await dialog.getByRole("button", { name: /^(Close|Cancel)$/ }).all())
+      await expect(button).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeVisible();
+    await goOn(page);
+    await expect(dialog.getByTestId("import-not-added")).toContainText(NOTES.name);
+    await expect(dialog.getByRole("button", { name: "Open" })).toBeEnabled();
+  });
+
+  test("#1458: after a lost answer a try that never went doesn't say nothing was made, and the next goes under the same id", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed&became=older");
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    const note = dialog.getByTestId("half-way");
+    const unsure =
+      "Couldn't confirm Wren was made. Try again: if it was, Wren opens and no second one is made.";
+    await expect(note).toHaveText(unsure);
+    // The file isn't taken.
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: ClawtrateBridge;
+        taken: ClawtrateBridge["attach"];
+      };
+      w.taken = w.clawtrateFixture.attach;
+      w.clawtrateFixture.attach = () => Promise.reject(new Error("Not taken."));
+    });
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(note).toHaveText(unsure);
+    expect(await sentOf(page, "importBot")).toHaveLength(1);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: ClawtrateBridge;
+        taken: ClawtrateBridge["attach"];
+      };
+      w.clawtrateFixture.attach = w.taken;
+    });
+    // The app stops it: the connection was replaced meanwhile.
+    await holds(page, "importBot", {
+      kind: "not-sent",
+      message: "This changed while you were choosing.",
+      why: "unsent",
+    });
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect(dialog.getByTestId("import-add")).toHaveText("Adding…");
+    await goOn(page);
+    await expect(note).toHaveText(unsure);
+    await expect(dialog.getByRole("button", { name: "Try again" })).toBeEnabled();
+    await expect(dialog.getByTestId("import-note")).toHaveCount(0);
+  });
+
+  test("#1458: Check again keeps the keyboard's place while it looks, and the same result is said again", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed");
+    const said = statusLine(dialog);
+    await expect(said).toHaveText(NO_ANSWER);
+    await holds(page, "readBotMade", { kind: "unread" });
+    const check = dialog.getByRole("button", { name: "Check again" });
+    await check.focus();
+    for (const _look of ["first", "second"]) {
+      await page.keyboard.press("Enter");
+      await expect(check).toHaveAttribute("aria-disabled", "true");
+      await expect(said).toHaveText("");
+      await expect(check).toBeFocused();
+      await goOn(page);
+      await expect(said).toHaveText(
+        "This Mac didn't answer, so it isn't known yet whether Wren was made.",
+      );
+      await expect(check).toBeFocused();
+      await holds(page, "readBotMade", { kind: "unread" });
+    }
+  });
+
+  test("#1458: with the access to make bots gone it says so, and looks no more", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed");
+    await expect(dialog.getByTestId("half-way")).toHaveText(NO_ANSWER);
+    await connection(page, { canManage: false, connectedAt: 1, target: 7 });
+    await expect(dialog.getByTestId("half-way")).toHaveText(
+      `${NO_ANSWER} Importing a bot needs admin access.`,
+    );
+    await expect(dialog.getByRole("button", { name: "Check again" })).toBeDisabled();
+    expect(await sentOf(page, "readBotMade")).toHaveLength(0);
+  });
+
+  test("#1458: Try again sends the same request under the same id", async ({ page }) => {
+    const dialog = await added(page, "importresult=offline");
+    await expect(dialog.getByTestId("half-way")).toHaveText("Nothing was made.");
+    await dialog.getByRole("button", { name: "Try again" }).click();
+    await expect.poll(async () => (await sentOf(page, "importBot")).length).toBe(2);
+    const [first, second] = (await sentOf(page, "importBot")).map(
+      ({ attachmentId: _file, ...request }: Record<string, unknown>) => request,
+    );
+    expect(second).toEqual(first);
+  });
+
+  test("#1458: on another computer it says where the bot may be, and sends nothing more", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed", COMES_WITH);
+    const note = dialog.getByTestId("half-way");
+    await expect(note).toHaveText(
+      "No answer came from this Mac. Wren may have been made, but without the files that come with it.",
+    );
+    await connection(page, { gatewayId: "another", computer: "studio", connectedAt: 1 });
+    await expect(note).toHaveText(
+      "Clawtrate is connected to another computer now. Wren may have been made on this Mac, but without the files that come with it. Look there once you're back.",
+    );
+    await expect(dialog.getByRole("button", { name: /again/ })).toHaveCount(0);
+    expect(await sentOf(page, "readBotMade")).toHaveLength(0);
+  });
+
+  test("#1458: closing the dialog ends it: a bot found after that isn't opened", async ({
+    page,
+  }) => {
+    const dialog = await added(page, "importresult=unconfirmed&became=made");
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).last().click();
+    await expect(dialog).toHaveCount(0);
+    await expect(listed(page)).toBeVisible();
+    await expect(listed(page)).not.toHaveAttribute("aria-current", "true");
+  });
+
+  test("#1458: a bot found after a reconnect that the engine had refused leads back to the review, with why and what was typed", async ({
+    page,
+  }) => {
+    const dialog = await openImport(
+      page,
+      "engine=on&access=admin&importresult=unconfirmed&became=refused",
+    );
+    await giveFiles(page, []);
+    await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
+    await dialog.getByTestId("import-name").fill("Wren two");
+    await dialog.getByTestId("import-add").click();
+    await expect(dialog.getByTestId("half-way")).toBeVisible();
+    await connection(page, { connectedAt: 1 });
+    await expect(dialog.getByTestId("import-note")).toContainText(
+      "Another bot is already called Wren.",
+    );
+    await expect(statusLine(dialog)).toHaveText("Another bot is already called Wren.");
+    await expect(dialog.getByTestId("import-name")).toHaveValue("Wren two");
+    await expect(dialog.getByTestId("import-add")).toBeEnabled();
+    // Pressed again it is another request.
+    await dialog.getByTestId("import-add").click();
+    await expect.poll(async () => (await sentOf(page, "importBot")).length).toBe(2);
+    const ids = (await sentOf(page, "importBot")).map((command) => command.commandId);
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  test("#1458: a file that didn't get through is named, and nothing was sent", async ({ page }) => {
+    const dialog = await openImport(page, "engine=on&access=admin");
+    await giveFiles(page, []);
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: ClawtrateBridge };
+      clawtrateFixture.attach = () => Promise.reject(new Error("Not taken."));
+    });
+    await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
+    await dialog.getByTestId("import-add").click();
+    await expect(dialog.getByTestId("half-way")).toHaveText(
+      "Nothing was made: wren.clawtrate-bot.json didn't get to this Mac.",
+    );
+    expect(await sentOf(page, "importBot")).toHaveLength(0);
+  });
+
+  test("#1458: the review checks the file's model again once the models arrive, and Add Bot sends what it shows", async ({
+    page,
+  }) => {
+    const dialog = await openImport(page, "engine=on&access=admin");
+    await giveFiles(page, []);
+    await page.evaluate(() => {
+      const w = window as unknown as {
+        clawtrateFixture: ClawtrateBridge & {
+          setState(next: (state: ClawtrateState) => ClawtrateState): void;
+        };
+        listArrives(): void;
+      };
+      const invoke = w.clawtrateFixture.invoke.bind(w.clawtrateFixture);
+      let there = false;
+      w.listArrives = () => {
+        there = true;
+        w.clawtrateFixture.setState((state) => ({
+          ...state,
+          accounts: { ...state.accounts, models: [...state.accounts.models] },
+        }));
+      };
+      w.clawtrateFixture.invoke = (async (command: BridgeCommand) =>
+        command.type === "checkBotImport"
+          ? {
+              model: there ? "listed" : "unknown",
+              effort: there ? "offered" : "unknown",
+              defaultModel: "Codex picks",
+              runsOn: { agent: "codex", model: there ? "gpt-a" : null, effort: null },
+            }
+          : invoke(command as never)) as ClawtrateBridge["invoke"];
+    });
+    await dialog.getByTestId("import-input").setInputFiles(asFile(FILE));
+    const rows = dialog.getByTestId("import-rows");
+    await rows.getByText("Settings · 0 to write").click();
+    await expect(rows).toContainText("Can't be checked now, left out");
+    await expect(dialog.getByTestId("import-add")).toBeEnabled();
+    await page.evaluate(() => (window as unknown as { listArrives(): void }).listArrives());
+    await expect(rows).toContainText("Settings · 2 to write");
+    await dialog.getByTestId("import-add").click();
+    await expect.poll(async () => (await sentOf(page, "importBot")).length).toBe(1);
+    expect((await sentOf(page, "importBot"))[0]).toMatchObject({
+      runsOn: { agent: "codex", model: "gpt-a", effort: null },
+    });
+  });
+});
+
 test.describe("behaviour", () => {
   test.use(contextFor(SIZES[0]!, "dark"));
 
@@ -598,6 +929,23 @@ test.describe("behaviour", () => {
     await endRead(page, 4, null);
     await expect(failed).toBeVisible();
     await expect(trip).not.toBeChecked();
+  });
+
+  test("#1458: a reload that ends after Export file… doesn't bring the review back over what was saved", async ({
+    page,
+  }) => {
+    const dialog = await openExport(page, "engine=on&access=admin&exportsave=ok", "dark", [TRIP]);
+    await holdReads(page);
+    const trip = dialog.getByTestId("export-given").getByRole("checkbox", { name: /trip\.txt/ });
+    await trip.check();
+    await endRead(page, 0, TRIP.text);
+    await dialog.getByRole("button", { name: /^Reload from/ }).click();
+    await dialog.getByTestId("export-save").click();
+    const saved = dialog.getByRole("heading", { name: /^Saved / });
+    await expect(saved).toBeVisible();
+    await endRead(page, 1, TRIP.text);
+    await expect(saved).toBeVisible();
+    await expect(dialog.getByTestId("export-save")).toHaveCount(0);
   });
 
   test("F-049: a closed save dialog wrote nothing, and Try again sends the same bytes", async ({
@@ -665,5 +1013,22 @@ test.describe("behaviour", () => {
     await dialog.getByRole("checkbox", { name: "e.txt" }).uncheck();
     await expect(dialog.getByTestId("export-too-large")).toHaveCount(0);
     await expect(save).toBeEnabled();
+  });
+});
+
+test.describe("one pane", () => {
+  test.use(
+    contextFor(
+      SIZES.find((size) => size.phone)!,
+      "dark",
+    ),
+  );
+
+  test("#1458: a bot found after its import opens in front of the list", async ({ page }) => {
+    const dialog = await added(page, "importresult=unconfirmed&became=made");
+    await dialog.getByRole("button", { name: "Check again" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: /^Wren/ })).toBeVisible();
+    await expect(page.getByTestId("bot-list")).toBeHidden();
   });
 });

@@ -6,7 +6,7 @@ import { newRun } from "../../../packages/core/src/runs.ts";
 import { chatBarActions } from "../src/presentation/vertical-bar.ts";
 import { ChatHeader } from "../src/components/ChatHeader.tsx";
 import { chatFaceEnding, chatFaceState, chatReplyIdentity } from "../src/transcript.ts";
-import { said } from "./fixtures/run-model.ts";
+import { said, transcript } from "./fixtures/run-model.ts";
 
 const native = vi.hoisted(() => ({
   listeners: new Set<(reduce: boolean) => void>(),
@@ -153,6 +153,56 @@ it("F-646: history replacing a streamed reply keeps its reaction identity", asyn
   await act(async () => renderer!.update(createElement(ChatHeader, { ...props, reply: live })));
   await act(async () => renderer!.update(createElement(ChatHeader, { ...props, reply: history })));
   expect(native.timing).toHaveBeenCalledOnce();
+});
+
+it("#1810: a saved reply that ends with files keeps the live reply's identity, so the face reacts once", async () => {
+  const live = chatReplyIdentity([{ kind: "bot", id: "live:run-1" }], {
+    items: [ask],
+    runs: [run],
+  });
+  const file = { artifactId: null, name: "notes.txt", mimeType: "text/plain", sizeBytes: 12 };
+  const rows = [
+    { kind: "bot", id: "saved:0:t0" },
+    { kind: "files", id: "files:saved:0:1" },
+  ];
+  const ended = { ...run, state: "completed" as const, textAfter: { call: null } };
+  const history = chatReplyIdentity(rows, {
+    items: [ask, { ...saved, files: [file] }],
+    runs: [ended],
+  });
+  // The same, where the saved message doesn't name its run: the run's reply row does.
+  const { runId: _runId, ...unkeyed } = saved;
+  const placed = chatReplyIdentity(rows, {
+    items: [ask, { ...unkeyed, files: [file] }],
+    runs: [ended],
+  });
+  expect([history, placed]).toEqual([live, live]);
+  await act(async () => {
+    renderer = create(createElement(ChatHeader, props));
+  });
+  await act(async () => renderer!.update(createElement(ChatHeader, { ...props, reply: live })));
+  await act(async () => renderer!.update(createElement(ChatHeader, { ...props, reply: history })));
+  expect(native.timing).toHaveBeenCalledOnce();
+});
+
+it("#1810: a pending question or approval shows the waiting face though an earlier run ended after the task's last update", () => {
+  for (const waitingFor of ["question", "approval"] as const) {
+    const task: Task = {
+      key: "agent:pip:notes",
+      botId: "pip",
+      sessionId: "session",
+      title: "Notes",
+      preview: null,
+      status: "waiting",
+      waitingFor,
+      updatedAt: 1,
+      unread: false,
+    };
+    const ended = { ...run, state: "completed" as const, outcomeKnown: true, endedAt: 5 };
+    expect(chatFaceState(task, transcript(task.key, [ask], { runs: [ended] }), null)).toBe(
+      "waiting",
+    );
+  }
 });
 
 it("F-646: a question on the gateway's task row shows waiting before the run loads", () => {

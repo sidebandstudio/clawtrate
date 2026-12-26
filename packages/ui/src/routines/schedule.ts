@@ -48,7 +48,7 @@ type Parts = {
   weekday: number;
 };
 
-function partsIn(ms: number, tz: string): Parts {
+export function partsIn(ms: number, tz: string): Parts {
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: tz,
@@ -121,14 +121,15 @@ function missedDay(at: number, clockZone: string, now: number, zone: string | nu
   }).format(at);
 }
 
-export function awayAt(computer: string, dueAt: number, timeZone: string): string {
-  return `${computer} was away at ${clock(dueAt, timeZone)}.`;
-}
-
+/**
+ * `away`: the computer as a sentence names it, with `awayWords`: it stands after the colon.
+ * `usedUp`: for a run its bot's plan was used up for, that plan, its reset, and whether it is still.
+ */
 export function missedRunWords(
   { name, dueAt, timeZone, wallAt }: MissedRun,
   now: number,
-  computer: string,
+  away: string,
+  usedUp?: { plan: string; until: string; still: boolean },
 ): string | null {
   const zone = validTimeZone(timeZone);
   // wallAt encodes the local fields in UTC so a change to time-zone rules can't move the run.
@@ -136,7 +137,10 @@ export function missedRunWords(
   const at = wallAt ?? dueAt;
   if (clockZone === null || at == null || !Number.isFinite(new Date(at).getTime())) return null;
   const day = missedDay(at, clockZone, now, zone);
-  return `“${name}” didn't run ${day}: ${awayAt(computer, at, clockZone)}`;
+  const why = usedUp
+    ? `${usedUp.plan} ${usedUp.still ? "is" : "was"} used up until ${usedUp.until}.`
+    : `${away} at ${clock(at, clockZone)}.`;
+  return `“${name}” didn't run ${day}: ${why}`;
 }
 
 /** "today 8:00 AM", "tomorrow 8:00 AM", "Fri 9:00 AM", "Nov 20 9:00 AM", "Jan 1, 2035 9:00 AM", in `tz`. */
@@ -322,6 +326,14 @@ function scheduled(
 export const runKey = (jobId: string, runId: string | null, runAt: number) =>
   runId === null ? `${jobId}:at:${runAt}` : `${jobId}:run:${runId}`;
 
+/** Whether its last run failed; not one whose computer disconnected first, which may have done well. */
+export const lastFailed = (routine: Pick<Routine, "lastStatus" | "lastFailure">): boolean =>
+  routine.lastStatus === "error" && routine.lastFailure !== "machine-away";
+
+/** Whether its last run's computer disconnected before how it ended was known. */
+export const lastCutOff = (routine: Pick<Routine, "lastStatus" | "lastFailure">): boolean =>
+  routine.lastStatus === "error" && routine.lastFailure === "machine-away";
+
 /** A run on the engine that sent its message, by how its turn went (`RoutineRun.turn`). */
 export const ENGINE_RUN = {
   started: "Started",
@@ -334,7 +346,11 @@ export const ENGINE_RUN = {
 export function runOutcome(
   run: RoutineRun,
   engine = false,
+  /** What it waits for before it begins, as a sentence says it (`awayWait`). */
+  wait?: string,
 ): { text: string; mark: "failed" | "stopped" | null } {
+  // The engine's own sentence: it couldn't confirm how the run ended, so it isn't said to have failed.
+  if (run.cutOff && run.error) return { text: run.error, mark: "stopped" };
   if (run.status === "error")
     return { text: `Failed: ${(run.error ?? "no reason given").split("\n")[0]}`, mark: "failed" };
   if (run.status === "skipped") {
@@ -344,6 +360,7 @@ export function runOutcome(
       run.skip === "run-limit" || run.skip === "week-limit" ? why?.replace(/^Its/u, "its") : why;
     return { text: words ? `Skipped: ${words}` : "Skipped", mark: "stopped" };
   }
+  if (run.status === "ok" && run.turn === "running" && wait) return { text: wait, mark: null };
   // On the engine, how the turn the run started went, while it is kept; else that it started.
   if (engine && run.status === "ok") return { text: ENGINE_RUN[run.turn ?? "started"], mark: null };
   if (run.status === "ok" && run.completion === "failed")

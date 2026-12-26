@@ -26,7 +26,23 @@ export type UpdateInstallRefusal =
   | "no-verified-download"
   | "build-not-signed"
   | "windows-install-pending-trial"
+  | "windows-all-users"
+  | "windows-registration-failed"
   | "no-installer-path"
+  /**
+   * Windows: the path of this copy's folder holds a single quote, which an installer built before
+   * apps/desktop/packaging/installer.nsh had its own running-app check can't read, so the copy
+   * updates only by running the installer.
+   */
+  | "windows-folder-quote"
+  /**
+   * macOS runs this copy from a hidden read-only place, as it does an app opened from Downloads
+   * (#5730): it can move itself to Applications, or, `-finder`, only the person can. In
+   * `mac-in-applications` the person moved it there while it was open.
+   */
+  | "mac-translocated"
+  | "mac-translocated-finder"
+  | "mac-in-applications"
   | "artifact-changed"
   | "mac-designated-requirement"
   | "inspection-failed"
@@ -200,6 +216,11 @@ export interface DesktopUpdateSnapshot {
    * turned it off. Absent where the host can't (every system but the Mac).
    */
   idleInstall?: boolean;
+  /**
+   * Set while the update in `state` installs with no press once the Mac is idle, by all the host
+   * goes by: the switches above, that nothing asks for a password, and that it wasn't tried before.
+   */
+  installsByItself?: true;
   whatsNew?: {
     /** Builds newer than the running one, up to the one offered, newest first. */
     readonly coming: ReadonlyArray<{ readonly version: string; readonly items: readonly string[] }>;
@@ -229,6 +250,11 @@ export interface DesktopUpdates {
   setBackgroundDownload(on: boolean): Promise<DesktopUpdateReply>;
   /** Whether a downloaded update installs by itself while the Mac is idle. */
   setIdleInstall(on: boolean): Promise<DesktopUpdateReply>;
+  /**
+   * Moves this copy to Applications, unless it is there already, and opens it there. The host asks and says the rest itself;
+   * this ends when nothing moved.
+   */
+  moveToApplications(): Promise<void>;
   /** Accepted means preparation began. Only lastAttempt observes the running version after relaunch. */
   restart(offerId: string): Promise<DesktopUpdateReply>;
 }

@@ -2,6 +2,7 @@ import { createContext } from "react";
 import { ALLOWED_LABEL } from "./bots/rule-words.ts";
 import { MACHINES_WORDS } from "./setup/machine-words.ts";
 import { ACCESS_WORDS } from "./connections/words.ts";
+import { PEOPLE_NAME } from "./settings/people-words.ts";
 
 /**
  * Where the shell puts Settings: its list in the rail, in place of the bots, and its section in the
@@ -25,6 +26,8 @@ export const SKILLS_TITLE = "Skills";
 
 export type SettingsSection =
   | "accounts"
+  /** On an engine whose people this device may read: who uses its bots. */
+  | "people"
   /** On the engine, to its owner once a Google account is connected: what each bot may do there. */
   | "access"
   /** On an engine that keeps bot teams: the teams, and who does what in each. */
@@ -63,12 +66,14 @@ export const SETTINGS_SECTIONS: Array<[SettingsSection, string, string]> = [
 export const SETTINGS_GROUPS: ReadonlyArray<[string, readonly SettingsSection[]]> = [
   ["Preferences", ["general", "appearance", "notifications", "voice"]],
   ["Bots", ["accounts", "usage", "teams", "skills"]],
-  ["Access", ["access", "computer-use", "allowed"]],
+  ["Access", ["people", "access", "computer-use", "allowed"]],
   ["System", ["gateway", "updates", "advanced"]],
 ];
 
 /** The pages that have something in them only on some devices or engines. */
 export type SettingsShown = {
+  /** The engine lets this device read who uses it. */
+  people: boolean;
   access: boolean;
   computerUse: boolean;
   teams: boolean;
@@ -81,6 +86,10 @@ export type SettingsShown = {
   languages?: boolean;
   /** Voice offers speech services with the person's own key. */
   services?: boolean;
+  /** What the bots used, and what is allowed without asking: listed unless false (`runsBots`). */
+  runsBots?: boolean;
+  /** Computers has the way to connect a phone: found unless false (`runsComputer`). */
+  phones?: boolean;
 };
 
 /**
@@ -102,19 +111,22 @@ export const sectionNameOn = (engine: boolean, id: SettingsSection, name: string
 const entryOf = (id: SettingsSection): [SettingsSection, string, string] =>
   id === "allowed"
     ? ["allowed", ALLOWED_LABEL, ""]
-    : id === "access"
-      ? ["access", ACCESS_WORDS.section, ""]
-      : id === "computer-use"
-        ? ["computer-use", COMPUTER_USE_TITLE, ""]
-        : id === "teams"
-          ? ["teams", TEAMS_NAME, ""]
-          : id === "skills"
-            ? ["skills", SKILLS_TITLE, ""]
-            : SETTINGS_SECTIONS.find(([each]) => each === id)!;
+    : id === "people"
+      ? ["people", PEOPLE_NAME, ""]
+      : id === "access"
+        ? ["access", ACCESS_WORDS.section, ""]
+        : id === "computer-use"
+          ? ["computer-use", COMPUTER_USE_TITLE, ""]
+          : id === "teams"
+            ? ["teams", TEAMS_NAME, ""]
+            : id === "skills"
+              ? ["skills", SKILLS_TITLE, ""]
+              : SETTINGS_SECTIONS.find(([each]) => each === id)!;
 
 /**
  * Settings' groups as listed here: a page with nothing in it here isn't listed, nor is a group
- * left empty. What the bots do without asking, Connections, Computer use and Skills are the
+ * left empty. With a team, what the bots used and what is allowed without asking are listed for who
+ * runs them. What the bots do without asking, Connections, Computer use and Skills are the
  * engine's.
  */
 export function settingsGroupsOn(
@@ -122,19 +134,23 @@ export function settingsGroupsOn(
   shown: SettingsShown,
 ): Array<[string, Array<[SettingsSection, string, string]>]> {
   const listed = (id: SettingsSection) =>
-    id === "access"
-      ? engine && shown.access
-      : id === "computer-use"
-        ? engine && shown.computerUse
-        : id === "teams"
-          ? engine && shown.teams
-          : id === "skills"
-            ? engine && shown.skills
-            : id === "allowed"
-              ? engine
-              : id === "notifications" || id === "voice"
-                ? shown[id]
-                : true;
+    id === "people"
+      ? engine && shown.people
+      : id === "access"
+        ? engine && shown.access
+        : id === "computer-use"
+          ? engine && shown.computerUse
+          : id === "teams"
+            ? engine && shown.teams
+            : id === "skills"
+              ? engine && shown.skills
+              : id === "allowed"
+                ? engine && shown.runsBots !== false
+                : id === "usage"
+                  ? shown.runsBots !== false
+                  : id === "notifications" || id === "voice"
+                    ? shown[id]
+                    : true;
   return SETTINGS_GROUPS.flatMap<[string, Array<[SettingsSection, string, string]>]>(
     ([group, ids]) => {
       const entries = ids.filter(listed).map(entryOf);

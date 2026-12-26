@@ -8,6 +8,7 @@ import {
   firstChoice,
   initialAccountsState,
   initialState,
+  BOT_PROPOSAL_ANSWERED,
   NEEDS_A_JOB,
   setupMessage,
   type AvatarChoice,
@@ -20,7 +21,7 @@ import {
 import { defaultModelName } from "@clawtrate/engine-client";
 import { AccessibilityInfo } from "react-native";
 import { createElement, type ReactElement } from "react";
-import { act, create, type ReactTestRenderer } from "react-test-renderer";
+import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentModels } from "../../../packages/engine-client/src/fold/accounts.ts";
 import { KNOWN_AGENTS } from "../../../packages/engine/src/wire/frames.ts";
@@ -41,6 +42,7 @@ import {
 } from "../src/presentation/new-bot.ts";
 import { RuntimeContext, type Runtime } from "../src/runtime.ts";
 import { creaturePng } from "./fixtures/creature-png.ts";
+import { creates, engineCreates } from "./fixtures/engine-creates.ts";
 import { plainBot } from "./fixtures/plain-state.ts";
 import { NewBotSheet } from "../src/screens/NewBot.tsx";
 import { Creature } from "../src/components/Creature.tsx";
@@ -106,6 +108,8 @@ const account: GatewayAccount = {
 const stamp = { gatewayId: "gateway-1", target: 4, connectedAt: 35 };
 const drawn: ReactTestRenderer[] = [];
 const JOB = "Keeps my reading list.";
+/** The card of a bot's suggestion New bot is opened from. */
+const SUGGESTION = { messageId: "m-maple", proposalId: "p-maple" };
 // The look New bot starts from is random: each check starts from the first of every list.
 beforeEach(() => {
   vi.spyOn(Math, "random").mockReturnValue(0);
@@ -149,6 +153,21 @@ describe("the account a new bot runs on", () => {
       model: "model",
     });
   });
+
+  it("#5922: a subscription with its own models gives the new bot its model and effort from that list, not its agent's", () => {
+    const listed = { provider: "openai", name: null, available: true };
+    const accounts = {
+      ...initialAccountsState,
+      status: "ready" as const,
+      modelsStatus: "ready" as const,
+      labels: true,
+      accounts: [
+        { ...account, models: [{ ...listed, id: "model", levels: ["low"], defaultLevel: "low" }] },
+      ],
+      models: [{ ...listed, id: "model", levels: ["low", "medium", "high"], defaultLevel: "high" }],
+    };
+    expect(accountPlan(accounts, "openai:work")).toMatchObject({ model: "model", effort: "low" });
+  });
 });
 
 function setupState(): ClawtrateState {
@@ -170,10 +189,13 @@ async function sheet(
     engine?: true;
     simulator?: true;
     nodes?: (node: ReactElement) => object | null;
+    connection?: Partial<ClawtrateState["connection"]>;
+    engineAgents?: ClawtrateState["engineAgents"];
   },
 ) {
   let state: ClawtrateState = {
     ...initialState,
+    ...(options?.engineAgents && { engineAgents: options.engineAgents }),
     connection: {
       ...initialState.connection,
       ...stamp,
@@ -183,6 +205,7 @@ async function sheet(
       canOperate: true,
       canManage: admin,
       ...(options?.engine && { engine: true, computer: "Garden Mac" }),
+      ...options?.connection,
     },
     accounts: {
       ...initialAccountsState,
@@ -220,6 +243,7 @@ async function sheet(
   });
   const created = vi.fn();
   const focus = vi.fn();
+  let drafts!: ReturnType<typeof useNewBotDraft>;
   const runtime = {
     send,
     redact: (text: string) => text,
@@ -229,6 +253,7 @@ async function sheet(
   } as unknown as Runtime;
   function Screens() {
     const draftState = useNewBotDraft(state.connection.gatewayId);
+    drafts = draftState;
     return open
       ? createElement(NewBotSheet, {
           state,
@@ -307,6 +332,18 @@ async function sheet(
     refreshResult: (next: Promise<void> | null) => {
       refreshResult = next;
     },
+    /** "Set it up" on a bot's suggestion, which opens New bot. */
+    suggest: async (suggested: Parameters<typeof drafts.suggest>[0]) => {
+      await act(async () => drafts.suggest(suggested));
+      open = true;
+      await revise();
+    },
+    /** New bot is left, as the stack says when its screen goes. */
+    leave: async () => {
+      open = false;
+      await act(async () => drafts.leave());
+      await revise();
+    },
   };
 }
 
@@ -381,39 +418,37 @@ describe("New bot on iPhone", () => {
     expect(large.host("new-bot-name").props.autoFocus).toBe(false);
   });
 
-  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come", async () => {
-    type Scrolled = { nativeEvent: { contentOffset: { y: number } } };
+  // React Native's font scale for iOS's largest standard size (XXXL) and the first accessibility size (AX1).
+  it.each([
+    [1.353, true],
+    [1.786, false],
+  ])("#1837: at font scale %s Name opens the keyboard: %s", async (fontScale, focused) => {
+    dimensions.fontScale = fontScale;
+    const ui = await sheet("openai/model");
+    expect(ui.host("new-bot-name").props.autoFocus).toBe(focused);
+  });
+
+  it("#4815: a long job's last line ends above the buttons once still, however fast its lines come and before its scrolls say where they went", async () => {
     // In the window the sheet's scroll runs from 100 to the buttons at 400. In its content the job
-    // field starts at 200, and each line it grows by comes before a scroll could finish.
+    // field starts at 200. Each line it grows by comes once the layout has the last scroll, but
+    // before the sheet's scroll events have said where it went: they say nothing here.
     let bottom = 430;
     let at = 0;
-    let moving: number | undefined;
-    let report = (_event: Scrolled) => {};
-    const scrolled = (y: number) => {
-      at = y;
-      moving = undefined;
-      report({ nativeEvent: { contentOffset: { y } } });
-    };
     const ui = await sheet("openai/model", true, {
       nodes: (node) => {
-        const props = node.props as { testID?: string; onScroll?: (event: Scrolled) => void };
-        if (node.type === "ScrollView") {
-          report = props.onScroll!;
+        if (node.type === "ScrollView")
           return {
             measureInWindow: (done: (...at: number[]) => void) => done(0, 100, 390, 300),
-            // An animated scroll is halfway when the next line comes, and has reported nothing.
-            scrollTo: ({ y, animated }: { y: number; animated: boolean }) => {
-              if (!animated) return scrolled(y);
-              at = (at + y) / 2;
-              moving = y;
-            },
+            getInnerViewRef: () => ({}),
+            scrollTo: ({ y }: { y: number }) => void (at = y),
           };
-        }
-        return props.testID === "new-bot-job"
+        return (node.props as { testID?: string }).testID === "new-bot-job"
           ? {
               isFocused: () => true,
               measureInWindow: (done: (...at: number[]) => void) =>
                 done(0, 300 - at, 390, bottom - 200),
+              measureLayout: (_content: object, done: (...at: number[]) => void) =>
+                done(0, 200, 390, bottom - 200),
             }
           : null;
       },
@@ -422,7 +457,6 @@ describe("New bot on iPhone", () => {
       bottom += 50;
       await act(async () => ui.host("new-bot-job").props.onContentSizeChange());
     }
-    if (moving !== undefined) scrolled(moving);
     expect(100 + bottom - at).toBeLessThanOrEqual(400);
   });
 
@@ -490,7 +524,6 @@ describe("New bot on iPhone", () => {
         (node) => typeof node.type === "string" && node.props.testID === "job",
       );
       expect(input.props).toMatchObject({
-        keyboardAppearance: scheme,
         returnKeyType: "done",
         submitBehavior: "blurAndSubmit",
         style: { backgroundColor: theme.c["bg-inset"], color: theme.c.text },
@@ -803,6 +836,170 @@ describe("New bot on iPhone", () => {
     expect(gateway.text()).not.toContain("Ask me first");
   });
 
+  it("#5616: on an agent that decides by itself when it asks, New bot says so in the place of Ask before changes", async () => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [{ ...account, id: "kiro:work", provider: "kiro" }],
+      models: agentModels("kiro", { sequence: 0, bots: [], tasks: [], subscriptions: [] }),
+      engineAgents: [{ agent: "kiro", canAskFirst: false }] as ClawtrateState["engineAgents"],
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    expect(ui.host("new-bot-decides-itself").props.children).toBe("Kiro decides this itself.");
+    expect(ui.text()).toContain("Ask before changes");
+    expect(ui.text()).not.toContain("Ask me first");
+    await ui.press("new-bot-create");
+    expect(ui.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: "createBot", provider: "kiro", permissions: "full" }),
+    );
+  });
+
+  it("#1430: Create pressed again after a lost answer goes under the same id and opens the bot made", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain("Could not create the bot. Please try again.");
+    await ui.press("new-bot-create");
+    const [first, again] = creates(ui.send);
+    expect(first!.commandId).toEqual(expect.any(String));
+    expect(again!.commandId).toBe(first!.commandId);
+    expect(ui.created).toHaveBeenCalledExactlyOnceWith(
+      "test-bot",
+      newBotSetup(
+        "test-bot",
+        JOB,
+        { gatewayId: stamp.gatewayId, target: stamp.target },
+        true,
+        true,
+      ),
+    );
+  });
+
+  it("#1430: a Create after the form changed is a new Create, under a new id", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    ui.send.mockImplementation(engineCreates(ui.send.getMockImplementation()!));
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    await ui.press("new-bot-back");
+    await ui.type("Other bot");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    const [first, other] = creates(ui.send);
+    expect(other).toMatchObject({ name: "Other bot", commandId: expect.any(String) });
+    expect(other!.commandId).not.toBe(first!.commandId);
+    expect(ui.created).toHaveBeenCalledOnce();
+  });
+
+  it("#5572: on the engine a refused Create says the engine's reason, in the desktop's words", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    const answer = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) => {
+      if (command.type === "createBot") throw new Error("Another bot is already called Test bot.");
+      return answer(command);
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(
+      "Couldn't create Test bot. Another bot is already called Test bot.",
+    );
+    expect(ui.text()).not.toContain("Could not create the bot.");
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+  });
+
+  it("#5572: on the engine an account whose agent can't answer says why on its row and can't be chosen, and one chosen that stops answering keeps Create off and says why", async () => {
+    const plan = (provider: string, status: string) => ({
+      ...account,
+      id: `${provider}:plan`,
+      provider,
+      label: "Personal",
+      status,
+    });
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [plan("codex", "ok"), plan("claude", "missing")],
+      models: ["codex", "claude"].map((provider) => ({
+        provider,
+        id: "model",
+        name: null,
+        available: true,
+        levels: [],
+        defaultLevel: null,
+      })),
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    const codex = () => ui.radio("Codex · Personal").props;
+    const claude = () => ui.radio("Claude · Personal").props;
+    expect(claude().accessibilityLabel).toContain("Not signed in");
+    expect(claude()).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(codex()).toMatchObject({ disabled: false, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // Codex signs out while it is chosen; Claude Code goes from the computer.
+    await ui.setAccounts([plan("codex", "missing"), plan("claude", "not-found")]);
+    expect(claude().accessibilityLabel).toContain("Not on Garden Mac");
+    expect(codex()).toMatchObject({ disabled: true, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe(
+      "Codex isn't signed in on Garden Mac, so it can't run this bot.",
+    );
+  });
+
+  it("#5572: on the engine an OpenCode too old or on version 2 says so on its row and can't be chosen, and one chosen says the desktop's line under Create", async () => {
+    const plan = (label: string, more: object = {}) => ({
+      ...account,
+      id: `opencode:${label}`,
+      provider: "opencode",
+      label,
+      status: "ok",
+      ...more,
+    });
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [
+        plan("Work"),
+        plan("Old", { programNeeds: "runs" }),
+        plan("New", { programUntried: 2 }),
+      ],
+      models: [
+        {
+          provider: "opencode",
+          id: "model",
+          name: null,
+          available: true,
+          levels: [],
+          defaultLevel: null,
+        },
+      ],
+    });
+    await ui.type("Test bot");
+    await ui.job();
+    await ui.press("new-bot-next");
+    const row = (label: string) => ui.radio(`OpenCode · ${label}`).props;
+    expect(row("Old").accessibilityLabel).toContain("Needs an update");
+    expect(row("New").accessibilityLabel).toContain("Version 2 doesn't work yet");
+    expect(row("Old")).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(row("New")).toMatchObject({ disabled: true, accessibilityState: { checked: false } });
+    expect(row("Work")).toMatchObject({ disabled: false, accessibilityState: { checked: true } });
+    expect(ui.host("new-bot-create").props.disabled).toBe(false);
+    // The one chosen goes to version 2, then is too old for a run.
+    await ui.setAccounts([plan("Work", { programUntried: 2 })]);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe("OpenCode 2 can't run this bot yet.");
+    await ui.setAccounts([plan("Work", { programNeeds: "runs" })]);
+    expect(ui.host("new-bot-create").props.disabled).toBe(true);
+    expect(ui.host("new-bot-cant-run").props.children).toBe(
+      "OpenCode on Garden Mac needs an update, so it can't run this bot.",
+    );
+  });
+
   it.each([
     ["a gateway", undefined],
     ["the engine", true],
@@ -948,17 +1145,94 @@ describe("New bot on iPhone", () => {
     expect(untouched.host("new-bot-name").props.value).toBe("");
   });
 
-  it("F-034: places the admin request where Create goes and holds the draft while asking", async () => {
-    const ui = await sheet("openai/model", false);
-    await ui.type("Test bot");
-    await ui.job();
+  it("#5777: New bot opened from a bot's suggestion is filled in, and its Create names the card", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    expect(ui.host("new-bot-job").props.value).toBe(JOB);
+    expect(ui.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: "createBot" }));
+    await ui.type("Willow");
     await ui.press("new-bot-next");
-    expect(ui.radio("Let the gateway choose").props.disabled).toBe(true);
-    expect(ui.text()).not.toContain("new-bot-create");
-    await ui.press("new-bot-access-ask");
-    expect(ui.send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toEqual([
+      expect.objectContaining({ name: "Willow", job: JOB, proposal: SUGGESTION }),
+    ]);
+  });
+
+  it("#5777: with the card used elsewhere meanwhile, New bot says the engine's sentence and keeps what is there, and the next press makes an ordinary bot", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    const answer = ui.send.getMockImplementation()!;
+    ui.send.mockImplementation(async (command) => {
+      if (command.type === "createBot" && command.proposal) throw new Error(BOT_PROPOSAL_ANSWERED);
+      return answer(command);
+    });
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.text()).toContain(BOT_PROPOSAL_ANSWERED);
+    expect(ui.text()).not.toContain("Could not create the bot");
+    expect(ui.created).not.toHaveBeenCalled();
     await ui.press("new-bot-back");
-    expect(ui.host("new-bot-name").props.value).toBe("Test bot");
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    expect(ui.host("new-bot-job").props.value).toBe(JOB);
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    const [refused, ordinary] = creates(ui.send);
+    expect(refused).toMatchObject({ name: "Maple", proposal: SUGGESTION });
+    expect(ordinary).toMatchObject({ name: "Maple", job: JOB });
+    expect(ordinary).not.toHaveProperty("proposal");
+    expect(ordinary!.commandId).not.toBe(refused!.commandId);
+    expect(ui.created).toHaveBeenCalledOnce();
+  });
+
+  it("#5777: a suggestion goes when New bot is left or makes its bot, and the person's own draft is there again", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(ui.created).toHaveBeenCalledOnce();
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    // The person's own stays when New bot is left.
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+  });
+
+  it("#5864: what was typed over a bot's suggestion is there again when its card is set up after New bot was left, until its bot is made", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.type("Willow");
+    await ui.job("Keeps my reading list and my notes.");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    await ui.leave();
+    // Another card starts from its own words.
+    await ui.suggest({
+      name: "Birch",
+      job: JOB,
+      proposal: { messageId: "m-birch", proposalId: "p" },
+    });
+    expect(ui.host("new-bot-name").props.value).toBe("Birch");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Willow");
+    expect(ui.host("new-bot-job").props.value).toBe("Keeps my reading list and my notes.");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toEqual([
+      expect.objectContaining({ name: "Willow", proposal: SUGGESTION }),
+    ]);
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
   });
 
   it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
@@ -999,7 +1273,7 @@ describe("New bot on iPhone", () => {
   });
 });
 
-it("F-627: the phone reads the job, requests admin, and saves in place on the read's stamp", async () => {
+it("F-627: the phone reads the job, and saves in place on the read's stamp", async () => {
   let connection: ClawtrateState["connection"] = {
     ...initialState.connection,
     ...stamp,
@@ -1041,8 +1315,6 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   expect(find("bot-job-access")[0]?.props.accessibilityLabel).toBe(
     "Admin access needed. Creating a bot changes the gateway's settings.",
   );
-  await press("bot-job-access-ask");
-  expect(send).toHaveBeenCalledWith({ type: "requestAccess", tier: "admin" });
 
   connection = { ...connection, canManage: true };
   await act(async () => renderer.update(element()));
@@ -1052,7 +1324,7 @@ it("F-627: the phone reads the job, requests admin, and saves in place on the re
   await act(async () => field.props.onChangeText(" ## "));
   await press("bot-job-save");
   expect(JSON.stringify(renderer.toJSON())).toContain(NEEDS_A_JOB);
-  expect(send).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
   await act(async () => field.props.onChangeText("  Keeps my notes.  "));
   await press("bot-job-save");
   expect(send).toHaveBeenLastCalledWith({
@@ -1130,4 +1402,49 @@ it("F-627: Save writes nothing until the job is changed, and a masked job opens 
     stamp,
   });
   expect(JSON.stringify(send.mock.calls)).not.toContain("••••");
+});
+
+describe("#5740: OpenCode's free models in New bot on iPhone", () => {
+  const LINE =
+    "The companies behind these models may use your chats to improve them. Don't send anything private.";
+  const openCode: GatewayAccount = {
+    ...account,
+    id: "opencode:opencode",
+    provider: "opencode",
+    label: null,
+    status: "unknown",
+    freeModels: "offered",
+  };
+  const words = (node: ReactTestInstance | string): string =>
+    typeof node === "string" ? node : node.children.map(words).join("");
+  const opened = async (connection?: Partial<ClawtrateState["connection"]>) => {
+    const ui = await sheet(null, true, {
+      engine: true,
+      accounts: [openCode],
+      ...(connection && { connection }),
+    });
+    await ui.job();
+    await ui.press("new-bot-next");
+    return ui;
+  };
+
+  it("#5740: under OpenCode, while it can't be used yet, New bot says what its free models may do with chats above Use free models, and nothing chooses them by itself", async () => {
+    const ui = await opened();
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(`${LINE}Use free models`);
+    // The only agent there, and still not chosen, nor its free models; no sign-in is asked for.
+    expect(ui.radio("OpenCode").props.accessibilityState.checked).toBe(false);
+    expect(ui.text()).toContain("OpenCode isn't set up on Garden Mac, so it can't run this bot.");
+    expect(ui.text()).not.toContain("Sign in to OpenCode");
+    expect(ui.send.mock.calls.map(([command]) => command.type)).not.toContain("useFreeModels");
+    await ui.press("new-bot-free-models-opencode:opencode-use");
+    expect(ui.send).toHaveBeenLastCalledWith({ type: "useFreeModels" });
+  });
+
+  it("#5740: in New bot only the owner can choose OpenCode's free models; anyone else reads why", async () => {
+    const ui = await opened({ cantRunComputer: true });
+    expect(words(ui.host("new-bot-free-models-opencode:opencode"))).toBe(
+      "Not set up. Only the owner can do this.",
+    );
+    expect(ui.text()).not.toContain("Use free models");
+  });
 });

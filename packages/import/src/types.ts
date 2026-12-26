@@ -4,7 +4,7 @@ export type Skipped = {
   where: string;
   why: string;
   /** Set on what the summary counts: under which reason, how many, and for which bot. */
-  left?: LeftReason;
+  left?: LeftReason | GoneReason;
   count?: number;
   bot?: string;
 };
@@ -41,6 +41,12 @@ export type LeftReason =
    * one that doesn't come over included.
    */
   | "workspacesNotFound";
+
+/**
+ * Why a bot's file or a skill that was there stayed behind this time: another file or folder is in
+ * its place by now, or it can't be read any more. The next import looks again.
+ */
+export type GoneReason = "filesChanged" | "filesVanished" | "skillsUnreadable";
 
 export type OpenClawBotSummary = {
   id: string;
@@ -89,6 +95,8 @@ export type OpenClawPicture =
 export type OpenClawFile = {
   name: string;
   path: string;
+  /** Which file was read (`entryId`): one put in its place since is another. */
+  id: string;
   size: number;
   sha256: string;
   /** Hash of the copy the engine would keep, when a gateway guide was left out. */
@@ -101,6 +109,8 @@ export type OpenClawSkillSource = "workspace" | "project" | "agent" | "home" | "
 export type OpenClawSkill = {
   name: string;
   dir: string;
+  /** Which folder was read (`entryId`): one put in its place since is another. */
+  id: string;
   from: OpenClawSkillSource;
   description?: string;
   /** Turned off in the source's settings (Hermes's `skills.disabled`). */
@@ -138,7 +148,15 @@ export type OpenClawMessage = {
   toolResult?: { toolCallId: string; toolName?: string; isError: boolean };
   /** Parts not brought over, counted by kind (pictures, files, thinking). */
   skipped: { what: string; count: number }[];
+  /** Who wrote it, in the person's place, where the record shows it (`writers.ts`, `hermes/writers.ts`). */
+  writer?: OpenClawWriter;
 };
+
+/**
+ * `owner`: typed in OpenClaw's own app or in a Terminal. `name` is as the record gives it. `same`: in
+ * a one-to-one chat, not known who, like the person's message before it.
+ */
+export type OpenClawWriter = { who: "owner" | "person" | "webhook"; name?: string; same?: true };
 
 export type OpenClawChat = {
   source: SourceId;

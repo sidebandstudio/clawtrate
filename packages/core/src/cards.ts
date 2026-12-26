@@ -94,7 +94,7 @@ export type Recipient = {
 };
 
 export type BotMessageCard = {
-  /** The step id, `tool:<toolCallId>`; one card per call. */
+  /** Its run and its step: one card per call, though an agent may name calls alike in two runs. */
   id: string;
   stepId: string;
   toolCallId: string | null;
@@ -194,7 +194,7 @@ export type CardOptions = {
   /** Cards returned last time, so states only move forward. */
   previous?: SelectedCards;
   /** Full raw payloads for steps too large to carry theirs inline (the client's `stepRaw`). */
-  rawOf?: (step: Step) => StepRaw | null;
+  rawOf?: (step: Step, run: Run) => StepRaw | null;
 };
 
 export type SelectedCards = {
@@ -353,7 +353,7 @@ function engineMessageCard(
   messaged: NonNullable<Step["messaged"]>,
 ): BotMessageCard {
   return {
-    id: step.id,
+    id: `${run.id}:${step.id}`,
     stepId: step.id,
     toolCallId: step.toolCallId,
     runId: run.id,
@@ -483,7 +483,7 @@ function botMessageCard(
   }
 
   return {
-    id: step.id,
+    id: `${run.id}:${step.id}`,
     stepId: step.id,
     toolCallId: step.toolCallId,
     runId: run.id,
@@ -570,7 +570,7 @@ export function selectMessageCards(input: CardInput, options: CardOptions): Sele
       if (step.kind !== "tool") continue;
       if (step.t3) mcpCalls.push(t3CodeCard(step, run, step.t3));
       else if (step.toolName === BOT_MESSAGE_TOOL) {
-        const card = botMessageCard(step, run, rawOf(step), input);
+        const card = botMessageCard(step, run, rawOf(step, run), input);
         const last = previousBot.get(card.id);
         const before = last?.correction === card.correction ? last : undefined;
         card.state = advanceBotMessageState(before?.state, card.state);

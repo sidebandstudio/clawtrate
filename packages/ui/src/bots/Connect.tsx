@@ -31,6 +31,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { useBridge } from "../bridge.tsx";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
@@ -369,24 +370,22 @@ export function useConnect({
     setWhere(tile ? { view: "flow", method: id, tile } : { view: "flow", method: id });
     await begin(id);
   };
-  // A new view or stage moves focus on purpose: to its field, or else to its title.
+  // A new view or stage moves focus on purpose, as it is drawn: to its field, or else to its title.
   const codeStage = codeSwitch === null ? "" : codeSwitch === "working" ? "working" : "ended";
   const shownView = waitingForGateway
     ? "reconnecting"
     : `${where.view}:${where.view === "flow" ? (stage ?? "") : where.view === "claude-code" ? codeStage : ""}`;
-  useEffect(() => {
-    requestAnimationFrame(() => {
-      const dialogs = document.querySelectorAll<HTMLElement>("dialog[open]");
-      // In a dialog (New bot, Settings), or in a bot's Settings tab.
-      const top =
-        dialogs[dialogs.length - 1] ??
-        document.querySelector<HTMLElement>('[data-testid="bot-settings"]');
-      if (!top) return;
-      (
-        top.querySelector<HTMLElement>("[data-b-focus]:not([disabled])") ??
-        top.querySelector<HTMLElement>("#create-title, #b-section-title, [data-bs-focus]")
-      )?.focus();
-    });
+  useLayoutEffect(() => {
+    const dialogs = document.querySelectorAll<HTMLElement>("dialog[open]");
+    // In a dialog (New bot, Settings), or in a bot's Settings tab.
+    const top =
+      dialogs[dialogs.length - 1] ??
+      document.querySelector<HTMLElement>('[data-testid="bot-settings"]');
+    if (!top) return;
+    (
+      top.querySelector<HTMLElement>("[data-b-focus]:not([disabled])") ??
+      top.querySelector<HTMLElement>("#create-title, #b-section-title, [data-bs-focus]")
+    )?.focus();
   }, [shownView]);
   // "Sign in again" opens on the sign-in itself.
   const [startedWith] = useState(startWith && admin ? startWith : null);
@@ -430,8 +429,8 @@ export function useConnect({
   useEffect(() => {
     if (keyOpen) requestAnimationFrame(() => keyRef.current?.scrollIntoView({ block: "nearest" }));
   }, [keyOpen]);
-  useEffect(() => {
-    if (keyAgain > 0) requestAnimationFrame(() => keyRef.current?.focus());
+  useLayoutEffect(() => {
+    if (keyAgain > 0) keyRef.current?.focus();
   }, [keyAgain]);
 
   // --- Choosing how -------------------------------------------------------------
@@ -590,9 +589,9 @@ export function useConnect({
               type="button"
               className="b-more"
               onClick={() => {
-                setMoreWays(where.tile);
+                flushSync(() => setMoreWays(where.tile));
                 // The button goes once pressed: focus moves to the first way it showed.
-                requestAnimationFrame(() => firstMoreWayRef.current?.focus());
+                firstMoreWayRef.current?.focus();
               }}
             >
               Show more
@@ -734,9 +733,9 @@ export function useConnect({
             type="button"
             className="b-more"
             onClick={() => {
-              setMoreTiles(true);
+              flushSync(() => setMoreTiles(true));
               // The button goes once pressed: focus moves to the first tile it showed.
-              requestAnimationFrame(() => firstMoreRef.current?.focus());
+              firstMoreRef.current?.focus();
             }}
           >
             Show more
@@ -1467,8 +1466,8 @@ export function useConnect({
               data-testid="open-page"
               onClick={(event) => {
                 toBrowser.current = { signInId: sign.id, control: event.currentTarget };
-                setOpened(sign.id);
-                requestAnimationFrame(() => pasteRef.current?.focus());
+                flushSync(() => setOpened(sign.id));
+                pasteRef.current?.focus();
               }}
             >
               Open browser

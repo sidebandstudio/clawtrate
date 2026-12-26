@@ -7,11 +7,24 @@ import type {
 import { hereOf, machineName } from "./format.ts";
 import { versionLabel } from "./version-label.ts";
 
+export { downloadBlocked } from "@clawtrate/core";
+
 type Reason = Extract<DesktopUpdateState, { kind: "handoff-failed" }>["reason"];
+const CANT_HERE = "Clawtrate can't update itself from where it is now.";
+const IN_APPLICATIONS = "Clawtrate is in Applications now.";
+export const WINDOWS_INSTALL_STEPS =
+  "To update, download the new installer, quit Clawtrate, then run it.";
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
+  "windows-all-users": WINDOWS_INSTALL_STEPS,
+  "windows-registration-failed": "Clawtrate couldn't check how it's installed on this PC.",
   "build-not-signed": "This build can't install updates itself.",
   "no-installer-path": "Clawtrate can't install updates on this system.",
+  "windows-folder-quote":
+    "This copy can't update itself because the path to its folder has an apostrophe. Download the new installer from clawtrate.dev/download/windows, quit Clawtrate, then run it.",
+  "mac-translocated": `${CANT_HERE} Move it to Applications.`,
+  "mac-translocated-finder": `${CANT_HERE} Quit Clawtrate and drag it to Applications in Finder.`,
+  "mac-in-applications": `${IN_APPLICATIONS} Quit and open it again to finish.`,
   "artifact-changed": "Couldn't verify the saved update again.",
   "mac-designated-requirement": "The update doesn't meet this app's macOS signing requirement.",
   "inspection-failed": "Couldn't finish checking the downloaded update.",
@@ -25,6 +38,22 @@ const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "mac-updater-refused":
     "The macOS updater refused the update before receiving it. Nothing was installed.",
 };
+
+const MOVES = {
+  "mac-translocated": "Move to Applications",
+  "mac-translocated-finder": null,
+  "mac-in-applications": "Quit and open",
+} as const;
+
+/** What to do where this copy can't update itself, and its button (#5730); null anywhere else. */
+export function misplacedLines(install: DesktopUpdateSnapshot["install"]) {
+  if (install.kind !== "unavailable-in-this-build") return null;
+  const { reason } = install;
+  const button = Object.hasOwn(MOVES, reason) ? MOVES[reason as keyof typeof MOVES] : undefined;
+  if (button === undefined) return null;
+  const title = button === "Quit and open" ? IN_APPLICATIONS : CANT_HERE;
+  return { title, line: reasons[reason as keyof typeof MOVES].slice(title.length + 1), button };
+}
 
 export function refusalLine(reason: Reason) {
   if (reason === "no-verified-download") return "";
@@ -92,15 +121,6 @@ export function inspectionFailureDetails(
     `Error code: ${f.errorCode ?? "none"}`,
     `Duration: ${f.durationMs} ms`,
   ].join("\n");
-}
-
-export function downloadBlocked(install: DesktopUpdateSnapshot["install"]) {
-  return (
-    install.kind === "unavailable-in-this-build" &&
-    (install.reason === "build-not-signed" ||
-      install.reason === "windows-install-pending-trial" ||
-      install.reason === "no-installer-path")
-  );
 }
 
 export function restartCapability(s: DesktopUpdateSnapshot) {
@@ -249,3 +269,7 @@ export function restartStopsLine(state: BotsShown): string | null {
     ? `1 run on ${here.name} stops when Clawtrate restarts.`
     : `${runs} runs on ${here.name} stop when Clawtrate restarts.`;
 }
+
+/** After that warning, where the update also installs with no press (`installsByItself`). */
+export const OR_LEAVE_IT =
+  "Or leave it. It installs by itself while you're away and no bot is working.";

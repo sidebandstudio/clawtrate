@@ -25,6 +25,7 @@ import {
   isUnfinishedName,
   PLAIN_NAME_MAX_BYTES,
   readSteadyBytes,
+  seeFolder,
   type Folder,
 } from "./files.ts";
 import { BOT_COPY_DEPTH_MAX, BOT_COPY_FILES_MAX, SKILL_MAX_BYTES } from "./index.ts";
@@ -168,8 +169,12 @@ export function readSkillFiles(
         rows.push([`${path}/`, ""]);
         folders.add(path);
         // One the engine could not make again is not looked into.
-        if (writable) next.push([[...at, { path: join(folder, name), dev, ino }], `${path}/`]);
-        else blind = true;
+        if (writable) {
+          const child = seeFolder(join(folder, name));
+          if (!child || child.dev !== dev || child.ino !== ino)
+            throw new BotError("changed", "the skill changed while it was read");
+          next.push([[...at, child], `${path}/`]);
+        } else blind = true;
       } else {
         rows.push([path, listedAs(entry)]);
         const opens = writable && entry.isFile() && entry.nlink === 1;

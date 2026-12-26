@@ -15,6 +15,8 @@ export const SLACK_SCOPES = [
   "files:write",
   "im:history",
 ] as const;
+/** What the app needs besides, once a person lets a bot read its channel. */
+export const READ_SCOPES = ["channels:history", "channels:read"] as const;
 
 /** Every method the service may call, and how it sends its arguments. */
 const METHODS = {
@@ -28,6 +30,9 @@ const METHODS = {
   "files.info": "form",
   "files.getUploadURLExternal": "form",
   "files.completeUploadExternal": "json",
+  "users.conversations": "form",
+  "conversations.history": "form",
+  "conversations.replies": "form",
 } as const;
 export type SlackMethod = keyof typeof METHODS;
 

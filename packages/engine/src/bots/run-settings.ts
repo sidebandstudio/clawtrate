@@ -96,9 +96,12 @@ const NOT_OFFERED = { refused: "The bot's model doesn't offer that effort." };
 
 /**
  * The models a bot chooses from, as its settings list them: its named subscription's own list when
- * that has one, else its agent's (`modelsOf` in `tools/subscriptions.ts`); none before a list.
+ * that has one, else its agent's (`modelsOf` in `tools/subscriptions.ts`); none before a list. For
+ * a bot on another computer, its program's own there, once that computer said it.
  */
-function modelsFor(state: StateView, bot: Pick<BotRow, "agent" | "subscription">) {
+function modelsFor(state: StateView, bot: Pick<BotRow, "agent" | "subscription" | "worksOn">) {
+  const there = bot.worksOn === null ? undefined : state.modelsThere(bot.worksOn, bot.agent);
+  if (there !== undefined) return there;
   const listed = (id: string): readonly ShellModel[] | null => {
     const kept = state.subscriptionState(id);
     const shown = shownList(kept?.models, kept?.modelsAt);
@@ -113,7 +116,7 @@ function modelsFor(state: StateView, bot: Pick<BotRow, "agent" | "subscription">
  */
 export const modelOf = (
   state: StateView,
-  bot: Pick<BotRow, "agent" | "subscription" | "model">,
+  bot: Pick<BotRow, "agent" | "subscription" | "model" | "worksOn">,
 ): ShellModel | undefined =>
   modelsFor(state, bot).find((each) =>
     bot.model === null ? each.isDefault : each.id === bot.model,
@@ -268,7 +271,8 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
    * with the same `bot.update` its settings send, while no newer change of the setting stands; its
    * line says so in the same commit, with the level that applies from now. Refused for a line that
    * isn't there, is another bot's or is undone, or names a bot made after the change; and for an
-   * effort the bot's model no longer offers, which is never set.
+   * effort the bot's model no longer offers, which is never set. What a model offers on another
+   * computer that hasn't said it isn't known: what was there is put back, and only it is named.
    */
   "bot.run-setting.undo"(state, command, newId) {
     const { botId, changeId } = command.payload;
@@ -303,13 +307,14 @@ export const RUN_SETTING_DECIDERS: Record<string, Decider> = {
       back = { botId: bot.id, fast: line.from };
     } else {
       if (bot.effort !== line.to) return { refused: SETTING_CHANGED_SINCE };
+      const known = bot.worksOn === null || state.modelsThere(bot.worksOn, bot.agent) !== undefined;
       const model = modelOf(state, bot);
-      if (line.from !== null && !(model?.efforts ?? []).includes(line.from)) {
+      if (known && line.from !== null && !(model?.efforts ?? []).includes(line.from)) {
         return { refused: effortGoneRefusal(line.from) };
       }
       back = { botId: bot.id, effort: line.from };
       // With none set before, the level is the model's own as it is now, or none.
-      shown = { fromShown: effortOn(model, line.from) };
+      shown = { fromShown: known ? effortOn(model, line.from) : line.from };
     }
     const put = update(state, command, back, newId);
     if ("refused" in put) return put;

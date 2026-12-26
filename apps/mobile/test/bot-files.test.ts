@@ -645,6 +645,7 @@ describe("F-115: the share step", () => {
         cancelled.add(id);
       },
       later: (work) => void later.push(work),
+      photosOff: () => false,
     };
     return {
       system,
@@ -774,11 +775,30 @@ describe("F-115: the share step", () => {
       expect(log.at(-1)).toBe("remove folder-1");
     }
     for (const [end, words] of [
-      [{ end: "failed" }, SHARE_WORDS.activityFailed],
+      [{ end: "failed", activityType: null }, SHARE_WORDS.activityFailed],
       [{ end: "no-screen" }, SHARE_WORDS.noSheet],
     ] as const) {
       const { system, log } = fakeSystem(end);
       await expect(createSharing(system).share("a.pdf", BYTES, here())).rejects.toThrow(words);
+      expect(log.at(-1)).toBe("remove folder-1");
+    }
+  });
+
+  it("#1936: a failed Save Image says when Photos access is off, or that the picture wasn't saved, and every other app keeps its words", async () => {
+    const saveImage = "com.apple.UIKit.activity.SaveToCameraRoll";
+    for (const [activityType, photosOff, words] of [
+      // iOS has adding to Photos refused or restricted for the app.
+      [saveImage, true, "Photos access is off for Clawtrate. Turn it on in Settings."],
+      [saveImage, false, "The picture couldn't be saved to Photos."],
+      [
+        "com.apple.UIKit.activity.CopyToPasteboard",
+        true,
+        "The app you chose couldn't take the file.",
+      ],
+    ] as const) {
+      const { system, log } = fakeSystem({ end: "failed", activityType });
+      const sharing = createSharing({ ...system, photosOff: () => photosOff });
+      await expect(sharing.share("a.png", BYTES, here())).rejects.toThrow(words);
       expect(log.at(-1)).toBe("remove folder-1");
     }
   });

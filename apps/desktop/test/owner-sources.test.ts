@@ -19,6 +19,7 @@ const SCANNED = [
   "apps/desktop/src/web-host",
   "apps/desktop/src/main",
   "apps/desktop/src/engine",
+  "apps/desktop/src/host",
 ];
 
 /** Collections kept outside the registry's fields: why each one is bounded. */
@@ -26,22 +27,82 @@ const ALLOWED: Record<string, string> = {
   // Capped: what the app keeps of the Computers requests an engine sent it (#3873).
   "apps/desktop/src/host/computer-requests.ts:carryOn>kept":
     "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
-  "apps/desktop/src/host/computer-requests.ts:carryComputers>carrying":
+  "apps/desktop/src/host/computer-requests.ts:carryOn>running":
+    "at most one entry for each kind of change (TURN_OF), out again once it has ended",
+  "apps/desktop/src/host/home-clients.ts:onEachHome>attached":
     "one entry for each engine client the app holds, gone with that client",
+  // What the app keeps of its own settings a bot changes (#3873).
+  "apps/desktop/src/host/app-settings.ts:carryOn>kept":
+    "capped, the last MAX_KEPT_REQUESTS request ids of one engine, gone with its client",
+  "apps/desktop/src/host/app-settings.ts:pageSettings>waiting":
+    "one entry for each request the page was asked, gone once it answered or its time was over",
+  "packages/core/src/app-settings.ts:PAGE_SETTINGS":
+    "static, the settings the app's page changes for a bot",
+  "apps/desktop/src/main/notification-settings.ts:NOTIFICATION_SETTINGS":
+    "static, the notification settings a bot changes",
+  "apps/desktop/src/main/update/update-settings.ts:UPDATE_SETTINGS":
+    "static, the one setting of the app's updates a bot changes",
+  "apps/desktop/src/main/speech-key-asks.ts:speechKeyAsks>lines":
+    "one line for a chat and a speech service, gone with a key for it or as the person closes it",
   // Static: built once from constants, never grown.
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.list.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.connect-again.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.rename.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.find.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.find.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.add.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.add.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:ADD_CALLS":
+    "static, the calls an add makes, in order",
+  "packages/core/src/people.ts:PERSON_ROLES": "static, the three roles a person can have",
   "packages/core/src/claude-code.ts:CLAUDE_PLANS": "static, the plan names Claude Code reports",
   "packages/core/src/bridge.ts:SERVICE_WAIT_DECISIONS":
     "static, the answers to what waits from Slack and Discord",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.removal.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.removal.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.remove.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.forget.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-add.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-remove.fields":
+    "static, the fields a request must have",
+  "apps/desktop/src/host/computer-requests.ts:CARRIED.ask-remove.may":
+    "static, the fields a request may have",
+  "apps/desktop/src/main/machines/transport.ts:readShownKey>args":
+    "the arguments of one call, made for it and gone with it",
+  "packages/core/src/ssh-machines.ts:AFTER_SERVICE":
+    "static, the steps of a removal once the service there is off",
+  "apps/desktop/src/host/computer-requests.ts:carryOn>asks":
+    "one entry for each of an engine's requests that asks the person, at most one of which waits, gone once it ended",
+  "apps/desktop/src/host/computer-asks.ts:computerAsking>listeners":
+    "one per follower, removed by its unfollow",
+  "apps/desktop/src/main/notifications.ts:startNotifications>own":
+    "the notification of the one question that waits, gone with that question, those in `several`, and all at stop",
   "packages/core/src/starter-bots.ts:STARTER_BOTS":
     "static, the four starter bots first setup offers",
-  "packages/core/src/des.ts:IP": "static, DES's initial permutation",
-  "packages/core/src/des.ts:FP": "static, DES's final permutation",
-  "packages/core/src/des.ts:E": "static, DES's expansion",
-  "packages/core/src/des.ts:P": "static, DES's round permutation",
-  "packages/core/src/des.ts:PC1": "static, DES's first key permutation",
-  "packages/core/src/des.ts:PC2": "static, DES's second key permutation",
-  "packages/core/src/des.ts:SHIFTS": "static, DES's key shifts",
-  "packages/core/src/des.ts:S": "static, DES's eight S-boxes",
   "packages/core/src/bounds.ts:NO_POOLS": "static, empty and frozen by type, never grown",
   "packages/core/src/bounds.ts:EMPTY_BEFORE": "static, empty and frozen by type, never grown",
   "packages/core/src/memory.ts:ROOT_MEMORY": "static, two workspace filenames",
@@ -55,10 +116,6 @@ const ALLOWED: Record<string, string> = {
     "static, the pinned protocol's connect codes",
   "packages/core/src/connect-errors.ts:SYSTEM_CONNECT_CODES":
     "static, the recognized system codes and their failure kinds",
-  "packages/core/src/diagnostics.ts:APPROVAL_CODES":
-    "static, the six typed refusals that need approval again",
-  "packages/core/src/diagnostics.ts:CHECKED_OPENCLAW_VERSIONS":
-    "static, the OpenClaw versions this build was checked with",
   "packages/core/src/bot-names.ts:PLACEHOLDERS": "static, the template's two name placeholders",
   "packages/core/src/bot-names.ts:QUIET_TOOLS":
     "static, the tools whose result is no outside content",
@@ -82,22 +139,19 @@ const ALLOWED: Record<string, string> = {
     "one drawing of a team's chat, two for each retained step",
   "packages/core/src/open-chat.ts:openChat>starts":
     "one drawing of a team's chat, one for each retained run",
+  "packages/core/src/action-feed.ts:callSteps>byCall":
+    "one drawing of a task's chat, one for each retained tool step",
   "packages/core/src/openclaw-update.ts:UPDATE_PHASES": "static, the gateway's eight update phases",
+  "apps/desktop/src/main/sends-going.ts:SENDS":
+    "static, the commands that carry a person's words to a bot",
   "apps/desktop/src/main/mac-install.ts:RESULTS": "static, the helper's eight result lines",
   "apps/desktop/src/main/mac-install.ts:HELPER_STEPS": "static, the helper's eleven step names",
   "apps/desktop/src/main/own-mark-commands.ts:KINDS":
     "static, the five commands about this device's own mark",
-  "packages/core/src/setup.ts:INSTALL_OPENCLAW_VERSIONS":
-    "static, the OpenClaw versions setup installs or has installed",
   "packages/core/src/origins.ts:OTHER_TOOL_VIA":
     "static, the gateway's five createdVia values for other tools",
   "packages/core/src/origins.ts:OTHER_TOOL_CLASS":
     "static, the gateway's eleven route classes of other surfaces",
-  "packages/core/src/computer.ts:BUSY_REASONS": "static, the plugin's five busy codes",
-  "packages/core/src/computer-words.ts:SCREEN_CONTROL_STEPS":
-    "static, the four steps that turn on screen control",
-  "packages/core/src/desktop.ts:VIEW_ONLY_MESSAGES":
-    "static, the RFB client messages a watching viewer may send",
   "packages/core/src/stop-words.ts:STOP_NOW": "static, the three ways of typing Stop now",
   "packages/core/src/file-paths.ts:FILE_TOOLS": "static, four tool names",
   "packages/core/src/file-paths.ts:CHANGE_TOOLS": "static, three tool names",
@@ -135,13 +189,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/scopes.ts:READ_SCOPES": "static, one scope",
   "packages/core/src/scopes.ts:INTERACTIVE_SCOPES": "static, four scopes",
   "packages/core/src/scopes.ts:ADMIN_SCOPES": "static, five scopes",
-  "packages/core/src/scopes.ts:FULL_SCOPES": "static, six scopes",
   "packages/core/src/accounts.ts:SIGN_IN_BILLING":
     "static, the gateway's sign-ins known to be a plan or per token",
-  "packages/core/src/machines.ts:DEFAULTS_CHOICES":
-    "static, the four choices of a machine's defaults",
-  "packages/core/src/machines.ts:KNOWN_HOSTS": "static, the four exec hosts",
-  "packages/core/src/machines.ts:PLACEMENT_PARTS": "static, the five parts of a bot's placement",
   "packages/core/src/bot-copy.ts:COPY_ITEMS": "static, the four items Duplicate can copy",
   "packages/core/src/bot-copy.ts:COPY_ROWS": "static, the eleven rows of a copy",
   "packages/core/src/chat-service.ts:CHAT_SERVICES": "static, the two services a bot can answer in",
@@ -163,7 +212,6 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/runs.ts:emptyActivity.outbox": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.questions": "static, an empty list copied on write",
   "packages/core/src/runs.ts:emptyActivity.approvals": "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialScopeUpgrade.scopes": "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.scopes":
     "static, an empty list copied on write",
   "packages/core/src/types.ts:initialConnectionState.gatewayRequestedScopes":
@@ -180,18 +228,6 @@ const ALLOWED: Record<string, string> = {
     "static, the outbox statuses still on their way",
   "packages/core/src/types.ts:initialState.openQuestions.open":
     "static, an empty list copied on write",
-  "packages/core/src/types.ts:initialState.computer.control":
-    "static, an empty list copied on write",
-  "packages/core/src/computer.ts:initialComputerState.control":
-    "static, an empty list copied on write",
-  "packages/core/src/computer.ts:readTabs>tabs":
-    "one answer; the tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
-  "packages/core/src/computer.ts:readNativeTabs>tabs":
-    "one answer of the gateway's own route; the task's tabs it lists, cut to `MAX_COMPUTER_TABS` before they are kept in the pane",
-  "packages/core/src/computer.ts:stopTask>sent.runIds":
-    "the empty list while the stop is sent; the answer replaces it, never grows it",
-  "packages/core/src/computer.ts:stopTask>stop.runIds":
-    "one answer; the runs it names, cut to `MAX_STOPPED_RUNS` before they are kept in the pane",
   "packages/core/src/notifications.ts:createNotifier>told":
     "at most `MAX_REQUESTS_TOLD` requests told of, each with its engine and task, the oldest let go first; cleared on stop",
   "packages/core/src/notifications.ts:createNotifier>held":
@@ -202,6 +238,10 @@ const ALLOWED: Record<string, string> = {
     "one recording's sound, at most `MAX_RECORDING_BYTES` (ten minutes), gone with that recording",
   "apps/desktop/src/main/speech-request.ts:TOO_FAST":
     "static, the services' codes for a pace that is too fast",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.bots":
+    "static, an empty list copied on write",
+  "apps/desktop/src/main/notifications.ts:NONE_FOR_A_WHILE.tasks":
+    "static, an empty list copied on write",
   "apps/desktop/src/main/notifications.ts:startNotifications>off":
     "at most `MAX_NOTIFICATIONS_OFF` bot ids of at most `MAX_NOTIFY_BOT_ID_CHARS` plus a 33-character home prefix, further switches refused",
   "apps/desktop/src/main/notifications.ts:startNotifications>tasks":
@@ -211,9 +251,13 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
-    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes, and all at stop",
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
+  "apps/desktop/src/main/notifications.ts:startNotifications>several":
+    "at most `MAX_NOTICES_SHOWN` notifications for several things, the oldest closed first; each goes when chosen, once nothing it counts waits, or when a later one covers what does",
+  "apps/desktop/src/main/notifications.ts:startNotifications>toldAt":
+    "when each of the last `MAX_REQUESTS_KEPT` requests was told of, the oldest let go first",
   "apps/desktop/src/main/notifications.ts:startNotifications>notifiers":
     "one notifier per home client, stopped and dropped when that home goes away or the host stops",
   "packages/core/src/routines.ts:BRIEF_READS": "static, the four kinds of records a brief can read",
@@ -235,10 +279,6 @@ const ALLOWED: Record<string, string> = {
     "static, an empty list copied on write",
   "packages/core/src/accounts.ts:initialAccountsState.modelsRefused":
     "static, an empty list copied on write",
-  "packages/core/src/gateway-settings.ts:CLOSED_SUBTREES":
-    "static, the three subtrees All OpenClaw settings never changes",
-  "packages/core/src/gateway-settings.ts:REACH_SETTINGS":
-    "static, the one setting outside them that decides who can reach OpenClaw",
   "packages/core/src/usage.ts:initialUsage.budgets": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.counts": "static, an empty list copied on write",
   "packages/core/src/usage.ts:initialUsage.limits.providers":
@@ -279,6 +319,8 @@ const ALLOWED: Record<string, string> = {
   "packages/core/src/remote-bridge.ts:createRemoteBridge>reopenRefusals":
     "renderer; one per listener for refused reopens, removed by its unsubscribe",
   // Hosts.
+  "apps/desktop/src/main/index.ts:<anonymous>>agreed":
+    "the bots at work the person agreed to stop for one move to Applications, set anew at each question, gone with the move",
   "apps/desktop/src/main/index.ts:startInterface>sessions":
     "one bridge session per open window, removed when it closes",
   "apps/desktop/src/main/index.ts:startInterface>handedSaves":
@@ -308,10 +350,111 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/update/address.ts:GITHUB_RELEASE_ASSETS.assetOrigins":
     "static, the one host GitHub redirects a release download to",
   "packages/engine/src/desktop-transfer.ts:REDIRECTS": "static, the five redirect statuses",
+  "apps/desktop/src/main/machines/transport.ts:dialledForward>args":
+    "static, what each `ssh` of one forward is started with",
+  "apps/desktop/src/main/machines/stream-forward.ts:streamForward>running":
+    "one entry for each `ssh` that runs, removed when it exits; `close` ends them all",
   "apps/desktop/src/main/machines/transport.ts:settingsText>files":
     "one call's settings files, at most 64, handed to the caller when it ends",
   "apps/desktop/src/main/machines/transport.ts:<anonymous>>chunks":
     "one program's output stream, at most its limit in bytes, gone when it ends",
+  // The desktop host: the machines it reaches, the computers it pairs, their saved views (#3990).
+  "apps/desktop/src/host/device-marks.ts:deviceNews>followed":
+    "one per computer in the app's list, let go when it leaves the list or at stop",
+  "apps/desktop/src/host/device-marks.ts:deviceNews>told":
+    "one key per device of the person's a followed engine told of this launch, so at most their devices on those engines",
+  "apps/desktop/src/host/device-marks.ts:deviceNews>waiting":
+    "at most `MAX_WAITING` (8) to say, the oldest dropped first",
+  "apps/desktop/src/host/device-marks.ts:deviceNews>lately":
+    "at most `MAX_WAITING` (8) said lately, the oldest dropped first",
+  "apps/desktop/src/host/device-marks.ts:markedAlready>looking":
+    "one per computer added for the first time this launch, until its engine's devices are read, or at stop",
+  "apps/desktop/src/host/device-marks.ts:markedAlready>waiting":
+    "one per computer added this launch whose engine has other marked devices, until a window says so",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.start":
+    "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.update":
+    "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:ENGINE_LINES.back":
+    "static, the arguments of one engine command, never added to",
+  "apps/desktop/src/host/engine-program.ts:SHELL_NAMES":
+    "static, the four names read from a login shell",
+  "apps/desktop/src/host/engine-runtime.ts:HOST_ONLY":
+    "static, the three commands a window may not send",
+  "apps/desktop/src/host/google.ts:OUTCOMES.disconnect":
+    "static, the four outcomes of a disconnect",
+  "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
+  "apps/desktop/src/host/machines.ts:STARTS_NEXT":
+    "static, the four failures Connect again answers by starting Clawtrate there first",
+  "apps/desktop/src/host/machines.ts:withMachines>dials":
+    "weak, one way in per client, gone with that client",
+  "apps/desktop/src/host/machines.ts:withMachines>machines":
+    "one per machine the person added and kept; a removal or Forget takes its entry out",
+  "apps/desktop/src/host/machines.ts:withMachines>places":
+    "one per task a window kept a place for on the computer in use; a task gone from its engine's own list and shown in no window takes its entry out, and all go when another computer comes into use",
+  "apps/desktop/src/host/machines.ts:withMachines>pairedMachines":
+    "rebuilt from `machines` as the list comes and at each refresh, one id per kept machine",
+  "apps/desktop/src/host/machines.ts:withMachines>sidebars":
+    "one saved sidebar per paired computer, read at launch; each goes once its engine's own list is read or it has no client",
+  "apps/desktop/src/host/machines.ts:withMachines>sessions":
+    "one bridge session per window, removed when it is disposed",
+  "apps/desktop/src/host/machines.ts:withMachines>listed":
+    "one entry per machine kept, as `machines`",
+  "apps/desktop/src/host/machines.ts:withMachines>inFile":
+    "two ids per machine in the list last written",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>aside":
+    "the entries the file held that couldn't be used, read once at load",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>carried":
+    "the computers the file held, none of them this run's; each one saved here drops one",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>saves":
+    "the marks of each computer this run saved; a save that failed adds none",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>opened":
+    "the copies that opened this run or the list says were used; a write that lands removes them",
+  "apps/desktop/src/host/other-computer.ts:sealedListStore>restored":
+    "the computers the first load found in copies; a write that lands empties it",
+  "apps/desktop/src/host/other-computer.ts:<anonymous>>left":
+    "one write's copies that couldn't be removed, at most those in `opened`, which it replaces",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>remotes":
+    "one per computer kept, by its id; its removal takes it out",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>listed":
+    "the computers kept, one entry each; a removal or a revoke takes its entry out",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>inFile":
+    "one per computer in the list last written",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>replaced":
+    "one per fresh code whose session isn't connected yet; its first connection, its removal or a quit takes it out",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>seen":
+    "capped, when each of the latest `SEEN_CODES` (8) codes was first seen, the oldest dropped first",
+  "apps/desktop/src/host/other-computer.ts:withOtherComputer>sessions":
+    "one bridge session per window, removed when it is disposed",
+  "apps/desktop/src/host/phone-wifi.ts:LOOK_REASONS":
+    "static, the seven reasons a look at Tailscale fails",
+  "apps/desktop/src/host/phone-wifi.ts:ON_REASONS": "static, those seven and three more",
+  "apps/desktop/src/host/phone-wifi.ts:OFF_REASONS": "static, those seven and one more",
+  "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>made":
+    "capped by `keep`, the ids of the latest `KEPT_CODES` (8) codes made here",
+  "apps/desktop/src/host/phone-wifi.ts:phoneWifiHost>joined":
+    "capped by `keep`, the latest `KEPT_CODES` (8) phones that joined with those codes; Remove takes one out",
+  "apps/desktop/src/host/saved-view.ts:savedViews>pending":
+    "one per pairing with a write pending, emptied by that write `SAVED_WRITE_MS` later",
+  "apps/desktop/src/host/saved-view.ts:savedViews>removals":
+    "one count per pairing whose saved view was cleared or forgotten this launch",
+  "apps/desktop/src/host/saved-view.ts:savedViews>gone":
+    "one per pairing forgotten this launch, so a late write can't bring its records back",
+  "apps/desktop/src/host/saved-view.ts:savedViews>written":
+    "what was last written to each record still on disk, dropped with it, so within `SAVED_TOTAL_BYTES` after each eviction",
+  "apps/desktop/src/host/saved-view.ts:savedViews>sidebarAt":
+    "one time per pairing whose sidebar was written this launch",
+  "apps/desktop/src/host/saved-view.ts:savedViews>from":
+    "one per chat record written, until its task is no longer listed or its pairing goes",
+  "apps/desktop/src/host/saved-view.ts:<anonymous>>batch":
+    "one write's pending views, one per pairing, dropped once written",
+  "apps/desktop/src/host/this-mac.ts:UPDATES_OVER":
+    "static, the five engine states an update shows over",
+  "apps/desktop/src/host/this-mac.ts:NOT_LATER":
+    "static, the two reasons that end once some time has passed",
+  "apps/desktop/src/host/this-mac.ts:CONNECTS": "static, the seven offers Connect is pressed on",
+  "apps/desktop/src/host/this-mac.ts:openThisMac>replaced":
+    "one per session of this Mac's engine that a new one replaced in the list this launch",
   // The engine update illustration has a fixed set of parts and keeps no frame history.
   "packages/core/src/engine-scene/motion.ts:strokes": "static, the wrench's keyframes",
   "packages/core/src/engine-scene/motion.ts:pulls": "static, six ratchet pulls",
@@ -431,7 +574,6 @@ describe("the source keeps no collection outside the registry", () => {
     root,
   );
   found.push(...scanFile(`${root}packages/engine/src/desktop-transfer.ts`, root));
-  found.push(...scanFile(`${root}apps/desktop/src/host/computer-requests.ts`, root));
   const fields = ownerClassFields();
 
   it("every class field holding a collection is one the registry names", () => {

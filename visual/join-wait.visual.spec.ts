@@ -28,6 +28,9 @@ const ON = `scene=main&${OTTO_DISK}&access=admin&panel=closed`;
 const FIRST = "scene=first-bot&access=admin&accounts=none";
 /** What `pair --here` prints there, and what the page says of it. */
 const HERE_LINK = `clawtrate://pair?host=127.0.0.1%3A4790&code=PICTURESONLYABCDEFGH&key=${"k".repeat(43)}`;
+/** Links from elsewhere: another computer's setup code, and another command's. */
+const OTHER_LINK = "clawtrate://pair?host=mini.example.net&code=PICTURESONLYABCDEFGH";
+const OTHER_HERE_LINK = `${HERE_LINK.slice(0, -1)}m`;
 const PRINTS = "It prints a link. Press Enter link and paste it here.";
 const COMMAND = "sudo ~/.local/bin/clawtrate-engine pair --home ~/.clawtrate-engine";
 const WAITING = "Waiting for your yes on another device.";
@@ -99,6 +102,30 @@ const openLink = (page: Page, link: string) =>
   page.evaluate(
     (url) => (window as unknown as { clawtrateFixture: Fixture }).clawtrateFixture.openLink(url),
     link,
+  );
+
+/** When a second link comes after the first: with it, or at once after the page drew the first. */
+const GAPS = ["at the same moment", "within a moment"] as const;
+/** The page has done what it had to do. */
+const passesAll = (page: Page) =>
+  page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+/** Another app opens `first`, and then `second`. */
+const openTwo = (page: Page, first: string, second: string, gap: (typeof GAPS)[number]) =>
+  page.evaluate(
+    ([first, second, drawn]) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      // Called once the page has drawn the first link, before it does anything more for it.
+      const watch = new MutationObserver(() => {
+        watch.disconnect();
+        clawtrateFixture.openLink(second);
+      });
+      if (drawn) watch.observe(document.body, { childList: true, subtree: true });
+      clawtrateFixture.openLink(first);
+      if (!drawn) clawtrateFixture.openLink(second);
+    },
+    [first, second, gap === "within a moment"] as const,
   );
 
 /** Settings › Computers' setup code sheet. */
@@ -555,6 +582,72 @@ test.describe("a wait for a yes", () => {
     await open();
     await expect(field).toBeVisible();
     await expect(sheet.getByRole("alert")).toHaveCount(0);
+  });
+
+  // Which of the two is the command's own link, for the wait on screen.
+  for (const [order, first, second] of [
+    ["the command's link last", OTHER_LINK, HERE_LINK],
+    ["the command's link first", HERE_LINK, OTHER_LINK],
+    ["both a command's", OTHER_HERE_LINK, HERE_LINK],
+  ] as const)
+    for (const gap of GAPS) {
+      test(`#5518: two links opened ${gap} while the setup code's sheet waits, ${order}: the one opened last is in the field`, async ({
+        page,
+      }) => {
+        const { sheet, field, connect } = await codeSheet(page, "waiting");
+        await connect();
+        await expect(sheet.getByText(PRINTS)).toBeVisible();
+        await openTwo(page, first, second, gap);
+        await expect(field).toHaveValue(second);
+        await expect(field).toBeFocused();
+        await expect(sheet.getByTestId("join-wait")).toHaveCount(0);
+      });
+
+      test(`#5518: two links opened ${gap} while an add over SSH waits, ${order}: the sheet opens with the one opened last`, async ({
+        page,
+      }) => {
+        await firstRun(page, "other=waiting");
+        await page.getByRole("button", { name: "Use studio" }).click();
+        await adding(page, {}, true);
+        await expect(page.getByTestId("machine-run").getByText(PRINTS)).toBeVisible();
+        await openTwo(page, first, second, gap);
+        const field = page
+          .getByTestId("other-computer")
+          .getByRole("textbox", { name: "Setup code" });
+        await expect(field).toHaveValue(second);
+        // Nothing that ends later puts another link there.
+        await passesAll(page);
+        await expect(field).toHaveValue(second);
+      });
+    }
+
+  test("#5518: Enter link pressed twice at once while an add over SSH waits still opens the sheet", async ({
+    page,
+  }) => {
+    await firstRun(page, "other=waiting");
+    await page.getByRole("button", { name: "Use studio" }).click();
+    await page.evaluate(() => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      const invoke = clawtrateFixture.invoke.bind(clawtrateFixture);
+      let ends = true;
+      // As the app answers: the first press ends the wait, and for the second there is none.
+      clawtrateFixture.invoke = (command) => {
+        if (command.type !== "otherComputerCancel") return invoke(command);
+        const answer = ends;
+        ends = false;
+        return invoke(command).then(() => answer);
+      };
+    });
+    await holdClock(page);
+    await adding(page, {}, true);
+    await passes(page, 500);
+    const press = page.getByTestId("machine-run").getByRole("button", { name: "Enter link" });
+    await press.evaluate((button) => {
+      (button as HTMLButtonElement).click();
+      (button as HTMLButtonElement).click();
+    });
+    const field = page.getByTestId("other-computer").getByRole("textbox", { name: "Setup code" });
+    await expect(field).toHaveValue("");
   });
 
   test("#4124: Cancel in Add a computer brings it back with the name kept", async ({ page }) => {

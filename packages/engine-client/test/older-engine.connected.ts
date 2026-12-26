@@ -1,6 +1,7 @@
 // This app's own engine client against a released engine, run from that release's own sources as
 // `older-clients-prepare.sh` makes them ready: a device joins with a code on its second hello,
-// said the old way with the same code, and connects again with its session refused nowhere.
+// said the old way with the same code, and connects again with its session refused nowhere. A search
+// that reads on and asks for settled chats finds what one that asks for neither does.
 // Run with the released clients' check (`vitest.older-clients.config.ts`), which says how.
 import { execFileSync, spawn } from "node:child_process";
 import {
@@ -21,6 +22,7 @@ import { WebSocket } from "ws";
 import { tempDir } from "../../../test/temp-dir.ts";
 import {
   createEngineClient,
+  createEngineSession,
   type EngineClientOptions,
   type EngineSocket,
   type PairedDevice,
@@ -162,4 +164,49 @@ it("#4124: a new app joins a released engine on its second hello with the same c
     got.filter((frame) => frame.t === "refused"),
   );
   expect(refused).toEqual([]);
+});
+
+it("#5362: a search that reads on and asks for settled chats finds what it did with a released engine, asked the same way", async () => {
+  const port = await olderEngine(NEWEST!.commit);
+  const { client, sockets } = app(port, { credential: SECRET });
+  const session = createEngineSession(client);
+  await connected(client);
+  const make = async (kind: string, payload: Record<string, unknown>) =>
+    (await client.command(kind, payload)).made[0]!;
+  const runsOn = { agent: "codex", model: null, effort: null };
+  const botId = await make("bot.create", { name: "Ada", job: "", picture: null, ...runsOn });
+  await vi.waitFor(() => expect(client.bot(botId)?.status).toBe("ready"), { timeout: 20_000 });
+  const kept = await make("task.create", { botId });
+  const putAway = await make("task.create", { botId });
+  for (const taskId of [kept, putAway])
+    await client.command("message.send", { taskId, text: "A plum" });
+  await client.command("task.archive", { taskId: putAway, stop: true });
+  await vi.waitFor(
+    () => {
+      const keys = client.state.tasksByBot[botId]?.map(({ key }) => key);
+      expect(keys).toContain(kept);
+      expect(keys).not.toContain(putAway);
+    },
+    { timeout: 20_000 },
+  );
+
+  const search = { type: "searchMessages", query: "plum", botId: null } as const;
+  const plain = await session.apply(search);
+  expect(plain.hits.map(({ sessionKey }) => sessionKey)).toEqual([kept]);
+  expect(plain.archivedExcluded).toBe(1);
+  expect(await session.apply({ ...search, readsOn: true, settled: true })).toEqual({
+    ...plain,
+    settled: [],
+    excluded: [putAway],
+  });
+  const asked = sockets
+    .flatMap(({ sent }) => sent)
+    .filter(({ kind }) => kind === "messages.search" || kind === "tasks.archived")
+    .map(({ kind, payload }) => [kind, payload]);
+  const words = { text: "plum", limit: expect.any(Number) };
+  expect(asked).toEqual([
+    ["messages.search", words],
+    ["tasks.archived", words],
+    ["messages.search", words],
+  ]);
 });

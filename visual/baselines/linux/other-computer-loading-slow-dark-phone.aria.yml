@@ -12,6 +12,6 @@
     - heading "Loading your bots" [level=2]
     - paragraph: Still connecting to studio…
   - button "Routines"
-  - button "studio, still connecting to studio."
+  - button "studio, connecting."
   - button "Settings"
 - status

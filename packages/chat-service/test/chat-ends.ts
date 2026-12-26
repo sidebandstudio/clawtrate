@@ -14,6 +14,7 @@ import {
   CHANNEL as SERVER_CHANNEL,
   createServer,
   DIRECT as BEAS,
+  idAt,
   OTHER_CHANNEL,
 } from "./listener/server.ts";
 import { BOT } from "./stand-ins.ts";
@@ -56,16 +57,21 @@ export interface Person {
   opens?(url: string): Promise<string>;
   /** Uses the app in a place while a link is being made, and reads what it says. */
   chooses(where: Where): Promise<void>;
-  /** Types to the app, and gives the thread that is in. `again`: the service sends it twice. */
+  /**
+   * Types to the app, and gives the thread that is in. `again`: the service sends it twice.
+   * `late`: it comes so long after it was typed.
+   */
   types(
     text: string,
     where?: Where,
-    more?: { thread?: string; file?: FileIn; again?: boolean },
+    more?: { thread?: string; file?: FileIn; again?: boolean; late?: number },
   ): Promise<string>;
   /** Everything that stands in the place now, their own messages left out. */
   sees(where?: Where): string[];
   /** Presses the newest button of that name. */
   presses(label: string, where?: Where): Promise<void>;
+  /** Deletes what they typed last, where the service tells the app. */
+  deletes?(where?: Where): Promise<void>;
   /** Stop, where the service offers one. */
   stops?(thread: string, where?: Where): Promise<void>;
   /** The files that came out, by name. */
@@ -74,12 +80,15 @@ export interface Person {
   holdsFiles(): () => void;
 }
 
-export async function bothEnds() {
+/** `reads`: the service lets a bot read its linked Slack channel. */
+export async function bothEnds({ reads }: { reads?: true } = {}) {
   const journal = createJournal();
   let port = (): number => 0;
   const open = new Set<Socket>();
   /** The engine's computer has no network. */
   let offline = false;
+  /** What is stuck on its way out of the engine's computer, or into it. Both ends see a whole line. */
+  let stuck: { way: "out" | "in"; bytes: (() => void)[]; words: string } | null = null;
   // The service has a new port after each start. Its address stays, as a real one's does.
   const relay = createRelay((from) => {
     if (offline) return void from.destroy();
@@ -87,9 +96,9 @@ export async function bothEnds() {
     const name = `connection ${from.remotePort}`;
     journal.note(`${name} opens`);
     from.on("close", () => journal.note(`${name} is closed`));
-    for (const [one, other] of [
-      [from, to],
-      [to, from],
+    for (const [one, other, way] of [
+      [from, to, "out"],
+      [to, from, "in"],
     ] as const) {
       open.add(one);
       one.on("error", () => other.destroy());
@@ -97,12 +106,18 @@ export async function bothEnds() {
         open.delete(one);
         other.destroy();
       });
-      one.pipe(other);
+      one.on("data", (bytes) => {
+        const pass = () => void other.write(bytes);
+        if (stuck?.way !== way) return pass();
+        stuck.bytes.push(pass);
+        stuck.words += String(bytes);
+      });
+      one.on("end", () => other.end());
     }
   });
   await new Promise<void>((resolve) => relay.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${(relay.address() as AddressInfo).port}`;
-  const server = await createServer({ origin });
+  const server = await createServer({ origin, ...(reads && { reads }) });
   const { world } = server;
   port = () => world.host.port;
   journal.also(() => [
@@ -137,16 +152,16 @@ export async function bothEnds() {
     },
     /** Files the bot hands over in its next runs. */
     hands: {} as Record<string, string>,
-    /** The engine starts, or starts again over the same home, `ahead` of this computer's clock. */
-    async start(home?: string, ahead = 0) {
+    /** The engine starts, or starts again over the same home, with its clock `later` than it was. */
+    async start(home?: string, later = 0) {
       offline = false;
       const clock = steppedClock();
-      clock.advance(ahead);
+      if (home !== undefined) clock.advance(engine.clock.now() - clock.now() + later);
       const subscribed = vi.spyOn(EngineRecord.prototype, "subscribe");
       engine = await chatEngine({ origin } as ChatStandIn, {
         ...(home !== undefined && { home }),
         clock,
-        config: { origin, discordKey: world.discord.publicKey },
+        config: { origin, discordKey: world.discord.publicKey, work: true },
         answer: (given) => {
           ends.given.push(given);
           return ends.answer(given);
@@ -178,8 +193,24 @@ export async function bothEnds() {
       await soon(() => expect(engine.links()?.reachable).toBe(false));
       await world.host.settled();
     },
+    /** From now on nothing gets through one way, until the function given is called or a new line. */
+    sticks(way: "out" | "in") {
+      const bytes: (() => void)[] = [];
+      stuck = { way, bytes, words: "" };
+      return () => {
+        stuck = null;
+        for (const pass of bytes) pass();
+      };
+    },
+    /** What is stuck, as far as it can be read: only the service's own words can. */
+    stuck: () => stuck?.words ?? "",
+    /** What is stuck is lost, and what comes from now on gets through. */
+    unsticks() {
+      stuck = null;
+    },
     async online() {
       offline = false;
+      stuck = null;
       await engine.call("retry");
     },
     /** The engine is there and has said the last of everything that ran. */
@@ -188,11 +219,34 @@ export async function bothEnds() {
       await soon(() => expect(world.host.running()).toEqual([]));
       await world.host.settled();
     },
+    /** The line is cut and there again, with whatever was stuck on it lost. */
+    async blinks() {
+      for (const one of open) one.destroy();
+      stuck = null;
+      await soon(() => expect(engine.links()?.reachable).toBe(false));
+      await engine.call("retry");
+      await soon(() => expect(engine.links()?.reachable).toBe(true));
+    },
+    /** The service hears Discord, also after it started again. */
+    listens: () => server.ready(listener),
+    /** So many questions wait at the service for their computer. */
+    async waits(count: number) {
+      await soon(() => expect(world.waiting()).toHaveLength(count));
+      await world.host.settled();
+    },
+    /** Time passes for the service, while there is no engine. */
+    async alone(ms: number) {
+      world.pass(ms);
+      await world.host.tick();
+      await world.host.settled();
+    },
     /** Time passes for both ends, and the service does what it planned for it. */
     async passes(ms: number) {
       world.pass(ms);
       engine.clock.advance(ms);
-      // The engine ends a socket that says nothing from one ping to the next.
+      // The engine ends a socket that says nothing from one ping to the next. The second answer
+      // comes after the pong to a ping sent just now, however soon time passes again.
+      await engine.waiting();
       await engine.waiting();
       await world.host.tick();
       await world.host.settled();
@@ -213,6 +267,8 @@ export async function bothEnds() {
         replaces,
       });
       await soon(() => expect(engine.links()?.linking).toMatchObject({ step: "linked", linkId }));
+      // Nobody asks within a blink of that, and each look moves the service's clock on a little.
+      await ends.passes(3_000);
       return linkId;
     },
     /** What a person wrote and what the bot said, of each chat the engine has. */
@@ -235,7 +291,8 @@ export async function bothEnds() {
       });
     }
   };
-  await Promise.all([ends.start(), server.ready(server.listen())]);
+  const listener = server.listen();
+  await Promise.all([ends.start(), server.ready(listener)]);
   return journal.follow(ends);
 }
 export type Ends = Awaited<ReturnType<typeof bothEnds>>;
@@ -273,7 +330,9 @@ export function atSlack(ends: Ends): Person {
   /** Which line an address answers for: Slack gives one with each press. */
   const pressed = new Map<string, Line>();
   let count = 0;
-  const stamp = () => `${(world.now() / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
+  let last = { channel: "", ts: "" };
+  const stamp = (late = 0) =>
+    `${((world.now() - late) / 1000).toFixed(3)}${String((count += 1)).padStart(3, "0")}`;
 
   /** What Slack makes of all it was asked for. */
   const lines = (): Line[] => {
@@ -345,6 +404,7 @@ export function atSlack(ends: Ends): Person {
     const request = world.event(event);
     for (const one of again ? [request, request] : [request])
       expect((await world.post(one)).status).toBe(200);
+    last = event;
     return event as typeof event & { thread_ts?: string };
   };
 
@@ -358,20 +418,27 @@ export function atSlack(ends: Ends): Person {
     async opens(url) {
       const { there, cookie } = await world.open(url);
       const state = there!.searchParams.get("state")!;
-      return (await world.comeBack(state, cookie, world.approve())).code!;
+      const code = world.approve();
+      // They allow all of what is asked for.
+      slack.codes.get(code)!.scope = there!.searchParams.get("scope")!;
+      return (await world.comeBack(state, cookie, code)).code!;
     },
     async chooses(where) {
       await say(where, "here", {});
       await world.host.settled();
     },
-    async types(text, where = "own", { thread, file, again } = {}) {
+    async types(text, where = "own", { thread, file, again, late } = {}) {
       const files = file && [
         { id: "F0IN", user: ANA, name: file.name, mimetype: "text/plain", size: file.size },
       ];
       const { ts } = await say(
         where,
         text,
-        { ...(thread && { thread_ts: thread }), ...(files && { subtype: "file_share", files }) },
+        {
+          ...(thread && { thread_ts: thread }),
+          ...(files && { subtype: "file_share", files }),
+          ...(late && { ts: stamp(late) }),
+        },
         again,
       );
       return thread ?? ts;
@@ -396,6 +463,12 @@ export function atSlack(ends: Ends): Person {
         actions: [{ action_id: id, value, action_ts: stamp() }],
       };
       expect((await world.post(world.slackAction(payload))).status).toBe(200);
+    },
+    async deletes() {
+      const { channel, ts } = last;
+      const event = { type: "message", subtype: "message_deleted", channel_type: "im", channel };
+      const previous_message = { user: ANA, ts };
+      await world.post(world.event({ ...event, deleted_ts: ts, previous_message }));
     },
     async stops(thread, where = "own") {
       const event = { type: "agent_session_stopped", channel: CHANNELS[where], user: ANA };
@@ -508,6 +581,7 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     }
     return (JSON.parse(String(request.init.body)) as { id: string }).id;
   };
+  let last = { id: "", channel_id: "" };
   /** A thread belongs to the channel it was opened in. */
   const placeOf = new Map<string, string>();
   const lines = (where: Where): Line[] => {
@@ -539,19 +613,21 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
     url: `https://cdn.discordapp.com/attachments/1/2/${name}?ex=1`,
   });
 
+  const opens = async (url: string) => {
+    const { there, cookie } = await world.open(url);
+    const code = `code-${(count += 1)}`;
+    discord.people.set(code, { id: BEA, global_name: "Bea" });
+    const state = there!.searchParams.get("state")!;
+    const back = await world.get(`/discord/return?${new URLSearchParams({ code, state })}`, {
+      cookie,
+    });
+    return /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
+  };
   const person: Person = {
     service: "discord",
+    opens,
     async allows(where) {
-      const request = await signsIn(ends, "discord", async (url) => {
-        const { there, cookie } = await world.open(url);
-        const code = `code-${(count += 1)}`;
-        discord.people.set(code, { id: BEA, global_name: "Bea" });
-        const state = there!.searchParams.get("state")!;
-        const back = await world.get(`/discord/return?${new URLSearchParams({ code, state })}`, {
-          cookie,
-        });
-        return /code=([A-Za-z0-9_-]+)"/.exec(await back.text())![1]!;
-      });
+      const request = await signsIn(ends, "discord", opens);
       if (where !== "own") await person.chooses(where);
       return chosen(ends, request, where === "own" ? BEA : CHANNELS[where]);
     },
@@ -559,8 +635,9 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       const data = { type: 1, name: "clawtrate", options: [{ type: 1, name: "link" }] };
       await interact(CHANNELS[where], { type: 2, data });
     },
-    async types(text, where = "own", { thread, file, again } = {}) {
+    async types(text, where = "own", { thread, file, again, late } = {}) {
       const channel = CHANNELS[where];
+      const id = late && { id: idAt(world.now() - late) };
       if (way === "command") {
         const options = [
           { type: 3, name: "question", value: text },
@@ -568,18 +645,20 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
         ];
         const resolved = file && { attachments: { [fileOf(file).id]: fileOf(file) } };
         const data = { type: 1, name: "ask", options, ...(resolved && { resolved }) };
-        return interact(channel, { type: 2, data }, undefined, again);
+        return interact(channel, { type: 2, data, ...id }, undefined, again);
       }
       const attachments = file ? [fileOf(file)] : [];
       const message =
         where === "own"
-          ? server.direct(text, { attachments })
+          ? server.direct(text, { attachments, ...id })
           : server.message({
               content: `<@${ME}> ${text}`,
               channel_id: thread ?? channel,
               attachments,
+              ...id,
             });
       const one = gateway.happen("MESSAGE_CREATE", message);
+      last = message;
       if (again) gateway.repeat(one);
       if (where === "own") return channel;
       placeOf.set(thread ?? message.id, channel);
@@ -604,6 +683,9 @@ export function atDiscord(ends: Ends, way: "command" | "written"): Person {
       );
     },
     ...(way === "written" && {
+      deletes: async () => {
+        gateway.happen("MESSAGE_DELETE", { id: last.id, channel_id: last.channel_id });
+      },
       stops: async (_: string, where: Where = "own") => person.presses("Stop", where),
     }),
     files: () => [...gateway.files, ...discord.files].map(({ name }) => name),

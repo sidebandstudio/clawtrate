@@ -38,9 +38,9 @@ const stopped = (results: MachineRun["results"]): MachineRun => ({
   results,
 });
 
-const page = (run: MachineRun) => {
+const page = (run: MachineRun, here = "this Mac") => {
   const stop = stoppedAt(run);
-  const words = stop ? stopWords(run, stop, "this Mac", false) : unknownStop(run.name);
+  const words = stop ? stopWords(run, stop, here, false) : unknownStop(run.name);
   return text(createElement(RunStopped, { words, titleId: "t", onAgain: () => {} }));
 };
 
@@ -54,15 +54,134 @@ describe("a run's results on the page", () => {
     expect(shown).not.toContain(FREE);
   });
 
-  it("shows the command the package built to run once, and no other text of the result", () => {
+  it("#5657: says OpenSSH isn't on the PC, and how to add it in Windows' settings", () => {
     const shown = page(
-      stopped({
-        reach: { state: "host-unknown", runOnce: "ssh homelab", stderr: FREE } as never,
-      }),
+      stopped({ reach: { state: "ssh-failed", why: "no-ssh" } as never }),
+      "this PC",
     );
-    expect(shown).toContain(W.hostUnknown("homelab"));
-    expect(shown).toContain("ssh homelab");
+    expect(shown).toContain("Clawtrate couldn't find OpenSSH on this PC.");
+    expect(shown).toContain(
+      "Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.",
+    );
+    expect(shown).toContain("Adding it takes an administrator of this PC.");
+    expect(shown).not.toContain("Terminal");
+  });
+
+  it("#5657: says a key needs its passphrase, and how to put it in Windows' SSH agent", () => {
+    const shown = page(
+      stopped({ reach: { state: "sign-in-failed", why: "passphrase", at: FREE } as never }),
+      "this PC",
+    );
+    expect(shown).toContain("Your SSH key for homelab needs its passphrase.");
+    expect(shown).toContain(
+      "Run the command below in PowerShell as an administrator. Then run ssh-add in a normal PowerShell window, type the passphrase and press Try again.",
+    );
+    expect(shown).toContain(
+      "Clawtrate can't ask for a passphrase, so Windows' SSH agent has to hold the key. It is off until an administrator turns it on. ssh-add finds a key with a usual name, like id_ed25519.",
+    );
+    expect(shown).toContain(
+      "Get-Service ssh-agent | Set-Service -StartupType Automatic; Start-Service ssh-agent",
+    );
+    expect(shown).not.toContain("ssh homelab works");
     expect(shown).not.toContain(FREE);
+  });
+
+  it("#5657: claims neither where the reason isn't known, on any computer", () => {
+    for (const here of ["this PC", "this Mac", "this computer"])
+      for (const [state, title] of [
+        ["sign-in-failed", W.signInFailed("homelab")],
+        ["ssh-failed", W.sshFailed],
+      ] as const) {
+        const shown = page(stopped({ reach: { state } }), here);
+        expect(shown).toContain(title);
+        expect(shown).toContain("Check that ssh homelab works in Terminal, then press Try again.");
+        expect(shown).not.toMatch(/OpenSSH|passphrase|agent/);
+      }
+  });
+
+  it("#5442: says each end of a new computer's key in the app's own words, a step for Terminal only behind Other ways", () => {
+    const drawn = (reach: object) =>
+      page(stopped({ reach: { state: "host-unknown", stderr: FREE, ...reach } as never }));
+    const online = "Make sure it's on and online, then press Try again.";
+    for (const [reach, title, then, way] of [
+      [
+        { key: { type: "ssh-ed25519", fingerprint: FREE } },
+        "homelab isn't connected yet.",
+        "",
+        null,
+      ],
+      [{ why: "unread" }, "Clawtrate couldn't check homelab.", online, null],
+      // Nobody asked for it, as when a bot added it.
+      [{}, "homelab isn't connected yet.", "", null],
+      [
+        { why: "unsaved" },
+        "Clawtrate couldn't save homelab's key on this Mac, so it didn't connect.",
+        "",
+        null,
+      ],
+      [
+        { why: "settings" },
+        "This Mac's own SSH settings don't let Clawtrate add homelab.",
+        "",
+        "Run this once in Terminal and accept homelab's key, then press Try again.",
+      ],
+      [
+        { why: "jump", via: "gate" },
+        "homelab is reached through gate, which this Mac doesn't know yet.",
+        "",
+        "Run this once in Terminal and accept gate's key, then press Try again.",
+      ],
+      [
+        { why: "jump" },
+        "homelab is reached through another computer, which this Mac doesn't know yet.",
+        "",
+        "Run this once in Terminal and accept its key, then press Try again.",
+      ],
+    ] as const) {
+      const [shown = "", behind] = drawn(reach).split(W.otherWays);
+      expect(shown).toContain(title);
+      expect(shown).toContain(then);
+      // Nothing was tried yet where nobody said yes: the way on is Connect.
+      const asked = title === "homelab isn't connected yet.";
+      expect(shown.includes(W.tryAgain)).toBe(!asked);
+      expect(shown.trimEnd().endsWith(` ${W.connect}`)).toBe(asked);
+      expect(shown).not.toMatch(/Terminal|ssh /);
+      if (way === null) expect(behind).toBeUndefined();
+      else {
+        expect(behind).toContain(way);
+        expect(behind).toContain("ssh homelab");
+      }
+      expect(shown + (behind ?? "")).not.toContain(FREE);
+    }
+  });
+
+  it("#5442: is a clear stop for a computer that shows another key than the one known, with Try again alone beside it", () => {
+    const drawn = (reach: object) =>
+      page(stopped({ reach: { state: "ssh-failed", hostKey: true, ...reach } as never }));
+    const [shown, behind] = drawn({ forget: "ssh-keygen -R homelab" }).split(W.otherWays);
+    expect(shown).toContain("This may not be homelab.");
+    expect(shown).toContain(
+      "It shows a different key than the one this Mac knows, so Clawtrate didn't connect. Either homelab was set up again, or another computer answers at its address.",
+    );
+    expect(shown).toContain(W.tryAgain);
+    expect(shown).not.toMatch(/Terminal|trust|accept|ssh-keygen/i);
+    expect(behind).toContain("If you set homelab up again, run this in Terminal");
+    expect(behind).toContain("ssh-keygen -R homelab");
+    // With no line the package built, there is nothing behind it; and none for one on the way.
+    expect(drawn({})).not.toContain(W.otherWays);
+    const way = drawn({ why: "jump", via: "gate" });
+    expect(way).toContain("This may not be the computer on the way to homelab.");
+    const line =
+      "It shows a different key than the one this Mac knows, so Clawtrate didn't connect.";
+    expect(way).toContain(line);
+    expect(way).not.toContain("Either");
+    expect(way).not.toContain(W.otherWays);
+    // A key taken back may be the very one it knew: nothing says it is a different one.
+    for (const reach of [{ revoked: true }, { why: "jump", revoked: true }]) {
+      expect(drawn(reach)).toContain("This may not be");
+      expect(drawn(reach)).not.toContain("different key");
+      expect(drawn(reach)).toContain(W.tryAgain);
+    }
   });
 
   it("names the machine and the port another program holds there, with Try again", () => {

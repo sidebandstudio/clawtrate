@@ -1,5 +1,6 @@
 // Light and weather after duplicating, customising or importing a theme.
 import { test, type Locator, type Page } from "@playwright/test";
+import { pickFrom } from "../e2e/pick-from.ts";
 import {
   enableExtended,
   expect,
@@ -50,6 +51,7 @@ test.describe("light and weather", () => {
    */
   const useMode = async (page: Page, mode: "Light" | "Dark") => {
     if (new URL(page.url()).searchParams.has("theme")) {
+      // The page's clock: set where the test first opened it.
       await page.goto(`/?${scene}`);
       await page.locator(".app").waitFor();
       await framesUntilDrawn(page);
@@ -720,7 +722,7 @@ test.describe("light and weather", () => {
       await adjustPaused(page, "Ocean");
       const sample = sheet(page).locator(".ap-sample");
       await slowed(page, rate, async () => {
-        await atmosphere(page).selectOption({ label: "Rain" });
+        await pickFrom(atmosphere(page), "Rain");
         // The chat changes at once, and the preview isn't framed.
         await ownMarked(page, "rain", "none");
         await expect(sample).not.toHaveAttribute("data-stage", /.*/);
@@ -747,10 +749,10 @@ test.describe("light and weather", () => {
     }) => {
       if (rate === 30) test.slow();
       await adjustPaused(page, "Ocean", "light");
-      await expect(atmosphere(page)).toHaveValue("none");
+      await expect(atmosphere(page)).toHaveAccessibleName("Atmosphere: None");
       const sample = sheet(page).locator(".ap-sample");
       await slowed(page, rate, async () => {
-        await atmosphere(page).selectOption({ label: "Snow" });
+        await pickFrom(atmosphere(page), "Snow");
         await expect(sample).toHaveAttribute("data-stage", "");
         await expect(html(page)).toHaveAttribute("data-scene-frame", "wings");
       });

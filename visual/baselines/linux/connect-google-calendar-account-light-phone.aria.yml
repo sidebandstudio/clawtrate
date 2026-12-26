@@ -1,0 +1,22 @@
+- status
+- region "Google":
+  - button "Back to Connections": Connections
+  - heading "Google" [level=3]
+  - button "Manage Google"
+  - text: club@example.com Google account
+  - button "Switch, club@example.com": Switch
+  - group "Permissions":
+    - heading "Permissions" [level=4]
+    - tablist "Bot":
+      - tab "main" [selected]
+      - tab "Juniper"
+      - tab "Marlow"
+      - tab "Otto"
+      - tab "The allotment society's newsletter helper"
+      - tab "Quartermaster of the Family Calendar and Errands"
+    - tabpanel "main":
+      - text: Read calendar Reads events without asking each time.
+      - switch "Read calendar"
+      - paragraph: Everything here starts off. Choose only what main needs.
+  - status
+- status

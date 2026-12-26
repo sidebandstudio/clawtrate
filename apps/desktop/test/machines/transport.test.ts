@@ -2,7 +2,16 @@
 // them with, its limits, and the person's settings files it reads. No real `ssh`, `ssh-keygen` or
 // `tailscale` runs, and the only `~/.ssh` read is the test's own.
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -13,11 +22,12 @@ import {
   SOCKET_PATH_LIMIT,
   SSH_CHECK_OPTIONS,
   SSH_FORWARD_OPTIONS,
+  SSH_NEW_KEY_OPTIONS,
   SSH_QUIET_OPTIONS,
   SSH_RUN_OPTIONS,
   SSH_SAFE_OPTIONS,
 } from "@clawtrate/machines";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 import {
   SETTINGS_CUT_MARK,
@@ -199,6 +209,25 @@ describe("run", () => {
     await expect(transport.run("box", "true", { ...call, signal: stop.signal })).rejects.toThrow();
   });
 
+  it.each(["run", "forward"] as const)(
+    "#3873: a stop made as a check's page is heard ends the %s, once the process has ended",
+    async (kind) => {
+      const { fake, transport } = setUp({ ssh: { stderr: banner(CHECK_PAGE), hang: true } });
+      const stop = new AbortController();
+      const options = {
+        timeoutMs: 10_000,
+        signal: stop.signal,
+        onCheck: () => stop.abort(new Error("stopped")),
+      };
+      const running =
+        kind === "run"
+          ? transport.run("box", "true", options)
+          : transport.forward("box", 18789, options);
+      await expect(running).rejects.toThrow("stopped");
+      expect(fake.ended()).toEqual(["ssh"]);
+    },
+  );
+
   it("keeps 64 KiB of an output, ends the process and answers cut", async () => {
     const { fake, transport } = setUp({ ssh: { flood: ANSWER_LIMIT_BYTES + 4096, hang: true } });
     const answer = await transport.run("box", "true", call);
@@ -280,6 +309,208 @@ describe("known", () => {
       code: 1,
     });
   });
+
+  it("#5442: says when a file that is there couldn't be read, unless another one holds the host", async () => {
+    const { fake, transport } = setUp();
+    const shut = join(fake.home, "shut");
+    writeFileSync(shut, "box.example ssh-ed25519 AAAA\n");
+    chmodSync(shut, 0o000);
+    const open = join(fake.home, "open");
+    writeFileSync(open, "other.example ssh-ed25519 AAAA\n");
+    const known = (host: string, ...files: string[]) => transport.known(host, 22, files, call);
+    expect(await known("box.example", shut, open)).toMatchObject({ code: 255 });
+    expect(await known("box.example", open, "~/not-there", shut)).toMatchObject({ code: 255 });
+    expect(await known("other.example", shut, open)).toMatchObject({ code: 0 });
+    // A folder that can't be looked into may hold it too.
+    const folder = join(fake.home, "folder");
+    mkdirSync(folder);
+    chmodSync(folder, 0o000);
+    onTestFinished(() => chmodSync(folder, 0o700));
+    expect(await known("box.example", join(folder, "keys"))).toMatchObject({ code: 255 });
+  });
+});
+
+describe("a new computer's key", () => {
+  const BLOB = Buffer.from("a made-up key of the box, long enough").toString("base64");
+  const LINE = `box.example ssh-ed25519 ${BLOB}`;
+  const PRINT = createHash("sha256")
+    .update(Buffer.from(BLOB, "base64"))
+    .digest("base64")
+    .replace(/=+$/, "");
+  /** The test's own folder for what the transport makes for a call. */
+  const ownTemp = () => {
+    const folder = tempDir("t-");
+    vi.stubEnv("TMPDIR", folder);
+    return folder;
+  };
+  /** What a call left there, beside the stand-ins' own folder. */
+  const left = (folder: string) => readdirSync(folder).filter((name) => !name.startsWith("ctm-"));
+  afterEach(() => void vi.unstubAllEnvs());
+
+  it("#5442: is read from a file of its own that only that call has, and gone after it", async () => {
+    const folder = ownTemp();
+    const { fake, transport } = setUp({ ssh: { key: `${LINE}\n`, hang: true } });
+    const shown = await transport.newKey("you@box", "box.example", call);
+    expect(shown).toEqual({ line: LINE, print: `256 SHA256:${PRINT} box.example (ED25519)\n` });
+    const [{ file, ...taken }] = fake.taken() as [ReturnType<typeof fake.taken>[number]];
+    expect(taken).toEqual({ mode: 0o700, free: true });
+    expect(fake.calls()).toEqual([
+      {
+        program: "ssh",
+        args: [
+          ...SSH_NEW_KEY_OPTIONS,
+          "-o",
+          `UserKnownHostsFile=${file}`,
+          ...SSH_SAFE_OPTIONS,
+          ...SSH_QUIET_OPTIONS,
+          ...SSH_RUN_OPTIONS,
+          "--",
+          "you@box",
+        ],
+        input: "",
+      },
+      { program: "ssh-keygen", args: ["-F", "box.example", "-f", file], input: "" },
+      { program: "ssh-keygen", args: ["-l", "-E", "sha256", "-f", file], input: "" },
+    ]);
+    // Ended as soon as the key was there, before it could sign in; nothing of it stays.
+    expect(fake.ended()).toEqual(["ssh"]);
+    expect(left(folder)).toEqual([]);
+    expect(existsSync(join(fake.home, ".ssh"))).toBe(false);
+  });
+
+  it("#5442: takes a key on that call alone, signing in with nothing", async () => {
+    const options = SSH_NEW_KEY_OPTIONS.join(" ");
+    for (const option of [
+      "StrictHostKeyChecking=accept-new",
+      "GlobalKnownHostsFile=/dev/null",
+      "PreferredAuthentications=none",
+      "PubkeyAuthentication=no",
+    ])
+      expect(options).toContain(option);
+    const others = [
+      SSH_SAFE_OPTIONS,
+      SSH_QUIET_OPTIONS,
+      SSH_RUN_OPTIONS,
+      SSH_FORWARD_OPTIONS,
+      SSH_CHECK_OPTIONS,
+    ].flat();
+    expect(others.join(" ")).not.toMatch(/accept-new|KnownHostsFile|StrictHostKeyChecking=(?!yes)/);
+  });
+
+  it("#5442: is none, with nothing left behind, when ssh ends without one or writes more than one", async () => {
+    const folder = ownTemp();
+    for (const ssh of [
+      { code: 255, stderr: "ssh: connect to host box.example port 22: Connection refused\n" },
+      { key: `${LINE}\n${LINE}\n` },
+      // No newline: it isn't whole.
+      { key: LINE },
+      { key: "" },
+    ]) {
+      const { fake, transport } = setUp({ ssh });
+      expect(await transport.newKey("box", "box.example", call), JSON.stringify(ssh)).toBeNull();
+      expect(fake.calls().map((each) => each.program)).toEqual(["ssh"]);
+      expect(left(folder)).toEqual([]);
+    }
+  });
+
+  it("#5442: is none when the line isn't for the host it was asked for", async () => {
+    const folder = ownTemp();
+    const { fake, transport } = setUp({ ssh: { key: `${LINE}\n`, hang: true } });
+    expect(await transport.newKey("box", "[box.example]:2222", call)).toBeNull();
+    expect(fake.calls().map((each) => each.args[0])).not.toContain("-l");
+    expect(left(folder)).toEqual([]);
+  });
+
+  it("#5442: doesn't wait for a program ssh started that is still there, with the key or on a stop", async () => {
+    const folder = ownTemp();
+    // The one that stays is this test's to end, by its own id.
+    const holder = (fake: ReturnType<typeof fakes>) =>
+      onTestFinished(() => {
+        process.kill(Number(readFileSync(join(fake.dir, "holder"), "utf8")));
+      });
+    const keyed = setUp({ ssh: { key: `${LINE}\n`, holder: true, hang: true } });
+    expect(await keyed.transport.newKey("box", "box.example", call)).toMatchObject({ line: LINE });
+    holder(keyed.fake);
+    const slow = setUp({ ssh: { holder: true, hang: true } });
+    const stop = new AbortController();
+    const reading = slow.transport.newKey("box", "box.example", { ...call, signal: stop.signal });
+    const refused = expect(reading).rejects.toThrow("Not now.");
+    await expect.poll(() => existsSync(join(slow.fake.dir, "holder"))).toBe(true);
+    await started(slow.fake);
+    stop.abort(new Error("Not now."));
+    await refused;
+    holder(slow.fake);
+    expect(left(folder)).toEqual([]);
+  }, 10_000);
+
+  it("#5442: is none for a computer too slow to show one, whose call is ended", async () => {
+    const folder = ownTemp();
+    const { fake, transport } = setUp({ ssh: { hang: true } });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const reading = transport.newKey("box", "box.example", { timeoutMs: 20_000 });
+    await started(fake);
+    vi.advanceTimersByTime(20_000);
+    expect(await reading).toBeNull();
+    expect(fake.ended()).toEqual(["ssh"]);
+    expect(left(folder)).toEqual([]);
+  });
+
+  it("#5442: stops with the person's stop, and leaves nothing", async () => {
+    const folder = ownTemp();
+    const { fake, transport } = setUp({ ssh: { hang: true } });
+    const stop = new AbortController();
+    const reading = transport.newKey("box", "box.example", { ...call, signal: stop.signal });
+    const refused = expect(reading).rejects.toThrow("Not now.");
+    await started(fake);
+    stop.abort(new Error("Not now."));
+    await refused;
+    expect(fake.ended()).toEqual(["ssh"]);
+    expect(left(folder)).toEqual([]);
+  });
+
+  it("#5442: isn't asked for by a name that starts with -, or where the folder's path would split", async () => {
+    const { fake, transport } = setUp();
+    expect(await transport.newKey("-oProxyCommand=x", "box.example", call)).toBeNull();
+    const spaced = join(tempDir("t-"), "a folder");
+    mkdirSync(spaced);
+    vi.stubEnv("TMPDIR", spaced);
+    expect(await transport.newKey("box", "box.example", call)).toBeNull();
+    expect(fake.calls()).toEqual([]);
+  });
+
+  it("#5442: is kept at the end of the known hosts, with every byte before it as it was", async () => {
+    const { fake, transport } = setUp();
+    const ssh = join(fake.home, ".ssh");
+    const file = join(ssh, "known_hosts");
+    // The first one: the folder and the file are made as `ssh` makes them.
+    expect(await transport.keepKey("~/.ssh/known_hosts", LINE)).toBe(true);
+    expect(readFileSync(file, "utf8")).toBe(`${LINE}\n`);
+    expect([ssh, file].map((path) => lstatSync(path).mode & 0o777)).toEqual([0o700, 0o600]);
+    for (const [before, after] of [
+      ["", `${LINE}\n`],
+      ["# mine\nother ssh-rsa AAAA\n", `# mine\nother ssh-rsa AAAA\n${LINE}\n`],
+      ["other ssh-rsa AAAA", `other ssh-rsa AAAA\n${LINE}\n`],
+    ] as const) {
+      writeFileSync(file, before);
+      expect(await transport.keepKey("~/.ssh/known_hosts", LINE)).toBe(true);
+      expect(readFileSync(file, "utf8")).toBe(after);
+    }
+    expect(readdirSync(ssh)).toEqual(["known_hosts"]);
+    expect(fake.calls()).toEqual([]);
+  });
+
+  it("#5442: says so where the known hosts can't be written, and makes no folder but ssh's own", async () => {
+    const { fake, transport } = setUp();
+    expect(await transport.keepKey(join(fake.home, "work", "known_hosts"), LINE)).toBe(false);
+    expect(readdirSync(fake.home)).toEqual([]);
+    const file = join(fake.home, "known_hosts");
+    writeFileSync(file, "other ssh-rsa AAAA\n");
+    chmodSync(file, 0o400);
+    expect(await transport.keepKey("~/known_hosts", LINE)).toBe(false);
+    expect(readFileSync(file, "utf8")).toBe("other ssh-rsa AAAA\n");
+    mkdirSync(join(fake.home, "folder"));
+    expect(await transport.keepKey("~/folder", LINE)).toBe(false);
+  });
 });
 
 describe("forward", () => {
@@ -312,7 +543,8 @@ describe("forward", () => {
       },
     });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
 
     const folder = dirname(held.socketPath);
     expect(dirname(folder)).toBe(tmpdir());
@@ -337,7 +569,8 @@ describe("forward", () => {
     const { transport, heard, options } = signIn("forward");
     const held = await transport.forward("box", 18789, options);
     expect(heard).toEqual([CHECK_PAGE]);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     await held.close();
   });
 
@@ -357,7 +590,8 @@ describe("forward", () => {
       timeoutMs: 10_000,
       onCheck: (page) => heard.push(page),
     });
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     expect(fake.calls()[0]?.args.slice(0, 2)).toEqual([...SSH_CHECK_OPTIONS]);
     await new Promise((resolve) => setTimeout(resolve, 1_200));
     expect(heard).toEqual([]);
@@ -369,7 +603,8 @@ describe("forward", () => {
       ssh: { listen: true, drip: [[400, "x".repeat(ANSWER_LIMIT_BYTES + 4096)]] },
     });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error(`not forwarded: ${JSON.stringify(held)}`);
+    if (held.state !== "forwarded" || held.socketPath === null)
+      throw new Error(`not forwarded: ${JSON.stringify(held)}`);
     let ended = false;
     void held.ended.then(() => (ended = true));
     await new Promise((resolve) => setTimeout(resolve, 1_200));
@@ -382,7 +617,7 @@ describe("forward", () => {
   it("answers a drop with ssh's own code, and keeps the folder until close", async () => {
     const { transport } = setUp({ ssh: { listen: true, exitAfterMs: 500 } });
     const held = await transport.forward("box", 18789, call);
-    if (held.state !== "forwarded") throw new Error("not forwarded");
+    if (held.state !== "forwarded" || held.socketPath === null) throw new Error("not forwarded");
     // A drop: ssh's own code, though `close` comes after.
     await expect(held.ended).resolves.toMatchObject({ code: 0, timedOut: false, cut: false });
     expect(existsSync(dirname(held.socketPath))).toBe(true);

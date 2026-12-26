@@ -9,8 +9,9 @@ export type BarItem = {
   /** What VoiceOver reads after the label. */
   value?: string;
   hint?: string;
+  /** The colour of the system's dot on the item. */
+  badge?: string;
   group: "leading" | "pinned" | "trailing" | "bottom";
-  quiet?: boolean;
   selected?: boolean;
   enabled: boolean;
   menu?: ChatMenu;
@@ -26,7 +27,7 @@ export function barAction(
   title: string,
   group: BarItem["group"],
   press: () => void,
-  options: Pick<BarItem, "label" | "value" | "hint" | "selected"> = {},
+  options: Pick<BarItem, "label" | "value" | "hint" | "selected" | "badge"> = {},
 ): BarButton {
   return { id, symbol, title, group, enabled: true, press, ...options };
 }
@@ -43,16 +44,13 @@ export function barBack(
 export type Sidebar = { hidden: boolean; toggle: (after: () => void) => void };
 
 export function barListToggle(sidebar: Sidebar): BarButton {
-  return {
-    ...barAction(
-      "conversation-list-toggle",
-      "sidebar.left",
-      sidebar.hidden ? "Show list" : "Hide list",
-      "leading",
-      () => sidebar.toggle(() => {}),
-    ),
-    quiet: true,
-  };
+  return barAction(
+    "conversation-list-toggle",
+    "sidebar.left",
+    sidebar.hidden ? "Show list" : "Hide list",
+    "leading",
+    () => sidebar.toggle(() => {}),
+  );
 }
 
 export function chatBarActions(
@@ -65,13 +63,12 @@ export function chatBarActions(
   sidebar?: Sidebar,
 ): [BarButton, BarMenu] {
   return [
-    sidebar ? barListToggle(sidebar) : { ...barBack(back, onBack, "back", backMenu), quiet: true },
+    sidebar ? barListToggle(sidebar) : barBack(back, onBack, "back", backMenu),
     {
       id: "chat-more",
       symbol: "ellipsis",
       title,
       group: "leading",
-      quiet: true,
       enabled: menu.rows.length > 0,
       menu,
       choose,

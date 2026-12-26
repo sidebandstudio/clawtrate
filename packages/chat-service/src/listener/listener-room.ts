@@ -8,6 +8,8 @@ import type { HeardFileSend, ListenerPort, Parts, RoomHost } from "../room.ts";
 import { record, type CallAnswer } from "../slack.ts";
 import {
   callOf,
+  deletedId,
+  deletedOf,
   heardOf,
   LISTENER_FRAME_MAX_BYTES,
   HEARD_A_MINUTE,
@@ -24,6 +26,8 @@ import {
 
 /** Longer than the listener itself waits for Discord. */
 export const CALL_MS = 12_000;
+/** The person waits for their link meanwhile, which needs no server's name. */
+const SERVER_MS = 2_000;
 /** Longer than a file may take, and how long one piece of it may, from the engine or to Discord. */
 const FILE_MS = 6 * MINUTE;
 const PIECE_MS = 30_000;
@@ -88,13 +92,17 @@ export class ListenerRoom implements ListenerPort {
     if (frame.t === "more")
       return void (typeof frame.id === "string" && this.#more.get(frame.id)?.());
     const heard = frame.t === "heard" ? heardOf(frame.message) : null;
-    if (!heard) return socket.close(CLOSED.frame, "frame");
+    const deleted = frame.t === "deleted" ? deletedOf(frame.message) : null;
+    if (!heard && !deleted) return socket.close(CLOSED.frame, "frame");
     // Not taken: the listener sends it again when it comes back.
     if (!this.#heard()) return socket.close(CLOSED.busy, "busy");
     try {
-      const full = await this.#parts.day.full();
-      await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
-      this.#frame(socket, { t: "taken", id: heard.id });
+      if (heard) {
+        const full = await this.#parts.day.full();
+        await this.#parts.installation(`discord:${heard.user}`).discordHeard(heard, full);
+      } else if (deleted)
+        await this.#parts.installation(`discord:${deleted.user}`).discordDeleted(deleted);
+      this.#frame(socket, { t: "taken", id: heard ? heard.id : deletedId(deleted!) });
     } catch {
       this.#parts.log("A message wasn't taken.");
     }
@@ -150,7 +158,7 @@ export class ListenerRoom implements ListenerPort {
   async call(given: ListenerCall): Promise<CallAnswer> {
     const call = callOf(given);
     if (!call || call.call === "file") return { ok: false, why: "refused" };
-    return this.#ask(call, CALL_MS).answer;
+    return this.#ask(call, call.call === "server" ? SERVER_MS : CALL_MS).answer;
   }
 
   #ask(
@@ -263,7 +271,10 @@ export class ListenerRoom implements ListenerPort {
 const FAILURES = ["permission-missing", "place-gone", "refused", "slow-down", "too-long"] as const;
 function answerOf(value: unknown): CallAnswer {
   const answer = record(value);
-  if (answer?.ok === true) return { ok: true, value: { id: record(answer.value)?.id } };
+  if (answer?.ok === true) {
+    const { id, name } = record(answer.value) ?? {};
+    return { ok: true, value: { id, ...(typeof name === "string" && { name }) } };
+  }
   if (answer?.ok !== false) return { ok: null };
   const why = FAILURES.find((one) => one === answer.why) ?? "refused";
   const { retryAfterMs } = answer;

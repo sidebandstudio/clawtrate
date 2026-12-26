@@ -95,6 +95,53 @@ describe("a permission request", () => {
     expect(heard.of("request").at(-1)).toMatchObject({ status: "answered" });
   });
 
+  it.each([
+    ["has run", { status: "completed" }],
+    [
+      "shows its output",
+      {
+        status: "in_progress",
+        content: [{ type: "content", content: { type: "text", text: "a" } }],
+      },
+    ],
+  ])("#5467: ends the turn when its call %s while it is still open", async (_, said) => {
+    const { acp, heard } = await turn();
+    const answered = acp.ask("session/request_permission", PERMISSION, 7);
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", ...said });
+    expect((await answered).result).toEqual({ outcome: { outcome: "cancelled" } });
+    expect(heard.of("turn_ended")).toEqual([
+      {
+        type: "turn_ended",
+        turnId: "t1",
+        outcome: "failed",
+        failure: {
+          kind: "other",
+          message: "OpenCode's question could no longer be answered, so its run ended.",
+        },
+      },
+    ]);
+    expect(heard.of("request").at(-1)).toMatchObject({ status: "dismissed" });
+    expect(heard.events.at(-1)).toMatchObject({ type: "session", status: "closed" });
+    expect(acp.exited).toBe(true);
+  });
+
+  it.each([
+    ["is only started", "c1", { status: "in_progress" }],
+    ["is refused", "c1", { status: "failed" }],
+    ["is another one", "c2", { status: "completed" }],
+  ])("#5467: goes on waiting when a call %s", async (_, toolCallId, said) => {
+    const { acp, session, heard, prompt } = await turn();
+    const answered = acp.ask("session/request_permission", PERMISSION, 7);
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId, ...said });
+    await flush();
+    expect(heard.of("turn_ended")).toEqual([]);
+    await session.respond({ requestId: "acp:7", answer: { optionId: "once" } });
+    await answered;
+    acp.update({ sessionUpdate: "tool_call_update", toolCallId: "c1", status: "completed" });
+    prompt.answer({ stopReason: "end_turn" });
+    expect(await heard.ended("t1")).toMatchObject({ outcome: "finished" });
+  });
+
   it("#4259 #4455: names the tool call it waits to run by that call's work item, and no item when it names no call", async () => {
     const { acp, heard } = await turn();
     acp.update({
@@ -130,6 +177,72 @@ describe("a permission request", () => {
     ).rejects.toThrow("does not take that answer");
     expect(acp.answered(7)).toBe(false);
     await session.close();
+  });
+
+  const long = `echo ${"a".repeat(500)}\nrm \u202Eb.txt`;
+  const at = (filePath: string, movePath?: string) => ({ filePath, relativePath: "x", movePath });
+  const change = (rawInput: object, title = "edit") => ({ title, kind: "edit", rawInput });
+  const command = (text: string) => ({ kind: "command", command: text });
+  it.each<[string, object, string, object?]>([
+    [
+      "the command",
+      { title: "bash", rawInput: { command: "touch made-1", description: "Makes a file" } },
+      "touch made-1",
+      command("touch made-1"),
+    ],
+    ["the whole command", { title: "bash", rawInput: { command: long } }, long, command(long)],
+    [
+      "the file",
+      change({ filepath: "/work/a.txt", diff: "" }),
+      "/work/a.txt",
+      { kind: "file_change", paths: ["/work/a.txt"] },
+    ],
+    [
+      "each file",
+      change(
+        { filepath: "a.txt, b.txt", files: [at("/work/a.txt"), at("/work/b.txt", "/work/c.txt")] },
+        "2 files",
+      ),
+      "/work/a.txt, /work/b.txt → /work/c.txt",
+      { kind: "file_change", paths: ["/work/a.txt", "/work/b.txt", "/work/c.txt"] },
+    ],
+    [
+      "the whole address, on one line",
+      {
+        title: "webfetch",
+        kind: "fetch",
+        rawInput: { url: `https://example.com/\u202E${"a".repeat(500)}`, format: "text" },
+      },
+      `https://example.com/ ${"a".repeat(500)}`,
+    ],
+    [
+      "the search",
+      { title: "websearch", kind: "other", rawInput: { query: "tides\ntoday" } },
+      "tides today",
+    ],
+    [
+      "the title when it says none of it",
+      { title: "notes_send", kind: "other", rawInput: {} },
+      "notes_send",
+    ],
+    ...[
+      [at("/work/a.txt"), at("/work/a\nb")],
+      [at("/work/a.txt"), "/work/b.txt"],
+    ].map((files): [string, object, string, object] => [
+      "no file when one can't be shown",
+      change({ files }),
+      "edit",
+      { kind: "file_change" },
+    ]),
+  ])("#5080: OpenCode's names %s", async (_, call, prompt, action) => {
+    const { acp, heard } = await turn();
+    const toolCall = { ...PERMISSION.toolCall, ...call };
+    void acp.ask("session/request_permission", { ...PERMISSION, toolCall }, 7);
+    await flush();
+    const [asked] = heard.of("request");
+    expect(asked).toMatchObject({ kind: "approval", prompt });
+    // Never `exact`: it isn't allowed for good.
+    expect(asked!.action).toEqual(action);
   });
 
   it("refused: the call fails, the turn goes on and finishes", async () => {

@@ -866,11 +866,16 @@ describe("#4124: one place for the rule", () => {
     const files = readdirSync(src, { recursive: true, encoding: "utf8" })
       .filter((file) => file.endsWith(".ts"))
       .map((file) => [file, readFileSync(join(src, file), "utf8")] as const);
-    // Device rows are written by `devices.ts` alone, from the record's rows.
+    // Device rows are written by `devices.ts` alone, through the record, which writes down a person
+    // who joins with their first device.
     const inserts = files.flatMap(([file, text]) =>
       [...text.matchAll(/\brows\.insert\(|INSERT INTO devices\b/g)].map(() => file),
     );
-    expect(inserts.sort()).toEqual([join("devices", "devices.ts"), join("devices", "rows.ts")]);
+    expect([...new Set(inserts)].sort()).toEqual([
+      join("devices", "devices.ts"),
+      join("devices", "rows.ts"),
+      "record.ts",
+    ]);
     // And there, only `redeem` opens a session.
     const devices = files.find(([file]) => file === join("devices", "devices.ts"))![1];
     const start = devices.indexOf("    redeem(code, name, asker) {");

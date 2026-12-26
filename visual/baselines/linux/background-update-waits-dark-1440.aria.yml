@@ -1,0 +1,21 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+  - status
+  - button "Routines"
+  - button "This Mac, updating."
+  - button "Settings"
+- separator "Sidebar width"
+- status:
+  - heading "Your bots on this Mac need an update" [level=2]
+  - paragraph: Bots are still working, so the update waits until they finish.
+- button "Updating…" [disabled]
+- button "Open without them"
+- status

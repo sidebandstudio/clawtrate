@@ -1,6 +1,7 @@
 import {
   appendFileSync,
   chmodSync,
+  lstatSync,
   renameSync,
   rmSync,
   truncateSync,
@@ -11,6 +12,12 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { watchUpdateFile } from "../../src/main/update-file-watch.ts";
 import { tempDir } from "./harness.ts";
+
+vi.mock(import("node:fs"), async (original) => {
+  const fs = { ...(await original()) };
+  vi.spyOn(fs, "lstatSync");
+  return fs;
+});
 
 let dir: ReturnType<typeof tempDir>;
 let path: string;
@@ -53,4 +60,34 @@ it.each<[string, () => void]>([
   } finally {
     watch.close();
   }
+});
+
+// A coarse clock can give the file's last write and a read-only change the same change time,
+// and then only its mode differs. Every other field the watch reads stays fixed here.
+function watchWithMode(mode: bigint) {
+  const real = lstatSync(path, { bigint: true });
+  const as = (permissions: bigint) =>
+    Object.assign(Object.create(Object.getPrototypeOf(real)), real, {
+      mode: (real.mode & ~0o777n) | permissions,
+    });
+  vi.mocked(lstatSync).mockImplementation(() => as(0o600n));
+  try {
+    const watch = watchUpdateFile(path, () => {});
+    vi.mocked(lstatSync).mockImplementation(() => as(mode));
+    try {
+      return watch.current();
+    } finally {
+      watch.close();
+    }
+  } finally {
+    vi.mocked(lstatSync).mockReset();
+  }
+}
+
+it("#312: the download's watch withdraws it when the file is made read-only within one clock tick", () => {
+  expect(watchWithMode(0o400n)).toBe(false);
+});
+
+it("#312: the download's watch keeps offering it while the file and its mode stay the same", () => {
+  expect(watchWithMode(0o600n)).toBe(true);
 });

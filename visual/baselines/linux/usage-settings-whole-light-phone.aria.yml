@@ -1,6 +1,6 @@
 - status
 - region "Usage":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Usage" [level=3]
   - heading "Provider limits About Provider limits as of 5:38 PM" [level=4]:
     - text: Provider limits

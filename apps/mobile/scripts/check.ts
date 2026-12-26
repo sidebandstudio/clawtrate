@@ -491,33 +491,41 @@ export async function main(vitestArgs = process.argv.slice(2)): Promise<number> 
     const hierarchyPort = await closedPort();
     if (stopping) return 130;
 
-    child = spawn(
-      join(REPO, "node_modules/.bin/vitest"),
-      // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
-      ["run", "--root", join(import.meta.dirname, "../simulator"), ...vitestArgs],
-      {
-        cwd: REPO,
-        stdio: "inherit",
-        detached: true,
-        env: {
-          ...env,
-          ...CHECKS_ENV,
-          ...driverEnv,
-          JAVA_HOME: javaHome,
-          CLAWTRATE_IOS_MAESTRO: maestro,
-          CLAWTRATE_IOS_DEVICE: device,
-          CLAWTRATE_IOS_HIERARCHY_PORT: String(hierarchyPort),
-          CLAWTRATE_IOS_FORM: form,
-          CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
-          CLAWTRATE_IOS_APP: APP_PATH,
-          CLAWTRATE_IOS_ENGINE: served.url,
-          CLAWTRATE_IOS_ENGINE_CREDENTIAL: served.credential,
+    // Vitest gives its worker a minute to start, and no option changes that. On a loaded machine
+    // the worker can miss it (#1816). No test file has begun then, so Vitest runs once more.
+    const started = join(maestroTemp, "started");
+    for (let attempt = 1; ; attempt += 1) {
+      child = spawn(
+        join(REPO, "node_modules/.bin/vitest"),
+        // Anything after the command goes to Vitest: `pnpm mobile:check --bail=1`.
+        ["run", "--root", join(import.meta.dirname, "../simulator"), ...vitestArgs],
+        {
+          cwd: REPO,
+          stdio: "inherit",
+          detached: true,
+          env: {
+            ...env,
+            ...CHECKS_ENV,
+            ...driverEnv,
+            JAVA_HOME: javaHome,
+            CLAWTRATE_IOS_MAESTRO: maestro,
+            CLAWTRATE_IOS_DEVICE: device,
+            CLAWTRATE_IOS_HIERARCHY_PORT: String(hierarchyPort),
+            CLAWTRATE_IOS_FORM: form,
+            CLAWTRATE_IOS_BUNDLE: BUNDLE_ID,
+            CLAWTRATE_IOS_APP: APP_PATH,
+            CLAWTRATE_IOS_ENGINE: served.url,
+            CLAWTRATE_IOS_ENGINE_CREDENTIAL: served.credential,
+            CLAWTRATE_IOS_STARTED: started,
+          },
         },
-      },
-    );
-    const [status] = await once(child, "exit");
-    child = null;
-    return stopping ? 130 : (status ?? 1);
+      );
+      const [status] = await once(child, "exit");
+      child = null;
+      if (stopping) return 130;
+      if (attempt > 1 || status === 0 || existsSync(started)) return status ?? 1;
+      console.log("Vitest ended before any test file began. Running it once more…");
+    }
   } finally {
     try {
       await engine?.close();

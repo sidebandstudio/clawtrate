@@ -11,11 +11,6 @@
       "shipsIn": ["desktop", "mobile", "engine"],
       "files": [
         {
-          "repoPath": "packages/core/src/desktop.ts",
-          "upstream": "src/gateway/desktop/rfb-view-only-filter.ts (v2026.10.6)",
-          "shipsIn": ["desktop", "mobile"]
-        },
-        {
           "repoPath": "packages/import/src/home.ts",
           "upstream": "src/gateway/agent-list.ts, src/agents/agent-roster.ts, src/agents/agent-scope-config.ts (the gateway's own agent: resolveGatewayAgentSelectionState, v2026.10.6)",
           "shipsIn": []
@@ -53,6 +48,11 @@
         {
           "repoPath": "packages/import/src/session-key.ts",
           "upstream": "src/routing/session-key.ts, packages/session-url-contract/src/session-key.ts, src/config/sessions/paths.ts (chat keys and session ids, commit 82cdef4)",
+          "shipsIn": []
+        },
+        {
+          "repoPath": "packages/import/src/writers.ts",
+          "upstream": "src/sessions/session-chat-type-shared.ts (which chat keys are a group's, a channel's or one person's, commit 82cdef4)",
           "shipsIn": []
         },
         {
@@ -428,6 +428,11 @@
           "shipsIn": []
         },
         {
+          "repoPath": "packages/import/src/hermes/writers.ts",
+          "upstream": "gateway/session.py, gateway/config.py, gateway/platforms/webhook.py (a chat's kinds, its key, and the services' names, commit 8f4d72f)",
+          "shipsIn": []
+        },
+        {
           "repoPath": "packages/import/test/hermes/hermes-tables.ts",
           "upstream": "persistence/sqlite/_schema_ddl.py (table definitions, commit 8f4d72f)",
           "shipsIn": []
@@ -458,7 +463,7 @@
       "version": "0.503.0",
       "license": "ISC",
       "licenseText": "ISC License\n\nCopyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.\n\nPermission to use, copy, modify, and/or distribute this software for any\npurpose with or without fee is hereby granted, provided that the above\ncopyright notice and this permission notice appear in all copies.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\" AND THE AUTHOR DISCLAIMS ALL WARRANTIES\nWITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF\nMERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR\nANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES\nWHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN\nACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF\nOR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.",
-      "note": "packages/ui/src/icons.tsx draws ten of Lucide's icons, their paths unchanged and their stroke the app's.",
+      "note": "packages/ui/src/icons.tsx draws eleven of Lucide's icons, their paths unchanged and their stroke the app's.",
       "shipsIn": ["desktop"],
       "files": [
         {
@@ -718,7 +723,7 @@
           "name": "OpenClaw",
           "url": "https://github.com/openclaw/openclaw",
           "license": "MIT",
-          "credit": "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use and view-only RFB code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
+          "credit": "The OpenClaw Foundation builds OpenClaw. Clawtrate brings bots over from it, and includes its gateway client and protocol packages and the macOS computer-use code ported into Clawtrate. Clawtrate is an independent project and is not affiliated with OpenClaw."
         },
         {
           "name": "T3 Code",
@@ -731,12 +736,6 @@
     {
       "title": "Viewers, parsers, and cryptography",
       "items": [
-        {
-          "name": "noVNC",
-          "url": "https://github.com/novnc/noVNC",
-          "license": "MPL-2.0",
-          "credit": "The noVNC authors build the VNC viewer used to watch and control a computer from the desktop and iPhone apps, including its bundled DES cipher attributions (AT&T Laboratories Cambridge, Widget Workshop / Dave Zimmerman, Jef Poskanzer) and pako (Vitaly Puzrin, MIT)."
-        },
         {
           "name": "pdf.js",
           "url": "https://github.com/mozilla/pdf.js",

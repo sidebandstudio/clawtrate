@@ -210,6 +210,7 @@ function roundGoesOn(run: Run, transcript: Pick<Transcript, "runs" | "interSessi
  * - no message is known to have started it (a brief, the gateway's message from another session,
  *   or a run drawn under a message only by position), or history does not hold that message; on
  *   the engine, a routine's message or another bot's started it as the person's does;
+ * - its message was brought over from another app, which didn't keep how the run ended;
  * - a message sent into it is still in the outbox, or the last steer it recorded is not where
  *   history can place it;
  * - it is a steer's own id, which the gateway took into another run;
@@ -243,6 +244,7 @@ export function unansweredMessage(
     !anchor ||
     anchor.role !== "user" ||
     anchor.brief ||
+    anchor.broughtOver ||
     // On the engine, a routine's message or another bot's starts a run as the person's does.
     (anchor.sender === undefined &&
       transcript.interSession.some((message) => message.itemId === anchor.id))

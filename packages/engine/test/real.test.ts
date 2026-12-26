@@ -37,7 +37,7 @@ describe("what a real engine is started with", () => {
       PATH:
         process.platform === "win32"
           ? expect.stringMatching(/^\/made\/up\/bin;/u)
-          : "/made/up/bin:/made/up/person/.local/bin",
+          : "/made/up/bin:/made/up/person/.local/bin:/made/up/person/.opencode/bin",
     });
     expect(options.importFrom.env).toEqual(env);
     expect(options.importFrom.env).not.toBe(env);
@@ -70,23 +70,26 @@ describe("what a real engine is started with", () => {
 describe("the installers' folders on the agents' PATH", () => {
   const HOME = "/people/someone";
   const LOCAL = `${HOME}/.local/bin`;
+  const OPENCODE = `${HOME}/.opencode/bin`;
 
   it("comes after the PATH's own entries, which keep their order", () => {
     const env = ownEnvironment({ PATH: "/b:/a", HOME }, "darwin", "/elsewhere");
-    expect(env.PATH).toBe(`/b:/a:${LOCAL}`);
+    expect(env.PATH).toBe(`/b:/a:${LOCAL}:${OPENCODE}`);
   });
 
   it("is not added again when the PATH has it, with or without a trailing slash", () => {
-    expect(ownEnvironment({ PATH: `${LOCAL}/:/a`, HOME }, "linux", HOME).PATH).toBe(`${LOCAL}/:/a`);
+    expect(ownEnvironment({ PATH: `${LOCAL}/:/a`, HOME }, "linux", HOME).PATH).toBe(
+      `${LOCAL}/:/a:${OPENCODE}`,
+    );
   });
 
   it("is named from the given home when the environment has none", () => {
-    expect(ownEnvironment({ PATH: "/a" }, "darwin", HOME).PATH).toBe(`/a:${LOCAL}`);
+    expect(ownEnvironment({ PATH: "/a" }, "darwin", HOME).PATH).toBe(`/a:${LOCAL}:${OPENCODE}`);
   });
 
   it("leaves an environment without a PATH as it is, and fills an empty one", () => {
     expect(ownEnvironment({ HOME }, "darwin", HOME)).toEqual({ HOME });
-    expect(ownEnvironment({ PATH: "", HOME }, "darwin", HOME).PATH).toBe(LOCAL);
+    expect(ownEnvironment({ PATH: "", HOME }, "darwin", HOME).PATH).toBe(`${LOCAL}:${OPENCODE}`);
   });
 
   it("names each installer's folder on Windows once, whatever the case of the PATH", () => {

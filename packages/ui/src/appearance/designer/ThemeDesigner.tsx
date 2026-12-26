@@ -574,7 +574,8 @@ export function DesignerCard({
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
-      send();
+      // A held key asks for nothing (#5578).
+      if (!event.repeat) send();
     }
   };
 

@@ -17,7 +17,8 @@
         "NSAppTransportSecurity": {
           "NSAllowsLocalNetworking": true
         },
-        "NSLocalNetworkUsageDescription": "Clawtrate uses your local network to connect to the computer running your bots when you pair this iPhone."
+        "NSLocalNetworkUsageDescription": "Clawtrate uses your local network to connect to the computer running your bots when you pair this iPhone.",
+        "NSPhotoLibraryAddUsageDescription": "Clawtrate adds a picture to Photos when you choose Save Image."
       },
       "privacyManifests": {
         "NSPrivacyAccessedAPITypes": [

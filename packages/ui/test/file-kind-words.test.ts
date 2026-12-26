@@ -378,6 +378,9 @@ describe("a file whose name and type disagree", () => {
     expect(bodyOf("song.mp3", "application/octet-stream", mp3)).toBe("audio");
     const mp4 = new Uint8Array([0, 0, 0, 24, ...encode("ftypisom"), 0, 0, 0, 0]);
     expect(bodyOf("clip.mp4", null, mp4)).toBe("video");
+    // Text that only begins as a recording does is still text (#1557).
+    for (const text of ["RIFF raff, a play\n", "ID3 tags explained\n", "The free lunch\n"])
+      expect(bodyOf("song.mp3", null, encode(text))).toBe("code");
     // A type that says it is a recording plays it, whatever the bytes look like to this check.
     expect(bodyOf("song.mp3", "audio/mpeg", encode("la la la\n"))).toBe("audio");
   });

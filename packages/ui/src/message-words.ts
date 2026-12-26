@@ -4,11 +4,13 @@
 // message actions read the same words from here.
 
 import {
+  type ChatServiceName,
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
   saidErrorRows,
   textBlockCut,
   type MessageReaction,
+  type PersonShown,
   type ReplyReference,
   type Transcript,
   type TranscriptItem,
@@ -33,6 +35,12 @@ export type MessageRef = {
   messageId: string;
   role: "user" | "assistant";
   text: string;
+  /** With a team, who sent a person's message. */
+  from?: PersonShown | undefined;
+  /** The service a person's message came through. */
+  via?: ChatServiceName | undefined;
+  /** It isn't known who wrote it. */
+  writerUnknown?: true | undefined;
   /** The message is drawn only in part (#1257): Copy and the thread read it whole first. */
   cut?: CutRef | undefined;
 };
@@ -101,7 +109,15 @@ export function messageOf(
   for (const item of transcript.items) {
     if (hidden.has(item.id)) continue;
     if (item.role === "user" && item.messageId === messageId)
-      return { messageId, role: "user", text: itemText(item), cut: userCut(item) };
+      return {
+        messageId,
+        role: "user",
+        text: itemText(item),
+        cut: userCut(item),
+        ...(item.from && { from: item.from }),
+        ...(item.via && { via: item.via }),
+        ...(item.writerUnknown && { writerUnknown: item.writerUnknown }),
+      };
     if (item.role !== "assistant") continue;
     for (const [index, block] of item.blocks.entries()) {
       if (block.kind !== "text" || block.messageId !== messageId) continue;
@@ -112,8 +128,25 @@ export function messageOf(
   return null;
 }
 
-/** A reaction's name: what it is, how many, and what choosing it does. */
+/** Who gave a reaction, by name: past three people two of them, and oneself, then how many more. */
+function reactors({ count, mine, others = [] }: MessageReaction): string {
+  const names = others
+    .slice(0, count > 3 ? 2 : 3)
+    .map(({ name, owner }) => name ?? (owner ? "the owner" : "someone else"));
+  if (mine) names.push("you");
+  const more = count - names.length;
+  if (more > 0) names.push(more === 1 ? "1 other" : `${more} others`);
+  const last = names.pop()!;
+  const all = names.length > 0 ? `${names.join(", ")} and ${last}` : last;
+  return others[0]?.name === undefined ? all.charAt(0).toUpperCase() + all.slice(1) : all;
+}
+
+/** A reaction's name: what it is, how many or who gave it, and what choosing it does. */
 export function reactionName(reaction: MessageReaction, canOperate: boolean): string {
+  if (reaction.others !== undefined) {
+    const who = `${reaction.emoji} ${reactors(reaction)}`;
+    return canOperate ? `${who}. ${reaction.mine ? "Remove yours" : "Add yours"}` : who;
+  }
   const count = `${reaction.count} ${reaction.count === 1 ? "reaction" : "reactions"}`;
   if (!canOperate) return `${reaction.emoji} ${count}`;
   return reaction.mine

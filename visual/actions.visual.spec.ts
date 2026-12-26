@@ -59,6 +59,25 @@ const transcript = (page: Page) => page.getByTestId("transcript");
 /** The action cards and folds in the transcript, in order. */
 const cards = (page: Page) => page.locator(".transcript details.card.action");
 const line = (locator: Locator) => locator.locator(":scope > summary");
+/**
+ * The boxes of two elements, read in one step. What a check opens makes the transcript follow its
+ * end a frame later, and two reads can fall on either side of that scroll: only the second moves.
+ */
+async function boxesAtOnce(first: Locator, second: Locator) {
+  const boxes = await first.evaluate(
+    (a, b) => {
+      const box = (each: Element) => {
+        const { y, height } = each.getBoundingClientRect();
+        return { y, height };
+      };
+      return [box(a), box(b!)] as const;
+    },
+    await second.elementHandle(),
+  );
+  // A hidden element measures as an empty box at the top: it is above or under nothing.
+  for (const box of boxes) expect(box.height).toBeGreaterThan(0);
+  return boxes;
+}
 const names = (page: Page) =>
   cards(page).evaluateAll((nodes) =>
     nodes.map((node) => node.querySelector(":scope > summary")!.getAttribute("aria-label")!),
@@ -785,9 +804,11 @@ test.describe("action cards", () => {
     await expect(line(page.getByTestId("run-line"))).toHaveAccessibleName(
       /^Stopped after 40s · 1 action/,
     );
-    const note = await page.getByTestId("stop-note").boundingBox();
-    const runLine = await page.getByTestId("run-line").boundingBox();
-    expect(runLine!.y).toBeGreaterThan(note!.y);
+    const [note, runLine] = await boxesAtOnce(
+      page.getByTestId("stop-note"),
+      page.getByTestId("run-line"),
+    );
+    expect(runLine.y).toBeGreaterThan(note.y);
   });
 
   test("F-091: a call waiting for approval is its waiting card, then the approval card, counted once", async ({
@@ -1133,9 +1154,8 @@ test.describe("action cards", () => {
     const block = page.getByTestId("status-panel");
     await expect(block.locator('[data-call="call_l3"]')).toHaveCount(1);
     await expect(block.getByText(text, { exact: true })).toHaveCount(0);
-    expect((await bubble.boundingBox())!.y).toBeLessThan(
-      (await page.getByTestId("status-line").boundingBox())!.y,
-    );
+    const [above, status] = await boxesAtOnce(bubble, page.getByTestId("status-line"));
+    expect(above.y).toBeLessThan(status.y);
     // The run's text is still that message's item, as its stream left it part way: still one bubble.
     await setState(
       page,

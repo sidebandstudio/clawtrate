@@ -17,7 +17,9 @@ import {
   openFixture,
   OTTO_DISK,
   picture,
+  repeatsAlone,
   settingsPage,
+  settle,
   SIZES,
 } from "./fixture.ts";
 import { endThemeQuestion, MIDNIGHT, THEME_ENDINGS, themeInUse } from "./theme-helpers.ts";
@@ -73,6 +75,24 @@ for (const size of [WIDE, PHONE]) {
     });
   }
 }
+
+test.describe("theme designer, with a key held", () => {
+  test.use(contextFor(WIDE));
+
+  test("#5578: a held Enter asks Studio for no theme, and a new one does", async ({ page }) => {
+    await openFixture(page, SCENE);
+    const card = await designer(page);
+    const box = card.getByRole("textbox", { name: "Describe a theme" });
+    const asking = card.getByRole("button", { name: "Stop creating theme" });
+    await box.fill("midnight blue with soft gold accents");
+    await repeatsAlone(page, "Enter");
+    await settle(page);
+    await expect(asking).toHaveCount(0);
+    await expect(box).toHaveValue("midnight blue with soft gold accents");
+    await box.press("Enter");
+    await expect(asking).toBeVisible();
+  });
+});
 
 /** Under the box while a scale shows: the plan line and what a higher level costs. */
 const COSTS = "Uses your plan, like any message. Higher effort can take longer and cost more.";

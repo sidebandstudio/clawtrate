@@ -9,13 +9,9 @@ import {
   ACCOUNTS,
   APPROVAL,
   type Bound,
-  CHECK_INS,
-  COMPUTER,
   CREATION,
-  GATEWAY_SETTINGS,
   hostWorstCase,
   hostWorstTotal,
-  MAX_CHECKIN_PROMPT_CHARS,
   MAX_PENDING_APPROVAL_COUNT,
   MAX_PENDING_QUESTIONS_PER_TASK,
   MAX_SETTLED_APPROVAL_COUNT,
@@ -49,16 +45,12 @@ import * as bridge from "../../../packages/core/src/bridge.ts";
 import * as chatFiles from "../../../packages/core/src/chat-files.ts";
 import * as claudeCode from "../../../packages/core/src/claude-code.ts";
 import * as diagnostics from "../../../packages/core/src/diagnostics.ts";
-import * as computer from "../../../packages/core/src/computer.ts";
-import * as computerLimits from "../../../packages/core/src/computer-limits.ts";
-import * as desktop from "../../../packages/core/src/desktop.ts";
 import * as fileNames from "../../../packages/core/src/file-names.ts";
 import * as files from "../../../packages/core/src/files.ts";
-import * as gatewaySchema from "../../../packages/core/src/gateway-schema.ts";
-import * as gatewaySettings from "../../../packages/core/src/gateway-settings.ts";
 import * as mapping from "../../../packages/core/src/mapping.ts";
 import * as notifications from "../../../packages/core/src/notifications.ts";
 import * as nothingNew from "../../../packages/core/src/nothing-new.ts";
+import * as offForAWhile from "../../../packages/core/src/off-for-a-while.ts";
 import * as pictures from "../../../packages/core/src/pictures.ts";
 import * as quotes from "../../../packages/core/src/quotes.ts";
 import * as runs from "../../../packages/core/src/runs.ts";
@@ -204,6 +196,7 @@ const stateParts: Row[] = [
     "Accounts",
     [
       max(ACCOUNTS, "accounts"),
+      max(ACCOUNTS, "accounts.item.models"),
       max(ACCOUNTS, "methods"),
       max(ACCOUNTS, "keyProviders"),
       max(ACCOUNTS, "models"),
@@ -226,27 +219,17 @@ const stateParts: Row[] = [
     ],
     size(S, "usage"),
   ],
-  [
-    "OpenClaw's settings",
-    [max(GATEWAY_SETTINGS, "staged"), max(GATEWAY_SETTINGS, "save.written")],
-    size(S, "gatewaySettings"),
-  ],
-  [
-    "Check-ins",
-    [max(CHECK_INS, "settings"), max(CHECK_INS, "defaults.inherited"), MAX_CHECKIN_PROMPT_CHARS],
-    size(S, "checkIns"),
-  ],
-  [
-    "Computer tab",
-    [max(COMPUTER, "panes"), max(COMPUTER, "panes.value.tabs"), max(COMPUTER, "control")],
-    size(S, "computer"),
-  ],
   ["Bot names", [max(S, "botNames")], size(S, "botNames")],
   ["Bot name changes", [max(S, "botNameRecord.changes")], size(S, "botNameRecord")],
   [
     "Waiting devices",
     [max(DEVICE_REQUESTS, "requests"), max(DEVICE_REQUESTS, "requests.item.choices")],
     size(S, "deviceRequests"),
+  ],
+  [
+    "Computers that run bots",
+    [max(S, "workMachines"), pool(S, "workMachines", "machineModels")],
+    size(S, "workMachines"),
   ],
   ["Reads of tasks' last rows", [max(S, "quietTails")], size(S, "quietTails")],
 ];
@@ -342,17 +325,13 @@ const constantModules = {
   bridge,
   chatFiles,
   claudeCode,
-  computer,
-  computerLimits,
-  desktop,
   diagnostics,
   fileNames,
   files,
-  gatewaySchema,
-  gatewaySettings,
   mapping,
   notifications,
   nothingNew,
+  offForAWhile,
   pictures,
   quotes,
   runs,

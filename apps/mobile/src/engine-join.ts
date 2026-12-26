@@ -170,6 +170,7 @@ export function engineCodes(join: EngineJoin): SetupCodes {
         // The phone shows the wait for a yes, and is never the engine's own computer.
         waits: true,
         here: false,
+        showsDrafts: true,
         pair: { code, name },
         onPaired: (device) => {
           paired = device;

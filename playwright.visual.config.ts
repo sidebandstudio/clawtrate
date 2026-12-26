@@ -8,10 +8,12 @@ import { defineConfig, devices } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { fixturePort } from "./tools/fixture-port.ts";
 import { shardConfig } from "./tools/playwright-shard.ts";
 
-// 5341 unless CLAWTRATE_FIXTURE_PORT names another; the fixture's own config reads the same variable.
-const PORT = Number(process.env.CLAWTRATE_FIXTURE_PORT ?? 5341);
+// The checkout's own port. The fixture's server and the workers read it from the environment.
+const PORT = fixturePort(import.meta.dirname);
+process.env.CLAWTRATE_FIXTURE_PORT = String(PORT);
 
 /**
  * Pictures. Unset: none is taken. `capture`: each is saved under
@@ -116,6 +118,10 @@ export default defineConfig({
     timezoneId: "America/New_York",
     // The app's own default, for a test that names no theme.
     colorScheme: "dark",
+    // Each test loads the page's whole script afresh. V8 leaves out its line numbers and reads it all
+    // once more when something asks for one, which every load here does. Kept from the start, they
+    // save about a fifth of a load.
+    launchOptions: { args: ["--js-flags=--no-enable-lazy-source-positions"] },
     // Recording traces on every passing visual test doubles CPU across thousands of fixture runs;
     // CI retries once so any failing or flaky test still captures a full trace on its retry.
     trace: "on-first-retry",

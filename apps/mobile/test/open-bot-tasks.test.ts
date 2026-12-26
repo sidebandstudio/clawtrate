@@ -2,7 +2,7 @@
 // happens only when Home's rows move at the wrong moment, so the steps' order is proven here.
 
 import { describe, expect, it } from "vitest";
-import { openBotTasks, still } from "../simulator/harness.ts";
+import { openBotTasks, still, waitFor } from "../simulator/harness.ts";
 
 describe("opening a bot's task list from Home", () => {
   it("#2236: waits for Home to be still before the tap, and for that bot's own list after it", () => {
@@ -10,8 +10,6 @@ describe("opening a bot's task list from Home", () => {
     const tap = steps.findIndex((step) => JSON.stringify(step) === '{"tapOn":{"id":"bot-pip"}}');
     expect(tap).toBeGreaterThan(0);
     expect(steps.slice(0, tap)).toContain(still);
-    expect(steps.at(-1)).toEqual({
-      extendedWaitUntil: { visible: { id: "bot-tasks-pip" }, timeout: 20_000 },
-    });
+    expect(steps.at(-1)).toEqual(waitFor({ id: "bot-tasks-pip" }, 20_000));
   });
 });

@@ -62,6 +62,25 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(values(home, "href")).toContain("docs/#iphone-beta");
   });
 
+  it("#2112: every page says which sign-ins and keys stay behind when bots come over, and which keys can come", () => {
+    const words = (path: string) =>
+      readFileSync(new URL(path, DOCS), "utf8")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\s+/g, " ");
+    const said =
+      "The sign-ins and keys that OpenClaw or Hermes keeps stay behind. " +
+      "A key saved in a chat, note, routine or skill can come along.";
+    const times = (path: string) => words(path).split(said).length - 1;
+    // Under Bring your bots over and Sign-ins and keys; the answer on the home page, and its data.
+    expect(times("index.html")).toBe(2);
+    expect(times("../index.html")).toBe(2);
+    expect(times("../llms.txt")).toBe(1);
+    // A card on Hermes alone, which leads to the docs.
+    expect(words("../integrations/index.html")).toContain(
+      "The sign-ins and keys that Hermes keeps stay behind.",
+    );
+  });
+
   it("lands every link inside the page on something", () => {
     const inside = values(page, "href").filter((href) => href.startsWith("#"));
     expect(inside.length).toBeGreaterThan(0);
@@ -189,4 +208,29 @@ it("#4005: the install chapter sends Windows readers to the Windows download pag
   expect(words).toContain('<a href="../download/windows/">the Windows download page</a>');
   expect(words).toContain("It isn't signed yet");
   expect(existsSync(new URL("../download/windows/index.html", DOCS))).toBe(true);
+});
+
+it("#4005: the docs and the Windows page say closing the window quits Clawtrate on Windows", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const windows = /<!-- windows-installer -->([\s\S]*?)<!-- \/windows-installer -->/.exec(
+    page,
+  )![1]!;
+  expect(plain(windows)).toContain("On Windows, closing the window quits Clawtrate for now");
+  const download = readFileSync(new URL("../download/windows/index.html", DOCS), "utf8");
+  expect(plain(download)).toContain("Closing the window quits Clawtrate for now.");
+});
+
+it("#5730: the download page and the docs say to move Clawtrate to Applications, so it can update", () => {
+  const plain = (html: string) => html.replace(/<[^>]+>/g, "").replace(/\s+/g, " ");
+  const download = readFileSync(new URL("../download/mac/index.html", DOCS), "utf8");
+  // Right after the download button, and only there.
+  const afterButton = download.split('data-arch="arm"')[1]!.split('class="build-for"')[0]!;
+  expect(plain(afterButton)).toContain(
+    "Open the zip, then drag Clawtrate to Applications before you open it. From Downloads it can't update itself.",
+  );
+  expect(plain(download)).not.toContain("drag the app into Applications");
+  const updates = page.split('id="update-mac"')[1]!.split("</section>")[0]!;
+  expect(plain(updates)).toContain(
+    "If it says “Couldn’t install”, quit Clawtrate, drag it from Downloads to Applications and open it again. Your bots, chats and settings stay.",
+  );
 });

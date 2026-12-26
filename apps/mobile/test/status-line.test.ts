@@ -12,6 +12,7 @@ import {
   type Run,
   type Task,
   type Transcript,
+  type WorkMachine,
 } from "@clawtrate/core";
 import { createElement, type ReactElement } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
@@ -28,10 +29,12 @@ import {
 import { deferred, sleep, until } from "./fixtures/waits.ts";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
+import { RunActivity } from "../src/components/RunActivity.tsx";
 import { StatusLine, useRunAnnouncement } from "../src/components/StatusLine.tsx";
 import { StateMark } from "../src/components/StateMark.tsx";
 import { useInFront } from "../src/components/motion.ts";
 import { createSecrets, REDACTED } from "../src/host/secrets.ts";
+import { endingRows } from "../src/presentation/endings.ts";
 import { summarize } from "../src/presentation/summary.ts";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
 import { LIGHT } from "../src/theme/tokens.ts";
@@ -829,7 +832,13 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
   });
 
   /** A chat's announcements over these transcripts, one after another. */
-  async function hearing(first: Transcript | undefined, redact = (text: string) => text) {
+  async function hearing(
+    first: Transcript | undefined,
+    redact = (text: string) => text,
+    canApprove = false,
+    on?: string,
+    machines?: readonly WorkMachine[],
+  ) {
     function Hear({
       shown,
       covered = false,
@@ -837,7 +846,7 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       shown: Transcript | undefined;
       covered?: boolean;
     }) {
-      useRunAnnouncement("Otto", shown, redact, redact, covered);
+      useRunAnnouncement("Otto", shown, redact, redact, covered, on, canApprove, machines);
       return null;
     }
     let renderer!: ReactTestRenderer;
@@ -873,6 +882,50 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
       "Otto finished",
       "The gateway couldn't run an earlier message. The gateway didn't say why.",
     ]);
+  });
+
+  describe("#1649: VoiceOver names the computer a failed run was on, as its card does", () => {
+    const SHED = { id: "shed-mini", name: "Shed mini", connected: true, lastSeenAt: 1 };
+    /** The run's agent program wasn't found, on `worksOn` or the engine's own computer. */
+    const missing = (worksOn?: string) =>
+      transcript([
+        run({
+          id: "run-a",
+          state: "failed",
+          outcomeKnown: true,
+          reportedStartAt: 100,
+          endedAt: 200,
+          error: {
+            kind: "not-found",
+            message: "codex: command not found",
+            ...(worksOn !== undefined && { worksOn }),
+          },
+        }),
+      ]);
+    /** What VoiceOver hears as the run ends, on the engine's computer "Garden Mac". */
+    async function heard(worksOn?: string) {
+      const hear = await hearing(transcript([]), undefined, false, "Garden Mac", [SHED]);
+      await hear(transcript([run({ id: "run-a" })]));
+      await hear(missing(worksOn));
+      return native.announced.at(-1);
+    }
+    /** The card's reason for the same end, as the chat draws it. */
+    function cardReason(worksOn?: string) {
+      const shown = missing(worksOn);
+      return endingRows(shown.runs[0]!, shown, "Otto", false, undefined, "Garden Mac", [SHED]).find(
+        (row) => row.kind === "turn-error",
+      )?.reason;
+    }
+
+    it("#1649: a run on another computer is heard by that computer's name, the card's words", async () => {
+      expect(cardReason("shed-mini")).toBe("The agent program isn't on Shed mini.");
+      expect(await heard("shed-mini")).toContain(cardReason("shed-mini"));
+    });
+
+    it("#1649: a run on the engine's own computer is heard by its name, as before", async () => {
+      expect(cardReason()).toBe("The agent program isn't on Garden Mac.");
+      expect(await heard()).toContain(cardReason());
+    });
   });
 
   it("says the end of the run it followed, by its id, and only as the gateway confirmed it", async () => {
@@ -940,6 +993,105 @@ describe("the status line's words (section 5's order, the desktop's rule)", () =
     await hear(transcript([question]));
     expect(line(question).text).toBe("Waiting for you");
     expect(native.announced).toEqual(["Otto is waiting for an answer", "Otto is waiting for you"]);
+  });
+
+  it("#3617: says whom the wait is for where the engine names someone else; one for you as before", async () => {
+    const waiting = (kind: "approval" | "question", you: object, canAnswer?: object[]) => {
+      const card = { id: "card-1", runId: RUN, status: "pending", you, canAnswer } as never;
+      return transcript(
+        [run({ state: "waiting", pendingCards: [{ kind, id: "card-1", since: 10 }] })],
+        kind === "approval" ? { approvals: [card] } : { questions: [card] },
+      );
+    };
+    const others = { answer: false, decline: true, team: true };
+    const hear = await hearing(transcript([]));
+    await hear(waiting("question", others, [{ name: "Robin" }]));
+    await hear(waiting("question", { answer: true, decline: true, team: true }));
+    await hear(waiting("approval", others, [{ name: "Sam" }]));
+    expect(native.announced).toEqual([
+      "Otto is waiting for Robin",
+      "Otto is waiting for you",
+      "Otto is waiting for Sam",
+    ]);
+  });
+
+  describe("#3617: VoiceOver says what the line says", () => {
+    const waiting = (you?: object, canAnswer?: object[]) =>
+      transcript(
+        [run({ state: "waiting", pendingCards: [{ kind: "approval", id: "card-1", since: 10 }] })],
+        { approvals: [{ id: "card-1", runId: RUN, status: "pending", you, canAnswer } as never] },
+      );
+    async function labelOf(element: ReactElement) {
+      let renderer!: ReactTestRenderer;
+      await act(async () => {
+        renderer = create(
+          createElement(ThemeContext.Provider, { value: themeFor("light") }, element),
+        );
+      });
+      const label = one(renderer, "running").props.accessibilityLabel as string;
+      act(() => renderer.unmount());
+      return label;
+    }
+    /** What the line shows, what VoiceOver reads on it, and what it hears as the wait starts. */
+    async function said(shown: Transcript, canApprove: boolean) {
+      const line = runningWords(TASK, shown, "Otto", { ...LINK, canApprove })!;
+      const label = await labelOf(createElement(StatusLine, { line, bot: BOT, onScreen: false }));
+      // The same line over its run's folded actions reads the same.
+      const folded = await labelOf(
+        createElement(RunActivity, {
+          id: RUN,
+          taskKey: KEY,
+          line: { kind: "running", id: "running", ...line },
+          finished: null,
+          text: line.text,
+          hasDetails: true,
+          bot: BOT,
+          open: false,
+          onScreen: false,
+          onToggle: () => {},
+          held: null,
+        }),
+      );
+      expect(folded).toBe(label);
+      native.announced = [];
+      const hear = await hearing(transcript([]), undefined, canApprove);
+      await hear(shown);
+      return { text: line.text, label, heard: native.announced };
+    }
+
+    it("#3617: on a shared engine, an approval this person can answer is heard as Waiting for you, as the line says", async () => {
+      // The engine's word on the card decides, whatever this phone's own scope.
+      for (const canApprove of [true, false])
+        expect(
+          await said(waiting({ answer: true, decline: true, team: true }), canApprove),
+        ).toEqual({
+          text: "Waiting for you",
+          label: "Otto, waiting for you.",
+          heard: ["Otto is waiting for you"],
+        });
+    });
+
+    it("#3617: a wait for somebody else is read and heard by whom the line names", async () => {
+      const others = waiting({ answer: false, decline: true, team: true }, [{ name: "Sam" }]);
+      expect(await said(others, true)).toEqual({
+        text: "Waiting for Sam",
+        label: "Otto, waiting for Sam.",
+        heard: ["Otto is waiting for Sam"],
+      });
+    });
+
+    it("#3617: with one person on the engine, an approval is heard as the line says: for you where this phone approves, an answer where it can't", async () => {
+      expect(await said(waiting(), false)).toEqual({
+        text: "Waiting for an answer",
+        label: "Otto, thinking: Waiting for an answer.",
+        heard: ["Otto is waiting for an answer"],
+      });
+      expect(await said(waiting(), true)).toEqual({
+        text: "Waiting for you",
+        label: "Otto, waiting for you.",
+        heard: ["Otto is waiting for you"],
+      });
+    });
   });
 
   it("opened on a run going on, says nothing of it while the history loads empty, then only its end", async () => {

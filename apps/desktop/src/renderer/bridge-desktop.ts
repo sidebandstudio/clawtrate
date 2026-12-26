@@ -176,6 +176,7 @@ export async function createDesktopBridge(
     ...(api.speech ? { speech: api.speech } : {}),
     ...(api.call ? { callSpeech: api.call.speech, voice: api.call.voice } : {}),
     ...(api.haptic ? { haptic: api.haptic } : {}),
+    onAppSetting: (answer) => api.onAppSetting(answer),
     onThermalState: (listener) => api.onThermalState((raw) => listener(thermalStateOf(raw))),
     onLowPower: (listener) => api.onLowPower((raw) => listener(lowPowerOf(raw))),
     ...(api.macPermissions && {

@@ -18,6 +18,7 @@
     - listitem:
       - text: "Problem: This bot's folder is missing."
       - button "About This bot's folder is missing."
+      - text: Put it back at /Volumes/Work/Clawtrate/bots/otto, or remove Otto.
     - listitem:
       - text: "Fine: This Mac has room for the bots' work."
       - button "About This Mac has room for the bots' work."
@@ -151,10 +152,9 @@
     - alert:
       - paragraph: This message didn't run
       - button "Dismiss this error"
-      - paragraph: The reason is under Details.
+      - paragraph: "Couldn't sign in to the AI service. Sign in again under Models in the OpenClaw app or run `openclaw configure`."
       - button "Try again"
       - button "Get help"
-      - button "Details"
     - status
   - button "Attach files"
   - textbox "Message Otto"

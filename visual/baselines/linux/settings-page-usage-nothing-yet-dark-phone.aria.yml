@@ -1,6 +1,6 @@
 - status
 - region "Usage":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Usage" [level=3]
   - button "All providers"
   - radiogroup "Usage range":
@@ -12,7 +12,7 @@
     - button "Total tokens 0" [pressed]
     - button "API equivalent $0.00"
     - button "Cached input 0"
-    - button "About how usage is calculated"
+    - button "How usage is calculated"
   - radiogroup "Compare usage by":
     - radio "Providers" [checked]
     - radio "Bots"

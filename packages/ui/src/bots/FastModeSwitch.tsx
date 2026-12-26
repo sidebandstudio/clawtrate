@@ -69,6 +69,7 @@ export function BotFastMode({
   gatewayDefault,
   admin,
   model,
+  lost = null,
   save,
 }: {
   binding: Pick<BotBinding, "fast">;
@@ -76,6 +77,8 @@ export function BotFastMode({
   admin: boolean;
   /** The model's name as the model menu shows it. */
   model: string;
+  /** Why it doesn't run fast though it is on (`noFastLine`): said in place of what it costs. */
+  lost?: string | null;
   save: (on: boolean) => Promise<void>;
 }) {
   const own = binding.fast ?? null;
@@ -97,7 +100,7 @@ export function BotFastMode({
       id="bot-fast"
       testId="bot-fast-mode"
       on={on}
-      line={error ?? botFastWords(own, gatewayDefault)}
+      line={error ?? lost ?? botFastWords(own, gatewayDefault)}
       disabled={!admin || going !== null}
       onSwitch={(next) => {
         setError(null);

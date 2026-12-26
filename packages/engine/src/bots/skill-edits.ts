@@ -5,7 +5,7 @@
 // programs look; nothing outside the bot's folder is opened.
 import { readdirSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { addSkillFile, linkBotSkills, ownSkillFiles, readBotFile } from "./index.ts";
+import { addSkillFile, linkAfterSkillEdit, ownSkillFiles, readBotFile } from "./index.ts";
 import { asMessage, BotError, entryAt, isNewPlainName, walk } from "./files.ts";
 import { undoLearned } from "./learned.ts";
 import { joinSkill } from "./skill-file.ts";
@@ -80,7 +80,7 @@ export function addSkill(
   if (!addSkillFile(root, id, parts, new TextEncoder().encode(file))) {
     throw new BotError("invalid", asMessage(skillTaken(name)));
   }
-  linkBotSkills(root, id);
+  linkAfterSkillEdit(root, id);
 }
 
 /**
@@ -99,7 +99,12 @@ export function removeSkill(root: string, id: string, name: string, at: number):
   return `${name}-${Math.floor(at)}`;
 }
 
-const ARCHIVED = /^(.+)-(\d+)$/;
+/** A folder of the archive a removed skill is in: its name, and when it went there. */
+export const ARCHIVED = /^(.+)-(\d+)$/;
+
+/** The command that records that the archive's folder `archived` is a skill removed whole. */
+export const removalId = (botId: string, archived: string): string =>
+  `skill-removed:${botId}:${archived}`;
 
 /**
  * Puts the folder `archive/skills/<archived>` back as `skills/<name>`, and links it again. Refused
@@ -120,6 +125,6 @@ export function restoreSkill(root: string, id: string, archived: string): string
   }
   const skills = walk(folder, ["skills"], true)!;
   renameSync(kept.at(-1)!.path, join(skills.at(-1)!.path, name));
-  linkBotSkills(root, id);
+  linkAfterSkillEdit(root, id);
   return name;
 }

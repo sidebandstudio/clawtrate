@@ -15,6 +15,7 @@ import {
   BOT_MESSAGE_TOOL,
   GATEWAY_CUT_NOTE,
   OVERSIZED_PLACEHOLDER,
+  runWaits,
   selectMessageCards,
   type ApprovalCard,
   type Bot,
@@ -54,7 +55,7 @@ import {
 } from "../../../../packages/ui/src/cards/model.ts";
 import { cutWords, type CutRef } from "../../../../packages/ui/src/message-words.ts";
 import type { RawContent } from "../../../../packages/ui/src/cards/raw.ts";
-import { viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
+import { actionKey, viewKeys } from "../../../../packages/ui/src/actions/view-state.ts";
 import { scrubText, type ShownRaw } from "./action-details.ts";
 import { createLast } from "./kept.ts";
 
@@ -81,13 +82,15 @@ export function isMessagedStep(step: Step | undefined): boolean {
 }
 
 /**
- * What a card's open state is kept under (`view-state.ts`): a Messaged card's under its call's id,
- * as the action card it was drawn as before is; a receiving card's under its message's item.
+ * What a card's open state is kept under (`view-state.ts`): a Messaged card's under its call's id
+ * and run, as the action card it was drawn as before is; a receiving card's under its message's item.
  */
 export function messagedKey(
-  row: { kind: "messaged"; callId: string } | { kind: "received"; itemId: string },
+  row: { kind: "messaged"; callId: string; runId: string } | { kind: "received"; itemId: string },
 ): string {
-  return row.kind === "messaged" ? viewKeys.call(row.callId) : `received:${row.itemId}`;
+  return row.kind === "messaged"
+    ? viewKeys.call(actionKey({ id: row.callId, runId: row.runId }))
+    : `received:${row.itemId}`;
 }
 
 /**
@@ -147,6 +150,7 @@ export type RawSource =
   | {
       kind: "call";
       stepId: string;
+      runId: string;
       toolName: string;
       startedAt: number | null;
       endedAt: number | null;
@@ -320,6 +324,7 @@ export function messagedView(
     raw: {
       kind: "call",
       stepId: card.stepId,
+      runId: card.runId,
       toolName: step?.toolName ?? BOT_MESSAGE_TOOL,
       startedAt: card.requestedAt,
       endedAt: card.endedAt,
@@ -424,7 +429,10 @@ export function receivedView(
       raw,
     };
   const state = receivedState(run);
-  const [mark, word, tone] = RECEIVED_STATES[state];
+  const [mark, stateWord, tone] = RECEIVED_STATES[state];
+  const asked = state === "waiting" ? runWaits(run, env) : undefined;
+  const waits = asked && scrub(asked, env);
+  const word = waits ?? stateWord;
   const first = firstOf(text, env);
   const shown = env.lost && state === "working" ? "Last seen working" : word;
   const me = scrub(env.bot?.name ?? "This bot", env);
@@ -451,7 +459,7 @@ export function receivedView(
             kind: "note",
             who: env.bot ? named(env.bot, env) : null,
             name: me,
-            text: receivedNote(state, me, pending?.kind ?? null, { error: failure }),
+            text: receivedNote(state, me, pending?.kind ?? null, { error: failure }, waits),
             error: null,
           },
     open:
@@ -532,5 +540,30 @@ export function createSameView(): () => (key: string, view: MessagedView) => Mes
       kept.set(key, now);
       return now.view;
     };
+  };
+}
+
+/** Persistent variant of `createSameView` for lazy virtualized row rendering, pruned by `keep`/`clear`. */
+export function createKeyedView(): {
+  same: (key: string, view: MessagedView) => MessagedView;
+  keep: (keys: ReadonlySet<string>) => void;
+  clear: () => void;
+} {
+  type Kept = { said: string; view: MessagedView };
+  const kept = new Map<string, Kept>();
+  return {
+    same(key, view) {
+      const said = JSON.stringify(view);
+      const found = kept.get(key);
+      const now = found?.said === said ? found : { said, view };
+      kept.set(key, now);
+      return now.view;
+    },
+    keep(keys) {
+      for (const key of kept.keys()) if (!keys.has(key)) kept.delete(key);
+    },
+    clear() {
+      kept.clear();
+    },
   };
 }

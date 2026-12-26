@@ -237,12 +237,28 @@ export function excerptWithoutOwn(text: string, own: string | null): string {
   return shown.slice(0, lead) + body + rest.slice(rest.length - trail);
 }
 
-/** `value` with `hide` over its JSON text; the same value when nothing was hidden. */
-function hiddenIn<T>(value: T, hide: (text: string) => string): T {
-  if (value === undefined) return value;
-  const json = JSON.stringify(value);
-  const shown = hide(json);
-  return shown === json ? value : (JSON.parse(shown) as T);
+/** `value` with `hide` over its strings; the same value when nothing was hidden. */
+export function hiddenIn<T>(value: T, hide: (text: string) => string): T {
+  if (typeof value === "string") return hide(value) as T;
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) {
+    let changed = false;
+    const mapped = value.map((each) => {
+      const next = hiddenIn(each, hide);
+      if (next !== each) changed = true;
+      return next;
+    });
+    return (changed ? mapped : value) as T;
+  }
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    const nextKey = hide(key);
+    const nextEntry = hiddenIn(entry, hide);
+    if (nextKey !== key || nextEntry !== entry) changed = true;
+    out[nextKey] = nextEntry;
+  }
+  return (changed ? out : value) as T;
 }
 
 export function shownQuotes<Q extends ReplyQuote>(
@@ -282,7 +298,8 @@ function cacheFor<K extends object, V>(
 
 /**
  * A work item with `hide` over what its action shows: its title, its input, its output, the title of
- * the record the engine's own call acted on, and what a call asked another bot.
+ * the record the engine's own call acted on, what a call used of a connected service, and what it
+ * asked another bot.
  */
 export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const cache = cacheFor(itemCache, hide);
@@ -295,6 +312,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
   const asked = item.asked === undefined ? undefined : hide(item.asked);
   const askedBot = item.askedBot === undefined ? undefined : hide(item.askedBot);
   const askedFiles = hiddenIn(item.askedFiles, hide);
+  const service = hiddenIn(item.service, hide);
   const t3Call = hiddenIn(item.t3Call, hide);
   const refusedFiles = hiddenIn(item.refusedFiles, hide);
   const result =
@@ -305,6 +323,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
     asked === item.asked &&
     askedBot === item.askedBot &&
     askedFiles === item.askedFiles &&
+    service === item.service &&
     t3Call === item.t3Call &&
     refusedFiles === item.refusedFiles
       ? item
@@ -317,6 +336,7 @@ export function shownItem(item: WorkItem, hide: HideFn): WorkItem {
           ...(asked === undefined ? {} : { asked }),
           ...(askedBot === undefined ? {} : { askedBot }),
           ...(askedFiles === undefined ? {} : { askedFiles }),
+          ...(service === undefined ? {} : { service }),
           ...(t3Call === undefined ? {} : { t3Call }),
           ...(refusedFiles === undefined ? {} : { refusedFiles }),
         };

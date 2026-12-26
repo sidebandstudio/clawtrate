@@ -21,6 +21,45 @@ export function searchedText(items: ReadonlyArray<{ str?: string; hasEOL?: boole
   return text.replace(/\s+/g, " ");
 }
 
+/** A place in a page's drawn text: which of its parts, and how far into it. */
+export type DrawnPlace = [part: number, offset: number];
+
+/**
+ * Where a page's matches are in its text as drawn: `parts` are the text layer's strings in order,
+ * a line break as a line break, so they read as `searchedText` read the same page. A match past
+ * the text drawn has no place.
+ */
+export function drawnPlaces(
+  parts: readonly string[],
+  matches: readonly PdfMatch[],
+): Array<{ start: DrawnPlace; end: DrawnPlace } | null> {
+  const drawn = parts.join("");
+  // Where each character of the searched text is in the drawn text: a run of spaces is one.
+  const places: number[] = [];
+  for (const { index, 0: run } of drawn.matchAll(/\s+|\S+/g))
+    if (run.trim() === "") places.push(index);
+    else for (let at = 0; at < run.length; at += 1) places.push(index + at);
+  const starts: number[] = [];
+  let total = 0;
+  for (const part of parts) {
+    starts.push(total);
+    total += part.length;
+  }
+  // The matches come in order, so the part only moves on.
+  let part = 0;
+  const placeOf = (searched: number): DrawnPlace | null => {
+    const offset = places[searched];
+    if (offset === undefined) return null;
+    while (part + 1 < starts.length && starts[part + 1]! <= offset) part += 1;
+    return [part, offset - starts[part]!];
+  };
+  return matches.map(({ from, length }) => {
+    const start = placeOf(from);
+    const last = placeOf(from + length - 1);
+    return start && last && { start, end: [last[0], last[1] + 1] };
+  });
+}
+
 /** Reading one page's searched text: done, or stopped at once. `cut` when its own limit cut it. */
 export type PageRead = {
   done: Promise<{ text: string; cut: boolean }>;
@@ -52,8 +91,8 @@ export type SearchState = {
   leftOut: number[];
 };
 
-/** The query as the search matches it, and as its marks are found: trimmed, any run of spaces one. */
-export const searchedQuery = (query: string): string => query.trim().replace(/\s+/g, " ");
+/** The query as the search matches it: trimmed, any run of spaces one. */
+const searchedQuery = (query: string): string => query.trim().replace(/\s+/g, " ");
 
 /**
  * The search over a PDF's pages. Its pages' folded text is read once per open document, kept
@@ -256,19 +295,23 @@ export function searchNote(state: SearchState | null): string | null {
       : leftOut.length === 1
         ? `Page ${leftOut[0]} is past the text Clawtrate reads of a document, so it isn't searched.`
         : `Pages ${leftOut.join(", ")} are past the text Clawtrate reads of a document, so they aren't searched.`,
-    limitNote(state),
+    ...limitNotes(state),
   ].filter((each): each is string => each !== null);
   return sentences.length > 0 ? sentences.join(" ") : null;
 }
 
-/** The sentence for what Clawtrate's limits leave out of the search, or null. */
-function limitNote(state: SearchState): string | null {
-  if (state.noText) return "This PDF has no text to search.";
-  if (state.covered !== null && state.covered < state.pages)
-    return `The search covers pages 1 to ${state.covered} of ${state.pages}: the rest is past the text Clawtrate reads of a document.`;
-  if (state.pagesCut.length > 0)
-    return state.pagesCut.length === 1
-      ? `The search covers the first part of page ${state.pagesCut[0]}'s text, as much as Clawtrate reads of a page.`
-      : `The search covers the first part of the text of pages ${state.pagesCut.join(", ")}, as much as Clawtrate reads of a page.`;
-  return null;
+/** The sentences for what Clawtrate's limits leave out of the search: the document's, then a page's. */
+function limitNotes(state: SearchState): Array<string | null> {
+  if (state.noText) return ["This PDF has no text to search."];
+  const { covered, pages, pagesCut } = state;
+  return [
+    covered !== null && covered < pages
+      ? `The search covers pages 1 to ${covered} of ${pages}: the rest is past the text Clawtrate reads of a document.`
+      : null,
+    pagesCut.length === 0
+      ? null
+      : pagesCut.length === 1
+        ? `The search covers the first part of page ${pagesCut[0]}'s text, as much as Clawtrate reads of a page.`
+        : `The search covers the first part of the text of pages ${pagesCut.join(", ")}, as much as Clawtrate reads of a page.`,
+  ];
 }

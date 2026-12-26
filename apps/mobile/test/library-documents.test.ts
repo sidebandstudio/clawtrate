@@ -94,7 +94,6 @@ async function draw(...items: ReturnType<typeof handed>[]) {
     send,
     previews: { open, thumbnail: async () => null },
     client: { store: { get: () => state, subscribe: () => () => {} } },
-    session: { computerViewer: () => "viewer-1" },
     redact: (text: string) => text,
     readOn: () => ({ ...stamp, connectedAt: 5 }),
     shareFile: async () => "dismissed",

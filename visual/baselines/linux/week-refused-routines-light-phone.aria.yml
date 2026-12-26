@@ -7,14 +7,7 @@
     - button "Schedule" [pressed]
     - button "Calendar"
     - button "History"
-  - combobox "Bots":
-    - option "All bots" [selected]
-    - option "main"
-    - option "Juniper"
-    - option "Marlow"
-    - option "Otto"
-    - option "Pip"
-    - option "Quartermaster of the Family Calendar and Errands"
+  - 'button "Bots: All bots"': All bots
   - region "Tomorrow":
     - heading "Tomorrow" [level=2]
     - text: Nov 17
@@ -45,6 +38,6 @@
     - button "Use the Weekly tidy-up template":
       - strong: Weekly tidy-up
       - text: Your bot cleans up its memory and skills.
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
   - status
 - status

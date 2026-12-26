@@ -5,6 +5,7 @@
 import {
   approvalHeadline,
   fileName,
+  ownersLines,
   toolUse,
   webAsk,
   type TaskAsking,
@@ -35,13 +36,21 @@ export type NeedsYouRow = {
 /** That computer after the bot's own name, where "the bot" would read as another one. */
 const itsOwn = (on: string): string => (on === BOTS_COMPUTER ? "the computer it runs on" : on);
 
+/** The setting that says whether a bot uses its engine's Mac without asking. */
+const USES_MAC = "uses-mac";
+
+/** Whether the engine's words are about the Mac a bot works on: its request to use it, or that setting. */
+export const aboutItsMac = (of: { action?: { computer?: string }; setting?: string }): boolean =>
+  of.action?.computer === "consent" || of.setting === USES_MAC;
+
 /**
- * A bot's request to use its Mac, as this device reads it. The engine writes "this Mac", or "this
- * PC" on Windows: on a device that isn't the owner's, that is the computer the bots live on, `on`
- * (`allowedOn`).
+ * The engine names the computer after the bot's name. On a paired device use the computer's
+ * name, even when the bot's name itself includes "this Mac" or "this PC".
  */
-export const macAsk = (title: string, on: string | undefined): string =>
-  on === undefined ? title : title.replace(/this (?:Mac|PC)$/u, () => itsOwn(on));
+export const macAsk = (words: string, on: string | undefined): string =>
+  on === undefined
+    ? words
+    : words.replace(/this (?:Mac|PC)(?!.*this (?:Mac|PC))/su, () => itsOwn(on));
 
 /** What allowing an approval does, from what the engine says it asks to do. */
 function allowing(asking: TaskAsking, bot: string, on: string | undefined): string {
@@ -113,23 +122,23 @@ export function needsYouWords(
 ) {
   const { asking, botName } = row;
   const kind = asking.kind === "approval" ? "Approval" : "Question";
-  // The engine's own question to its owner: the question, then what a yes allows.
-  const [question, ...allows] = asking.byOwner ? asking.prompt.split("\n") : [];
+  // The engine's own question: the question, then what a yes allows.
+  const [question, ...allows] = ownersLines(asking, asking.prompt);
   const prompt = asking.stopAsking
     ? stopAskingTitle(botName)
     : asking.action?.macControl
       ? macControlTitle(botName, on === undefined ? here : itsOwn(on))
       : oneLine(question ?? asksWords(asking, settled));
-  const asked = asking.action?.computer === "consent" ? macAsk(prompt, on) : prompt;
+  const asked = aboutItsMac(asking) ? macAsk(prompt, on) : prompt;
   const decision = asked || (asking.kind === "approval" ? "Allow this?" : "");
   const change = row.service
     ? serviceChange(row.service, botName)
     : asking.kind !== "approval"
       ? `Your answer lets ${botName} go on.`
-      : allows.length > 0
-        ? oneLine(allows.join(" "))
-        : asking.ownerOnly && on !== undefined
-          ? `${botName} waits until you allow it on ${on}.`
+      : asking.ownerOnly && on !== undefined
+        ? `${botName} waits until you allow it on ${on}.`
+        : allows.length > 0
+          ? oneLine(allows.join(" "))
           : allowing(asking, botName, on);
   const from = `${botName} · ${row.taskTitle}`;
   return {

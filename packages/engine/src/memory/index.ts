@@ -5,7 +5,7 @@
 // whenever the engine looks: as a turn starts and ends, as a tool or the app writes, and as the app
 // lists them. A change seen at a turn's end is that turn's.
 import { createHash, randomBytes } from "node:crypto";
-import { lstatSync, mkdirSync, readdirSync } from "node:fs";
+import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import {
   addMemoryItem,
@@ -25,6 +25,7 @@ import {
   writeBotFile,
 } from "../bots/index.ts";
 import {
+  asMessage,
   BotError,
   codeOf,
   hashText,
@@ -34,6 +35,7 @@ import {
   writeFile,
 } from "../bots/files.ts";
 import type { EngineRecord } from "../record.ts";
+import { botGetsProfile, turnGetsProfile } from "../turns/speaker.ts";
 import {
   BOT_FILE_MAX_BYTES,
   type MemoryChange,
@@ -59,6 +61,8 @@ export interface MemoryPlace {
    * change of something there is refused saying so, not as one that is gone.
    */
   readonly shutProfile?: string;
+  /** Why a chat's notes aren't changed for whoever asks, by its task; undefined where they are. */
+  readonly cantNote?: (taskId: string) => string | undefined;
   /** Runs each write of a memory file, `file` in `scope`: the bot's own, from its session's call. */
   saving?(file: string, scope: MemoryScope, save: () => void): void;
 }
@@ -122,6 +126,35 @@ function memoryFileAt(path: string): MemoryFile | undefined {
   const bot = BOT_FILES.find((file) => file.path === path);
   if (bot !== undefined) return bot;
   const taskId = /^memory\/tasks\/(.+)\.md$/.exec(path)?.[1];
+  return taskId === undefined ? undefined : notesOf(taskId);
+}
+
+/** Whether both paths lead to one file now. */
+function isSameFile(a: string, b: string): boolean {
+  try {
+    const [one, other] = [a, b].map((path) =>
+      statSync(path, { bigint: true, throwIfNoEntry: false }),
+    );
+    return one !== undefined && one.dev === other?.dev && one.ino === other.ino;
+  } catch {
+    // No path a file can have.
+    return false;
+  }
+}
+
+/** The chat's notes a path in a bot's folder leads to, which only who may change the chat changes. */
+function chatNotesAt(place: MemoryPlace, botId: string, path: string): MemoryFile | undefined {
+  // A task's id has small letters only.
+  const plain = path.normalize("NFKC").toLowerCase().toUpperCase().toLowerCase();
+  if (!plain.startsWith("memory/")) return undefined;
+  const folder = join(place.botsRoot, botId);
+  const notes = join(folder, "memory", "tasks");
+  const named = lstatSync(notes, { throwIfNoEntry: false })?.isDirectory()
+    ? readdirSync(notes)
+    : [];
+  const found = named.find((name) => isSameFile(join(folder, path), join(notes, name)));
+  const at = found === undefined ? plain : `memory/tasks/${found.toLowerCase()}`;
+  const taskId = /^memory\/tasks\/(.+)\.md$/.exec(at)?.[1];
   return taskId === undefined ? undefined : notesOf(taskId);
 }
 
@@ -196,6 +229,12 @@ function look(
   return found;
 }
 
+/** Refuses a change of the notes of a chat that isn't theirs who asks (`cantNote`). */
+function heldNotes(place: MemoryPlace, { taskId }: MemoryFile): void {
+  const why = taskId === undefined ? undefined : place.cantNote?.(taskId);
+  if (why !== undefined) throw new BotError("invalid", asMessage(why));
+}
+
 /**
  * Changes one file as `source`, from its text as looked at now: `edit` gives the new text, or
  * undefined to leave it. Refused, with nothing written, when the file changed meanwhile.
@@ -211,6 +250,7 @@ function change(
   const before = look(place, botId, file);
   const next = edit(before.text);
   if (next === undefined || next === before.text) return;
+  heldNotes(place, file);
   const save = () => write(place, botId, file, next, before.hash);
   if (place.saving === undefined) save();
   else place.saving(file.path, file.scope, save);
@@ -1182,6 +1222,64 @@ function differsOf(entry: Replaced): MemoryChange["differs"] {
 }
 
 /**
+ * What the bot's next turn is given of each of its memory files, as items, by scope and file. In the
+ * task `taskId` that is what the resolver gives a turn there; without one, a turn in a chat of who
+ * asks. The profile counts only in a turn that is given it, and never for one it is shut from
+ * (`place`). Undefined when the bot's folder can't be read: then
+ * no turn starts.
+ */
+function givenNext(
+  place: MemoryPlace,
+  botId: string,
+  taskId: string | undefined,
+): Map<string, string[]> | undefined {
+  const { botsRoot, profile, record } = place;
+  const gets = record.view((state) =>
+    taskId === undefined ? botGetsProfile(state, botId) : turnGetsProfile(state, botId, taskId),
+  );
+  try {
+    const parts = turnParts(botsRoot, botId, {
+      ...(taskId === undefined ? {} : { taskId }),
+      ...(gets && profile !== undefined ? { profile } : {}),
+    });
+    return new Map(
+      parts.flatMap(({ kind, scope, file, text }) =>
+        kind === "memory"
+          ? // Its first line is the engine's own, over the file's text.
+            [
+              [
+                `${scope} ${file}`,
+                memoryItems(text.slice(text.indexOf("\n\n") + 2)).map((item) => item.text),
+              ] as const,
+            ]
+          : [],
+      ),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+const isGiven = (given: Map<string, string[]>, file: MemoryFile, text: string): boolean =>
+  given.get(`${file.scope} ${file.path}`)?.some((each) => oneLine(each) === oneLine(text)) === true;
+
+/** Whether the size limit leaves the item `text`, kept in `scope`, out of the task's next turn. */
+export function isLeftOut(
+  place: MemoryPlace,
+  botId: string,
+  taskId: string,
+  scope: MemoryScope,
+  text: string,
+): boolean {
+  const gets = place.record.view((state) => turnGetsProfile(state, botId, taskId));
+  // A turn that isn't given the profile at all has nothing of it cut.
+  if (scope === "personal" && !gets) return false;
+  const given = givenNext(place, botId, taskId);
+  const files = scope === "bot" ? BOT_FILES : [fileFor(scope, taskId)];
+  return given !== undefined && !files.some((file) => isGiven(given, file, text));
+}
+
+/**
  * The replacement a bot made that `ref` names: what the item was and who saved that, what the bot
  * replaced it with, where that stands now (`standing`) and what the item reads, whether the next
  * turn of the task the bot replaced it in gets that, and, when it kept the item's words, what it
@@ -1203,27 +1301,10 @@ export function memoryChange(place: MemoryPlace, botId: string, ref: ChangeRef):
       // A file that cannot be read holds nothing that is known.
     }
   }
-  const usesProfile = place.record.view((state) => state.bot(botId)?.usesProfile === true);
   const taskId = entry.by.by === "bot" ? entry.by.taskId : undefined;
-  let reaches = false;
-  if (current !== null && (file.scope !== "personal" || usesProfile)) {
-    // As the turn builds it: an item the size limit leaves out does not reach it.
-    const wanted = oneLine(current);
-    try {
-      reaches = turnParts(place.botsRoot, botId, {
-        ...(taskId === undefined ? {} : { taskId }),
-        ...(usesProfile && place.profile !== undefined ? { profile: place.profile } : {}),
-      }).some(
-        (part) =>
-          part.kind === "memory" &&
-          part.scope === file.scope &&
-          part.file === file.path &&
-          memoryItems(part.text).some((each) => oneLine(each.text) === wanted),
-      );
-    } catch {
-      // Its folder is gone: no turn of it starts.
-    }
-  }
+  // With its folder gone, no turn of it starts.
+  const given = current === null ? undefined : givenNext(place, botId, taskId);
+  const reaches = current !== null && given !== undefined && isGiven(given, file, current);
   const differs = differsOf(entry);
   return {
     scope: file.scope,
@@ -1291,12 +1372,14 @@ export function listMemory(
     }
     const { text, time } = found;
     const kept = place.record.memoryRows().kept(key);
+    const shut = file.taskId !== undefined && place.cantNote?.(file.taskId) !== undefined;
     return memoryItems(text).map((item): MemoryEntry => {
       const known = kept.get(item.text);
       return {
         id: itemId(key, item.text),
         scope: file.scope,
         ...(file.taskId === undefined ? {} : { taskId: file.taskId }),
+        ...(shut && { cantChange: true as const }),
         file: file.path,
         text: item.text,
         source: known?.source ?? { by: "earlier" },
@@ -1305,6 +1388,34 @@ export function listMemory(
     });
   });
   return { items, unread };
+}
+
+/**
+ * `listMemory`, with `leftOut` on each item the size limit cuts or leaves out of the bot's next
+ * turn: one in a conversation's notes, of its next turn there.
+ */
+export function listGiven(place: MemoryPlace, botId: string): ReturnType<typeof listMemory> {
+  const { items, unread } = listMemory(place, botId);
+  const getsProfile = place.record.view((state) => botGetsProfile(state, botId));
+  const turns = new Map<string | undefined, ReturnType<typeof givenNext>>();
+  const givenIn = (taskId: string | undefined) => {
+    if (!turns.has(taskId)) turns.set(taskId, givenNext(place, botId, taskId));
+    return turns.get(taskId);
+  };
+  const places = new Map<string, number>();
+  return {
+    items: items.map((item) => {
+      const file = `${item.scope} ${item.file}`;
+      const at = places.get(file) ?? 0;
+      places.set(file, at + 1);
+      if (item.scope === "personal" && !getsProfile) return item;
+      const given = givenIn(item.taskId);
+      return given === undefined || given.get(file)?.[at] === item.text
+        ? item
+        : { ...item, leftOut: true as const };
+    }),
+    unread,
+  };
 }
 
 /**
@@ -1442,14 +1553,18 @@ export function writtenByPerson<T>(
   at: number,
   write: () => T,
 ): T {
-  const file = memoryFileAt(path);
+  const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
   if (file === undefined) return write();
+  heldNotes(place, file);
   try {
     look(place, botId, file);
   } catch {
     // The write says why, if it fails too.
   }
   const written = write();
+  const folder = join(place.botsRoot, botId);
+  if (path !== file.path && !isSameFile(join(folder, path), join(folder, file.path)))
+    return written;
   place.record.memoryRows().seen(keyOf(botId, file), text, at, { source: PERSON, at });
   return written;
 }

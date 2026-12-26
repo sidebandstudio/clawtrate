@@ -8,8 +8,11 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
+  randomBytes,
+  randomUUID,
   X509Certificate,
 } from "node:crypto";
+import { once } from "node:events";
 import {
   chmodSync,
   copyFileSync,
@@ -24,7 +27,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { connect as connectTcp, createServer, type Socket } from "node:net";
+import { connect as connectTcp, createServer, Server, type Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { createSecureContext, type TLSSocket } from "node:tls";
 import { join } from "node:path";
@@ -39,8 +42,10 @@ import {
   startEngine,
   type Engine,
 } from "../src/index.ts";
+import { MAX_LIVE_CODES } from "../src/devices/devices.ts";
 import { isPrivateIpv4, LAN_ADDRESS_LOOK_MS, privateAddresses } from "../src/lan/addresses.ts";
 import { BONJOUR_TYPE, type Bonjour, type BonjourService } from "../src/lan/bonjour.ts";
+import { LAN_NAME_LOOK_MS } from "../src/lan/name.ts";
 import { KEY_GONE, KEY_UNREADABLE } from "../src/key-words.ts";
 import {
   certificateOf,
@@ -64,6 +69,7 @@ import {
   MAX_LAN_CONNECTIONS,
   type LanSetUp,
 } from "../src/lan/lan.ts";
+import { EngineRecord, openRecord } from "../src/record.ts";
 import type { ShellLan } from "../src/wire/frames.ts";
 import { keyConnect } from "./key-session.ts";
 import {
@@ -126,14 +132,19 @@ async function engineIn(
     addresses?: () => string[];
     platform?: NodeJS.Platform;
     firstPort?: number;
-    bonjour?: Stand;
+    /** `null`: none is given, as in every launch. */
+    bonjour?: Stand | null;
+    /** The computer's own name there; none by default, and never this computer's. */
+    localName?: () => string | undefined | Promise<string | undefined>;
   } = {},
 ): Promise<Started> {
   const stand = options.bonjour ?? standInBonjour();
+  const given = options.bonjour === null ? {} : { bonjour: stand.bonjour };
   const lines: string[] = [];
   const lan: LanSetUp = {
-    bonjour: stand.bonjour,
+    ...given,
     addresses: options.addresses ?? (() => ["127.0.0.1"]),
+    localName: async () => options.localName?.(),
     bindHost: "127.0.0.1",
     // Never the default, which a person's own engine may hold.
     firstPort: options.firstPort ?? (await freePort()),
@@ -338,6 +349,39 @@ describe("the engine's own key", () => {
     }
   });
 
+  it("#5752: every ask reads a key that couldn't be read once more, with no restart, and none makes, moves or replaces it", async () => {
+    const home = join(tempDir("lan-"), "home");
+    const first = await engineIn(home);
+    const { pin } = await turnOn(first.me);
+    await first.engine.close();
+    const folder = join(home, LAN_FOLDER);
+    const path = join(folder, LAN_KEY_FILE);
+    const key = readFileSync(path);
+    const asks: [string, Frame][] = [
+      ["lan.on", {}],
+      ["device.code.create", { lan: true }],
+      ["device.code.create", { host: "mac.example.com" }],
+    ];
+    for (const [call, payload] of asks) {
+      writeFileSync(path, "not a key");
+      const { engine, me } = await engineIn(home);
+      const files = readdirSync(folder).sort();
+      for (const _ of [1, 2])
+        expect(await ask(me, call, payload)).toEqual({ refused: KEY_UNREADABLE });
+      expect(readFileSync(path, "utf8")).toBe("not a key");
+      expect(readdirSync(folder).sort()).toEqual(files);
+      // It can be read again: the next ask finds it, and it is the one devices check.
+      writeFileSync(path, key);
+      // A code for the local network needs its listener first, which the app turns on by the same press.
+      if (payload.lan === true) await turnOn(me);
+      expect(await ask(me, call, payload)).toHaveProperty("value");
+      expect(readFileSync(path)).toEqual(key);
+      expect((await turnOn(me)).pin).toBe(pin);
+      expect(readdirSync(folder).sort()).toEqual(files);
+      await engine.close();
+    }
+  });
+
   it("#4530: a key that is gone is said at a start, and a new one is made only once a person asks for it", async () => {
     const home = join(tempDir("lan-"), "home");
     const first = await engineIn(home);
@@ -363,7 +407,7 @@ describe("the engine's own key", () => {
     expect(await ask(me, "lan.on")).toEqual({ refused: KEY_GONE });
     expect(existsSync(path)).toBe(false);
     // The local network was left on: it listens again as soon as there is a key.
-    expect(await ask(me, "key.renew")).toEqual({ value: { key: expect.any(String) } });
+    expect(await ask(me, "key.renew")).toEqual({ value: { key: expect.any(String), made: true } });
     expect(await shellLan(me)).toMatchObject({ on: true, listening: true });
     const again = await turnOn(me);
     expect(again.port).toBe(on.port);
@@ -661,6 +705,61 @@ describe("the listener on the local network", () => {
     expect(welcome).not.toHaveProperty("lan");
   });
 
+  it("#5351: tells a device on the local network the computer's own name there, lets it in by it, and follows a rename", async () => {
+    let name: string | undefined = "studio-2.local";
+    let fails = false;
+    const asked = Promise.withResolvers<void>();
+    const read = Promise.withResolvers<void>();
+    const firstPort = await freePort();
+    const { engine, me, clock } = await engineIn(join(tempDir("lan-"), "home"), {
+      firstPort,
+      localName: async () => {
+        asked.resolve();
+        await read.promise;
+        if (fails) throw new Error("timed out");
+        return name;
+      },
+    });
+    // It listens only once the name was read, so the first device is told it too.
+    const turning = turnOn(me);
+    await asked.promise;
+    await expect(once(connectTcp(firstPort, "127.0.0.1"), "connect")).rejects.toThrow(
+      "ECONNREFUSED",
+    );
+    read.resolve();
+    const on = await turning;
+    const pairAt = async (host: string) => {
+      const code = codeOf(await ask(me, "device.code.create", { lan: true }));
+      const device = await lanConnect(on.port, on.pin, { host: `${host}:${on.port}` });
+      device.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "Phone" } });
+      const welcome = await device.next();
+      return welcome.lan;
+    };
+    const told = { port: on.port, pin: on.pin, addresses: ["127.0.0.1"] };
+    expect(await pairAt("127.0.0.1")).toEqual({ ...told, name });
+    expect(await pairAt("Studio-2.local")).toEqual({ ...told, name });
+
+    // Renamed, the next device is told the new one, and the old one no longer lets it in.
+    name = "attic.local";
+    clock.advance(LAN_NAME_LOOK_MS);
+    expect(await pairAt("127.0.0.1")).toEqual({ ...told, name });
+    expect(await pairAt("attic.local")).toEqual({ ...told, name });
+    await expect(pairAt("studio-2.local")).rejects.toThrow("403");
+
+    // It can't be read for once: the last one stands.
+    fails = true;
+    clock.advance(LAN_NAME_LOOK_MS);
+    expect(await pairAt("attic.local")).toEqual({ ...told, name });
+    fails = false;
+
+    // None: nothing is said of it, and the addresses stand.
+    name = undefined;
+    clock.advance(LAN_NAME_LOOK_MS);
+    expect(await pairAt("127.0.0.1")).toEqual(told);
+    await expect(pairAt("attic.local")).rejects.toThrow("403");
+    await engine.close();
+  });
+
   it("follows the addresses as they change", async () => {
     let addresses = ["127.0.0.1"];
     const clock = manualClock();
@@ -721,6 +820,24 @@ describe("Bonjour", () => {
     await engine.close();
     expect(stand.published[2]!.ended).toBe(true);
     expect(stand.closed).toBe(true);
+  });
+
+  it("#5346: an engine started as every launch starts it is published nowhere, and answers at its addresses alone", async () => {
+    const lans = ["../src/bin.ts", "../../../apps/desktop/src/engine/utility.ts"].map((file) =>
+      readFileSync(join(import.meta.dirname, file), "utf8"),
+    );
+    for (const source of lans) expect(source).toContain("): LanSetUp => ({ platform });");
+
+    const home = join(tempDir("lan-"), "home");
+    const { engine, me, lines } = await engineIn(home, { bonjour: null });
+    const on = await turnOn(me);
+    expect(await shellLan(me)).toMatchObject({ on: true, listening: true, port: on.port });
+    const code = await ask(me, "device.code.create", { lan: true });
+    expect(code).toMatchObject({ value: { host: `127.0.0.1:${on.port}` } });
+    expect(await ask(me, "lan.off")).toEqual({ value: { on: false } });
+    await turnOn(me);
+    await engine.close();
+    expect(lines.filter((line) => /bonjour/i.test(line))).toEqual([]);
   });
 });
 
@@ -1087,5 +1204,437 @@ describe("the engine the app starts", () => {
     expect(String(stdout.read())).toBe(
       `${JSON.stringify({ port: running.engine.port, engineId: running.engine.engineId })}\n`,
     );
+  });
+});
+
+/** How often `port` was opened from now on; each waits for `letGo` once `hold` was called. */
+function opens(port: number) {
+  const listen = Server.prototype.listen as (this: Server, ...args: unknown[]) => Server;
+  let gate: Promise<void> | undefined;
+  let letGo = () => {};
+  const seen = { count: 0, hold: () => void (gate = new Promise((go) => (letGo = go))) };
+  const spy = vi.spyOn(Server.prototype, "listen").mockImplementation(function (
+    this: Server,
+    ...args: unknown[]
+  ) {
+    if (args[0] !== port) return listen.apply(this, args);
+    seen.count += 1;
+    if (gate === undefined) return listen.apply(this, args);
+    void gate.then(() => listen.apply(this, args));
+    return this;
+  });
+  onTestFinished(() => {
+    letGo();
+    spy.mockRestore();
+  });
+  return Object.assign(seen, { letGo: () => letGo() });
+}
+
+describe("#5146: a phone's code while another program holds the kept port", () => {
+  const NONE = "No phone can reach this computer yet.";
+  const PHONE = { phone: true };
+
+  /** A device paired at the engine's own address, or by `host`, that says whether it runs `here`. */
+  async function app({ engine, me }: Started, here?: boolean, host?: string): Promise<Peer> {
+    const code = codeOf(await ask(me, "device.code.create", { host: host ?? null }));
+    const peer = await connect(engine.port, host === undefined ? {} : { host });
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "App" } });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+    if (here !== undefined) await ask(peer, "device.here", { here });
+    return peer;
+  }
+
+  /** Asks for a phone's code and returns once the engine has the ask, with its answer to come. */
+  async function asking(peer: Peer) {
+    const id = `asking-${++ids}`;
+    peer.send({ t: "call", id, kind: "device.code.create", payload: PHONE });
+    peer.send({ t: "ping" });
+    while ((await peer.next()).t !== "pong");
+    return async () => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer" && frame.id === id)
+          return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+      }
+    };
+  }
+
+  it("#5146: an app on this computer is told the port in the answer alone, and gets its code at the next ask once it is free", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    expect(await shellLan(mac)).toEqual({ on: true, listening: false });
+    expect(await ask(mac, "device.code.create", PHONE)).toEqual({
+      refused: lanPortTaken(on.port),
+    });
+    // Nothing the engine shows by itself names it, before the ask or after.
+    mac.send({ t: "unfollow", stream: "shell" });
+    expect(await shellLan(mac)).toEqual({ on: true, listening: false });
+    const told = mac.texts.filter((text) => text.includes(String(on.port)));
+    expect(told.map((text) => (JSON.parse(text) as Frame).t)).toEqual(["answer"]);
+    await free();
+    expect(await ask(mac, "device.code.create", PHONE)).toMatchObject({
+      value: { host: `127.0.0.1:${on.port}`, pin: on.pin },
+    });
+  });
+
+  it("#5146: an app on another computer, and one on this computer that may not make codes, are answered as before, and the port is not tried", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const record = openRecord(join(home, "record.sqlite"));
+    const token = randomBytes(32).toString("base64url");
+    record.deviceRows().insert({
+      id: randomUUID(),
+      name: "Reader",
+      scopes: ["read", "operate"],
+      tokenHash: createHash("sha256").update(token).digest("hex"),
+      host: null,
+      createdAt: 0,
+      lastSeenAt: 0,
+      claimed: true,
+      pushAddress: null,
+      pushChoices: null,
+      pushKey: null,
+    });
+    record.close();
+    const started = await engineIn(home);
+    const forwarded = await app(started, false);
+    const unsaid = await app(started);
+    const host = "engine.example.net";
+    const far = await app(started, false, host);
+    const reader = await connect(started.engine.port);
+    reader.send({ t: "hello", protocol: ENGINE_PROTOCOL, credential: token });
+    expect(await reader.next()).toMatchObject({ t: "welcome" });
+    await ask(reader, "device.here", { here: true });
+    await free();
+    const opened = opens(on.port);
+    for (const peer of [forwarded, unsaid, started.me])
+      expect(await ask(peer, "device.code.create", PHONE)).toEqual({ refused: NONE });
+    expect(await ask(far, "device.code.create", PHONE)).toMatchObject({ value: { host } });
+    const refused = await ask(reader, "device.code.create", PHONE);
+    expect(refused).toHaveProperty("refused");
+    expect(JSON.stringify(refused)).not.toContain(String(on.port));
+    expect(opened.count).toBe(0);
+    expect(await shellLan(started.me)).toMatchObject({ listening: false, reason: "port-taken" });
+  });
+
+  it("#5146: two asks at once, and one during the engine's own try, open the port once", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    const other = await app(started, true);
+    const opened = opens(on.port);
+    opened.hold();
+    const answers = [await asking(mac), await asking(other)];
+    await vi.waitFor(() => expect(opened.count).toBe(1));
+    opened.letGo();
+    for (const answer of answers)
+      expect(await answer()).toEqual({ refused: lanPortTaken(on.port) });
+    expect(opened.count).toBe(1);
+
+    await free();
+    opened.hold();
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await vi.waitFor(() => expect(opened.count).toBe(2));
+    const answer = await asking(mac);
+    opened.letGo();
+    expect(await answer()).toMatchObject({ value: { host: `127.0.0.1:${on.port}` } });
+    expect(opened.count).toBe(2);
+  });
+
+  it("#5146: after an ask the engine goes on trying the port by itself", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    expect(await ask(mac, "device.code.create", PHONE)).toHaveProperty("refused");
+    await free();
+    await shellLan(started.me);
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(started.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
+  });
+
+  it("#5146: a try that fails, by the timer or an ask, leaves the engine running and is made again later", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    const lanKept = vi.spyOn(EngineRecord.prototype, "lanKept");
+    onTestFinished(() => lanKept.mockRestore());
+    const failsOnce = () =>
+      lanKept.mockImplementationOnce(() => {
+        throw new Error("The record can't be read");
+      });
+    const failed = () => lanKept.mock.results.filter(({ type }) => type === "throw").length;
+
+    failsOnce();
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await vi.waitFor(() => expect(failed()).toBe(1));
+    expect(await shellLan(started.me)).toMatchObject({ listening: false, reason: "port-taken" });
+
+    failsOnce();
+    expect(await ask(mac, "device.code.create", PHONE)).toEqual({ refused: NONE });
+    expect(failed()).toBe(2);
+    expect(await ask(mac, "device.code.create", PHONE)).toEqual({
+      refused: lanPortTaken(on.port),
+    });
+
+    failsOnce();
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await vi.waitFor(() => expect(failed()).toBe(3));
+    await free();
+    await shellLan(started.me);
+    started.clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(started.me, (lan) => lan.listening)).toMatchObject({ port: on.port });
+  });
+
+  it("#5146: sharing turned off while the port is tried stays off, and no code is made", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    await free();
+    const opened = opens(on.port);
+    opened.hold();
+    await asking(mac);
+    expect(await ask(started.me, "sharing.off")).toEqual({ value: null });
+    opened.letGo();
+    // In turn after the late ask, which would have turned sharing on again with a code.
+    await ask(started.me, "lan.on");
+    started.me.send({ t: "follow", stream: "shell" });
+    for (;;) {
+      const frame = await started.me.next();
+      if (frame.t !== "shell") continue;
+      expect(frame.sharing).toEqual({ on: false, devices: 0 });
+      break;
+    }
+  });
+
+  it("#5146: the local network turned off while the port is tried stays off, and no code is made", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    await free();
+    const opened = opens(on.port);
+    opened.hold();
+    const answer = await asking(mac);
+    await ask(started.me, "lan.off");
+    opened.letGo();
+    expect(await answer()).toEqual({ refused: NONE });
+    expect(await shellLan(started.me)).toMatchObject({ on: false, listening: false });
+  });
+
+  it("#5146: an app removed while the port is tried gets no code, and none is made", async () => {
+    const { home, on, free } = await keptAndHeld();
+    const started = await engineIn(home);
+    const mac = await app(started, true);
+    const { device } = JSON.parse(mac.texts[0]!) as { device: { id: string } };
+    await free();
+    const opened = opens(on.port);
+    opened.hold();
+    await asking(mac);
+    await shellLan(started.me);
+    await ask(started.me, "device.revoke", { deviceId: device.id });
+    // As many codes as may be alive: one more would push out the oldest.
+    const codes: string[] = [];
+    for (let at = 0; at < MAX_LIVE_CODES; at += 1)
+      codes.push(codeOf(await ask(started.me, "device.code.create", { host: null })));
+    opened.letGo();
+    await lanUntil(started.me, (lan) => lan.listening);
+    // The late ask is over by the time the engine answers another.
+    await ask(started.me, "lan.on");
+    const peer = await connect(started.engine.port);
+    peer.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code: codes[0], name: "Phone" } });
+    expect(await peer.next()).toMatchObject({ t: "welcome" });
+  });
+});
+
+describe("#5995: why the local network left on doesn't listen, as it is now", () => {
+  /**
+   * An engine started with its local network on and its key unreadable, another program on its
+   * port. `back` puts the key back, and `asItWas` says that the key's folder holds what it did.
+   */
+  async function unreadable() {
+    const { home, on, free } = await keptAndHeld();
+    const folder = join(home, LAN_FOLDER);
+    const path = join(folder, LAN_KEY_FILE);
+    const key = readFileSync(path);
+    const files = readdirSync(folder).sort();
+    writeFileSync(path, "not a key");
+    const started = await engineIn(home);
+    expect(await shellLan(started.me)).toMatchObject({ on: true, reason: "key-unreadable" });
+    return {
+      ...started,
+      on,
+      free,
+      path,
+      back: () => writeFileSync(path, key),
+      asItWas() {
+        expect(readFileSync(path)).toEqual(key);
+        expect(readdirSync(folder).sort()).toEqual(files);
+      },
+    };
+  }
+  /** Asks and returns once the engine has the ask, with its answer to come. */
+  async function sent(peer: Peer, kind: string, payload: Frame = {}) {
+    const id = `sent-${++ids}`;
+    peer.send({ t: "call", id, kind, payload });
+    peer.send({ t: "ping" });
+    while ((await peer.next()).t !== "pong");
+    return async () => {
+      for (;;) {
+        const frame = await peer.next();
+        if (frame.t === "answer" && frame.id === id)
+          return frame.ok === true ? { value: frame.value } : { refused: frame.reason };
+      }
+    };
+  }
+  /** What the shell says now, to somebody who starts to follow it. */
+  const now = async ({ engine }: Started) => shellLan(await owner(engine.port));
+  const TYPED = { host: "mac.example.com" };
+
+  it("#5995: a turn on that is refused says why now, and a port taken by then is tried again by itself", async () => {
+    const its = await unreadable();
+    const { me, on, free, clock } = its;
+    its.back();
+    expect(await ask(me, "lan.on")).toEqual({ refused: lanPortTaken(on.port) });
+    expect(await now(its)).toEqual({
+      on: true,
+      listening: false,
+      port: on.port,
+      addresses: [],
+      reason: "port-taken",
+    });
+    await free();
+    clock.advance(LAN_ADDRESS_LOOK_MS);
+    expect(await lanUntil(me, (lan) => lan.listening)).toMatchObject({ port: on.port });
+    expect(await turnOn(me)).toEqual(on);
+    its.asItWas();
+  });
+
+  it("#5995: a key that is gone by then is said to be gone, and while it is off no reason is said", async () => {
+    const its = await unreadable();
+    rmSync(its.path);
+    expect(await ask(its.me, "lan.on")).toEqual({ refused: KEY_GONE });
+    expect(await now(its)).toMatchObject({ on: true, reason: "no-certificate" });
+    expect(existsSync(its.path)).toBe(false);
+    await ask(its.me, "lan.off");
+    expect(await ask(its.me, "lan.on")).toEqual({ refused: KEY_GONE });
+    expect(await now(its)).toEqual({
+      on: false,
+      listening: false,
+      port: its.on.port,
+      addresses: [],
+    });
+  });
+
+  it("#5995: a code for another way in that reads the key has the local network listen too, or say what stops it now", async () => {
+    const its = await unreadable();
+    const { me, on, free, clock } = its;
+    expect(await ask(me, "device.code.create", TYPED)).toEqual({ refused: KEY_UNREADABLE });
+    expect(await now(its)).toMatchObject({ reason: "key-unreadable" });
+    its.back();
+    expect(await ask(me, "device.code.create", TYPED)).toHaveProperty("value.key", on.pin);
+    await lanUntil(me, (lan) => lan.reason === "port-taken");
+    await free();
+    clock.advance(LAN_ADDRESS_LOOK_MS);
+    await lanUntil(me, (lan) => lan.listening);
+    await its.engine.close();
+    its.asItWas();
+
+    const other = await unreadable();
+    await other.free();
+    other.back();
+    expect(await ask(other.me, "device.code.create", TYPED)).toHaveProperty("value");
+    expect(await lanUntil(other.me, (lan) => lan.listening)).toMatchObject({ port: other.on.port });
+    expect(await turnOn(other.me)).toEqual(other.on);
+    other.asItWas();
+  });
+
+  it("#5995: a turn on that reads the key tries the port once", async () => {
+    const its = await unreadable();
+    const opened = opens(its.on.port);
+    its.back();
+    expect(await ask(its.me, "lan.on")).toEqual({ refused: lanPortTaken(its.on.port) });
+    // In turn after anything that turn on may have started.
+    expect(await ask(its.me, "lan.on", { port: 1 })).toHaveProperty("refused");
+    expect(opened.count).toBe(1);
+  });
+
+  it("#5995: a turn on asked for while the port is tried for its key opens it once", async () => {
+    const its = await unreadable();
+    await its.free();
+    its.back();
+    const opened = opens(its.on.port);
+    opened.hold();
+    expect(await ask(its.me, "device.code.create", TYPED)).toHaveProperty("value");
+    await vi.waitFor(() => expect(opened.count).toBe(1));
+    const turned = await sent(await owner(its.engine.port), "lan.on");
+    opened.letGo();
+    expect(await turned()).toEqual({ value: its.on });
+    expect(opened.count).toBe(1);
+  });
+
+  it("#5995: another port that is taken says nothing of the one it keeps, which is tried by itself", async () => {
+    const its = await unreadable();
+    await its.free();
+    its.back();
+    const { port, free } = await heldAfter(async () => ({ port: await freePort() }));
+    expect(await ask(its.me, "lan.on", { port })).toEqual({ refused: lanPortTaken(port) });
+    expect(await lanUntil(its.me, (lan) => lan.listening)).toMatchObject({ port: its.on.port });
+    await free();
+  });
+
+  it.each(["lan.off", "sharing.off"])(
+    "#5995: turned off by %s while the try for its key runs, it stays off",
+    async (kind) => {
+      const its = await unreadable();
+      await its.free();
+      its.back();
+      const opened = opens(its.on.port);
+      opened.hold();
+      await ask(its.me, "device.code.create", TYPED);
+      await vi.waitFor(() => expect(opened.count).toBe(1));
+      await ask(its.me, kind);
+      opened.letGo();
+      // In turn after the try.
+      await ask(its.me, "lan.on", { port: 1 });
+      its.clock.advance(LAN_ADDRESS_LOOK_MS);
+      expect(await now(its)).toMatchObject({ on: false, listening: false });
+      expect(await now(its)).not.toHaveProperty("reason");
+      expect(opened.count).toBe(1);
+    },
+  );
+
+  it("#5995: turned off while a turn on that is refused runs, it stays off and no port is tried again", async () => {
+    const its = await unreadable();
+    its.back();
+    const opened = opens(its.on.port);
+    opened.hold();
+    const answer = await sent(its.me, "lan.on");
+    await vi.waitFor(() => expect(opened.count).toBe(1));
+    await ask(await owner(its.engine.port), "lan.off");
+    opened.letGo();
+    expect(await answer()).toHaveProperty("refused");
+    await its.free();
+    its.clock.advance(LAN_ADDRESS_LOOK_MS);
+    await ask(its.me, "lan.on", { port: 1 });
+    expect(await now(its)).toEqual({
+      on: false,
+      listening: false,
+      port: its.on.port,
+      addresses: [],
+    });
+    expect(opened.count).toBe(1);
+  });
+
+  it("#5995: an app here that asks for a phone's code while the port is tried for its key gets that code", async () => {
+    const its = await unreadable();
+    const code = codeOf(await ask(its.me, "device.code.create", { host: null }));
+    const app = await connect(its.engine.port);
+    app.send({ t: "hello", protocol: ENGINE_PROTOCOL, pair: { code, name: "App" } });
+    expect(await app.next()).toMatchObject({ t: "welcome" });
+    await ask(app, "device.here", { here: true });
+    await its.free();
+    its.back();
+    expect(await ask(app, "device.code.create", { phone: true })).toMatchObject({
+      value: { host: `127.0.0.1:${its.on.port}`, pin: its.on.pin },
+    });
   });
 });

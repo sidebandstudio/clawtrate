@@ -2,12 +2,14 @@
 // grouped list of the engine's items in the Mac's groups (`memoryGroups`), each with its source
 // line. Tap or swipe to edit an item, swipe to forget it, with no confirmation but with Undo where it
 // was, and add one to About you or the bot's own group. Edits and additions are the person's, in a system prompt.
+// Last, the notes the bot wrote for itself, each opened to read.
 
-import type { MemoryEntry, MemoryScope } from "@clawtrate/core";
+import type { MemoryEntry, MemoryFile, MemoryScope } from "@clawtrate/core";
 import {
   Button as UIButton,
   HStack,
   Host,
+  Image as UIImage,
   List,
   Section,
   Spacer,
@@ -16,6 +18,7 @@ import {
   VStack,
 } from "@expo/ui/swift-ui";
 import {
+  accessibilityHidden,
   accessibilityLabel,
   background,
   buttonStyle,
@@ -41,6 +44,11 @@ import {
   forgotLine,
   memoryGroups,
   memorySourceLine,
+  noteName,
+  NOTES,
+  notesLine,
+  noteTime,
+  ownNotes,
   profileOffLine,
   remembersGroup,
   THIS_CONVERSATION,
@@ -107,6 +115,8 @@ export function MemoryList({
   taskName,
   change,
   add,
+  files,
+  open,
 }: {
   items: readonly MemoryEntry[];
   /** The bot's name, as the profile shows it. */
@@ -125,6 +135,10 @@ export function MemoryList({
   change: (id: string, text: string | null) => Promise<void>;
   /** Adds an item to a scope, as the person's: a conversation's needs its `taskId`. */
   add: (scope: MemoryScope, text: string, taskId?: string) => Promise<void>;
+  /** The bot's memory files, as the engine lists them. */
+  files: readonly MemoryFile[];
+  /** Opens a note to read. */
+  open: (path: string) => void;
 }) {
   const { c, scheme } = useTheme();
   const [busy, setBusy] = useState(false);
@@ -144,6 +158,8 @@ export function MemoryList({
   const rows = [listRowBackground(c["bg-bubble"])];
   const off = disabled(busy || !canEdit || missingFolder !== undefined);
   const groups = memoryGroups(items, usesProfile);
+  // As on the Mac, a missing folder has no notes to open.
+  const own = missingFolder ? [] : ownNotes(files);
   // A conversation whose last note was forgotten keeps its section, for the Undo.
   const tasks =
     forgotten?.taskId !== undefined && !groups.tasks.some((t) => t.taskId === forgotten.taskId)
@@ -314,6 +330,38 @@ export function MemoryList({
             {undoRow("task", taskId)}
           </Section>
         ))}
+        {own.length > 0 && (
+          <Section
+            key="notes"
+            modifiers={rows}
+            header={header([{ text: NOTES, strong: true }, { text: notesLine(bot) }])}
+          >
+            {own.map(({ path, modifiedAt }) => {
+              const name = clean(noteName(path));
+              const day = modifiedAt === null ? null : noteTime(modifiedAt);
+              return (
+                <UIButton
+                  key={path}
+                  testID={`memory-note-${path}`}
+                  onPress={() => open(path)}
+                  modifiers={[accessibilityLabel(day ? `${name}, ${day}` : name)]}
+                >
+                  <HStack spacing={12}>
+                    <Words>{name}</Words>
+                    <Spacer />
+                    {day && <Words color="text-muted">{day}</Words>}
+                    <UIImage
+                      systemName="chevron.right"
+                      size={13}
+                      color={c["text-faint"]}
+                      modifiers={[accessibilityHidden()]}
+                    />
+                  </HStack>
+                </UIButton>
+              );
+            })}
+          </Section>
+        )}
       </List>
     </Host>
   );

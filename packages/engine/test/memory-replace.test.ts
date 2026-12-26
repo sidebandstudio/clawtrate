@@ -3,6 +3,7 @@
 // it with its `replace_memory` tool. Each check holds what each session was opened with to what
 // the engine says it gives, the item to its scope, and Undo to what the item reads now.
 import { ScriptedAgent, type AgentAdapter, type ScriptStep } from "@clawtrate/agents";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
@@ -18,19 +19,21 @@ const SCOPES = { "for you": "bot", "about me": "personal", here: "task" } as con
 /** The script a message picks: "remember for you: …", "correct about me: … => …", else a line. */
 function scriptFor(text: string): ScriptStep[] {
   const said: ScriptStep = { type: "say", pieces: ["Noted."] };
+  // Then what the tool answered.
+  const told: ScriptStep = { type: "say", pieces: ["Noted. "], found: true };
   const saved = /^remember (for you|about me|here): (.+)$/.exec(text);
   if (saved) {
     const scope = SCOPES[saved[1] as keyof typeof SCOPES];
     return [
       { type: "tool", id: "remember", tool: "remember", input: { scope, text: saved[2] } },
-      said,
+      told,
     ];
   }
   const corrected = /^correct (for you|about me|here): (.+) => (.+)$/.exec(text);
   if (corrected) {
     const scope = SCOPES[corrected[1] as keyof typeof SCOPES];
     const input = { scope, item: corrected[2], text: corrected[3] };
-    return [{ type: "tool", id: "replace", tool: "replace_memory", input }, said];
+    return [{ type: "tool", id: "replace", tool: "replace_memory", input }, told];
   }
   return [said];
 }
@@ -111,16 +114,19 @@ async function task(peer: Peer, botId: string, title: string) {
   return ((await ask(peer, "command", "task.create", { botId, title })).made as string[])[0]!;
 }
 
-/** Sends `text` in the task and waits for its turn to end: the turn's id and its items' events. */
+/** Sends `text` in the task and waits for its turn to end: the turn's id, its items' events and its reply. */
 async function turn(peer: Peer, taskId: string, text: string) {
   peer.send({ t: "follow", stream: "task", taskId });
   await ask(peer, "command", "message.send", { taskId, text });
   const items: Frame[] = [];
+  let said = "";
   for (;;) {
     const frame = await until(peer, (each) => each.t === "task.events");
     for (const event of frame.events as { kind: string; payload: Frame }[]) {
       if (event.kind === "item.changed") items.push(event.payload);
-      if (event.kind === "turn.ended") return { turnId: event.payload.turnId as string, items };
+      if (event.kind === "bot.message") said = String(event.payload.text);
+      if (event.kind === "turn.ended")
+        return { turnId: event.payload.turnId as string, items, said };
     }
   }
 }
@@ -143,6 +149,110 @@ const rowOf = (done: { items: Frame[] }) =>
 
 const memory = async (peer: Peer, botId: string) =>
   ((await ask(peer, "read", "bot.memory", { botId })) as { items: MemoryEntry[] }).items;
+
+describe("#5363: a memory longer than a turn is given", () => {
+  const FULL = Array.from({ length: 10 }, (_, n) => `- Bed ${n}: ${"dry soil ".repeat(200)}`);
+  const NOTE = "Anna prefers trains.";
+  /** What the bot's tool answered in the turn, as the bot says it. */
+  const answered = ({ said }: { said: string }) => said;
+  /** The first words of each note the list marks as not reaching the bot whole. */
+  const cutOf = async (peer: Peer, botId: string) =>
+    (await memory(peer, botId))
+      .filter((item) => item.leftOut)
+      .map((item) => item.text.split(" ").slice(0, 2).join(" "));
+  const SHORTEN =
+    "But your memory is too long. At the start of a turn you get only its first part, so you won't see this note next time. Shorten your memory now: put notes that belong together into one with replace_memory, and forget what is no longer true. Forgotten notes go to the archive, and the person can put them back. Ask the person before you drop something they told you to keep.";
+
+  it("#5363: a bot that saves or corrects a note it won't be given hears so, with what to do, and isn't given it", async () => {
+    const e = await setUp();
+    const botId = await bot(e.peer, "Fern");
+    const taskId = await task(e.peer, botId, "Trip");
+    const before = answered(await turn(e.peer, taskId, `remember for you: ${NOTE}`));
+    expect(before).toContain(`Remembered in your memory: ${NOTE}`);
+    expect(before).not.toContain("too long");
+
+    writeFileSync(join(e.home, "bots", botId, "MEMORY.md"), `${FULL.join("\n")}\n`);
+    expect(answered(await turn(e.peer, taskId, `remember for you: ${NOTE}`))).toContain(
+      `Remembered in your memory: Anna prefers trains. ${SHORTEN}`,
+    );
+    expect(answered(await turn(e.peer, taskId, "remember here: Book on Friday."))).toContain(
+      `Remembered in this task's notes: Book on Friday. ${SHORTEN}`,
+    );
+    const corrected = `correct for you: ${NOTE} => Anna prefers buses.`;
+    expect(answered(await turn(e.peer, taskId, corrected))).toContain(
+      `“${NOTE}” is now “Anna prefers buses.”. ${SHORTEN}`,
+    );
+    // Saved again, as by a bot that didn't see it, it is there and still not given.
+    expect(answered(await turn(e.peer, taskId, "remember for you: Anna prefers buses."))).toContain(
+      `Already remembered in your memory: Anna prefers buses. ${SHORTEN}`,
+    );
+    const same = "correct for you: Anna prefers buses. => Anna prefers buses.";
+    expect(answered(await turn(e.peer, taskId, same))).toContain(
+      `Already says that in your memory: Anna prefers buses. ${SHORTEN}`,
+    );
+    const next = await given(e, await task(e.peer, botId, "Next"), "Hello");
+    expect(next.text).toContain("Bed 1");
+    expect(next.text).not.toContain("Anna prefers");
+  });
+
+  it("#5363: a correction of a link or of the formatting alone says nothing of the length while the bot is given it", async () => {
+    const e = await setUp();
+    const botId = await bot(e.peer, "Fern");
+    const taskId = await task(e.peer, botId, "Trip");
+    await turn(e.peer, taskId, "remember for you: See [the plan](https://example.com/a).");
+    const again = (to: string) => turn(e.peer, taskId, `correct for you: See the plan. => ${to}`);
+    const link = "See [the plan](https://example.com/b).";
+    expect(answered(await again(link))).toBe(
+      `Noted. Replaced in your memory: “See the plan.” now reads “${link}”`,
+    );
+    expect(answered(await again("See **the plan**."))).toBe(
+      "Noted. Replaced in your memory: “See the plan.” now reads “See **the plan**.”",
+    );
+  });
+
+  it("#5363: the person's list marks each note the bot isn't given whole, by the conversation it is in", async () => {
+    const e = await setUp();
+    const botId = await bot(e.peer, "Fern");
+    const [trip, garden] = [await task(e.peer, botId, "Trip"), await task(e.peer, botId, "Garden")];
+    const folder = join(e.home, "bots", botId);
+    // Its own memory fits, and leaves about two notes' room for a conversation's.
+    writeFileSync(join(folder, "MEMORY.md"), `# Beds\n\n${FULL.slice(0, 6).join("\n")}\n`);
+    await turn(e.peer, trip, "remember here: Book on Friday.");
+    await turn(e.peer, garden, "remember here: Water at six.");
+    expect(await cutOf(e.peer, botId)).toEqual([]);
+
+    const notes = join(folder, "memory", "tasks", `${garden}.md`);
+    writeFileSync(notes, `- Water at six.\n${FULL.slice(6).join("\n")}\n`);
+    expect(await cutOf(e.peer, botId)).toEqual(["Bed 9:"]);
+    // Its own past the limit: nothing of any conversation reaches it either.
+    writeFileSync(join(folder, "MEMORY.md"), `# Beds\n\n${FULL.join("\n")}\n`);
+    expect(await cutOf(e.peer, botId)).toEqual(
+      expect.arrayContaining(["Bed 9:", "Book on", "Water at"]),
+    );
+    expect(await cutOf(e.peer, botId)).not.toContain("Bed 5:");
+    const next = await given(e, garden, "Hello");
+    expect(next.text).toContain(FULL[7]);
+    expect(next.text).not.toContain(FULL[9]);
+  });
+
+  it("#5363: with the person's profile too long, the bot is told to tell the person and never to shorten it", async () => {
+    const e = await setUp();
+    const botId = await bot(e.peer, "Fern");
+    const taskId = await task(e.peer, botId, "Trip");
+    mkdirSync(join(e.home, "profile"), { recursive: true });
+    writeFileSync(join(e.home, "profile", "USER.md"), `${FULL.slice(0, 3).join("\n")}\n`);
+    const said = answered(await turn(e.peer, taskId, `remember about me: ${NOTE}`));
+    expect(said).toContain(
+      "Remembered in the person's profile: Anna prefers trains. But the person's profile is too long. At the start of a turn you get only its first part, so you won't see this note next time. Tell the person that it's too long, and suggest what to shorten.",
+    );
+    expect(said).not.toMatch(/Shorten your|replace_memory/);
+    // The person's list says the same, and nothing of the bot's own memory, which still has room.
+    expect(await cutOf(e.peer, botId)).toEqual(["Bed 2:", "Anna prefers"]);
+    expect(answered(await turn(e.peer, taskId, `remember for you: ${NOTE}`))).not.toContain(
+      "too long",
+    );
+  });
+});
 
 describe("a correction in a conversation", () => {
   it("#3736: replaces the item in its scope: a new task of the same bot gets the new value, another bot never sees a bot-only change, and a bot with the profile off gets neither", async () => {

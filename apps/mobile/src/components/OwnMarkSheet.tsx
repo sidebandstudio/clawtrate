@@ -137,6 +137,11 @@ export function OwnMarkSheet({
                       />
                     </View>
                   )}
+                  {sheet.orInApp && (
+                    <Txt color="text-muted" testID="own-mark-or-in-app">
+                      {sheet.orInApp}
+                    </Txt>
+                  )}
                 </>
               ) : (
                 <>

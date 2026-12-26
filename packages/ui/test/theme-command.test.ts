@@ -9,7 +9,7 @@ import {
   type MenuRow,
 } from "@clawtrate/core";
 import { createElement, Fragment, useEffect } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ThemeDesignerHost } from "../src/appearance/designer/host.ts";
 import { createDesignerSession, designerSession } from "../src/appearance/designer/session.ts";
 import {
@@ -21,8 +21,12 @@ import {
   type ThemeCommandEnd,
 } from "../src/appearance/designer/theme-command.ts";
 import { ThemeDesigner, unavailableLine } from "../src/appearance/designer/ThemeDesigner.tsx";
+import { keepWords } from "../src/kept-drafts.ts";
 import { OpenSettings } from "../src/settings-close.ts";
 import { act, mountTheme, shownFor, subscriptionReplies } from "./theme-bridge.ts";
+
+// A description left in the box is kept for the next start.
+afterEach(() => keepWords("theme-question", ""));
 
 function Command() {
   const { check, on } = useThemeCommand();

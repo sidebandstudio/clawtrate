@@ -12,6 +12,7 @@
 //   A safe representation of an ended retry is required before retries are offered to anyone.
 // Nothing else changes: not the record, not a real message's id, not a receipt, and not an
 // ordinary queued message.
+import { DECLINES } from "@clawtrate/agents";
 import { withQuotes } from "./turns/quotes.ts";
 import { withoutUsed } from "./turns/usage.ts";
 import type { StoredEvent } from "./types.ts";
@@ -65,6 +66,8 @@ export interface View {
   mailFiles: boolean;
   /** The engine's cards for T3 Code, the message shown whole on them (`AgentRequest.byOwner`). */
   t3Code: boolean;
+  /** A draft a bot asks to save, with its exact words (`RequestAction.draft`). */
+  drafts: boolean;
 }
 
 /** The longest text of an approval that a released app shows whole. */
@@ -134,6 +137,17 @@ function withoutMail<T extends { prompt?: unknown; options?: unknown; action?: u
   };
 }
 
+/**
+ * A request, or its `request.changed` payload, as an app that isn't sent a draft's words is sent it:
+ * the same request with its Allow and Decline, and nothing of the draft but its account. Any other
+ * request is as kept.
+ */
+function withoutDraft<T extends { action?: unknown }>(request: T): T {
+  if ((request.action as RequestAction | undefined)?.draft === undefined) return request;
+  const { action: _action, ...rest } = request;
+  return rest as unknown as T;
+}
+
 /** What an app that doesn't show the engine's cards for T3 Code whole is told of a yes to one. */
 export const T3_CARD_ELSEWHERE =
   "Allow this in Clawtrate on a computer, where you can see all of it.";
@@ -141,13 +155,16 @@ export const T3_CARD_ELSEWHERE =
 /**
  * An open card for T3 Code, or its `request.changed` payload, as an app that doesn't say it shows
  * them is sent it: such an app may leave out the message a yes would send, so it is offered the no
- * alone, and told where the yes is. Any other request is as kept.
+ * alone, and told where the yes is. Any other request is as kept, one that offers no yes included
+ * (`devices/accounts.ts`).
  */
 function withoutT3Yes<
   T extends { prompt?: unknown; options?: unknown; status?: unknown; byOwner?: unknown },
 >(request: T): T {
   if (request.byOwner !== true || request.status !== "open") return request;
-  const options = (request.options as AgentRequest["options"]).filter(({ id }) => id === "decline");
+  const given = request.options as AgentRequest["options"];
+  const options = given.filter(({ id }) => DECLINES.has(id));
+  if (options.length === given.length) return request;
   return { ...request, prompt: `${String(request.prompt)}\n${T3_CARD_ELSEWHERE}`, options };
 }
 
@@ -193,7 +210,7 @@ function withoutProgress(message: Message): Message {
 }
 
 /** An event that puts or drops a file kept for an email's card (`tools/put.ts`). */
-const cardFile = ({ kind, payload }: StoredEvent): boolean =>
+export const cardFile = ({ kind, payload }: StoredEvent): boolean =>
   (kind === "file.put" || kind === "file.dropped") && payload.requestId !== undefined;
 
 /**
@@ -206,6 +223,23 @@ export const sentTo = (event: StoredEvent, view: View): boolean =>
   (view.progress || event.kind !== "message.progress" || event.payload.progress !== true) &&
   ((view.mail && view.mailFiles) || !cardFile(event));
 
+/**
+ * A request, or its `request.changed` payload, with its `address` as the last line of its words for
+ * `owners`, the owner's own devices; any other connection is sent none of it.
+ */
+function withAddress<T extends { prompt?: unknown; address?: unknown }>(
+  request: T,
+  owners: boolean,
+): T {
+  if (request.address === undefined) return request;
+  const { address, ...rest } = request;
+  if (!owners) return rest as unknown as T;
+  return {
+    ...rest,
+    prompt: `${String(request.prompt)}\nAddress: ${String(address)}`,
+  } as unknown as T;
+}
+
 /** A request, or its `request.changed` payload, as a connection with `view` is sent it. */
 function viewRequest<
   T extends { prompt?: unknown; options?: unknown; action?: unknown; files?: unknown },
@@ -214,16 +248,19 @@ function viewRequest<
   const { mail } = (request.action as RequestAction | undefined) ?? {};
   const whole = view.mail && (view.mailFiles || mail?.files === undefined);
   const mailed = whole ? request : withoutMail(request);
-  const shown = view.t3Code ? mailed : withoutT3Yes(mailed);
+  // A draft's words go where an email's do, to an app that shows both.
+  const drafted = view.mail && view.drafts ? mailed : withoutDraft(mailed);
+  const shown = view.t3Code ? drafted : withoutT3Yes(drafted);
   return view.files ? shown : withoutFiles(shown);
 }
 
-/** An event as a connection with `view` is sent it. */
-export function viewEvent(given: StoredEvent, view: View): StoredEvent {
+/** An event as a connection with `view` is sent it. `owners`: it is one of the owner's own devices. */
+export function viewEvent(given: StoredEvent, view: View, owners = false): StoredEvent {
   // Who said it or named it and whose words a brief's list holds (`turns/speaker.ts`), the first
   // message it came from (`turns/first-message.ts`), which instructions a conversation has
-  // (`turns/made-on.ts`) and which messages a bot is given of an open chat (`turns/chat-note.ts`)
-  // are the engine's own record: no client is sent them.
+  // (`turns/made-on.ts`), which messages a bot is given of an open chat (`turns/chat-note.ts`) and
+  // the chats a Google account was read in that it is from (`connections/google-models.ts`) are the
+  // engine's own record: no client is sent them.
   const {
     speaker: _speaker,
     titledBy: _titled,
@@ -232,6 +269,7 @@ export function viewEvent(given: StoredEvent, view: View): StoredEvent {
     readService: _read,
     readUnproven: _unproven,
     chatNote: _note,
+    googleFrom: _google,
     ...payload
   } = given.payload;
   const own = [
@@ -242,27 +280,33 @@ export function viewEvent(given: StoredEvent, view: View): StoredEvent {
     "readService",
     "readUnproven",
     "chatNote",
+    "googleFrom",
   ].some((key) => key in given.payload);
   const event = own ? { ...given, payload } : given;
   const kept = withoutUsed(event);
   const retried = view.retries ? kept : olderEvent(kept);
   const recovered = view.recovery ? retried : eventWithoutRecovery(retried);
   const asked =
-    recovered.kind === "request.changed" ? viewRequest(recovered.payload, view) : recovered.payload;
+    recovered.kind === "request.changed"
+      ? viewRequest(withAddress(recovered.payload, owners), view)
+      : recovered.payload;
   const mailed = asked === recovered.payload ? recovered : { ...recovered, payload: asked };
   return view.quotes || mailed.kind !== "message.sent"
     ? mailed
     : { ...mailed, payload: withoutQuotes(mailed.payload) };
 }
 
-/** A snapshot or a page of history as a connection with `view` is sent it. */
+/** A snapshot or a page of history as a connection with `view` is sent it; `owners` as `viewEvent`. */
 export function viewHeld<
   T extends { turns: Turn[]; messages: Message[]; requests?: AgentRequest[] },
->(held: T, view: View): T {
+>(held: T, view: View, owners = false): T {
   const asked =
     held.requests === undefined
       ? held
-      : { ...held, requests: held.requests.map((request) => viewRequest(request, view)) };
+      : {
+          ...held,
+          requests: held.requests.map((each) => viewRequest(withAddress(each, owners), view)),
+        };
   const retried = view.retries ? asked : olderTurns(asked);
   const marked = view.progress
     ? retried

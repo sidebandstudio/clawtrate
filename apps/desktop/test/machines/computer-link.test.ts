@@ -367,10 +367,10 @@ it("#4124: a link whose key fits and whose address is somewhere else isn't used 
   // Another port on the computer that made it: nothing is dialled there.
   expect(await runtime.connect(link({ port: 1 }))).toEqual(NOT_REACHED);
   expect(over).toEqual([]);
-  // An address of its own: a link for that address alone, as any is.
+  // An address of its own: a link for that address alone, as any is, whose engine first shows its key.
   const host = "box.example.invalid";
   expect(await runtime.connect(link({ host }))).toEqual({ kind: "unreachable", name: host });
-  expect(dialled).toEqual([`wss://${host}/ws`]);
+  expect(dialled).toEqual([`wss://${host}/key`]);
   expect(over).toEqual([]);
   expect(await isUnused(box, code)).toBe("yes");
 });
@@ -450,6 +450,26 @@ it("#4124: with no computer over SSH and no engine here that shows its key, a li
   expect(runtime.read(link())).toMatchObject({ kind: "read", here: false, there: true });
   expect(await runtime.connect(link())).toEqual(NOT_REACHED);
   expect([over, dialled, fake.calls]).toEqual([[], [], []]);
+  expect(await isUnused(box, code)).toBe("yes");
+});
+
+it("#5651: after a check that held a pasted link ended, the Add made again has a code of its own, and the link's stays unused", async () => {
+  const at = await waiting();
+  const { box, runtime, fake } = at;
+  const { link, code } = await linkOf(box);
+  await cancel(at);
+  const page = "https://login.tailscale.com/a/made-up-box";
+  fake.say.check = { link: page, answered: Promise.resolve("expired") };
+  expect(await runtime.connect(link())).toEqual(NOT_REACHED);
+  const { check } = runtime.client.state.connection.machine!;
+  expect(check).toMatchObject({ state: "ended", name: "box", target: "box" });
+  expect(JSON.stringify(runtime.client.state)).not.toContain(code);
+
+  delete fake.say.check;
+  const made = fake.codes.length;
+  runtime.add(check!.target!, "window-one");
+  await vi.waitFor(() => expect(runtime.setup.join).not.toBeNull());
+  expect(fake.codes).toHaveLength(made + 1);
   expect(await isUnused(box, code)).toBe("yes");
 });
 

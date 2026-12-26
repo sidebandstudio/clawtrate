@@ -72,6 +72,7 @@ import {
 import { AccessibilityInfo, Keyboard, Modal } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import {
+  DAY_NAMES,
   draftOf,
   ENGINE_TARGETS,
   fieldsOfDraft,
@@ -84,6 +85,7 @@ import {
   schedulePreview,
   WEEK_DAYS,
   whenWords,
+  withKind,
   type Draft,
 } from "../../../../packages/ui/src/routines/draft.ts";
 import { useKeyedRead } from "../../../../packages/ui/src/routines/read.ts";
@@ -93,13 +95,14 @@ import {
   zoneCity,
 } from "../../../../packages/ui/src/routines/schedule.ts";
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
-import { allTimeZones } from "../presentation/routines.ts";
+import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
 import { VerticalBarHost } from "./VerticalBar.tsx";
-import { SHEET_TURNS } from "./ui.tsx";
+import { NATIVE_ACCENT, SHEET_TURNS } from "./ui.tsx";
 
 export type RoutineEditorTarget =
   | { mode: "new"; botId: string }
@@ -214,6 +217,10 @@ export function RoutineEditor({
   );
   const live = cached ?? (read.status === "ready" ? (read.value ?? undefined) : undefined);
   const initial = mode.mode === "edit" ? mode.routine : undefined;
+  // Someone else's routine: its name and words are only read here, and its time stays this person's.
+  const theirs = initial && othersRoutine(live ?? initial, connection);
+  // In the Bot row's grey, so they don't look like fields to type in.
+  const onlyRead = theirs ? [foregroundStyle({ type: "hierarchical", style: "secondary" })] : [];
   const [original, setOriginal] = useState<RoutineFields | null>(() =>
     initial ? fieldsOf(initial) : null,
   );
@@ -512,12 +519,32 @@ export function RoutineEditor({
     });
   };
 
+  // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
+  // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
+  const asks = admin && !deleted && JSON.stringify(draft) !== JSON.stringify(opened);
+  const owner = useRef({});
+  useEffect(() => () => dismissSheet(owner.current), []);
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    if (!asks) return onClose();
+    showSheet(
+      owner.current,
+      {
+        title: "Discard changes?",
+        message: "Your changes to this routine haven't been saved.",
+        options: ["Discard", "Keep editing"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) onClose();
+      },
+    );
   };
 
   const rows = [listRowBackground(c["bg-bubble"])];
-  const look = [scrollContentBackground("hidden"), background(c.bg), tint(c.accent)];
+  const look = [scrollContentBackground("hidden"), background(c.bg), tint(NATIVE_ACCENT)];
   const muted = [foregroundStyle(c["text-muted"])];
   const danger = [foregroundStyle(c.danger)];
   const strong = [bold()];
@@ -691,7 +718,7 @@ export function RoutineEditor({
             testID="routine-when"
             label="When"
             selection={draft.when}
-            onSelectionChange={(kind) => set({ when: kind })}
+            onSelectionChange={(kind) => setDraft((each) => withKind(each, kind))}
             modifiers={off}
           >
             {SCHEDULE_KINDS.map(([kind, label]) => (
@@ -700,6 +727,21 @@ export function RoutineEditor({
               </Text>
             ))}
           </Picker>
+          {draft.when === "weekly" && (
+            <Picker
+              testID="routine-day"
+              label="Day"
+              selection={draft.days[0] ?? 1}
+              onSelectionChange={(day) => set({ days: [day] })}
+              modifiers={off}
+            >
+              {WEEK_DAYS.map(([day]) => (
+                <Text key={day} testID={`routine-day-${day}`} modifiers={[tag(day)]}>
+                  {DAY_NAMES[day]}
+                </Text>
+              ))}
+            </Picker>
+          )}
           {draft.when === "days" &&
             WEEK_DAYS.map(([day, label]) => {
               const selected = draft.days.includes(day);
@@ -896,7 +938,7 @@ export function RoutineEditor({
       supportedOrientations={SHEET_TURNS}
       animationType={animation}
       presentationStyle="pageSheet"
-      allowSwipeDismissal={!saving}
+      allowSwipeDismissal={!saving && !asks}
       onRequestClose={close}
     >
       <Host style={{ flex: 1, backgroundColor: c.bg }} colorScheme={scheme}>
@@ -967,7 +1009,8 @@ export function RoutineEditor({
                     onSubmit(() => {
                       if (mode.mode === "new") void textRef.current?.focus();
                     }),
-                    ...off,
+                    disabled(busy || !!theirs),
+                    ...onlyRead,
                   ]}
                 />
                 {/* A row, not a footer: a footer coming and going rebuilds the section, and the
@@ -987,11 +1030,20 @@ export function RoutineEditor({
                   axis="vertical"
                   value={draft.text}
                   onChange={(text) => set({ text })}
-                  modifiers={[lineLimit({ min: 3, max: 12 }), ...off]}
+                  modifiers={[
+                    lineLimit({ min: 3, max: 12 }),
+                    disabled(busy || !!theirs),
+                    ...onlyRead,
+                  ]}
                 />
                 {errors.text && (
                   <Text testID="routine-instruction-error" modifiers={danger}>
                     {errors.text}
+                  </Text>
+                )}
+                {theirs && (
+                  <Text testID="routine-theirs" modifiers={muted}>
+                    {redact(theirs.why)}
                   </Text>
                 )}
               </Section>

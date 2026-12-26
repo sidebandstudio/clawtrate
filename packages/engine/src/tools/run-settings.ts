@@ -22,12 +22,16 @@ const NOT_SAVED = "Your settings could not be saved. Nothing was changed.";
 /** When a change takes hold: a run keeps the effort and speed it started with. */
 const NEXT_RUN = "It holds from your next run; this one keeps what it started with.";
 
-/** The bot, its model as its list has it, and the calling task: refused unless it is ready. */
+/**
+ * The bot, its model as its list has it, whether the other computer it works on has sent that list,
+ * and the calling task: refused unless it is ready.
+ */
 function own(context: ToolContext) {
   const found = context.record.view((state) => {
     const bot = state.bot(context.botId);
     const task = state.task(context.taskId);
-    return bot && task && { bot, task, model: modelOf(state, bot) };
+    const there = bot && bot.worksOn !== null && state.modelsThere(bot.worksOn, bot.agent);
+    return bot && task && { bot, task, model: modelOf(state, bot), saidThere: Boolean(there) };
   });
   if (found?.bot.status !== "ready" || !isOffered(found.bot.agent)) return refuse(NOT_READY);
   return found;
@@ -132,11 +136,12 @@ export const setFastMode = defineTool({
     on: z.boolean().describe("false to turn your fast mode off. Only the person can turn it on."),
   },
   run({ on }, context) {
-    const { bot, task, model } = own(context);
+    const { bot, task, model, saidThere } = own(context);
     if (on) {
-      // On another computer its program there says whether it runs fast (`choiceFor` in
-      // `turns/runner.ts`), whatever this engine's list says.
-      const runsFast = context.elsewhere === true || model?.fast === true;
+      // On another computer the list of its program there says whether its model runs fast
+      // (`choiceFor` in `turns/runner.ts`). Until that computer has sent one, this engine's
+      // list says nothing of it.
+      const runsFast = (context.elsewhere === true && !saidThere) || model?.fast === true;
       if (bot.fast && runsFast) return "Fast mode is already on. Nothing was changed.";
       return refuse(
         "Only the person can turn fast mode on, with its switch in your settings. Nothing was " +

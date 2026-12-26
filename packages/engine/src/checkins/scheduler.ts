@@ -12,7 +12,7 @@ export interface SchedulerClock {
 }
 
 export interface CheckInScheduler {
-  /** Fires every check-in that is due now; returns how many runs it sent. */
+  /** Fires due check-ins and counts those sent now. A folder check may finish later. */
   tick(): number;
   start(): void;
   stop(): void;
@@ -44,22 +44,25 @@ export function createCheckInScheduler(options: {
    * Looks at the bot's folder again before its routine fires: a folder gone marks the bot missing,
    * and one put back since it was found missing runs the routine instead of failing it.
    */
-  recheckBot?: (botId: string) => void;
-  /** The name of the machine the bot works on when that isn't connected now, else undefined. */
-  away?: (botId: string) => string | undefined;
+  recheckBot?: (botId: string, signal: AbortSignal) => void | Promise<void>;
+  /**
+   * The name of the machine the bot works on when that isn't connected now, or when `two` computers
+   * have connected on its join; else undefined.
+   */
+  away?: (botId: string) => { away: string; two?: true } | undefined;
+  /** Whether the turn does nothing but wait for an answer, and may end for its routine's next run. */
+  mayEnd?: (turnId: string) => boolean;
 }): CheckInScheduler {
-  const { record, clock, recheckBot, away } = options;
+  const { record, clock, recheckBot, away, mayEnd } = options;
   let cancel: (() => void) | undefined;
   let lastError: unknown;
 
-  const tick = (): number => {
-    const now = clock.now();
-    const answer = record.readers()["checkins.due"]?.({ now });
-    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+  const checking = new Map<string, AbortController>();
+
+  const fire = (due: Due[], now: number): number => {
     let sent = 0;
     for (const { id, botId, nextRunAt: slot } of due) {
       try {
-        recheckBot?.(botId);
         // A one-time routine waits for its bot's folder, as fired it would spend its only run on
         // a failure; it stays due, so it runs once the bot is ready again.
         const waits = record.view(
@@ -68,11 +71,15 @@ export function createCheckInScheduler(options: {
         );
         if (waits) continue;
         const payload = { checkInId: id, slot };
-        const machine = away?.(botId);
+        const last = record.view((state) => state.lastSentRun(id)?.turnId) ?? undefined;
         const fired = record.commit({
           id: fireCommandId(id, slot),
           kind: "checkin.fire",
-          payload: machine === undefined ? payload : { ...payload, away: machine },
+          payload: {
+            ...payload,
+            ...away?.(botId),
+            ...(last !== undefined && mayEnd?.(last) && { ends: last }),
+          },
           at: now,
         });
         if (!fired.committed) {
@@ -84,6 +91,42 @@ export function createCheckInScheduler(options: {
         }
         const ran = fired.events.find((event) => event.kind === "checkin.ran");
         if ((ran?.payload.run as { status?: string } | undefined)?.status === "sent") sent += 1;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    return sent;
+  };
+
+  const tick = (): number => {
+    const now = clock.now();
+    const answer = record.readers()["checkins.due"]?.({ now });
+    const due = answer !== undefined && "value" in answer ? (answer.value as Due[]) : [];
+    let sent = 0;
+    for (const item of due) {
+      const { botId } = item;
+      if (checking.has(botId)) continue;
+      try {
+        const scan = new AbortController();
+        const checked = recheckBot?.(botId, scan.signal);
+        if (!checked) {
+          sent += fire([item], now);
+          continue;
+        }
+        // Only this bot waits. Its other routines share the scan, even across ticks.
+        checking.set(botId, scan);
+        void checked
+          .then(() => {
+            if (scan.signal.aborted) return;
+            checking.delete(botId);
+            const ready = due.filter((each) => each.botId === botId);
+            fire(ready, clock.now());
+          })
+          .catch((error: unknown) => {
+            if (scan.signal.aborted) return;
+            checking.delete(botId);
+            lastError = error;
+          });
       } catch (error) {
         lastError = error;
       }
@@ -126,6 +169,8 @@ export function createCheckInScheduler(options: {
     stop() {
       cancel?.();
       cancel = undefined;
+      for (const scan of checking.values()) scan.abort();
+      checking.clear();
     },
     get lastError() {
       return lastError;

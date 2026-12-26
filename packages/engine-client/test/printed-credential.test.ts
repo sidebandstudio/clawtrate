@@ -5,13 +5,24 @@
 // engine cut, a piece of it at the cut too. Anything else that looks like a key stays as printed.
 // Every check is a yes or no, so no token is ever printed in a test's output.
 import type { ScriptStep } from "@clawtrate/agents";
-import { HELD_MARK } from "@clawtrate/core";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { HELD_MARK, initialState, type ClawtrateState } from "@clawtrate/core";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { EngineRefusal } from "../src/requests.ts";
 import { WebSocket } from "ws";
 import { excerptWithoutOwn, OWN_PIECE_CHARS } from "../src/fold/record.ts";
 import { createEngineClient, type EngineSocket, type PairedDevice } from "../src/index.ts";
+import { addDevice, testRecord } from "../../engine/test/helpers.ts";
+import { AllowedList } from "../../ui/src/bots/AllowedList.tsx";
 import { bot, connected, engine, peer, stamp, until } from "./engine.ts";
+
+// The list is called for its rows, on no page.
+vi.mock("../../ui/src/bridge.tsx", async (original) => ({
+  ...(await original<object>()),
+  useClawtrateSelector: <T>(select: (state: ClawtrateState) => T) => select(initialState),
+}));
 
 /** Made up: a key in a config file, which this device doesn't hold. */
 const FAKE = "sk-test-FAKE0000000000000000";
@@ -295,4 +306,98 @@ describe("F-689: an engine refusal that quotes this device's own token", () => {
     expect(refused.reason === `No device has the token ${HELD_MARK}.`).toBe(true);
     expect(refused.message.includes(OWN)).toBe(false);
   });
+});
+
+/**
+ * A paired device's client whose bot may run the commands `runs` gives for its token without
+ * asking, and whose folder has the entries `kept` gives. `older`: the engine takes no edit.
+ */
+async function allowing(
+  runs: (token: string) => string[],
+  kept: (token: string) => string[] = () => [],
+  older = false,
+) {
+  const first = await engine([]);
+  const maker = await peer(first.address);
+  const botId = await bot(maker);
+  maker.client.stop();
+  await first.close();
+  const path = join(first.home, "record.sqlite");
+  const record = testRecord(path);
+  const db = new DatabaseSync(path);
+  const token = addDevice(record, db, null, ["read", "operate", "manage"]);
+  const actions = runs(token).map((command) => ({ kind: "command", command }));
+  db.prepare(
+    `UPDATE bots SET allowed_json = ?, allowed_at_json = ?, kept_always_json = '["claude"]'
+     WHERE id = ?`,
+  ).run(JSON.stringify(actions), JSON.stringify(actions.map((_, at) => at + 1)), botId);
+  db.close();
+  record.close();
+  const folder = join(first.home, "bots", botId, ".claude");
+  mkdirSync(folder, { recursive: true });
+  const settings = { permissions: { allow: kept(token) } };
+  writeFileSync(join(folder, "settings.local.json"), JSON.stringify(settings));
+  const { address } = await engine([], { home: first.home });
+  const me = await peer(address, {
+    credential: token,
+    reshape(frame) {
+      if (older && frame.t === "welcome") delete frame.botEdits;
+    },
+  });
+  await connected(me.client);
+  const allowed = () => me.client.state.bots.find((each) => each.id === botId)?.allowed;
+  await until(me.client, allowed);
+  return { me, token, allowed, at: { botId, stamp: stamp(me.client) } };
+}
+
+describe("#4443: a command a bot may run without asking that holds this device's own token", () => {
+  it("#4443: shows it as ••• in both lists as a card does, an unrelated key as it is, and Remove still takes the command away", async () => {
+    const command = (held: string) => `curl -H "Bearer ${held}" -H "Key ${FAKE}"`;
+    const { me, token, allowed, at } = await allowing(
+      (own) => ["git status", command(own)],
+      (own) => [`Bash(${command(own)})`, "Bash(npm test)", `Bash(echo ${own})`],
+    );
+    const [status, curl] = allowed()!;
+    const shown = { kind: "command", command: command(HELD_MARK) };
+    expect(JSON.stringify([status, curl]).includes(token)).toBe(false);
+    expect([status, curl]).toEqual([{ kind: "command", command: "git status" }, shown]);
+
+    const listed = (await me.apply({ type: "listKeptRules", botId: at.botId }))!;
+    expect(JSON.stringify(listed).includes(token)).toBe(false);
+    const hidden = [`Bash(${command(HELD_MARK)})`, "Bash(npm test)", `Bash(echo ${HELD_MARK})`];
+    expect(listed.rules).toEqual(hidden);
+    const { hash } = listed;
+    const left = await me.apply({ type: "removeKeptRule", index: 1, hash, ...at });
+    expect(JSON.stringify(left).includes(token)).toBe(false);
+    expect(left?.rules).toEqual([hidden[0], hidden[2]]);
+
+    // What is pressed is the row as it is shown.
+    await me.apply({ type: "removeAllowedAction", action: curl!, ...at });
+    await until(me.client, () => allowed()?.length === 1);
+    expect(allowed()).toEqual([{ kind: "command", command: "git status" }]);
+  });
+
+  it.each([false, true])(
+    "#4443: two that read the same once it is hidden are two rows, and Remove on either takes both away (an engine from before: %s)",
+    async (older) => {
+      const short = (token: string) => `${token.slice(0, 6)}…${token.slice(-4)}`;
+      const { me, allowed, at } = await allowing(
+        (own) => [`echo ${own}`, "git status", `echo ${short(own)}`],
+        undefined,
+        older,
+      );
+      const same = { kind: "command", command: `echo ${HELD_MARK}` } as const;
+      const other = { kind: "command", command: "git status" };
+      expect(allowed()).toEqual([same, other, same]);
+      const list = AllowedList({
+        ...{ bot: { allowed: allowed()! }, label: "", className: "", testId: "", off: false },
+        onRemove: () => {},
+      });
+      const rows = (list.props.children as [unknown, { key: string }[]])[1];
+      expect(new Set(rows.map((row) => row.key)).size).toBe(3);
+      await me.apply({ type: "removeAllowedAction", action: same, ...at });
+      await until(me.client, () => allowed()?.length !== 3);
+      expect(allowed()).toEqual([other]);
+    },
+  );
 });

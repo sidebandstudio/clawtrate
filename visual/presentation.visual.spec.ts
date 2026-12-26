@@ -297,6 +297,24 @@ test.describe("presentation behaviour", () => {
     await expect(reader(page).locator("script, iframe, object, embed")).toHaveCount(0);
   });
 
+  test("#1512: the picture's More shows with the pointer on it, inside the picture", async ({
+    page,
+  }) => {
+    await open(page);
+    await show(page, "repairs-report.pptx", "pptx");
+    const picture = reader(page).locator(".pptx-picture").first();
+    await picture.scrollIntoViewIfNeeded();
+    const more = picture.locator(".picture-more");
+    await expect(more).toHaveCSS("opacity", "0");
+    await picture.hover();
+    await expect(more).toHaveCSS("opacity", "1");
+    const [around, button] = [(await picture.boundingBox())!, (await more.boundingBox())!];
+    expect(button.x).toBeGreaterThanOrEqual(around.x);
+    expect(button.y).toBeGreaterThanOrEqual(around.y);
+    expect(button.x + button.width).toBeLessThanOrEqual(around.x + around.width);
+    expect(button.y + button.height).toBeLessThanOrEqual(around.y + around.height);
+  });
+
   test("F-652: Enter or a click on a slide opens it larger, live text in the picture viewer's keys; Escape returns to the slide", async ({
     page,
   }) => {

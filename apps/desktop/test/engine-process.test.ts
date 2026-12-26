@@ -14,7 +14,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { WebSocket, WebSocketServer } from "ws";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { createEngineClient } from "@clawtrate/engine-client";
 import {
   FILE_NOT_REMOVED_LINE,
@@ -25,6 +25,7 @@ import {
 import { windowlessComputer } from "@clawtrate/engine/mac";
 import { startHostRuntime } from "../src/host/runtime.ts";
 import { tempDir } from "../../../test/temp-dir.ts";
+import { nowOf, onNow, readStampOf } from "../../../packages/ui/src/bots/half-way-words.ts";
 import { freePort } from "../../../packages/engine/test/socket.ts";
 import {
   EnginePortTakenError,
@@ -716,7 +717,7 @@ describe("what the app says when its engine can't start", () => {
     const words = [
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. The last failure: Port 4790 is in use by another program; the engine keeps its port for its devices. Fix that and try again, or reinstall the version of Clawtrate you had before.",
       "Clawtrate's engine failed to start 3 times after this update, so it put its records back as they were and stopped trying. Try again, or reinstall the version of Clawtrate you had before.",
-      "Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and this Mac has 1 MB. Nothing was changed. Free some space, then try again.",
+      `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${process.platform === "darwin" ? "this Mac" : "this computer"} has 1 MB. Nothing was changed. Free some space, then try again.`,
       "Clawtrate couldn't keep a copy of its records before this update changes them (EACCES), so nothing was changed. Try again, or reinstall the version of Clawtrate you had before.",
     ];
     for (const [at, held] of helds.entries()) {
@@ -746,6 +747,21 @@ describe("what the app says when its engine can't start", () => {
     }
   });
 
+  it("#5641: calls the computer a Mac only on a Mac when there is too little space for the copy", () => {
+    const held = { why: "no-copy", needed: 200 * 1024 * 1024, free: 1024 * 1024 } as const;
+    for (const [platform, here] of [
+      ["win32", "this computer"],
+      ["darwin", "this Mac"],
+      ["linux", "this computer"],
+    ] as const) {
+      const { dialog, boxes } = fakeDialog([1]);
+      tryAgainWhenHeld(dialog, held, platform);
+      expect(boxes[0]).toMatchObject({
+        detail: `Clawtrate needs 200 MB free to keep a copy of its records before this update changes them, and ${here} has 1 MB. Nothing was changed. Free some space, then try again.`,
+      });
+    }
+  });
+
   it("carries the engine's fields on a held start, never its words, and asks with them on a restart", async () => {
     const { engine, channels } = supervised();
     const sent = {
@@ -759,6 +775,23 @@ describe("what the app says when its engine can't start", () => {
     await expect(engine.ready).rejects.toMatchObject({
       held: { why: "failing", failures: 3, reason: "Port 4790 is in use." },
     });
+  });
+
+  it("#5640: says the records can't be put back when their copy is gone, and never to go back to the version before", async () => {
+    const { engine, channels } = supervised();
+    const sent = { why: "failing", failures: 3, reason: "Port 4790 is in use.", copyGone: true };
+    channels[0]!.port2.postMessage({ type: "failed", code: "HELD", ...sent });
+    const held = await engine.ready.catch((error: unknown) => error as EngineHeldError);
+    expect(held).toMatchObject({ code: "HELD", held: sent });
+    const gone =
+      "Clawtrate's engine failed to start 3 times after this update and stopped trying. It couldn't put its records back as they were, because the copy it made first is gone or can't be used. The records are still here, changed for this version, so the version you had before can't open them.";
+    const after = "If that doesn't help, install a newer version of Clawtrate once there is one.";
+    expect(heldDetail((held as EngineHeldError).held)).toBe(
+      `${gone} The last failure: Port 4790 is in use. Fix that and try again. ${after}`,
+    );
+    expect(heldDetail({ why: "failing", failures: 3, copyGone: true })).toBe(
+      `${gone} Try again. ${after}`,
+    );
   });
 
   it("leaves on its other button, Esc or a close box", async () => {
@@ -1219,6 +1252,44 @@ describe("the desktop's runtime on an engine it started", () => {
     await runtime.reattach(engine);
     expect(runtime.client.state.connection.status).toBe("connected");
     expect(runtime.client.state.connection.error).toBeNull();
+  });
+
+  it("#1458: an import without an answer is looked for once the app is brought back to its own engine, as a new target", async () => {
+    const engine = await listeningEngine();
+    const runtime = await startHostRuntime({
+      kind: "desktop",
+      displayName: "Clawtrate Desktop",
+      version: "0.2.0",
+      engine: { ...engine, dropped: () => {} },
+    });
+    onTestFinished(() => runtime.stop());
+    const session = runtime.session({});
+    onTestFinished(() => session.dispose());
+    const connection = () => runtime.client.state.connection;
+    const press = { id: randomUUID(), stamp: readStampOf(connection()) };
+    const { botId } = await session.apply({
+      type: "createBot",
+      name: "Robin",
+      avatar: null,
+      account: null,
+      provider: "codex",
+      model: "",
+      effort: null,
+      job: "Helps with the garden.",
+      stamp: press.stamp,
+      commandId: press.id,
+    });
+
+    runtime.detach();
+    expect(nowOf(connection(), press.stamp.gatewayId)).toBe("offline");
+    await runtime.reattach(engine);
+    expect(connection().target).not.toBe(press.stamp.target);
+    expect(nowOf(connection(), press.stamp.gatewayId)).toBe("here");
+    const look = ({ stamp }: typeof press) =>
+      session.apply({ type: "readBotMade", commandId: press.id, stamp });
+    expect(await look(onNow(press, connection()))).toEqual({ kind: "made", botId });
+    // The stamp of the press itself names a connection that is gone.
+    expect(await look(press)).toEqual({ kind: "unread" });
   });
 
   it("brought back, a socket that goes before any welcome leaves the client as it was, for the host to dial again", async () => {

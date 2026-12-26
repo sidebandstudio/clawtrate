@@ -4,10 +4,19 @@
 // creature moves, only while the line is on screen, the app is in front, the connection is live
 // and Reduce Motion is off; otherwise both hold still. VoiceOver reads the line as one element by
 // the desktop's name (`statusLineName`). The run's disclosure can use the same line. At large text sizes
-// the phrase wraps. The run's lifecycle is announced as the desktop announces it, in the line's
-// words; a run that ends in the failed turn's card is heard once, in the card's words.
+// the phrase wraps. A run that has sent nothing for a while says how long after its phrase, in the
+// desktop's words, seen and heard (F-642). The run's lifecycle is announced as the desktop announces
+// it, in the line's words; a run that ends in the failed turn's card is heard once, in the card's
+// words.
 
-import { activeRun, type Bot, type Transcript } from "@clawtrate/core";
+import {
+  actionWords,
+  activeRun,
+  runWaits,
+  type Bot,
+  type Transcript,
+  type WorkMachine,
+} from "@clawtrate/core";
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, View, type LayoutChangeEvent } from "react-native";
 import Animated, {
@@ -19,13 +28,9 @@ import Animated, {
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
-import {
-  lifecycleWords,
-  questionPending,
-  statusLineName,
-} from "../../../../packages/ui/src/live.ts";
+import { lifecycleWords, statusLineName } from "../../../../packages/ui/src/live.ts";
 import { failedSaid } from "../presentation/endings.ts";
-import type { RunningLine } from "../transcript.ts";
+import { answersHere, type RunningLine } from "../transcript.ts";
 import { S, useTheme } from "../theme/index.ts";
 import type { ColorToken } from "../theme/tokens.ts";
 import { Avatar } from "./Avatar.tsx";
@@ -37,6 +42,10 @@ import { Txt } from "./ui.tsx";
 const AVATAR = 28;
 /** One pass of the light across the phrase (`--loop-shimmer`). */
 const SHIMMER_MS = 2000;
+
+/** The line's words, with how long the run has sent nothing after its phrase (F-642). */
+export const lineSaid = (line: Pick<RunningLine, "text" | "nothingNew">) =>
+  line.nothingNew ? `${line.text} · ${line.nothingNew}` : line.text;
 
 /** Whether the line moves: on screen, the app in front, the connection live and Reduce Motion off. */
 export function useLineMoves(line: Pick<RunningLine, "tone">, onScreen: boolean): boolean {
@@ -147,7 +156,7 @@ export function StatusLine({
     const { width, height } = event.nativeEvent.layout;
     setBox((was) => (was.width === width && was.height === height ? was : { width, height }));
   };
-  const view = { state: line.state, phrase: line.text };
+  const view = { ...line, phrase: lineSaid(line) };
   // The name as the line says it, scrubbed with its words (`redactRow`).
   const named = { name: line.name };
   const parts = (
@@ -172,6 +181,12 @@ export function StatusLine({
       <View style={{ flexShrink: 1 }} onLayout={measured}>
         <Txt testID="running-text" size={S["text-base"]} color={line.warn ? "warn" : "text-muted"}>
           {line.text}
+          {line.nothingNew && (
+            // As the desktop draws it: its own words after the phrase, a size down, plain.
+            <Txt size={S["text-md"]} color="text-muted">
+              {` · ${line.nothingNew}`}
+            </Txt>
+          )}
         </Txt>
         {moves && line.shimmer && box.width > 0 && (
           <Light text={line.text} width={box.width} height={box.height} />
@@ -216,26 +231,35 @@ export function StatusLine({
  * What the chat says of its run's lifecycle, and the run it follows: the one going on, or, once
  * none is, the one it followed last, whose end is said only as the gateway established it. Where
  * this phone can't answer, the line reads "Waiting for an answer" (`statusLineFor`), and so is
- * the wait said. A failed run's card speaks for its end, as the desktop's alert does: its title
- * and reason (`failedSaid`), in place of "couldn't finish".
+ * the wait said; one for someone else names them, as the desktop does. A failed run's card speaks
+ * for its end, as the desktop's alert does: its title and reason (`failedSaid`), in place of
+ * "couldn't finish".
  */
 function lifecycleSaid(
   name: string,
   transcript: Transcript,
   followed: string | null,
   on: string | undefined,
+  canApprove: boolean,
+  machines: readonly WorkMachine[] | undefined,
 ): { words: string | null; follows: string | null; ended: boolean; failed?: boolean; card?: true } {
   const run = activeRun(transcript);
   if (run) {
-    const words =
-      run.state === "waiting" && !questionPending(transcript, run)
-        ? `${name} is waiting for an answer`
-        : lifecycleWords({ name }, run, undefined);
-    return { words, follows: run.id, ended: false };
+    const waits =
+      runWaits(run, transcript) ??
+      (run.state === "waiting" && !answersHere(transcript, run, canApprove)
+        ? actionWords.PHRASES.waitingForAnswer
+        : undefined);
+    return {
+      words: lifecycleWords({ name }, run, undefined, undefined, waits),
+      follows: run.id,
+      ended: false,
+    };
   }
   const ended = transcript.runs.find((each) => each.id === followed);
   const said = ended && lifecycleWords({ name }, undefined, ended);
-  const card = said && ended.state === "failed" ? failedSaid(ended, transcript, name, on) : null;
+  const card =
+    said && ended.state === "failed" ? failedSaid(ended, transcript, name, on, machines) : null;
   return {
     words: card ?? said ?? null,
     follows: followed,
@@ -259,6 +283,10 @@ export function useRunAnnouncement(
   covered = false,
   /** On the engine, its machine's name. */
   on?: string,
+  /** This phone may approve (`Link.canApprove`). */
+  canApprove = false,
+  /** On the engine, the machines bots work on: a failure on one names it, as its card does. */
+  machines?: readonly WorkMachine[],
 ) {
   // What was last said, or shown once the history first loaded; undefined until then.
   const heard = useRef<string | null | undefined>(undefined);
@@ -269,7 +297,7 @@ export function useRunAnnouncement(
   const loaded = transcript !== undefined && transcript.status === "ready";
   useEffect(() => {
     if (!transcript || !loaded) return;
-    const said = lifecycleSaid(name, transcript, followed.current, on);
+    const said = lifecycleSaid(name, transcript, followed.current, on, canApprove, machines);
     followed.current = said.follows;
     if (
       said.ended &&
@@ -284,5 +312,5 @@ export function useRunAnnouncement(
     if (said.ended && words) endHeard.current = { id: said.follows, failed: said.failed === true };
     if (words && !opened && !covered)
       AccessibilityInfo.announceForAccessibilityWithOptions(words, { queue: true });
-  }, [name, transcript, loaded, redact, excerpt, covered, on]);
+  }, [name, transcript, loaded, redact, excerpt, covered, on, canApprove, machines]);
 }

@@ -1,0 +1,28 @@
+- status
+- region "Connections":
+  - button "Back to settings": Settings
+  - heading "Connections" [level=3]
+  - button "Activity"
+  - button "Add app"
+  - radiogroup "Show connections":
+    - radio "By app" [checked]
+    - radio "By bot"
+  - group "Connected apps":
+    - heading "Connected apps" [level=4]
+    - button "Google, desk@example.com No access": Google, desk@example.com desk@example.com No access
+    - button "Google, club@example.com No access": Google, club@example.com club@example.com · Waiting to confirm No access
+    - button "Discord, Direct messages Otto has access":
+      - text: Discord, Direct messages Direct messages
+      - img "Otto has access"
+  - group "Get started":
+    - heading "Get started" [level=4]
+    - button "Looking for another app?": Looking for another app? Find a way to work with an app you haven't connected.
+    - paragraph: Access to an account is separate for every bot. A new bot starts with none.
+  - dialog "Otto is linked":
+    - heading "Otto is linked" [level=2]
+    - paragraph: Send Clawtrate a message in Discord to ask Otto.
+    - button "Done"
+    - link "Open Discord":
+      - /url: https://discord.com/users/900000000000000001
+  - status
+- status

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { useBridge, useEngineMachine } from "./bridge.tsx";
 import { size } from "./Composer.tsx";
 import { FileIcon } from "./icons.tsx";
+import { MessageBoundary } from "./MessageBoundary.tsx";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { drawPieces, keptPicture, pictureSource } from "./reduced-picture.ts";
 import { screenStamp } from "./stamp.ts";
@@ -240,19 +241,15 @@ export function SentFiles({
       {files.length > 0 && (
         // A new message's pictures start over rather than keep another message's states.
         <div key={messageKey} className="sent-files" data-testid="sent-files">
-          {files.map((file, index) =>
-            isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
-              <SentPicture
-                key={index}
-                taskKey={taskKey}
-                messageKey={messageKey}
-                index={index}
-                file={file}
-              />
-            ) : (
-              <SentFile key={index} file={file} />
-            ),
-          )}
+          {files.map((file, index) => (
+            <MessageBoundary key={index} shows={file}>
+              {isDrawnPictureSize(file.mimeType, file.sizeBytes) ? (
+                <SentPicture taskKey={taskKey} messageKey={messageKey} index={index} file={file} />
+              ) : (
+                <SentFile file={file} />
+              )}
+            </MessageBoundary>
+          ))}
         </div>
       )}
       {children}

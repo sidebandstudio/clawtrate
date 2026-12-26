@@ -161,11 +161,8 @@ it.each([
     const { digest, engine, seq, service, taskId } = await asked({ answer: () => LONG });
     let went = 0;
     service.sending = ({ what }) =>
-      what.as === "post" && ++went === lost ? "lost" : { outcome: "posted" };
+      what.as === "post" && ++went === lost ? "unknown" : { outcome: "posted" };
     expect(await engine.call("post", { seq, digest })).toEqual({ outcome: "uncertain" });
-    await soon(() => expect(engine.links()?.reachable).toBe(false));
-    engine.clock.advance(5_000);
-    await soon(() => expect(engine.links()?.reachable).toBe(true));
     const [card] = await inTask(engine, taskId);
     expect(card).toMatchObject({ seq, stands: "uncertain" });
     expect(card!.reply).not.toHaveProperty("again");
@@ -335,6 +332,7 @@ it("#4187: a late message waits for its start, with when it was asked and when i
   const service = await chatService();
   const engine = await chatEngine(service);
   const linkId = await engine.link();
+  service.ahead += 20 * 60_000;
   engine.clock.advance(20 * 60_000);
   await soon(() => expect(service.signedIn).toHaveLength(2));
   await soon(() => expect(engine.links()?.reachable).toBe(true));

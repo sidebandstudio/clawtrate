@@ -99,6 +99,7 @@ export function PageNote({
       <span className="page-edit-part">{name}</span>
       <textarea
         ref={field}
+        data-keeps-words=""
         rows={2}
         value={note.text}
         maxLength={MAX_PAGE_EDIT_CHARS}

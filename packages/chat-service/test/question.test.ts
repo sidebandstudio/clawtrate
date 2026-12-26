@@ -34,8 +34,8 @@ const COST = {
       [2, 8.3, 71.35, 19.7],
     ],
     posts: [
-      [2, 8.3, 80, 18],
-      [2, 9.4, 102.6, 30.65],
+      [2, 8.3, 86, 20],
+      [2, 9.4, 108.7, 32.65],
     ],
   },
   discord: {
@@ -52,14 +52,14 @@ const COST = {
       [2, 9.25, 81.7, 26.7],
     ],
     posts: [
-      [2, 7.25, 67, 16],
-      [2, 8.35, 93.8, 27.65],
+      [2, 7.25, 72, 18],
+      [2, 8.35, 98.9, 29.65],
     ],
   },
   listener: {
     mention: [
-      [2, 17.75, 132, 34],
-      [2, 18.85, 198.6, 50.65],
+      [2, 17.75, 140, 36],
+      [2, 18.85, 206.65, 52.65],
     ],
     direct: [
       [0, 7.35, 48, 14],
@@ -193,7 +193,7 @@ describe("nobody asking", () => {
     engine.socket.terminate();
     await world.engine({}, own);
     await world.host.settled();
-    expect(since(before)).toEqual(cost([1, 1.05, 8, 0]));
+    expect(since(before)).toEqual(cost([1, 1.05, 9, 0]));
   });
 
   it("#4187: what Slack says of the bot's own message costs two requests and writes nothing", async () => {
@@ -321,11 +321,8 @@ describe("one command at Discord", () => {
     const question = async () => {
       const { threadId, reply } = await ask();
       await send(threadId, ANSWER, reply);
-      const given = {
-        name: "plan.pdf",
-        size: "5",
-        send: JSON.stringify({ sendId: world.sendId(), at: world.now(), threadId, reply }),
-      };
+      const named = { sendId: world.sendId(), at: world.now(), threadId, eventId: asked(), reply };
+      const given = { name: "plan.pdf", size: "5", send: JSON.stringify(named) };
       const file = await world.file(own, "POST", chatFilePath("link-1"), given, "hello");
       expect(await file.json()).toEqual({ outcome: "posted" });
       await send(threadId, DONE, reply);

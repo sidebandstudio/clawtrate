@@ -2704,13 +2704,12 @@ test("#3931: a Create on another machine, New bot closed while it waits, finishe
     const answers = await holdFirstAnswer(page);
     machines = await twoMachines(page, local, remote);
     const { computers } = machines;
-    const here = computers.client.state.botHomes!.find(({ current }) => !current)!;
     const dialog = await toRunsOn(page, "Tamsin");
     // This computer is chosen for the bot in New bot, which moves the window there.
     await dialog.getByRole("button", { name: /^Machine:/ }).click();
     await page
       .getByRole("menu", { name: "Machine" })
-      .getByRole("menuitemradio", { name: here.name, exact: true })
+      .getByRole("menuitemradio", { name: "This Mac", exact: true })
       .click();
     await expect
       .poll(() => computers.client.state.connection.gatewayId)

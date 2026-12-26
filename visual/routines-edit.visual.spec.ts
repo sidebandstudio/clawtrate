@@ -8,6 +8,7 @@
 import { test, type Page } from "@playwright/test";
 import { contextFor, expect, openFixture, settle, SIZES, THEMES } from "./fixture.ts";
 import { onEngine } from "./routines-helpers.ts";
+import { pickFrom } from "../e2e/pick-from.ts";
 
 type Scene = { name: string; query?: string; ready: (page: Page, phone: boolean) => Promise<void> };
 
@@ -35,7 +36,7 @@ async function fill(page: Page) {
   await editor(page)
     .getByLabel("Instruction")
     .fill("Collect the articles I saved this week and list the three worth reading first.");
-  await editor(page).getByLabel("Repeats").selectOption({ label: "Weekly" });
+  await pickFrom(editor(page).getByLabel("Repeats"), "Weekly");
   await editor(page).getByRole("button", { name: "Friday" }).click();
 }
 
@@ -81,7 +82,7 @@ const SCENES: Scene[] = [
     name: "editor-once",
     ready: async (page, phone) => {
       await newRoutine(page, phone);
-      await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
+      await pickFrom(editor(page).getByLabel("Repeats"), "Once");
       await editor(page).getByTestId("preview").scrollIntoViewIfNeeded();
     },
   },
@@ -128,7 +129,7 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await editor(page).getByLabel("Repeats").selectOption({ label: "Once" });
+      await pickFrom(editor(page).getByLabel("Repeats"), "Once");
       await editor(page).getByText("More", { exact: true }).click();
       await editor(page).getByLabel("Cron expression").fill("0 8 15 * *");
       await expect(editor(page).getByTestId("preview")).toHaveText(
@@ -142,10 +143,8 @@ const SCENES: Scene[] = [
     ready: async (page, phone) => {
       await newRoutine(page, phone);
       await fill(page);
-      await editor(page)
-        .getByLabel("Repeats")
-        .selectOption({ label: "Every few hours or minutes" });
-      await editor(page).getByLabel("Every").fill("2");
+      await pickFrom(editor(page).getByLabel("Repeats"), "Every few hours or minutes");
+      await editor(page).getByLabel("Every", { exact: true }).fill("2");
       await save(page);
       await expect(editor(page)).toContainText("Routines run at least 5 minutes apart.");
     },
@@ -237,6 +236,20 @@ for (const size of SIZES) {
       }
     });
   }
+  if (size.phone || size.name === "1440")
+    test.describe(`${size.name} dark choice`, () => {
+      test.use(contextFor(size, "dark"));
+      test("routines: editor-repeats-open (#5148)", async ({ page }) => {
+        await openFixture(page, ADMIN, "dark");
+        await onEngine(page);
+        await newRoutine(page, size.phone === true);
+        await fill(page);
+        await editor(page).getByLabel("Repeats").click();
+        await expect(page.getByRole("menuitemradio", { name: "Weekly" })).toBeFocused();
+        await settle(page);
+        await expect(page).toHaveScreenshot(`routines-editor-repeats-open-dark-${size.name}.png`);
+      });
+    });
   if (!size.phone)
     test.describe(`${size.name} light menu`, () => {
       test.use(contextFor(size, "light"));

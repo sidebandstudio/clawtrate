@@ -1,6 +1,6 @@
 // T3 Code in Settings › Connections and its owner's cards, dark, at 1440 and at phone width: its row
-// with the switch, beside other rows and alone, on a device that may not turn it, and how it is
-// added where it isn't there (apps/desktop/src/fixture/t3code.ts); and the cards that ask before a
+// with the switch, beside other rows and alone, on a device that may not turn it, with the way to
+// mark that one as the owner's where it can be, and how it is added where it isn't there (apps/desktop/src/fixture/t3code.ts); and the cards that ask before a
 // bot reaches it, on the owner's device and on another; and the card in the chat once the engine
 // asks what became of the thread, with the message that says so. How that card looks before is in
 // cards.visual.spec.ts.
@@ -148,6 +148,68 @@ for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone
       await expect(row).toContainText("On");
       await expect(page.getByTestId("t3-code-switch")).toHaveCount(0);
       await picture(page.getByTestId("settings"), `t3-code-row-elsewhere-dark-${size.name}.png`);
+    });
+
+    test("#4146: a device that can be marked as the owner's has the way there, and back, by the keyboard", async ({
+      page,
+    }) => {
+      await openFixture(
+        page,
+        `scene=main&${OTTO_DISK}&panel=closed&engine=on&other=connected&t3code=elsewhere`,
+      );
+      await page.evaluate(() => {
+        type Host = Fixture & { invoke(command: { type: string }): Promise<unknown> };
+        const { clawtrateFixture: fixture } = window as unknown as { clawtrateFixture: Host };
+        const invoke = fixture.invoke.bind(fixture);
+        fixture.invoke = (command) => {
+          const mine = fixture.getState().connection.ownersDevice === true;
+          if (command.type === "ownMark")
+            return Promise.resolve(mine ? { kind: "mine" } : { kind: "offered", by: "terminal" });
+          if (command.type === "lookT3Code" && mine) return Promise.resolve({ found: true });
+          return invoke(command);
+        };
+        fixture.setState((state: ClawtrateState) => ({
+          ...state,
+          t3Code: false,
+          connection: {
+            ...state.connection,
+            otherComputer: {
+              ...{ name: "studio", host: "studio.example.net" },
+              ...{ current: true, here: "this Mac" },
+            },
+          },
+        }));
+      });
+      await page.keyboard.press("ControlOrMeta+,");
+      const settings = settingsPage(page);
+      await settings.getByRole("button", { name: "Connections", exact: true }).click();
+      const row = page.getByTestId("t3-code");
+      await expect(row).toContainText(`${OWNER_ONLY} If that's you, mark this Mac as yours first.`);
+      const mark = row.getByRole("button", { name: "Mark this Mac as yours" });
+      await expect(mark).toHaveText("Mark as yours");
+      await picture(page.getByTestId("settings"), `t3-code-row-markable-dark-${size.name}.png`);
+      const own = settings.getByTestId("own-mark").getByRole("button");
+      await mark.focus();
+      await page.keyboard.press("Enter");
+      await expect(own).toBeFocused();
+      await page.keyboard.press("Escape");
+      await expect(mark).toBeFocused();
+      // Marked this time: Back leads to the switch it was for.
+      await page.keyboard.press("Enter");
+      await expect(own).toBeFocused();
+      await page.evaluate(() => {
+        const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+        clawtrateFixture.setState((state) => ({
+          ...state,
+          connection: { ...state.connection, ownersDevice: true, marksTold: 1 },
+        }));
+      });
+      await expect(own).toHaveText("Not mine");
+      await settings.getByRole("button", { name: "Back to Connections" }).focus();
+      await page.keyboard.press("Enter");
+      await expect(page.getByTestId("t3-code-switch")).toBeFocused();
+      await page.keyboard.press("Space");
+      await expect(page.getByTestId("t3-code-switch")).toBeChecked();
     });
 
     test("#48: where it isn't there it has no row, and Add an app says how it is added", async ({

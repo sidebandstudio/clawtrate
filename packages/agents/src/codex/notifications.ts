@@ -148,7 +148,7 @@ function usageEvents(
 }
 
 /** The paths a file change names, moves' new paths included. */
-const changedPaths = (changes: readonly FileUpdateChange[]): string[] =>
+export const changedPaths = (changes: readonly FileUpdateChange[]): string[] =>
   changes.flatMap(({ path, kind }) =>
     kind.type === "update" && kind.move_path !== null ? [path, kind.move_path] : [path],
   );

@@ -2,7 +2,7 @@
 - region "Conversation":
   - status "Your bots on this Mac aren't running":
     - strong: Your bots on this Mac aren't running
-    - button "Try again"
+    - button "Start"
   - button "Back to bots"
   - button "Otto, Disk almost full on the media box. Show details.": Otto
   - button "Show work panel"

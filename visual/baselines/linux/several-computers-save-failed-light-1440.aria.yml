@@ -23,11 +23,9 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "mac-mini":
-  - button "Back to Computers"
+  - button "Back to Computers": Computers
   - heading "mac-mini" [level=3]
   - text: Over SSH Not connected
   - button "Remove Clawtrate from mac-mini…"

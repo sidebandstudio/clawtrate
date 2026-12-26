@@ -79,6 +79,11 @@ const card = (id: string, status: string, state: MailSend["state"]): AgentReques
   createdAt: AT + 10,
   action: { kind: "access", mail: { ...MAIL, state } },
 });
+/** The same card as everyone but the email's person is sent it: only how it ended. */
+const TOLD = (mailState: NonNullable<AgentRequest["mailState"]>): AgentRequest => {
+  const { action: _action, ...rest } = card("mail-1", "answered", "unconfirmed");
+  return { ...rest, prompt: "Robin was asked about an email.", mailState };
+};
 const NOT_SENT = (id = "mail-1") => card(id, "closed", "waiting");
 const NOT_CONFIRMED = (id = "mail-1") => card(id, "answered", "unconfirmed");
 const SENT = (id = "mail-0") => card(id, "answered", "sent");
@@ -140,14 +145,10 @@ function restarted(steps: Step[], requests: AgentRequest[]) {
     target: run.recovery?.target,
     unfinished: unfinished?.id,
     /** Each email card's title and line, as the Mac and the iPhone word it. */
-    cards: shown.approvals.map((each) => {
-      const words = mailWords(
-        mailShown(each, each.action!.mail!),
-        each.action!.mail!,
-        "Otto",
-        true,
-      );
-      return [words.title, words.line];
+    cards: shown.approvals.flatMap((each) => {
+      if (each.action?.mail === undefined) return [];
+      const words = mailWords(mailShown(each, each.action.mail), each.action.mail, "Otto", true);
+      return [[words.title, words.line]];
     }),
   };
 }
@@ -221,6 +222,17 @@ for (const [program, titled] of Object.entries(PROGRAMS)) {
     });
   });
 }
+
+it("#3617: someone else's email that a restart cut off asks nobody else to check it, as its card says how it ended", () => {
+  const email = (status: string): Step => ({
+    title: PROGRAMS["Claude Code"]("send_gmail"),
+    status,
+  });
+  expect(restarted([email("interrupted")], [TOLD("unconfirmed")]).asks).toBe(false);
+  expect(restarted([email("interrupted")], [TOLD("not-sent")]).asks).toBe(false);
+  // Another email's card doesn't say it of this one.
+  expect(restarted([email("completed"), email("interrupted")], [TOLD("sent")]).asks).toBe(true);
+});
 
 it("#4438: each program's name for the engine's send_gmail is its own, and no other server's", () => {
   expect(PROGRAMS["Claude Code"]("send_gmail")).toBe("mcp__clawtrate__send_gmail");

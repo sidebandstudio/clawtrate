@@ -1,4 +1,4 @@
-import type { Routine } from "@clawtrate/core";
+import type { Bot, Routine } from "@clawtrate/core";
 import {
   fullWhen,
   routineZone,
@@ -58,6 +58,33 @@ export function scheduleLine(
 /** The zone a routine's times are said in: its own, else the viewer's. */
 export const zoneOf = (routine: Routine) => routineZone(routine.schedule) ?? viewerZone();
 
+/** "today at 8:00 AM", "Dec 15 at 8:00 AM", in `tz`. */
+const whenAt = (ms: number, now: number, tz: string) =>
+  when(ms, now, tz).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1");
+
+/**
+ * When a one-time routine was due, while it waits for its bot's folder: the engine keeps it due and
+ * runs it once the folder is back (docs/engine-v2.md, "A missing bot folder"). Null for any other.
+ */
+export function waitingSince(
+  routine: Routine,
+  bot: Pick<Bot, "missingFolder">,
+  now: number,
+): string | null {
+  const due = routine.nextRunAt;
+  return routine.schedule.kind === "at" &&
+    routine.enabled &&
+    due !== null &&
+    due < now &&
+    bot.missingFolder !== undefined
+    ? whenAt(due, now, zoneOf(routine))
+    : null;
+}
+
+/** What Routines says of it, with `since` as `waitingSince` gives it. */
+export const folderWaitWords = (since: string, bot: string) =>
+  `Was due ${since}. It runs once ${bot}'s folder is back.`;
+
 /** The next time the gateway reported, in the routine's zone. */
 export function nextRunWords(routine: Routine, now: number): string {
   if (!routine.enabled) return "None while paused";
@@ -90,5 +117,5 @@ export function omittedWords(omitted: number, on?: string): string {
 export function deleteLastRunLine(routine: Routine, now: number): string {
   return routine.lastRunAt === null
     ? "It hasn't run yet."
-    : `Its last run was ${when(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone()).replace(/ (\d{1,2}:\d{2}\s[AP]M)$/u, " at $1")}.`;
+    : `Its last run was ${whenAt(routine.lastRunAt, now, routine.schedule.tz ?? viewerZone())}.`;
 }

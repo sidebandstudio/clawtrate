@@ -2,7 +2,7 @@
 // sits at. `serve` runs it in the foreground; the others reach it through its control socket.
 // `status` and `pair` take `--json`: one JSON object on standard output in place of the sentences.
 import { randomBytes } from "node:crypto";
-import { chmodSync, lstatSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createConnection } from "node:net";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Writable } from "node:stream";
@@ -22,14 +22,18 @@ import {
 import { hostName } from "./devices/devices.ts";
 import { MARK_HEAR_MS, type TerminalWay } from "./devices/mark.ts";
 import { MARK_WORDS } from "./devices/mark-words.ts";
-import { isDeviceName } from "./wire/frames.ts";
-import { LAN_NO_ADDRESS, type LanSetUp } from "./lan/lan.ts";
+import { isDeviceName, type ShellLan } from "./wire/frames.ts";
+import { LAN_NO_ADDRESS, lanPortTaken, type LanSetUp } from "./lan/lan.ts";
+import { CURRENT_LINK } from "./program-folder.ts";
 import { Refusal } from "./refusal.ts";
+import { shellWord } from "./shell-word.ts";
 import {
-  CURRENT_LINK,
+  launcherLeads,
+  PROGRAM_NAME,
   rootRefused,
   rotateServiceLog,
   SERVICE_ENV,
+  typedProgram,
   type ServiceState,
 } from "./service.ts";
 import type { ImportFrom } from "./import/work.ts";
@@ -39,6 +43,7 @@ import { KEY_GONE, KEY_UNREADABLE } from "./key-words.ts";
 import type { ComputerHost } from "./computer.ts";
 import { logTo, startEngine, SYSTEM_CLOCK, type Engine } from "./start.ts";
 import type { StartUpdate } from "./update-calls.ts";
+import { lastUpdateJson, lastUpdateLine, type UpdateSaid } from "./update-status.ts";
 import { addArgs, removeArgs } from "./tunnel/tailscale.ts";
 import { TUNNEL_NOT_AVAILABLE, type TunnelStarter } from "./tunnel/tunnel.ts";
 
@@ -226,24 +231,53 @@ export function servedCommand(
   home: string,
   personHome: string,
 ): string | undefined {
+  const typed = typedAs(programRoot, home, personHome);
+  return typed && `sudo ${typed.program} pair --home ${typed.home}`;
+}
+
+/** What the person types on this computer to turn sharing off, its program as `servedCommand` has it. */
+export function sharingOffCommand(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): string {
+  const typed = typedAs(programRoot, home, personHome);
+  const inHome = resolve(home) === defaultServeHome(personHome);
+  return `${typed?.program ?? "clawtrate-engine"} sharing off${inHome ? "" : ` --home ${typed?.home ?? home}`}`;
+}
+
+/**
+ * The program and the home as a person types them; undefined where one is outside their home. A home
+ * folder that is a link is told by the folder it leads to as well, as Node tells a program's own path.
+ */
+function typedAs(
+  programRoot: string | undefined,
+  home: string,
+  personHome: string,
+): { program: string; home: string } | undefined {
   if (programRoot === undefined) return undefined;
+  const within = (folder: string, path: string) => {
+    const rest = relative(folder, path);
+    return rest === "" || isAbsolute(rest) || rest.split(sep)[0] === ".." ? undefined : rest;
+  };
   const typed = (path: string) => {
-    const rest = relative(personHome, path);
-    if (rest === "" || isAbsolute(rest) || rest.split(sep)[0] === "..") return undefined;
+    const rest = within(personHome, path) ?? within(ledTo(personHome), path);
+    if (rest === undefined) return undefined;
     return /^[\w@%+=:,./-]+$/.test(rest) ? `~/${rest}` : `~/'${rest.replaceAll("'", `'\\''`)}'`;
   };
-  const program = join(programRoot, CURRENT_LINK, "bin", "clawtrate-engine");
-  const launcher = launcherFile(personHome);
-  const leads = () => {
-    try {
-      const [a, b] = [statSync(launcher), statSync(program)];
-      return a.dev === b.dev && a.ino === b.ino;
-    } catch {
-      return false;
-    }
-  };
-  const [typedProgram, typedHome] = [typed(leads() ? launcher : program), typed(home)];
-  return typedProgram && typedHome && `sudo ${typedProgram} pair --home ${typedHome}`;
+  const program = join(programRoot, CURRENT_LINK, "bin", PROGRAM_NAME);
+  const named = launcherLeads(programRoot, personHome) ? launcherFile(personHome) : program;
+  const [typedName, typedHome] = [typed(named), typed(home)];
+  return typedName && typedHome ? { program: typedName, home: typedHome } : undefined;
+}
+
+/** The folder itself, every link followed; as it is where it can't be. */
+function ledTo(folder: string): string {
+  try {
+    return realpathSync(folder);
+  } catch {
+    return folder;
+  }
 }
 
 /**
@@ -258,14 +292,9 @@ export function servedProgram(
 ): string | undefined {
   if (servedCommand(programRoot, home, personHome) === undefined) return undefined;
   if (resolve(home) !== defaultServeHome(personHome)) return undefined;
-  const program = join(programRoot!, CURRENT_LINK, "bin", "clawtrate-engine");
-  const launcher = launcherFile(personHome);
-  try {
-    const [a, b] = [statSync(launcher), statSync(program)];
-    return a.dev === b.dev && a.ino === b.ino ? launcher : program;
-  } catch {
-    return program;
-  }
+  return launcherLeads(programRoot!, personHome)
+    ? launcherFile(personHome)
+    : join(programRoot!, CURRENT_LINK, "bin", PROGRAM_NAME);
 }
 
 /** Starts the engine in its home and keeps it running until `stop` aborts. */
@@ -288,11 +317,15 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
   const command = servedCommand(options.programRoot, home, options.personHome);
   const program = servedProgram(options.programRoot, home, options.personHome);
   const google = options.google?.(home);
+  const typed = typedProgram(options.programRoot, options.personHome);
   const engine = await startEngine({
     home,
+    program: typed,
     ...(google && { google }),
     ownerSecret: makeSecret(),
     waitForYes: "never",
+    // No app is given the owner's credential, so none can turn sharing off.
+    sharingOffCommand: sharingOffCommand(options.programRoot, home, options.personHome),
     ...(command !== undefined && { administratorCommand: command }),
     ...(options.markTerminal && { markTerminal: options.markTerminal }),
     ...(options.markAdministrator && { markAdministrator: options.markAdministrator }),
@@ -327,15 +360,14 @@ export async function runServe(options: RunServeOptions): Promise<Serving> {
     if (options.stop.aborted) return close();
     options.stop.addEventListener("abort", close, { once: true });
   });
-  const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
   options.stdout.write(
     engine.held !== undefined
       ? // Held closed: it listens nowhere, and no device can be let in.
-        `The engine in ${home} is not open to apps. To see why, run \`clawtrate-engine status${homeFlag}\`.\n`
+        `The engine in ${home} is not open to apps. To see why, run \`${typed} status${homeFlag(values.home)}\`.\n`
       : [
           `The engine is running in ${home}.`,
           `It listens on 127.0.0.1:${engine.port}.`,
-          `To let a device in, run: clawtrate-engine pair${homeFlag}`,
+          `To let a device in, run: ${typed} pair${homeFlag(values.home)}`,
           "",
         ].join("\n"),
   );
@@ -353,6 +385,8 @@ export interface ControlCommandOptions {
   /** The arguments after the command. */
   argv: readonly string[];
   personHome: string;
+  /** This program as its lines tell the person to type it (`typedProgram`); else its name alone. */
+  program?: string;
   /** This computer's system: the control socket's path is measured for it. */
   platform: NodeJS.Platform;
   stdout: Writable;
@@ -419,17 +453,21 @@ const tunnelOf = (status: Record<string, unknown>) =>
     | undefined;
 
 const homeFlag = (given: string | undefined): string =>
-  given === undefined ? "" : ` --home ${given}`;
+  given === undefined ? "" : ` --home ${shellWord(given)}`;
 
 /**
  * The engine's key is gone or can't be read, in words for the Terminal: `command` with `--new-key`
  * makes a new one; none names the command just typed. Undefined for any other refusal.
  */
-const noKey = (command: string | undefined, reason: string): Refusal | undefined => {
+const noKey = (
+  command: string | undefined,
+  reason: string,
+  program = PROGRAM_NAME,
+): Refusal | undefined => {
   const how =
     command === undefined
       ? "by running the same command again with --new-key at its end"
-      : `with \`clawtrate-engine ${command} --new-key\``;
+      : `with \`${program} ${command} --new-key\``;
   return reason === KEY_GONE
     ? new Refusal(
         `The engine's key is gone. Make a new one ${how}. Devices that check the old one must then pair again.`,
@@ -443,8 +481,28 @@ const noKey = (command: string | undefined, reason: string): Refusal | undefined
       : undefined;
 };
 
+/** No code, as no device can be marked as the owner's here. Undefined for any other refusal. */
+const noMark = (reason: string): Refusal | undefined =>
+  reason === MARK_WORDS.unconfirmable
+    ? new Refusal(`${reason} No code was made.`, "mark-unconfirmable")
+    : reason === MARK_WORDS.notAdministrator
+      ? new Refusal(`${reason} No code was made.`, "mark-not-administrator")
+      : undefined;
+
+type ControlPlace = Pick<ControlCommandOptions, "platform" | "program"> & {
+  home: string;
+  given: string | undefined;
+};
+
+/** Where a command asks: its home, and what its lines name. */
+const placeOf = (
+  home: string,
+  given: string | undefined,
+  { platform, program }: ControlCommandOptions,
+): ControlPlace => ({ home, given, platform, ...(program !== undefined && { program }) });
+
 async function ask(
-  { home, given, platform }: { home: string; given: string | undefined; platform: NodeJS.Platform },
+  { home, given, platform, program = PROGRAM_NAME }: ControlPlace,
   request: ControlRequest,
   refused: (reason: string) => Error | undefined = () => undefined,
 ): Promise<ControlAnswer & { ok: true }> {
@@ -454,7 +512,7 @@ async function ask(
   } catch (error) {
     if (error instanceof NoEngineError) {
       throw new Refusal(
-        `No engine is running in ${home}; start one with: clawtrate-engine serve${homeFlag(given)}`,
+        `No engine is running in ${home}; start one with: ${program} serve${homeFlag(given)}`,
         "no-engine",
         { cause: error },
       );
@@ -476,7 +534,6 @@ const OTHER_VERSION =
 /** What ends `pair` before it is done, as Ctrl-C does. */
 const ENDS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
-type ControlPlace = { home: string; given: string | undefined; platform: NodeJS.Platform };
 type CodeRequest = Extract<ControlRequest, { request: "code" }>;
 
 /** The refusals of the control socket that `pair`, run as root, repeats or puts into words. */
@@ -704,15 +761,16 @@ const askInTerminal =
 
 /**
  * `--new-key`: a new key for the engine, where its last one is gone or can't be read. Run as root,
- * the command to move the old one by hand isn't printed: it comes from the control socket.
+ * the command to move the old one by hand isn't printed: it comes from the control socket. Answers
+ * whether it made one: an engine with a key to show makes no other.
  */
-async function renewKey(where: ControlPlace, root = false): Promise<void> {
+async function renewKey(where: ControlPlace, root = false): Promise<boolean> {
   const made = await ask(
     where,
     { request: "key-renew" },
     root ? forRoot() : (reason) => new Refusal(reason, "failed"),
   );
-  if (typeof made.byHand !== "string") return;
+  if (typeof made.byHand !== "string") return made.made === true;
   throw new Refusal(
     root
       ? "The engine can't move the old key. Run the same command without sudo to see how to move it by hand. No code was made."
@@ -724,7 +782,8 @@ async function renewKey(where: ControlPlace, root = false): Promise<void> {
 /**
  * Makes a code and prints it with the address and the link a phone opens; with `--json`, one
  * object: `{ code, codeId, host, expiresAt, key }`, `host` null for a code for this computer itself,
- * `key` the engine's, and `pin` for a code for the local network. With no `--host`, `--tailscale` or
+ * `key` the engine's, `pin` for a code for the local network, and `waitsForMark` where the device
+ * then waits to be marked as the owner's. With no `--host`, `--tailscale` or
  * kept host, the code carries the host the engine's tunnel serves it at, else it is for the local
  * network while the engine listens there; `--lan` asks for one for the local network on purpose.
  * Its link carries the engine's pin. `--here` makes a code for this computer itself: for a client
@@ -746,8 +805,9 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
     if (host !== undefined || [tailscale, here, lan, newKey, json].includes(true))
       throw new Refusal(MARK_WORDS.mineAlone, "usage");
     if (platform !== "darwin") throw new Refusal(MARK_WORDS.unavailable, "platform");
-    if (options.euid !== 0) throw new Refusal(MARK_WORDS.needsSudo, "not-administrator");
-    return markAsAdministrator({ home, given: values.home, platform }, options);
+    if (options.euid !== 0)
+      throw new Refusal(MARK_WORDS.needsSudo(options.program ?? PROGRAM_NAME), "not-administrator");
+    return markAsAdministrator(placeOf(home, values.home, options), options);
   }
   if (values.tailscale === true && values.host !== undefined) {
     throw new Refusal("--tailscale and --host can't be given together.", "usage");
@@ -778,10 +838,10 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
       throw new Refusal("--host takes a name, with a port when it is not 443.", "usage");
   }
   const root = options.euid === 0;
-  const where = { home, given: values.home, platform };
+  const where = placeOf(home, values.home, options);
   // As root, nothing a device could be given comes from the home or the control socket.
   const status = root ? undefined : await ask(where, { request: "status" });
-  if (values["new-key"] === true) await renewKey(where, root);
+  const renewed = values["new-key"] === true ? { made: await renewKey(where, root) } : undefined;
   let host = given ?? (values.tailscale === true || root ? undefined : readKept(home).host);
   if (values.tailscale === true) {
     const on = await ask(where, { request: "tunnel-on" }, root ? forRoot() : undefined);
@@ -795,29 +855,104 @@ export async function runPair(options: ControlCommandOptions): Promise<void> {
   }
   // Root writes nothing in the person's home.
   if (given !== undefined && !root) keep(home, { host: given });
+  const program = options.program ?? PROGRAM_NAME;
   // With no host, the engine gives the one its tunnel serves it at, and makes no code without one.
   const noAddress = (reason: string) =>
     reason === "no-address"
       ? new Refusal(
           root
             ? "This engine has no address of its own. Run the same command again with --host <name>, the address you reach it at, or with --tailscale, which adds one on Tailscale."
-            : `This engine can only be reached from this computer. Give the address a tunnel serves port ${status?.port as number} at, with: clawtrate-engine pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: clawtrate-engine pair${homeFlag(values.home)} --tailscale`,
+            : `This engine can only be reached from this computer. Give the address a tunnel serves port ${status?.port as number} at, with: ${program} pair${homeFlag(values.home)} --host <name>; or let the engine add one on Tailscale, with: ${program} pair${homeFlag(values.home)} --tailscale`,
           "no-address",
         )
       : reason === "slow"
         ? new Refusal(`${tunnelReason(reason)} No code was made.`, "slow")
-        : noKey(`pair${homeFlag(values.home)}`, reason);
-  const answer = await askCode(
+        : (noKey(`pair${homeFlag(values.home)}`, reason, options.program) ?? noMark(reason));
+  const answer = await onItsPort(
+    () =>
+      askCode(
+        where,
+        host === undefined ? { request: "code" } : { request: "code", host },
+        options,
+        noAddress,
+      ),
     where,
-    host === undefined ? { request: "code" } : { request: "code", host },
     options,
-    noAddress,
+    renewed,
   );
-  printCode(answer, values.json === true, options.stdout);
+  // Run as root, `pair` takes only the engine's own address, or one typed.
+  const typed = host?.startsWith("[") ? `'${host}'` : host;
+  const flag = typed === undefined || values.tailscale === true ? "" : ` --host ${typed}`;
+  printCode(answer, values.json === true, options, flag);
+}
+
+/** What another program on the engine's port stops, and what to do; `made`: with a new key. */
+const portHeld = (port: number, again: string, made = false): string =>
+  `${made ? "The new key was made. " : ""}Another program on this computer is using port ${port}. Close it, then run ${again}`;
+
+/**
+ * The code `make` asks for. Refused as the engine has no address, while another program holds the
+ * port it listens on for other computers: the engine tries that port again now, and the refusal
+ * names it when it is still held. `renewed`: `--new-key` was given, and whether it made a key, so
+ * the command to run again is the one without it. Run as root, nothing more is asked or said.
+ */
+async function onItsPort(
+  make: () => Promise<ControlAnswer & { ok: true }>,
+  where: ControlPlace,
+  options: ControlCommandOptions,
+  renewed?: { made: boolean },
+): Promise<ControlAnswer & { ok: true }> {
+  try {
+    return await make();
+  } catch (error) {
+    if (options.euid === 0 || !(error instanceof Refusal)) throw error;
+    if (error.reason !== "no-address" && error.message !== LAN_NO_ADDRESS) throw error;
+    const { lan } = await ask(where, { request: "status" });
+    const { reason, port } = (lan ?? {}) as Partial<ShellLan>;
+    if (reason !== "port-taken" || port === undefined) throw error;
+    const again =
+      renewed === undefined
+        ? "this again."
+        : `this: ${options.program ?? PROGRAM_NAME} pair${homeFlag(where.given)}`;
+    const words = portHeld(port, again, renewed?.made);
+    await ask(where, { request: "lan-on" }, (refused) =>
+      refused === lanPortTaken(port) ? new Refusal(words, error.reason) : error,
+    );
+    return make();
+  }
+}
+
+const NOBODY = "No other device can say yes yet.";
+
+/**
+ * The line under a code whose device will wait, as the engine says with it (`ServerOwner.codeWaits`,
+ * `codeInstead`): whose yes it waits for or, with no device to give one, what works in its place.
+ * `flag`: this `pair`'s own, for the administrator's. Only on a Mac does `sudo` keep the person's
+ * home, where `pair` looks for the engine.
+ */
+function waitLines(answer: ControlAnswer & { ok: true }, flag: string, platform: string): string[] {
+  const { waits, instead } = answer;
+  if (waits === true) return ["It waits for your yes on a device that's already connected."];
+  if (typeof instead !== "string") return [];
+  if (instead === "app")
+    return [`${NOBODY} Make the code in the app instead: Settings › Computers.`];
+  if (instead === "account")
+    return [
+      `${NOBODY} An administrator of this computer can make your account an administrator too. Then run this again. Your account can be changed back afterwards.`,
+    ];
+  if (instead === "administrator" && platform === "darwin")
+    return [`${NOBODY} Run this with sudo, as this computer's administrator.`];
+  if (instead === "administrator" || instead === "nobody") return [NOBODY];
+  return [`${NOBODY} Make the code with the administrator's command instead: ${instead}${flag}`];
 }
 
 /** A code made, as `pair` prints it: the code, when it ends, the address and the link. */
-function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: Writable): void {
+function printCode(
+  answer: ControlAnswer & { ok: true },
+  json: boolean,
+  { stdout, platform }: ControlCommandOptions,
+  flag: string,
+): void {
   const code = answer.code as string;
   const [pin, key] = [answer.pin, answer.key].map((each) =>
     typeof each === "string" ? each : undefined,
@@ -826,7 +961,8 @@ function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: 
     const expiresAt = new Date(answer.expiresAt as number).toISOString();
     const { codeId } = answer;
     const keys = { ...(pin && { pin }), ...(key && { key }) };
-    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...keys };
+    const mark = answer.waitsForMark === true && { waitsForMark: true };
+    const made = { code, codeId, host: answer.host ?? null, expiresAt, ...keys, ...mark };
     stdout.write(`${JSON.stringify(made)}\n`);
     return;
   }
@@ -839,6 +975,7 @@ function printCode(answer: ControlAnswer & { ok: true }, json: boolean, stdout: 
     [
       `Code: ${code}`,
       `Good once, until ${expires}.`,
+      ...waitLines(answer, flag, platform),
       `Address: ${host}`,
       `Link: ${pairLink(host, code, pin, key)}`,
       "",
@@ -852,14 +989,19 @@ async function pairLan(
   values: { home?: string; json?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
-  const where = { home, given: values.home, platform: options.platform };
-  const answer = await askCode(
-    where,
-    { request: "code", lan: true },
-    options,
-    (reason) => noKey(`pair${homeFlag(values.home)}`, reason) ?? new Refusal(reason, "lan"),
-  );
-  printCode(answer, values.json === true, options.stdout);
+  const where = placeOf(home, values.home, options);
+  const make = () =>
+    askCode(
+      where,
+      { request: "code", lan: true },
+      options,
+      (reason) =>
+        noKey(`pair${homeFlag(values.home)}`, reason, options.program) ??
+        noMark(reason) ??
+        new Refusal(reason, "lan"),
+    );
+  const answer = await onItsPort(make, where, options);
+  printCode(answer, values.json === true, options, " --lan");
 }
 
 /**
@@ -872,7 +1014,7 @@ async function pairHere(
   values: { home?: string; json?: boolean; "new-key"?: boolean },
   options: ControlCommandOptions,
 ): Promise<void> {
-  const where = { home, given: values.home, platform: options.platform };
+  const where = placeOf(home, values.home, options);
   const json = values.json === true;
   if (values["new-key"] === true) await renewKey(where, options.euid === 0);
   // Without the engine's key there is no link, and no screen takes the code alone.
@@ -897,41 +1039,56 @@ async function pairHere(
     answer.key as string,
   );
   options.stdout.write(
-    `Code: ${code}\nGood once, until ${expires}, from this computer only.\nLink: ${link}\n`,
+    [
+      `Code: ${code}`,
+      `Good once, until ${expires}, from this computer only.`,
+      ...waitLines(answer, " --here", options.platform),
+      `Link: ${link}`,
+      "",
+    ].join("\n"),
   );
 }
 
 /**
  * Prints the engine's port and id, and whether sharing is on. With `--json`, one object: `running`
  * and `home`, and for a running engine its port, id, version, sharing, devices and tunnel; with
- * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Gives the
- * exit code.
+ * none running, `{ running: false, home }` and the exit code 1, as the sentence has. Each has
+ * `lastUpdate`, and the sentences end with it, but for an engine not open to apps, whose own line
+ * says what its update came to. Gives the exit code.
  */
 export async function runStatus(
   options: ControlCommandOptions & {
     /** How the service that runs a home is, when no engine answers there (`serviceStateOf`). */
     serviceState?: (home: string) => Promise<ServiceState | undefined>;
+    /** How the last update of this program ended (`lastUpdateOf`); none for one not from a release. */
+    lastUpdate?: (home: string) => UpdateSaid | undefined;
   },
 ): Promise<number> {
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
   const json = values.json === true;
+  const updated = options.lastUpdate?.(home);
+  const lastUpdate = lastUpdateJson(updated);
+  /** Its line after `said`, of an engine on `version`. */
+  const withUpdate = (said: string, version?: string): string => {
+    const command = `${options.program ?? PROGRAM_NAME} update${homeFlag(values.home)}`;
+    return updated === undefined ? said : `${said}\n${lastUpdateLine(updated, command, version)}`;
+  };
   // An engine not open to apps answers its status with why (`ClosedControl`), never `ok`.
   const closed = await askControl(home, { request: "status" }, options.platform).catch(
     () => undefined,
   );
   if (closed?.ok === false && (closed.reason === "settling" || closed.reason === "held")) {
     options.stdout.write(
-      json ? `${JSON.stringify(closedStatus(home, closed))}\n` : closedLine(closed),
+      json
+        ? `${JSON.stringify({ ...closedStatus(home, closed), lastUpdate })}\n`
+        : closedLine(closed, options.program),
     );
     return 1;
   }
   let status: ControlAnswer & { ok: true };
   try {
-    status = await ask(
-      { home, given: values.home, platform: options.platform },
-      { request: "status" },
-    );
+    status = await ask(placeOf(home, values.home, options), { request: "status" });
   } catch (error) {
     if (!(error instanceof Refusal) || error.reason !== "no-engine") throw error;
     // No engine answers: its service may be installed and not loaded, as one an update from
@@ -940,21 +1097,20 @@ export async function runStatus(
     const down = service === "unloaded" || service === "stopped" ? service : undefined;
     if (json) {
       options.stdout.write(
-        `${JSON.stringify({ running: false, home, ...(down && { service: down }) })}\n`,
+        `${JSON.stringify({ running: false, home, ...(down && { service: down }), lastUpdate })}\n`,
       );
       return 1;
     }
-    if (down === undefined) throw error;
-    const homeFlag = values.home === undefined ? "" : ` --home ${values.home}`;
-    options.stdout.write(
-      `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`clawtrate-engine service install${homeFlag}\`.\n`,
-    );
+    if (down === undefined)
+      throw new Refusal(withUpdate(error.message), error.reason, { cause: error });
+    const said = `No engine is running in ${home}: its service is installed but ${down === "unloaded" ? "not loaded" : "stopped"}. To start it, run \`${options.program ?? PROGRAM_NAME} service install${homeFlag(values.home)}\`.`;
+    options.stdout.write(`${withUpdate(said)}\n`);
     return 1;
   }
   if (json) {
     const { port, engineId, version, sharing, devices, tunnel, lan } = status;
     const shown = { running: true, home, port, engineId, version, sharing, devices, tunnel, lan };
-    options.stdout.write(`${JSON.stringify(shown)}\n`);
+    options.stdout.write(`${JSON.stringify({ ...shown, lastUpdate })}\n`);
     return 0;
   }
   const devices = status.devices as number;
@@ -962,8 +1118,9 @@ export async function runStatus(
     status.sharing === true
       ? `Sharing is on, with ${devices} ${devices === 1 ? "device" : "devices"}.`
       : "Sharing is off.";
+  const listens = `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.`;
   options.stdout.write(
-    `The engine ${String(status.engineId)} listens on 127.0.0.1:${String(status.port)}.\n${sharing}\n`,
+    `${withUpdate(`${listens}\n${sharing}`, status.version as string | undefined)}\n`,
   );
   return 0;
 }
@@ -972,17 +1129,18 @@ export async function runStatus(
 function closedStatus(home: string, said: ControlAnswer & { ok: false }): object {
   const { version, schema } = said;
   if (said.reason === "settling") return { running: false, home, starting: true, version, schema };
-  const { why, failures, reads, detail, service } = said;
+  const { why, failures, reads, detail, service, copyGone } = said;
+  const held = { why, version, failures, schema, reads, detail, service: service === true };
   return {
     running: false,
     home,
-    held: { why, version, failures, schema, reads, detail, service: service === true },
+    held: { ...held, ...(copyGone === true && { copyGone }) },
   };
 }
 
 /** What `status` says of an engine not open to apps. */
-function closedLine(said: ControlAnswer & { ok: false }): string {
-  const { version, failures, detail, service } = said as Record<string, unknown>;
+export function closedLine(said: ControlAnswer & { ok: false }, program = PROGRAM_NAME): string {
+  const { version, failures, detail, service, copyGone } = said as Record<string, unknown>;
   if (said.reason === "settling") {
     return `The engine ${String(version)} is starting. It has changed its record for the new version and opens to apps in a few seconds.\n`;
   }
@@ -992,11 +1150,16 @@ function closedLine(said: ControlAnswer & { ok: false }): string {
   // it. One started any other way has no command that does, so none is said.
   const again =
     service === true
-      ? " To try again once the cause is fixed, run `clawtrate-engine service install`."
+      ? ` To try again once the cause is fixed, run \`${program} service install\`.`
       : "";
-  const back = " To go back to the version before, run `clawtrate-engine update --back`.";
+  const back = ` To go back to the version before, run \`${program} update --back\`.`;
   if (said.why === "no-copy") {
     return `The engine ${String(version)} is not open to apps. It could not keep a copy of its record before changing it (${told}), so it is staying closed and has changed nothing.${again}${back}\n`;
+  }
+  if (copyGone === true) {
+    // The version before can't read the record as it is, so `update --back` is refused, and `update`
+    // finishes the switch to this version before it looks for another: neither is a way out.
+    return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed. It could not put its record back as it was before the update, because the copy it made first is gone or can't be used. The record is still there, changed for ${String(version)}, and the version before can't read it. The last failure: ${why}${again} If it still can't start, install a newer version once there is one.\n`;
   }
   return `The engine ${String(version)} is not open to apps. It failed to start ${String(failures)} times in a row, so it is staying closed and has left its record as it was before the update. The last failure: ${why}${again}${back}\n`;
 }
@@ -1009,7 +1172,7 @@ function closedLine(said: ControlAnswer & { ok: false }): string {
 export async function runTunnelOn(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false, true);
   const home = homeOf(values.home, options.personHome);
-  const where = { home, given: values.home, platform: options.platform };
+  const where = placeOf(home, values.home, options);
   const unavailable = (reason: string) =>
     reason === TUNNEL_NOT_AVAILABLE.refused ? new Refusal(reason, "tunnel") : undefined;
   const on = await ask(where, { request: "tunnel-on" }, unavailable);
@@ -1039,15 +1202,21 @@ export async function runTunnelOn(options: ControlCommandOptions): Promise<void>
   );
 }
 
+/** Why `tunnel off` removed nothing; with `pending`, what the engine still does. */
+const offFailed = (reason: unknown): string =>
+  reason === "pending"
+    ? "The entry the engine added does not show yet, so nothing was removed. The engine removes it if it shows within two minutes of the add."
+    : `${tunnelReason(reason)}${reason === "slow" ? "" : " Nothing was removed."}`;
+
 /** Removes the engine's own entry on Tailscale, and names what it leaves for a person to remove. */
 export async function runTunnelOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  const where = { home, given: values.home, platform: options.platform };
+  const where = placeOf(home, values.home, options);
   const off = await ask(where, { request: "tunnel-off" });
   const lines =
     off.result === "failed"
-      ? [`${tunnelReason(off.reason)}${off.reason === "slow" ? "" : " Nothing was removed."}`]
+      ? [offFailed(off.reason)]
       : off.removed === true
         ? ["The engine's entry on Tailscale is removed."]
         : off.entry === "not-ours"
@@ -1080,20 +1249,27 @@ export async function runLanOn(options: ControlCommandOptions): Promise<void> {
   });
   const home = homeOf(values.home, options.personHome);
   const given = parsePort(values.port);
-  const where = { home, given: values.home, platform: options.platform };
+  const where = placeOf(home, values.home, options);
   const request = { request: "lan-on" as const, ...(given === undefined ? {} : { port: given }) };
-  if (values["new-key"] === true) await renewKey(where);
-  const on = await ask(
-    where,
-    request,
-    (reason) => noKey(`lan on${homeFlag(values.home)}`, reason) ?? new Refusal(reason, "lan"),
-  );
+  const renewed = values["new-key"] === true ? { made: await renewKey(where) } : undefined;
+  const on = await ask(where, request, (reason) => {
+    const held = Number(/\d+/.exec(reason)?.[0]);
+    // The command to run again is the one without `--new-key`.
+    if (renewed !== undefined && reason === lanPortTaken(held)) {
+      const flags = `${homeFlag(values.home)}${given === undefined ? "" : ` --port ${given}`}`;
+      const again = `this: ${options.program ?? PROGRAM_NAME} lan on${flags}`;
+      return new Refusal(portHeld(held, again, renewed.made), "lan");
+    }
+    return (
+      noKey(`lan on${homeFlag(values.home)}`, reason, options.program) ?? new Refusal(reason, "lan")
+    );
+  });
   const port = Number(on.port);
   const first = Array.isArray(on.addresses) ? (on.addresses[0] as string | undefined) : undefined;
   options.stdout.write(
     first === undefined
       ? `The engine listens on the local network on port ${port}; this computer has no address there now.\n`
-      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: clawtrate-engine pair${homeFlag(values.home)}\n`,
+      : `The engine listens on the local network at ${first}:${port}.\nTo let a device in, run: ${options.program ?? PROGRAM_NAME} pair${homeFlag(values.home)}\n`,
   );
 }
 
@@ -1101,7 +1277,7 @@ export async function runLanOn(options: ControlCommandOptions): Promise<void> {
 export async function runLanOff(options: ControlCommandOptions): Promise<void> {
   const values = parseControlArgs(options.argv, false);
   const home = homeOf(values.home, options.personHome);
-  const where = { home, given: values.home, platform: options.platform };
+  const where = placeOf(home, values.home, options);
   await ask(where, { request: "lan-off" }, (reason) => new Refusal(reason, "lan"));
   options.stdout.write("The engine no longer listens on the local network.\n");
 }

@@ -5,10 +5,12 @@ import {
   refusedWeekLimit,
   type ConnectionState,
   type KeyMissing,
+  type MarkMissing,
   type RefusedLinkState,
   type WeekLimitRefused,
 } from "@clawtrate/core";
 import { KEY_GONE, KEY_UNREADABLE } from "@clawtrate/engine/key-words";
+import { MARK_WORDS } from "@clawtrate/engine/mark-words";
 import {
   ASK_END_KINDS,
   isConnectionRefusal,
@@ -64,7 +66,11 @@ export class EngineRefusal extends Error {
 
 /** A result frame's `kind`, only one this client knows: a newer engine's other kinds are dropped. */
 const kindOf = (kind: unknown): RefusalKind | undefined =>
-  kind === "active-run" || kind === "undo-blocked" || kind === "group-unavailable"
+  kind === "active-run" ||
+  kind === "undo-blocked" ||
+  kind === "undo-unfinished" ||
+  kind === "undo-unknown" ||
+  kind === "group-unavailable"
     ? kind
     : undefined;
 
@@ -77,6 +83,15 @@ export function keyMissing(error: unknown): KeyMissing | undefined {
   const reason = error instanceof EngineRefusal ? error.reason : undefined;
   if (reason === KEY_GONE) return { kind: "no-key", why: "gone" };
   return reason === KEY_UNREADABLE ? { kind: "no-key", why: "unreadable" } : undefined;
+}
+
+/** Why no device can be marked as the owner's there, by the engine's own sentence, as above. */
+export function markMissing(error: unknown): MarkMissing | undefined {
+  const reason = error instanceof EngineRefusal ? error.reason : undefined;
+  if (reason === MARK_WORDS.unconfirmable) return { kind: "no-mark", why: "unconfirmable" };
+  return reason === MARK_WORDS.notAdministrator
+    ? { kind: "no-mark", why: "not-administrator" }
+    : undefined;
 }
 
 /** A request's id, and how many times it went out: what its caller knows of where it is. */
@@ -103,8 +118,13 @@ type Support = Pick<
 >;
 
 /** A command may already have taken effect. Never try it again where its fields would be ignored. */
-function canRepeat(
-  { frame: { kind, payload }, sentWithBriefRoutines }: Pending,
+export function canRepeat(
+  {
+    frame: { kind, payload },
+    sentWithBriefRoutines,
+  }: Pick<Pending, "sentWithBriefRoutines"> & {
+    frame: Pick<Request, "kind" | "payload">;
+  },
   now: Support,
 ): boolean {
   // A message asked to wait would steer on an engine that ignores `queue`.
@@ -148,7 +168,7 @@ interface Pending {
   /** A read sent once: never kept for a later connection, and never sent again. */
   once: boolean;
   /**
-   * A command sent once under its caller's id (`addOnce`): never kept for a later connection and
+   * A command sent once under its caller's id (`addOnce`, `addMessage`): never kept for a later connection and
    * never sent again; once it went, any end of its connection leaves its outcome unknown.
    */
   oneShot?: true;
@@ -268,6 +288,33 @@ export function createRequests(prefix: string, support: () => Support = () => ({
         }
       });
       return detach ? asked.finally(detach) : asked;
+    },
+    /**
+     * A person's message, under its own id: it goes now, and any end of its connection ends it here
+     * with its outcome unknown. Its sender sends the same command again, once it knows that it may.
+     */
+    addMessage(
+      kind: string,
+      payload: Payload,
+      went: { id: string; sends: number },
+      send: ((frame: Request) => boolean) | null,
+    ) {
+      return new Promise<unknown>((resolve, reject) => {
+        if (send === null) return reject(new Error(NOT_CONNECTED));
+        const frame: Request = { t: "command", id: went.id, kind, payload };
+        pending.set(frame.id, { frame, went, once: false, oneShot: true, resolve, reject });
+        let taken: boolean;
+        try {
+          taken = send(frame);
+        } catch {
+          taken = false;
+        }
+        if (taken) went.sends += 1;
+        else {
+          pending.delete(frame.id);
+          reject(new Error(NOT_CONNECTED));
+        }
+      });
     },
     /** On a new connection, repeat only requests that still mean the same thing. */
     resend(send: (frame: Request) => void, now: Support) {

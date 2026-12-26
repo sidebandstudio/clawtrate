@@ -24,7 +24,7 @@ export const SETUP_CODE_WORDS = {
   title: "Connect to your computer",
   scan: "Scan a setup code",
   paste: "Paste a setup code",
-  hint: "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone.",
+  hint: "Make a code in Clawtrate on your computer: Settings › Computers › Connect a phone or computer.",
   /** For someone with only the phone: the site's name is the link to the Mac download. */
   getMac: "Get Clawtrate for your Mac at ",
   macSite: "clawtrate.dev",

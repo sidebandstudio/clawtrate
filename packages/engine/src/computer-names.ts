@@ -17,5 +17,7 @@ export function computerNames(rows: DeviceRows, host: string | undefined) {
     own: () => shown(host),
     /** A machine bots work on, by its name now; none once it is gone. */
     machine: (id: string) => shown(machines().find((each) => each.id === id)?.name),
+    /** One that is gone, by the name it had. */
+    gone: (name: string | undefined) => shown(name),
   };
 }

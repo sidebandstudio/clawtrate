@@ -1,5 +1,4 @@
-// This Mac for the bot (this-mac.ts): when the node starts, what the Computer row says, and what
-// the pill's Stop ends. The helper and the node are doubles: nothing captures, posts or connects.
+// What ties a computer call to its task: the node its result names, as `projectDetails` keeps it.
 
 import { describe, expect, it } from "vitest";
 import { projectDetails } from "../src/actions.ts";

@@ -1,0 +1,4 @@
+- dialog "Clawtrate update":
+  - group "Clawtrate update":
+    - status: Couldn't update Clawtrate on Devbox. The update on Devbox was cut off. Try again to finish it.
+    - button "Try again"

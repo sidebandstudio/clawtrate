@@ -12,7 +12,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { keepRevealed, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
+import { keepRevealed, keepShown, leaveLanding, prepareHistoryJump } from "./reading-line.ts";
 import { LIVE_FOLD, openLiveFold } from "./folds.ts";
 import { ArrowDownIcon, ArrowUpIcon, CloseIcon, SearchIcon } from "./icons.tsx";
 import { foldCase } from "./work/reader-find.ts";
@@ -30,6 +30,9 @@ export const highlights = (): Highlights | null =>
 export const HighlightClass = (
   globalThis as unknown as { Highlight?: new (...ranges: Range[]) => unknown }
 ).Highlight;
+
+/** Who gave a reaction: hidden until its badge is pointed at, so no match can be shown there. */
+const UNSEEN = ".reaction-tip";
 
 /** The nearest ancestor of `node` under `root` that is not laid out inline: its block. */
 function blockOf(node: Node, root: Element, cache: Map<Element, boolean>): Element {
@@ -184,7 +187,7 @@ export function FindBar({
       if (root === searched && !changes.some(({ target }) => root?.contains(target))) return;
       searched = root;
       again.current = true;
-      show(root ? findRanges(root, queryRef.current) : []);
+      show(root ? findRanges(root, queryRef.current, UNSEEN) : []);
     });
     observer.observe(section, { childList: true, characterData: true, subtree: true });
     return () => observer.disconnect();
@@ -212,9 +215,9 @@ export function FindBar({
     const band = Number.parseFloat(
       getComputedStyle(scroller.firstElementChild ?? scroller).paddingTop,
     );
-    if (at.top < box.top + band || at.bottom > box.bottom - 80) {
-      scroller.scrollTop += at.top - box.top - band - (box.height - band) / 3;
-    }
+    const away = at.top < box.top + band || at.bottom > box.bottom - 80;
+    if (away) scroller.scrollTop += at.top - box.top - band - (box.height - band) / 3;
+    if (away || moved) keepShown(match.startContainer);
     // Only for the person's move: a run that ends folds its updates, and a chat that follows its end
     // goes on to the answer though the search run again opens them (#4410).
     if (opened && moved) keepRevealed(scroller);
@@ -238,6 +241,8 @@ export function FindBar({
   );
 
   const onKey = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Enter or Escape that ends a text composition belongs to the input method.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Enter") {
       event.preventDefault();
       step(event.shiftKey ? -1 : 1);
@@ -266,7 +271,7 @@ export function FindBar({
           setQuery(event.target.value);
           setCurrent(0);
           const root = scope.current?.querySelector(".transcript-inner");
-          const found = root ? findRanges(root, event.target.value) : [];
+          const found = root ? findRanges(root, event.target.value, UNSEEN) : [];
           if (found.length > 0) leave();
           show(found);
         }}

@@ -4,6 +4,8 @@
 import { initialState } from "@clawtrate/core";
 import type { ServerFrame, StoredEvent, Task } from "@clawtrate/engine/wire";
 import { describe, expect, it } from "vitest";
+import type { EngineClient } from "../src/client.ts";
+import { BOT_ADMIN_COMMANDS } from "../src/commands/bot-admin.ts";
 import { applyEvents, fromSnapshot } from "../src/fold/record.ts";
 import { foldShell } from "../src/fold/shell.ts";
 import { transcriptOf } from "../src/fold/transcript.ts";
@@ -130,6 +132,52 @@ describe("where a bot works", () => {
     expect(left).not.toHaveProperty("workMachines");
     expect(left.bots[0]).toMatchObject({ needsSubscription: true });
     expect(left.bots[0]).not.toHaveProperty("worksOn");
+    expect(left.bots[0]).not.toHaveProperty("arriving");
+  });
+
+  it("#2531: a bot whose move here hasn't ended says so in the state and to the delete dialog, and no other does", async () => {
+    const dialogOf = async (change: object) => {
+      const now = shell();
+      now.bots = [{ ...now.bots[0]!, ...change }] as never;
+      const state = foldShell(initialState, now, read);
+      const client = { state, bot: () => now.bots[0] } as unknown as EngineClient;
+      const facts = await BOT_ADMIN_COMMANDS.readBotDelete(
+        { type: "readBotDelete", botId: "pip" },
+        { client } as Parameters<typeof BOT_ADMIN_COMMANDS.readBotDelete>[1],
+      );
+      return [state.bots[0]?.arriving, facts.arriving];
+    };
+    expect(await dialogOf({ needsSubscription: true, arriving: true })).toEqual([true, true]);
+    expect(await dialogOf({ needsSubscription: true })).toEqual([undefined, undefined]);
+  });
+
+  it("#2531: whether files can be sent from a computer bots work on reaches the state as it said, and not before", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    const told = (sendsFiles?: boolean) =>
+      foldShell(
+        initialState,
+        shell({ machines: [{ ...machine, ...(sendsFiles !== undefined && { sendsFiles }) }] }),
+        read,
+      ).workMachines;
+    const same = { id: MACHINE, name: "Studio", connected: true, lastSeenAt: AT };
+    expect(told(true)).toEqual([{ ...same, sendsFiles: true }]);
+    expect(told(false)).toEqual([{ ...same, sendsFiles: false }]);
+    expect(told()).toEqual([same]);
+  });
+
+  it("#2531: what Clawtrate on a computer is too old to ask first about, and how many of a bot's routines are on, reach the state", () => {
+    const machine = { id: MACHINE, name: "Studio", createdAt: AT, lastSeenAt: AT, connected: true };
+    const agent = { agent: "claude" as const, state: "ready" as const };
+    const told = (tooOldToAsk?: string[], checkIns = 0) => {
+      const now = shell({
+        machines: [{ ...machine, agents: [{ ...agent, ...(tooOldToAsk && { tooOldToAsk }) }] }],
+      });
+      now.bots = now.bots.map((bot) => ({ ...bot, checkIns }));
+      const state = foldShell(initialState, now, read);
+      return [state.workMachines?.[0]?.agents, state.bots[0]?.routinesOn];
+    };
+    expect(told(["shell", "web"], 2)).toEqual([[{ ...agent, tooOldToAsk: ["shell", "web"] }], 2]);
+    expect(told()).toEqual([[agent], undefined]);
   });
 
   it("#4529: a machine that brings its bots here says so in the state, and stops saying it once the engine does", () => {
@@ -152,6 +200,32 @@ describe("where a bot works", () => {
     expect(ended.workMachines).toEqual([
       { id: MACHINE, name: "MacBook Air", connected: true, lastSeenAt: AT },
     ]);
+  });
+
+  it("#2531: a machine two computers have connected as says so in the state, connected or not, until the engine no longer does", () => {
+    const machine = { id: MACHINE, name: "MacBook Air", createdAt: AT, lastSeenAt: AT };
+    const shown = { id: MACHINE, name: "MacBook Air", lastSeenAt: AT };
+    for (const connected of [true, false]) {
+      const one = shell({ machines: [{ ...machine, connected }] });
+      const two = shell({ machines: [{ ...machine, connected, twoConnected: true }] });
+      const before = foldShell(initialState, one, read);
+      const state = foldShell(before, two, read);
+      expect(state.workMachines).toEqual([{ ...shown, connected, twoConnected: true }]);
+      expect(foldShell(state, two, read)).toBe(state);
+      expect(foldShell(state, one, read).workMachines).toEqual([{ ...shown, connected }]);
+    }
+  });
+
+  it("#2535: bots can work elsewhere in the state only while the engine says so: one that says no, or nothing, counts as no", () => {
+    const yes = foldShell(initialState, shell({ machines: [], botsElsewhere: true }), read);
+    expect(yes.botsElsewhere).toBe(true);
+    expect(foldShell(yes, shell({ machines: [], botsElsewhere: true }), read)).toBe(yes);
+    for (const says of [{}, { botsElsewhere: false as never }]) {
+      const no = shell({ machines: [], ...says });
+      expect(foldShell(initialState, no, read)).not.toHaveProperty("botsElsewhere");
+      // Another engine's word, or this one's from before a restart, never stays.
+      expect(foldShell(yes, no, read)).not.toHaveProperty("botsElsewhere");
+    }
   });
 
   it("F-046: a run its machine took back to waiting no longer shows as running, and its message waits for that machine", () => {
@@ -215,6 +289,22 @@ describe("where a bot works", () => {
     });
   });
 
+  it("#5612: a failed task is at rest while its message waits for the reset, and failed before and after", () => {
+    const said = (more: Record<string, unknown>) => {
+      const given = shell();
+      given.tasks = [{ ...given.tasks[0]!, cutOff: undefined, ...more }] as never;
+      return foldShell(initialState, given, read).tasksByBot.pip![0]!;
+    };
+    expect(said({ waitsForReset: true })).toMatchObject({ status: "idle", waitsForReset: true });
+    // Without the word, as from an engine before it.
+    expect(said({})).toMatchObject({ status: "failed" });
+    expect(said({})).not.toHaveProperty("waitsForReset");
+    // Only a failed run's message waits so.
+    const running = said({ status: "running", waitsForReset: true });
+    expect(running).toMatchObject({ status: "running" });
+    expect(running).not.toHaveProperty("waitsForReset");
+  });
+
   it("#4626: a task whose bot waits while someone uses its Mac says so only as long as the shell does", () => {
     const waits = shell();
     const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };
@@ -223,6 +313,28 @@ describe("where a bot works", () => {
     expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", personAtMac: true });
     waits.tasks = [task] as never;
     expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("personAtMac");
+  });
+
+  it("#5810: a task whose run waits for the person's tools to load says so only as long as the shell does", () => {
+    const waits = shell();
+    const task = { ...waits.tasks[0]!, status: "running", cutOff: undefined };
+    waits.tasks = [{ ...task, loadsTools: true }] as never;
+    const held = foldShell(initialState, waits, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ status: "running", loadsTools: true });
+    waits.tasks = [task] as never;
+    expect(foldShell(held, waits, read).tasksByBot.pip?.[0]).not.toHaveProperty("loadsTools");
+  });
+
+  it("#3617: a task says it is another person's, and whose, only as long as the shell does", () => {
+    const theirs = shell();
+    const task = theirs.tasks[0]!;
+    theirs.tasks = [{ ...task, cantWrite: true, whose: { name: "Sam" } }] as never;
+    const held = foldShell(initialState, theirs, read);
+    expect(held.tasksByBot.pip?.[0]).toMatchObject({ cantWrite: true, whose: { name: "Sam" } });
+    theirs.tasks = [task] as never;
+    const own = foldShell(held, theirs, read).tasksByBot.pip?.[0];
+    expect(own).not.toHaveProperty("cantWrite");
+    expect(own).not.toHaveProperty("whose");
   });
 
   it("F-046: a task whose next run waits for a machine says which, from the shell", () => {

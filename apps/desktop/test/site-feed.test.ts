@@ -26,7 +26,9 @@ import {
   makeLatestMac,
   releaseFolder,
 } from "../packaging/beta-files.ts";
+import { signedFeed } from "../../../packages/engine/src/update.ts";
 import { UPDATE_KEYS } from "../../../packages/engine/src/update-keys.ts";
+import { DEFAULT_FEED } from "../../../packages/engine/src/version.ts";
 import { FEED_FILE, SIGNATURE_FILE, tarballName } from "../packaging/engine-package.ts";
 import { artifactName } from "../packaging/feed.ts";
 import {
@@ -1566,8 +1568,40 @@ describe("the engine's update feed", () => {
     expect(readdirSync(join(site, "updates/engine")).sort()).toEqual([
       "feed.json",
       "feed.json.sig",
+      "feed.signed",
     ]);
   });
+
+  // The signature's file in a release may end with a line break or not: both sides take either.
+  it.each([
+    ["with", "\n"],
+    ["without", ""],
+  ])(
+    "#5683: the engine reads what the site writes in one file, its signature's file %s a line break at the end",
+    async (_which, end) => {
+      const feed = engineFeed();
+      const sig = Buffer.from(signed(feed).toString().trimEnd() + end);
+      const get = serving({
+        [at(TAG, ENGINE_FEED_NAME)]: feed,
+        [at(TAG, ENGINE_SIGNATURE_NAME)]: sig,
+      });
+      await writeEngineFeed(site, get, [engineRow(VERSION, feed, sig)], [KEY]);
+      const asked: string[] = [];
+      const read = await signedFeed(
+        {
+          feed: DEFAULT_FEED,
+          keys: [KEY],
+          fetch: (url) => {
+            asked.push(url);
+            return Promise.resolve(new Response(readFileSync(join(site, new URL(url).pathname))));
+          },
+        },
+        5_000,
+      );
+      expect(read.equals(feed)).toBe(true);
+      expect(asked).toEqual(["https://clawtrate.dev/updates/engine/feed.signed"]);
+    },
+  );
 
   it("writes no engine feed, and fails nothing, when no beta carries one", async () => {
     const feed = engineFeed();

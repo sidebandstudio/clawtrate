@@ -154,6 +154,11 @@ export function gapScript(text: string): ScriptStep[] {
       },
       say("Mapped the trail you chose."),
     ];
+  if (/\basks? for the gate key\b/i.test(text))
+    return [
+      { type: "ask", id: "key", kind: "question", prompt: "What is the gate key?", secret: true },
+      say("The gate is open."),
+    ];
   // Asked outside the bot's main conversation, where the engine refuses it.
   if (/\bnew bot from this task\b/i.test(text))
     return [

@@ -2,7 +2,7 @@
 // own, in order, and what each row says. Nothing here guesses: what the engine doesn't know isn't
 // said.
 import type { Bot, OwnSkill, SharedSkill, SkillLibrary } from "@clawtrate/core";
-import { joinNames } from "../bots/SettingsFoot.tsx";
+import { joinNames } from "../format.ts";
 
 export type SkillRow =
   | { key: string; kind: "shared"; skill: SharedSkill }

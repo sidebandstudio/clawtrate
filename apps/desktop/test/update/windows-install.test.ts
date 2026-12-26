@@ -1,7 +1,14 @@
 // The Windows installer's handoff, with the PowerShell helper replaced: what it is given and how
-// its answer becomes the restart's outcome. The helper itself runs on Windows in the upgrade trial.
+// its answer becomes the restart's outcome. The helper's install guard runs on Windows in
+// windows-install-guard.test.ts, and the whole update in the upgrade trial.
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, win32 } from "node:path";
 import { expect, it, vi } from "vitest";
+import { APP_ID, builderConfig } from "../../packaging/config.ts";
+import { WINDOWS_INSTALL_KEY } from "../../src/main/update/build-info.ts";
 import type { VerifiedArtifact } from "../../src/main/update/install.ts";
 import {
   WINDOWS_INSTALLER_ARGUMENTS,
@@ -39,6 +46,8 @@ it("#4005: the Windows installer starts the verified file with the update argume
     CLAWTRATE_UPDATE_IDENTITY: "1.2.3",
     CLAWTRATE_UPDATE_SHA512: file.sha512,
     CLAWTRATE_UPDATE_ARGUMENTS: "--updated /S --force-run",
+    CLAWTRATE_UPDATE_KEY: expect.any(String),
+    CLAWTRATE_UPDATE_APP: win32.dirname(process.execPath),
   });
   expect(WINDOWS_INSTALLER_ARGUMENTS).toEqual(["--updated", "/S", "--force-run"]);
   expect(passed).toBe(signal);
@@ -46,6 +55,18 @@ it("#4005: the Windows installer starts the verified file with the update argume
   expect(script).toContain("CreateFileW(path, 0x80000000, 1,");
   expect(script).toContain("SHA512.Create()");
   expect(script.indexOf("ComputeHash")).toBeLessThan(script.indexOf("Process.Start"));
+});
+
+it("#308: the update helper checks an installer's bytes and reads no publisher signature", async () => {
+  const run = runner("started");
+  const installer = windowsInstaller(run);
+  expect(await installer.inspect(file)).toBeNull();
+  expect(await installer.launch(file, new AbortController().signal, () => {})).toBeNull();
+  const [script] = run.mock.calls[0]!;
+  // The size and SHA-512 the signed feed named decide, so a signature the installer carries is
+  // neither needed nor refused.
+  expect(script).toContain("SHA512.Create()");
+  expect(script).not.toMatch(/Authenticode|WinVerifyTrust|wintrust|X509|signtool/i);
 });
 
 it.each([
@@ -71,3 +92,202 @@ it("#4005: the Windows installer starts nothing that is not an installer or afte
   expect(await installer.launch(file, AbortSignal.abort(), () => {})).toBe("installer-failed");
   expect(run).not.toHaveBeenCalled();
 });
+
+// The pinned packager, as packaging.test.ts loads it. Nothing is built or run.
+const builder = createRequire(join(import.meta.dirname, "../../package.json")).resolve(
+  "electron-builder",
+);
+const builderLib = join(createRequire(builder).resolve("app-builder-lib/package.json"), "..");
+const nsis = (name: string) => readFileSync(join(builderLib, "templates", "nsis", name), "utf8");
+
+/** Where a per-user install made by the default choice runs from. */
+const perUser = "C:\\Users\\Example\\AppData\\Local\\Programs\\Clawtrate\\Clawtrate.exe";
+
+it("#309: the pinned installer picks its destination from its own key, elevating for a per-machine one", () => {
+  // Each line the guard relies on, in app-builder-lib 26.18.1's templates.
+  expect(nsis("multiUser.nsh")).toContain(
+    '!define /ifndef INSTALL_REGISTRY_KEY "Software\\${APP_GUID}"',
+  );
+  expect(nsis("multiUser.nsh")).toMatch(
+    /ReadRegStr \$perUserInstallationFolder HKCU "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\s+\$\{if\} \$perUserInstallationFolder != ""\s+StrCpy \$INSTDIR \$perUserInstallationFolder/,
+  );
+  expect(nsis("assistedInstaller.nsh")).toMatch(
+    /ReadRegStr \$perMachineInstallationFolder HKLM "\$\{INSTALL_REGISTRY_KEY\}" InstallLocation\s+\$\{if\} \$perMachineInstallationFolder != ""\s+StrCpy \$hasPerMachineInstallation "1"/,
+  );
+  expect(nsis("installer.nsi")).toMatch(
+    /\$\{if\} \$hasPerMachineInstallation == "1".*\s+\$\{andIf\} \$\{Silent\}\s+\$\{ifNot\} \$\{UAC_IsAdmin\}\s+ShowWindow \$HWNDPARENT \$\{SW_HIDE\}\s+!insertmacro UAC_RunElevated/,
+  );
+  // Both keys are read in the 64-bit view, as the helper reads them.
+  expect(nsis("common.nsh")).toMatch(/!ifdef APP_64\s+\$\{If\} \$\{RunningX64\}\s+SetRegView 64/);
+  const config = builderConfig({}, "45.3.2");
+  expect(config.nsis).toMatchObject({ oneClick: false, perMachine: false });
+  expect(config.nsis).not.toHaveProperty("guid");
+  expect(config.win?.target).toEqual([{ target: "nsis", arch: ["x64"] }]);
+  // The key comes from the app id alone: no Windows app id of its own, and the include defines no key.
+  expect(config.win).not.toHaveProperty("appId");
+  expect(config.nsis).toMatchObject({ include: "packaging/installer.nsh" });
+  expect(
+    readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8"),
+  ).not.toMatch(/!define\b[^\n]*\b(?:INSTALL_REGISTRY_KEY|APP_GUID)\b/);
+});
+
+const include = () =>
+  readFileSync(join(import.meta.dirname, "../../packaging/installer.nsh"), "utf8");
+/** The body of an NSIS macro. */
+const macro = (text: string, name: string) =>
+  new RegExp(`^!macro ${name}\\b[^\\n]*\\n([\\s\\S]*?)^!macroend`, "m").exec(text)?.[1];
+
+it("#4998: the installer's check for a running app is electron-builder's own with only its PowerShell steps replaced", () => {
+  const template = nsis("include/allowOnlyOneInstallerInstance.nsh");
+  // installer.nsh copies from app-builder-lib 26.18.1's template. When it changes, copy again.
+  expect(createHash("sha256").update(template).digest("hex")).toBe(
+    "23af250b7a6d29890b1b51432f8c718d5c2e1bdfce412cfaf97f5c1a72f7f74b",
+  );
+  expect(macro(template, "CHECK_APP_RUNNING")).toMatch(
+    /StrCpy \$PowerShellPath "\$SYSDIR\\WindowsPowerShell\\v1\.0\\powershell\.exe"\s+!ifmacrodef customCheckAppRunning\s+!insertmacro customCheckAppRunning\s+!else\s+!insertmacro IS_POWERSHELL_AVAILABLE\s+!insertmacro _CHECK_APP_RUNNING\s+!endif/,
+  );
+  // The same messages, silent answers, closing, ending and retries, with two steps renamed.
+  const copied = macro(template, "_CHECK_APP_RUNNING")!
+    .replaceAll("!insertmacro FIND_PROCESS ", "!insertmacro CLAWTRATE_FIND_PROCESS ")
+    .replaceAll("!insertmacro KILL_PROCESS ", "!insertmacro CLAWTRATE_KILL_PROCESS ");
+  expect(macro(include(), "customCheckAppRunning")).toBe(
+    "  !insertmacro IS_POWERSHELL_AVAILABLE\n" + copied,
+  );
+  // Without PowerShell, or once its search fails, the template's own steps run.
+  expect(macro(include(), "CLAWTRATE_FIND_PROCESS")).toMatch(
+    /\$\{if\} \$\{_RETURN\} == 3\s+StrCpy \$\{_RETURN\} 1\s+\$\{elseif\} \$\{_RETURN\} != 0\s+StrCpy \$IsPowerShellAvailable 1\s+\$\{endIf\}\s+\$\{endIf\}\s+\$\{if\} \$IsPowerShellAvailable != 0\s+!insertmacro FIND_PROCESS "\$\{_FILE\}" \$\{_RETURN\}/,
+  );
+  expect(macro(include(), "CLAWTRATE_KILL_PROCESS")).toContain(
+    '!insertmacro KILL_PROCESS "${_FILE}" ${_FORCE}',
+  );
+});
+
+it("#4970 #4998: the installer hands PowerShell its folder in a variable, so no name can change the command", () => {
+  const nsh = include();
+  const running = /^!define CLAWTRATE_RUNNING "(.*)"$/m.exec(nsh)![1]!;
+  const shell = macro(nsh, "CLAWTRATE_POWERSHELL")!;
+  // The folder goes from a register into the environment: the System plugin never parses it.
+  expect(shell).toMatch(
+    /StrCpy \$0 \$INSTDIR\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", t r0\)'\s+Pop \$0\s+nsExec::Exec `"\$PowerShellPath" -NoProfile -NonInteractive -C "try \{ \$\{CLAWTRATE_RUNNING\}; \$\{COMMAND\} \} catch \{ exit 2 \}"`\s+System::Call 'kernel32::SetEnvironmentVariable\(t "CLAWTRATE_INSTALL_DIR", p 0\)'/,
+  );
+  const commands = [...nsh.matchAll(/!insertmacro CLAWTRATE_POWERSHELL "(.*)"/g)].map((m) => m[1]!);
+  expect(commands).toEqual([
+    "if ($$found.Count -gt 0) { exit 0 } else { exit 3 }",
+    "$$found | % { Stop-Process -Id $$_.ProcessId $0 }",
+  ]);
+  // Apart from PowerShell's own path and the kill's -Force, no NSIS value reaches the command.
+  const text = [running, ...commands].join(" ").replaceAll("$$", "");
+  expect(new Set(text.match(/\$\w+/g))).toEqual(new Set(["$0"]));
+  expect(macro(nsh, "CLAWTRATE_KILL_PROCESS")).toMatch(
+    /StrCpy \$0 "-Force"\s+\$\{else\}\s+StrCpy \$0 ""/,
+  );
+  // A program counts from inside the folder, not one whose name begins the same, and one alone
+  // counts too. A failing search exits 2, never "none".
+  expect(running).toBe(
+    "$$d = $$env:CLAWTRATE_INSTALL_DIR.TrimEnd('\\') + '\\'; " +
+      "$$me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value; " +
+      "$$found = @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop | ? { " +
+      "$$_.ExecutablePath -and $$_.ExecutablePath.StartsWith($$d, 'CurrentCultureIgnoreCase') -and " +
+      "(-not ($$o = Invoke-CimMethod -InputObject $$_ -MethodName GetOwnerSid -ErrorAction SilentlyContinue) " +
+      "-or $$o.ReturnValue -ne 0 -or $$o.Sid -eq $$me) })",
+  );
+});
+
+it("#309: the helper reads the key the pinned installer registers, for the folder the app runs from", async () => {
+  const target = readFileSync(join(builderLib, "out", "targets", "nsis", "NsisTarget.js"), "utf8");
+  expect(target).toContain(
+    "const guid = options.guid || builder_util_runtime_1.UUID.v5(appInfo.id, ELECTRON_BUILDER_NS_UUID);",
+  );
+  const namespace =
+    /const ELECTRON_BUILDER_NS_UUID = builder_util_runtime_1\.UUID\.parse\("([0-9a-f-]{36})"\);/.exec(
+      target,
+    )?.[1];
+  const { UUID } = createRequire(join(builderLib, "package.json"))("builder-util-runtime") as {
+    UUID: { v5(name: string, namespace: unknown): string; parse(text: string): unknown };
+  };
+  expect(builderConfig({}, "45.3.2").appId).toBe(APP_ID);
+  const guid = UUID.v5(APP_ID, UUID.parse(namespace!));
+  expect(WINDOWS_INSTALL_KEY).toBe(`Software\\${guid}`);
+
+  // A custom folder with spaces and symbols goes to the helper as a value, never into the script.
+  const custom = "D:\\Program Files (x86)\\Tools & Apps\\Claw+trate #1 $x 'q'\\Clawtrate.exe";
+  const scripts: string[] = [];
+  for (const app of [perUser, custom]) {
+    const run = runner("started");
+    expect(
+      await windowsInstaller(run, app).launch(file, new AbortController().signal, () => {}),
+    ).toBeNull();
+    const [script, values] = run.mock.calls[0]!;
+    expect(values.CLAWTRATE_UPDATE_KEY).toBe(`Software\\${guid}`);
+    expect(values.CLAWTRATE_UPDATE_APP).toBe(win32.dirname(app));
+    scripts.push(script);
+  }
+  expect(win32.dirname(custom)).toBe("D:\\Program Files (x86)\\Tools & Apps\\Claw+trate #1 $x 'q'");
+  expect(scripts[1]).toBe(scripts[0]);
+  expect(scripts[0]).not.toContain("Tools & Apps");
+  expect(scripts[0]).toContain("$env:CLAWTRATE_UPDATE_KEY, $env:CLAWTRATE_UPDATE_APP)");
+});
+
+it("#309: the helper checks the registration last, with the bytes held, before it starts anything", async () => {
+  const run = runner("started");
+  await windowsInstaller(run, perUser).launch(file, new AbortController().signal, () => {});
+  const [script] = run.mock.calls[0]!;
+  const guard = script.indexOf(
+    "var refused = Refusal(machine, user, key, app);\n          if (refused != null) return refused;",
+  );
+  expect(guard).toBeGreaterThan(script.indexOf("ComputeHash"));
+  expect(guard).toBeLessThan(script.indexOf("Process.Start"));
+  // The guard gets the computer's two hives in the installer's view. What it decides from them
+  // runs on Windows against hives of the test's own in windows-install-guard.test.ts.
+  expect(script).toContain(
+    "using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))",
+  );
+  expect(script).toContain(
+    "using (var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Registry64))",
+  );
+  // Those are the only hives it opens, and it is handed them in that order.
+  expect(script.match(/RegistryHive\.|RegistryView\.|Refusal\(/g)).toEqual([
+    "Refusal(",
+    "RegistryHive.",
+    "RegistryView.",
+    "RegistryHive.",
+    "RegistryView.",
+    "Refusal(",
+  ]);
+  expect(script).toContain(
+    "public static string Refusal(RegistryKey machine, RegistryKey user, string key, string app)",
+  );
+});
+
+it("#309: a copy the installer wouldn't update in place is refused before anything starts or quits", async () => {
+  const run = runner("elsewhere\r\n");
+  const handed = vi.fn();
+  const installer = windowsInstaller(run, perUser);
+  // Nothing about the destination is known at inspection, so a registration that changes after it
+  // is still refused at the launch.
+  expect(await installer.inspect(file)).toBeNull();
+  expect(run).not.toHaveBeenCalled();
+  expect(await installer.launch(file, new AbortController().signal, handed)).toBe(
+    "no-installer-path",
+  );
+  expect(run).toHaveBeenCalledTimes(1);
+  expect(handed).not.toHaveBeenCalled();
+  expect(installer.completesOnQuit).toBeUndefined();
+});
+
+it.each([
+  ["elsewhere", "no-installer-path"],
+  ["quoted", "windows-folder-quote"],
+  ["started", null],
+  ["Elsewhere", "installer-failed"],
+  ["elsewhere started", "installer-failed"],
+  ["started\nelsewhere", "installer-failed"],
+] as const)(
+  "#309: the Windows installer reports %j from its helper as %s",
+  async (answer, outcome) => {
+    const installer = windowsInstaller(runner(answer), perUser);
+    expect(await installer.launch(file, new AbortController().signal, () => {})).toBe(outcome);
+    // Only the folder's quote holds for as long as this copy runs.
+    expect(installer.unavailable).toBe(answer === "quoted" ? outcome : null);
+  },
+);

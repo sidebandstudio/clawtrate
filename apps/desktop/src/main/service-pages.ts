@@ -4,6 +4,7 @@
 import type { ServicePage } from "@clawtrate/core";
 
 const LINK_MAX = 2_000;
+const CANT_OPEN = "That page can't be opened.";
 
 /** What such a link holds, or null when it isn't exactly one. */
 function answerOf(raw: string): { request: string; code: string } | null {
@@ -29,10 +30,13 @@ export class ServicePages {
   }
 
   readonly open = async (page: ServicePage): Promise<void> => {
-    if (new URL(page.url).protocol !== "https:") throw new Error("That page can't be opened.");
+    if (new URL(page.url).protocol !== "https:") throw new Error(CANT_OPEN);
     this.#page = page;
     this.#answered = false;
-    await this.#open(page.url);
+    // The system's own words name the address.
+    await this.#open(page.url).catch(() => {
+      throw new Error(CANT_OPEN);
+    });
   };
 
   /**

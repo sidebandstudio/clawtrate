@@ -71,7 +71,7 @@ export function serviceWaitCardOf(
   hideOwn: (text: string) => string,
 ): ServiceWaitCard | undefined {
   const { cameAt: at, messageId, place, reply, sentAt, seq, service, stands, turnId } = waiting;
-  const { readFirst } = waiting;
+  const { read, readFirst } = waiting;
   if (!known(service) || !CARD_STANDS.includes(stands)) return undefined;
   const text = hideOwn(reply?.text ?? "");
   const hidden = reply !== undefined && text !== reply.text;
@@ -100,5 +100,6 @@ export function serviceWaitCardOf(
     ...(readFirst && {
       readFirst: { accounts: readFirst.accounts, canAllow: readFirst.canAllow === true },
     }),
+    ...(read && { read }),
   };
 }

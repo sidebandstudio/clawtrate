@@ -16,7 +16,6 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { useAccountsSection } from "../src/bots/AccountsSection.tsx";
-import { useModelsSection } from "../src/bots/ModelsSection.tsx";
 import { failedReadsNote } from "../src/bots/words.ts";
 
 const info: HostInfo = { kind: "desktop", version: "test" };
@@ -75,14 +74,10 @@ function state(failed: string[], options: { noAccounts?: boolean } = {}): Accoun
   };
 }
 
-function render(hook: "accounts" | "models", accounts: AccountsState): string {
+function render(accounts: AccountsState): string {
   const options = { accounts, bots: bots as never, connection: admin, info, announce: () => {} };
   function Accounts(): ReactNode {
     const view = useAccountsSection({ ...options, refreshOnOpen: false, toNav: null }).view!;
-    return createElement("div", null, view.title, view.body, view.foot);
-  }
-  function Models(): ReactNode {
-    const view = useModelsSection({ ...options, toNav: null });
     return createElement("div", null, view.title, view.body, view.foot);
   }
   return renderToStaticMarkup(
@@ -92,7 +87,7 @@ function render(hook: "accounts" | "models", accounts: AccountsState): string {
         getState: () => ({ connection: admin }),
         send: () => Promise.resolve(),
       } as unknown as ClawtrateBridge,
-      children: createElement(hook === "accounts" ? Accounts : Models),
+      children: createElement(Accounts),
     }),
   );
 }
@@ -111,7 +106,7 @@ function nothingRaw(html: string) {
 
 describe("#1292: the note above the account list says whose reads failed", () => {
   it("main answered and two others refused: the note names both, and the rows are shown", () => {
-    const html = render("accounts", state(["chooser", "maple"]));
+    const html = render(state(["chooser", "maple"]));
     expect(text(html)).toContain(
       "Couldn't load the gateway's accounts for Chooser and Maple. The accounts below may not be all of them.",
     );
@@ -136,7 +131,6 @@ describe("#1292: the note above the account list says whose reads failed", () =>
 
   it("all refused, no account read: the heading alone, with Try again, and no gateway sentence", () => {
     const html = render(
-      "accounts",
       state(
         bots.map((bot) => bot.id),
         { noAccounts: true },
@@ -150,7 +144,6 @@ describe("#1292: the note above the account list says whose reads failed", () =>
 
   it("a failed read is one line with Try again, and Connect an account stays below it", () => {
     const html = render(
-      "accounts",
       state(
         bots.map((bot) => bot.id),
         { noAccounts: true },
@@ -163,18 +156,9 @@ describe("#1292: the note above the account list says whose reads failed", () =>
   });
 
   it("nothing refused: no note, as today", () => {
-    const html = render("accounts", state([]));
+    const html = render(state([]));
     expect(html).not.toContain('data-testid="accounts-partial"');
     expect(text(html)).not.toContain("Couldn't load");
     expect(failedReadsNote(state([]), bots)).toBeNull();
-  });
-});
-
-describe("#1292: the Models section never shows the gateway's sentence", () => {
-  it("a failed load: the heading's words and Try again, neither 'superseded' nor a path", () => {
-    const html = render("models", state(["marlow"], { noAccounts: true }));
-    expect(text(html)).toContain("Couldn't load the gateway's accounts");
-    expect(text(html)).toContain("Try again");
-    nothingRaw(html);
   });
 });

@@ -164,6 +164,11 @@ test.describe("ask about this behaviour", () => {
     await selectLines(page, 1, 1);
     await action(page).click();
     await expect(where(1)).toHaveText("line 1");
+    // Quotes stay over the page opened again: these two go first.
+    for (const left of [1, 0]) {
+      await chips(page).first().getByRole("button").click();
+      await expect(chips(page)).toHaveCount(left);
+    }
 
     // A Markdown report's Source numbers the file's own lines too.
     await open(page);

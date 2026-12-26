@@ -15,26 +15,27 @@ import {
 } from "@clawtrate/core";
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Dialog } from "../bots/Dialog.tsx";
+import { Select } from "../bots/parts.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import { useSpokenReplies } from "../call-offered.ts";
 import { DICTATION_WORDS } from "../dictation.ts";
 import { useDictatingNow, useSpeechOn } from "../Dictation.tsx";
 import {
-  CallIcon,
-  ChevronIcon,
+  ChatIcon,
   CloseIcon,
+  CloudIcon,
   GlobeIcon,
   KeyIcon,
   MicIcon,
+  MicOffIcon,
   PlayIcon,
-  ReplyIcon,
   ShieldIcon,
-  SpeakerIcon,
   SpeedIcon,
   StopIcon,
   WaveIcon,
 } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
+import { LaptopIcon } from "../setup/machine-icons.tsx";
 import { chooseLanguage, offersLanguage, useLanguages } from "../speech-languages.ts";
 import { useSpeechServices } from "../speech-services.ts";
 import { SPEEDS, voiceSettings } from "../voice-settings.ts";
@@ -45,6 +46,7 @@ import {
   SettingsPage,
   SettingsRow,
 } from "./parts.tsx";
+import { askedKey } from "./asked-key.ts";
 import { SpeechSheet, speechWithName } from "./SpeechSheet.tsx";
 import "./VoicePage.css";
 
@@ -86,6 +88,7 @@ export const VOICE_PAGE_WORDS = {
   bot: "Your bot",
   botGets: "Only text goes to the bot.",
   close: "Close",
+  done: "Done",
 } as const;
 const W = VOICE_PAGE_WORDS;
 
@@ -107,6 +110,14 @@ export function VoicePage({
     : null;
   const [showing, setShowing] = useState(false);
   const [choosing, setChoosing] = useState<"list" | "own" | null>(null);
+  /** A bot's chat opened Settings on a service's own sheet. */
+  const [asked, setAsked] = useState<ReturnType<typeof askedKey>>(null);
+  useEffect(() => {
+    const at = askedKey(openedAtRef?.current);
+    if (!at) return;
+    openedAtRef!.current = null;
+    setAsked(at);
+  }, [openedAtRef]);
   if (!dictates && !speaks) return null;
   return (
     <div className="voice-page" data-testid="voice-page">
@@ -154,18 +165,23 @@ export function VoicePage({
                 ? W.audioAt(service)
                 : speechWithName(services?.dictation ?? "device")
           }
+          by={service ? "service" : services?.dictation === "off" ? "off" : "here"}
           calls={speaks && service !== null}
           speaks={speaks}
           onClose={() => setShowing(false)}
         />
       )}
-      {choosing && services && (
+      {(asked ?? choosing) && services && (
         <SpeechSheet
           host={speech!.services!}
           now={services}
-          from={choosing}
+          from={asked?.service ?? choosing!}
+          asked={asked?.id}
           announce={announce}
-          onClose={() => setChoosing(null)}
+          onClose={() => {
+            setChoosing(null);
+            setAsked(null);
+          }}
         />
       )}
     </div>
@@ -204,7 +220,7 @@ function LanguageRow({
   openedAtRef: RefObject<string | null> | undefined;
   onChoose: (language: string | null) => void;
 }) {
-  const select = useRef<HTMLSelectElement>(null);
+  const id = useId();
   const gone = chosen !== null && here !== null && !here.includes(chosen);
   const tags = [...(here ?? []), ...(chosen !== null && !here?.includes(chosen) ? [chosen] : [])];
   const offered = (here ?? [])
@@ -214,8 +230,8 @@ function LanguageRow({
   useEffect(() => {
     if (openedAtRef?.current !== "voice-language") return;
     openedAtRef.current = null;
-    if (document.activeElement?.id === "b-section-title") select.current?.focus();
-  }, [openedAtRef]);
+    if (document.activeElement?.id === "b-section-title") document.getElementById(id)?.focus();
+  }, [openedAtRef, id]);
   return (
     <SettingsRow
       icon={<GlobeIcon />}
@@ -230,28 +246,28 @@ function LanguageRow({
               : W.languageFor
       }
     >
-      <span className="voice-select">
-        <select
-          ref={select}
-          aria-label={W.language}
-          data-testid="voice-language"
-          value={chosen ?? ""}
-          onChange={(event) => onChoose(event.target.value || null)}
-        >
-          <option value="">{service && !calls ? W.detect : W.ownLanguage}</option>
-          {chosen !== null && !here?.includes(chosen) && (
-            <option value={chosen} lang={chosen} disabled={gone}>
-              {gone ? W.missing(languageName(chosen, tags)) : languageName(chosen, tags)}
-            </option>
-          )}
-          {offered.map(({ tag, name }) => (
-            <option key={tag} value={tag} lang={tag}>
-              {name}
-            </option>
-          ))}
-        </select>
-        <ChevronIcon />
-      </span>
+      <Select
+        label={W.language}
+        labelShown={false}
+        field={{ id, className: "voice-select" }}
+        testId="voice-language"
+        value={chosen ?? ""}
+        choices={[
+          { value: "", label: service && !calls ? W.detect : W.ownLanguage },
+          ...(chosen !== null && !here?.includes(chosen)
+            ? [
+                {
+                  value: chosen,
+                  label: gone ? W.missing(languageName(chosen, tags)) : languageName(chosen, tags),
+                  lang: chosen,
+                  disabled: gone,
+                },
+              ]
+            : []),
+          ...offered.map(({ tag, name }) => ({ value: tag, label: name, lang: tag })),
+        ]}
+        onChoose={(next) => onChoose(next || null)}
+      />
     </SettingsRow>
   );
 }
@@ -410,31 +426,31 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
     <SettingsGroup heading={W.replies}>
       <SettingsCard testId="voice-replies">
         <SettingsRow icon={<WaveIcon />} title={W.voice}>
-          <span className="voice-select">
-            <select
-              aria-label={W.voice}
-              data-testid="voice-choice"
-              value={unread ? "" : (chosen.voice ?? "")}
-              onChange={(event) => {
-                stop();
-                kept.chooseVoice(event.target.value || null);
-                setChosen(kept.get());
-              }}
-            >
-              <option value="">{W.ownVoice}</option>
-              {chosen.voice !== null && !unread && (gone || names === null) && (
-                <option value={chosen.voice} disabled={gone}>
-                  {gone ? W.missing(chosen.voice) : chosen.voice}
-                </option>
-              )}
-              {names?.map((name) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <ChevronIcon />
-          </span>
+          <Select
+            label={W.voice}
+            labelShown={false}
+            field={{ className: "voice-select" }}
+            testId="voice-choice"
+            value={unread ? "" : (chosen.voice ?? "")}
+            choices={[
+              { value: "", label: W.ownVoice },
+              ...(chosen.voice !== null && !unread && (gone || names === null)
+                ? [
+                    {
+                      value: chosen.voice,
+                      label: gone ? W.missing(chosen.voice) : chosen.voice,
+                      disabled: gone,
+                    },
+                  ]
+                : []),
+              ...(names ?? []).map((name) => ({ value: name, label: name })),
+            ]}
+            onChoose={(name) => {
+              stop();
+              kept.chooseVoice(name || null);
+              setChosen(kept.get());
+            }}
+          />
         </SettingsRow>
         {source.sample && (
           <div className="voice-sample">
@@ -456,25 +472,19 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
           </div>
         )}
         <SettingsRow icon={<SpeedIcon />} title={W.speed}>
-          <span className="voice-select">
-            <select
-              aria-label={W.speed}
-              data-testid="voice-speed"
-              value={chosen.pace}
-              onChange={(event) => {
-                stop();
-                kept.chooseSpeed(Number(event.target.value));
-                setChosen(kept.get());
-              }}
-            >
-              {SPEEDS.map((pace) => (
-                <option key={pace} value={pace}>
-                  {W.speedOf(pace)}
-                </option>
-              ))}
-            </select>
-            <ChevronIcon />
-          </span>
+          <Select
+            label={W.speed}
+            labelShown={false}
+            field={{ className: "voice-select" }}
+            testId="voice-speed"
+            value={String(chosen.pace)}
+            choices={SPEEDS.map((pace) => ({ value: String(pace), label: W.speedOf(pace) }))}
+            onChoose={(pace) => {
+              stop();
+              kept.chooseSpeed(Number(pace));
+              setChosen(kept.get());
+            }}
+          />
         </SettingsRow>
       </SettingsCard>
       {[unread ? W.unread : null, failed].map(
@@ -492,12 +502,15 @@ function RepliesGroup({ source }: { source: VoiceSource }) {
 /** Where each thing the page offers is done, and what a bot is given. */
 function WhereSpeechGoes({
   dictation,
+  by,
   calls,
   speaks,
   onClose,
 }: {
   /** Where Dictate's speech becomes text, or null where there is no Dictate. */
   dictation: string | null;
+  /** What does it: this Mac, a service somewhere else, or nothing. */
+  by: "here" | "service" | "off";
   /** Say that calls stay here, where Dictate doesn't. */
   calls: boolean;
   speaks: boolean;
@@ -506,7 +519,7 @@ function WhereSpeechGoes({
   const title = useId();
   return (
     <Dialog kind="confirm" labelledBy={title} onClose={onClose} testId="where-speech-goes">
-      <div className="b-confirm voice-sheet">
+      <div className="b-confirm voice-sheet goes-sheet">
         <div className="voice-sheet-head">
           <h2 id={title} tabIndex={-1}>
             {W.goes}
@@ -522,11 +535,24 @@ function WhereSpeechGoes({
           </button>
         </div>
         <SettingsCard>
-          {dictation && <SettingsRow icon={<MicIcon />} title={W.dictation} line={dictation} />}
-          {calls && <SettingsRow icon={<CallIcon />} title={W.calls} line={W.here} />}
-          {speaks && <SettingsRow icon={<SpeakerIcon />} title={W.replies} line={W.here} />}
-          <SettingsRow icon={<ReplyIcon />} title={W.bot} line={W.botGets} />
+          {dictation && (
+            <SettingsRow
+              icon={
+                by === "service" ? <CloudIcon /> : by === "off" ? <MicOffIcon /> : <LaptopIcon />
+              }
+              title={W.dictation}
+              line={dictation}
+            />
+          )}
+          {calls && <SettingsRow icon={<LaptopIcon />} title={W.calls} line={W.here} />}
+          {speaks && <SettingsRow icon={<LaptopIcon />} title={W.replies} line={W.here} />}
+          <SettingsRow icon={<ChatIcon />} title={W.bot} line={W.botGets} />
         </SettingsCard>
+        <div className="b-actions">
+          <button type="button" className="button" data-variant="primary" onClick={onClose}>
+            {W.done}
+          </button>
+        </div>
       </div>
     </Dialog>
   );

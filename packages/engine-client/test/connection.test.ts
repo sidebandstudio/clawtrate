@@ -16,7 +16,7 @@ const texts = (me: Peer, key: string) =>
   me.client.state.transcripts[key]?.items.map((item) => [item.id, item.blocks[0]]) ?? [];
 
 describe("the connection to the engine", () => {
-  it("reconnects after a drop, catches up once, and a command cut off is sent again with its id", async () => {
+  it("reconnects after a drop, catches up once, and a message whose answer it cut off is in the chat once", async () => {
     const { address } = await engine([
       [{ type: "say", pieces: ["One."] }],
       [{ type: "say", pieces: ["Two."] }],
@@ -45,7 +45,7 @@ describe("the connection to the engine", () => {
     await until(me.client, (state) => state.transcripts[key]?.items.length === 4);
     expect(texts(me, key)).toEqual(texts(other, key));
 
-    // A message whose answer the drop cut off goes again under the same id, and lands once.
+    // The engine took the message whose answer the drop cut off: it isn't sent again.
     me.cut.after = (frame) => frame.kind === "message.send";
     const sending = me.apply({
       type: "sendMessage",
@@ -58,11 +58,10 @@ describe("the connection to the engine", () => {
     me.clock.advance(2 * RETRY_FIRST_MS);
     const { messageId } = await sending;
     await until(me.client, (state) => state.transcripts[key]?.items.length === 6);
-    const ids = me.sockets
+    const sends = me.sockets
       .slice(-2)
-      .map(({ sent }) => sent.find((frame) => frame.kind === "message.send")?.id);
-    expect(ids[0]).toBeDefined();
-    expect(ids[1]).toBe(ids[0]);
+      .map(({ sent }) => sent.filter((frame) => frame.kind === "message.send").length);
+    expect(sends).toEqual([1, 0]);
     const thirds = me.client.state.transcripts[key]!.items.filter(
       (item) => item.blocks[0]?.kind === "text" && item.blocks[0].text === "Third",
     );
@@ -264,7 +263,7 @@ describe("the connection to the engine", () => {
     expect(wait()).toBe(RETRY_FIRST_MS);
   });
 
-  it("sends a send that went once more, by its id, when its host connects it again at a new address; one pressed offline is refused", async () => {
+  it("finds a message that went in its chat when its host connects it again at a new address; one pressed offline is refused", async () => {
     const first = await engine([
       [{ type: "say", pieces: ["One."] }],
       [{ type: "say", pieces: ["Two."] }],
@@ -297,14 +296,14 @@ describe("the connection to the engine", () => {
       state.transcripts[key]?.items.filter((item) => item.role === "user").map((item) => item.id);
     await until(me.client, (state) => sent(state)?.length === 2);
     expect(sent(me.client.state)).toEqual([expect.any(String), two.messageId]);
-    // The cut-off one went again under its id, once: the engine took it once. "Three" never went.
+    // The engine took the cut-off one, so it didn't go again. "Three" never went.
     const sends = (at: number) =>
       me.sockets[at]!.sent.filter((frame) => frame.kind === "message.send").map(
         (frame) => frame.id,
       );
-    const cutId = sends(0).at(-1);
     expect(me.sockets).toHaveLength(2);
-    expect(sends(1)).toEqual([cutId]);
+    expect(sends(0)).toHaveLength(2);
+    expect(sends(1)).toEqual([]);
   });
 
   it("ends a refused credential or protocol in the connection's error, and does not try again", async () => {

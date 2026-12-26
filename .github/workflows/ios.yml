@@ -3,9 +3,9 @@ name: iOS
 # What runs when:
 # - A pull request runs one Simulator job, "pr": the few engine checks jobs.ts's PR_CHECKS names,
 #   within 120 minutes. It runs when a pull request changes the iPhone app, this workflow,
-#   the engine code the phone runs, or a file the checks import from elsewhere
+#   the core and engine code the phone runs, or a file the checks import from elsewhere
 #   (test/ci-ios-gate.test.ts checks that list).
-# - The 09:00 nightly and a run started by hand run every check: thirteen "engine-" jobs and
+# - The 09:00 nightly and a run started by hand run every check: fifteen "engine-" jobs and
 #   two "duo-" ones, each within 180 minutes. A run by hand can name checks to run together instead.
 #
 # Every check runs on Clawtrate's own engine, so no Simulator job installs OpenClaw. The nightly
@@ -19,6 +19,10 @@ on:
       - "!apps/mobile/test/**/*.ts"
       - "!apps/mobile/tsconfig.node.json"
       - "!apps/mobile/tsconfig.render.json"
+      - "packages/core/src/**"
+      # Not packages/ui: the phone takes only words and small functions from it, which the phone's
+      # unit tests and the nightly cover. Of 200 pull requests, 39 changed it, two thirds of them
+      # only files the phone doesn't carry.
       - "packages/engine*/**"
       - "!packages/engine*/test/**/*.ts"
       # The Simulator starts a scripted engine from source. It uses no Mac driver,
@@ -133,7 +137,7 @@ jobs:
       # GitHub drops a job after it waits 15 minutes for a Mac.
       max-parallel: 5
       matrix:
-        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "duo-1", "duo-2"]')) }}
+        job: ${{ fromJSON(needs.resolve.outputs.check && '["check"]' || (github.event_name == 'pull_request' && '["pr"]' || '["engine-1", "engine-2", "engine-3", "engine-4", "engine-5", "engine-6", "engine-7", "engine-8", "engine-9", "engine-10", "engine-11", "engine-12", "engine-13", "engine-14", "engine-15", "duo-1", "duo-2"]')) }}
     # A numbered job: about 1.25 times the longest seen on GitHub's runner, 143 minutes on a loaded
     # one. An engine job: about 95 minutes of checks by their medians, set-up and a slow runner's
     # pace on top. The pull request's job: about 1.25 times the 95 minutes it needs on GitHub's runner
@@ -256,7 +260,7 @@ jobs:
             sampler.unref();
       - run: pnpm install --frozen-lockfile
       - name: Select iPhone Duo on iOS 27.1
-        if: startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'F-622') || (inputs.duo && needs.resolve.outputs.check)
+        if: "startsWith(matrix.job, 'duo-') || startsWith(needs.resolve.outputs.check, 'on the engine: F-622') || (inputs.duo && needs.resolve.outputs.check)"
         run: |
           echo "CLAWTRATE_IOS_DEVICE_TYPE=iPhone Duo" >> "$GITHUB_ENV"
           echo "CLAWTRATE_IOS_RUNTIME=com.apple.CoreSimulator.SimRuntime.iOS-27-1" >> "$GITHUB_ENV"

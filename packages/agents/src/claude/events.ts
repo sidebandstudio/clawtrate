@@ -268,7 +268,8 @@ export function failureOf(
   const status = result.subtype === "success" ? result.api_error_status : undefined;
   if (status === 529 || lastError === "overloaded") return { kind: "busy", ...message };
   if (status === 429 || lastError === "rate_limit" || limit?.status === "rejected") {
-    const resetsAt = isoFromSeconds(limit?.resetsAt);
+    // A limit told of while it still allowed says when it resets, not when this refusal ends.
+    const resetsAt = limit?.status === "rejected" ? isoFromSeconds(limit.resetsAt) : undefined;
     return {
       kind: "usage_limit",
       ...(resetsAt === undefined ? {} : { resetsAt }),

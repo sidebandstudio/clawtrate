@@ -1,7 +1,8 @@
 // A message opened from search stays where it was put while what is above it loads (#4266): a code
 // preview and a picture near it are held until after the landing, then let through. What the reader
 // does next in the chat, and what else arrives there, either leaves it in place or gives the place
-// up. A chat at its end leaves the view to Find in the same way. Measured, with no pictures. The
+// up. What a reader scrolled to stays in place in the same way, while a file above it in the view
+// loads. A chat at its end leaves the view to Find in the same way. Measured, with no pictures. The
 // files are the read scene's (apps/desktop/src/fixture/bot-files.ts); the messages round them are
 // added here, all made up.
 import type { ClawtrateState, TranscriptItem } from "../packages/core/src/index.ts";
@@ -11,6 +12,7 @@ import {
   contextFor,
   expect,
   hold,
+  holdFromStart,
   NOW,
   openFixture,
   OTTO_DISK,
@@ -115,20 +117,45 @@ async function open(page: Page, rows: Row[], chat = "bot=pip&task=agent:pip:week
 }
 
 /** Lands on the message from search, with the fixture's answers held from the press on. */
-async function land(page: Page) {
+async function land(page: Page, term = TERM, words = FOUND) {
   await page.keyboard.press("ControlOrMeta+K");
-  await palette(page).getByRole("combobox", { name: "Search" }).fill(TERM);
+  await palette(page).getByRole("combobox", { name: "Search" }).fill(term);
   const row = palette(page)
     .getByTestId("search-group-messages")
     .getByRole("option")
-    .filter({ hasText: FOUND });
+    .filter({ hasText: words });
   await expect(row).toHaveCount(1);
   await hold(page);
   await row.click();
   await expect(palette(page)).toHaveCount(0);
-  await expect(found(page)).toContainText(FOUND);
-  await expect(found(page).getByText(FOUND)).toBeInViewport({ ratio: 1 });
+  await expect(found(page)).toContainText(words);
+  await expect(found(page).getByText(words)).toBeInViewport({ ratio: 1 });
   await settle(page);
+}
+
+/** What scrolls the chat comes to rest. */
+async function comesToRest(page: Page, scroll: () => Promise<void>) {
+  const rest = await transcript(page).evaluateHandle((element) => ({
+    ended: new Promise<void>((done) => {
+      element.addEventListener("scrollend", () => done(), { once: true });
+    }),
+  }));
+  await scroll();
+  await rest.evaluate(({ ended }) => ended);
+  await settle(page);
+}
+
+/** Otto's chat, scrolled to the words in the middle of the view, the files above them still loading. */
+async function readTo(page: Page, rows: Row[], text = FOUND) {
+  await holdFromStart(page);
+  await open(page, rows, OTTO_DISK);
+  const words = transcript(page).locator(".msg-unit").getByText(text);
+  // The scroll that opened the chat at its end has ended.
+  await settle(page);
+  await comesToRest(page, () => words.evaluate((el) => el.scrollIntoView({ block: "center" })));
+  await transcript(page).hover();
+  await comesToRest(page, () => page.mouse.wheel(0, 40));
+  await expect(words).toBeInViewport({ ratio: 1 });
 }
 
 /** This many files are in view, still loading. */
@@ -421,9 +448,9 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await land(page);
       const at = await top(page, FOUND);
       await transcript(page).hover();
-      await page.mouse.wheel(0, -40);
-      await expect.poll(() => top(page, FOUND)).toBeCloseTo(at + 40, 0);
-      await settle(page);
+      // The picture now reaches past the middle of the view.
+      await comesToRest(page, () => page.mouse.wheel(0, -120));
+      expect(await top(page, FOUND)).toBeCloseTo(at + 120, 0);
       await stillLoading(page, 1);
       const [above, scrolled] = [await top(page, ABOVE), await view(page)];
       await load(page, 100);
@@ -431,6 +458,109 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await stays(page, ABOVE, above);
       expect(Math.abs((await view(page)) - scrolled)).toBeLessThanOrEqual(1);
     });
+
+    test("#4266: what a reader scrolled to stays in place while a preview and a picture above it in the view load", async ({
+      page,
+    }) => {
+      await readTo(page, [...MARKERS, ...FILES, person(FOUND), ...MARKERS]);
+      await stillLoading(page, 2);
+      const at = await top(page, FOUND);
+      await load(page, 200);
+      await stays(page, FOUND, at);
+    });
+
+    test("#4266: a file pressed while it loads opens down from what is above it, from the pointer going down", async ({
+      page,
+    }) => {
+      await readTo(page, [...MARKERS, person(ABOVE), PICTURE, person(FOUND), ...MARKERS]);
+      await stillLoading(page, 1);
+      await page.getByText("Loading the picture…").hover();
+      await page.mouse.down();
+      const above = await top(page, ABOVE);
+      await load(page, 100);
+      await stays(page, ABOVE, above);
+      await page.mouse.up();
+    });
+
+    test("#4266: a click beside a file that loads leaves what a reader scrolled to in place", async ({
+      page,
+    }) => {
+      await readTo(page, [...MARKERS, person(ABOVE), PICTURE, person(FOUND), ...MARKERS]);
+      await stillLoading(page, 1);
+      const file = (await loading(page).boundingBox())!;
+      const chat = (await transcript(page).boundingBox())!;
+      await page.mouse.click(chat.x + 3, file.y + file.height / 2);
+      const at = await top(page, FOUND);
+      await load(page, 100);
+      await stays(page, FOUND, at);
+    });
+
+    test("#4266: a match Find goes to stays in place while a picture under it loads", async ({
+      page,
+    }) => {
+      await readTo(page, [...MARKERS, person(ABOVE), PICTURE, person(FOUND), ...MARKERS]);
+      await stillLoading(page, 1);
+      await openFind(page, ABOVE);
+      await expect(finder(page).getByRole("status")).toHaveText("1 of 1");
+      await settle(page);
+      const at = await top(page, ABOVE);
+      await load(page, 100);
+      await stays(page, ABOVE, at);
+    });
+
+    test("#4266: the way back to another chat keeps the message it goes back to in place while a preview under it loads", async ({
+      page,
+    }) => {
+      await open(page, [...MARKERS, person(ABOVE), SCRIPT, person(FOUND), ...MARKERS], OTTO_DISK);
+      const kept = transcript(page).locator(".msg-unit").getByText(ABOVE);
+      // Just under the reading line, the preview under it in the upper half of the view.
+      const scrollToKept = () =>
+        kept.evaluate((el) => {
+          el.scrollIntoView({ block: "start" });
+          el.closest(".transcript")!.scrollTop -= 24;
+        });
+      await settle(page);
+      await comesToRest(page, scrollToKept);
+      // Read once it is in view. The text under it held the place meanwhile, so back to the message.
+      await expect(loading(page)).toHaveCount(0);
+      await settle(page);
+      await scrollToKept();
+      await settle(page);
+      await expect(kept).toBeInViewport({ ratio: 1 });
+      await land(page, "Keep Thursday clear", "Keep Thursday clear.");
+      // The chat is drawn anew, its files read again.
+      await page.getByTestId("way-back").click();
+      await expect(kept).toBeInViewport({ ratio: 1 });
+      await settle(page);
+      await stillLoading(page, 1);
+      const at = await top(page, ABOVE);
+      await load(page, 200);
+      await stays(page, ABOVE, at);
+    });
+
+    if (size.phone)
+      test("#4266: a file that loads while a finger scrolls the chat leaves the scroll alone", async ({
+        page,
+      }) => {
+        await readTo(page, [...MARKERS, person(ABOVE), PICTURE, person(FOUND), ...MARKERS]);
+        await stillLoading(page, 1);
+        const cdp = await page.context().newCDPSession(page);
+        const from = await view(page);
+        const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+          cdp.send("Input.dispatchTouchEvent", {
+            type,
+            touchPoints: y === undefined ? [] : [{ x: size.width / 2, y }],
+          });
+        await touch("touchStart", 600);
+        for (const y of [585, 580, 575, 570]) await touch("touchMove", y);
+        await expect.poll(() => view(page)).toBeGreaterThan(from);
+        await settle(page);
+        const [above, scrolled] = [await top(page, ABOVE), await view(page)];
+        await load(page, 100);
+        await stays(page, ABOVE, above);
+        expect(Math.abs((await view(page)) - scrolled)).toBeLessThanOrEqual(1);
+        await touch("touchEnd");
+      });
 
     test("#4266: a press above the message landed on gives the place back to the reading line", async ({
       page,

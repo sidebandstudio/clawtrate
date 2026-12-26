@@ -25,13 +25,25 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../test/temp-dir.ts";
 import { canAskEveryTime, canAskEveryTimeNow, canAskFirst } from "../src/agents/setup.ts";
+import type * as Writes from "../src/devices/writes.ts";
 import { ENGINE_PROTOCOL, startEngine } from "../src/index.ts";
 import { addPerson } from "./helpers.ts";
 import { connect, manualClock, owner, SECRET, type Frame, type Peer } from "./socket.ts";
 
+/** Whose each chat is now: a stand-in for the record, which an engine that runs keeps to itself. */
+const chatsOf = vi.hoisted(() => new Map<string, string | null>());
+vi.mock("../src/devices/writes.ts", async (original) => {
+  const real = await original<typeof Writes>();
+  const chatPerson: typeof Writes.chatPerson = (state, taskId) =>
+    chatsOf.has(taskId) ? chatsOf.get(taskId)! : real.chatPerson(state, taskId);
+  const writesIn: typeof Writes.writesIn = (state, writer, taskId) =>
+    !state.team() || real.isTheirs(writer, chatPerson(state, taskId));
+  return { ...real, chatPerson, writesIn };
+});
+
 const CANT_ASK =
   "This bot can't ask before it makes changes, so only Managers and the owner can use it.";
-const CANT_ANSWER = "Only a Manager or the owner can answer this.";
+const OWNERS_CHAT = "This is the owner's chat. Only the owner can write here.";
 const WAITS = "The running turn can't take a message now. This one waits for it.";
 
 let ids = 0;
@@ -222,7 +234,17 @@ async function entered({
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  const send = (peer: Peer, text: string) => command(peer, "message.send", { taskId, text });
+  /**
+   * Makes a chat the person's whose app `peer` is: with a team only they write in it, and one with
+   * several people's words is from before that.
+   */
+  const theirs = (peer: Peer, of = taskId) =>
+    chatsOf.set(of, peer === sam ? "sam" : peer === kit ? "kit" : null);
+  /** A message in the chat, which is its sender's from then on. */
+  const send = (peer: Peer, text: string) => {
+    theirs(peer);
+    return command(peer, "message.send", { taskId, text });
+  };
   /** The request `id` once it is up. */
   const asked = async (id: string, of = taskId) =>
     (await when((shown) => openIn(shown, id) !== undefined, of)).requests.find(
@@ -243,7 +265,7 @@ async function entered({
       await new Promise((resolve) => setTimeout(resolve, 5));
     }
   };
-  return { engine, me, sam, kit, botId, taskId, when, send, asked, answer, startedTask };
+  return { engine, me, sam, kit, botId, taskId, when, theirs, send, asked, answer, startedTask };
 }
 
 type Shown = Frame & Record<"turns" | "requests" | "messages", Frame[]>;
@@ -300,7 +322,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     const unasked = "This run changes things without asking, so it can't read a chat sam wrote in.";
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
       refused: true,
-      text: `${unasked} To allow it, turn on Ask before changes for this bot.`,
+      text: `${unasked} Tell the person both ways: they can ask you in that chat itself, or turn on Ask before changes in your settings.`,
     });
     expect(await set("ask")).toMatchObject({ ok: true });
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
@@ -332,6 +354,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     const lines = async () =>
       (await e.when(() => true)).messages.flatMap(({ line }) => (line === null ? [] : [line]));
     expect(await lines()).toEqual([]);
+    e.theirs(e.kit, boTask);
     expect(await e.answer(e.kit, asks, { text: "Friday" })).toMatchObject({ ok: true });
     expect(await reply).toMatchObject({ refused: false });
     expect(await lines()).toEqual([{ kind: "accounts-ended" }]);
@@ -350,7 +373,7 @@ describe("#3617: a Member's turn asks before every change", () => {
     await e.asked("q1", chat);
     expect(await reads(claude.opened[1]!, e.taskId)).toEqual({
       refused: true,
-      text: "This bot can't ask before it makes changes, so it can't read a chat sam wrote in.",
+      text: "This bot can't ask before it makes changes, so it can't read a chat sam wrote in. Tell the person they can ask you in that chat itself.",
     });
   });
 
@@ -711,11 +734,13 @@ describe("#3617: a message waits behind someone else's turn", () => {
       [kits, "queued"],
     ]);
     // Not by Send now either, whoever presses it.
-    for (const peer of [e.sam, e.me])
+    for (const peer of [e.sam, e.me]) {
+      e.theirs(peer);
       expect(await command(peer, "queued.send-now", { messageId: sams })).toMatchObject({
         ok: false,
         reason: WAITS,
       });
+    }
     expect(await e.answer(e.me, asks, { text: "Friday" })).toMatchObject({ ok: true });
     const { turns, messages } = await e.when(ended(3));
     expect(turns.map((turn) => turn.messageId)).toEqual([mine, sams, kits]);
@@ -741,17 +766,18 @@ describe("#3617: a message waits behind someone else's turn", () => {
 });
 
 describe("#3617: a Member's answer to a bot's question", () => {
-  const refused = { ok: false, reason: CANT_ANSWER };
+  const refused = { ok: false, reason: OWNERS_CHAT };
 
   it.each(["full", "ask"] as const)(
-    "#3617: it is refused in the owner's turn, and a Manager's is taken, with the bot set to %s",
+    "#3617: it is refused in the owner's chat, as a Manager's is, with the bot set to %s",
     async (permissions) => {
       const e = await shared({ claude: playing([[[question("q"), say("One")]]]) }, { permissions });
       await e.send(e.me, "Plan the week");
       const asks = await e.asked("q");
       expect(await e.answer(e.sam, asks, { text: "Friday" })).toMatchObject(refused);
       expect(openIn(await e.when(() => true), "q")).toBeDefined();
-      expect(await e.answer(e.kit, asks, { text: "Friday" })).toMatchObject({ ok: true });
+      expect(await e.answer(e.kit, asks, { text: "Friday" })).toMatchObject(refused);
+      expect(await e.answer(e.me, asks, { text: "Friday" })).toMatchObject({ ok: true });
       await e.when(ended(1));
     },
   );

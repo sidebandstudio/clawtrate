@@ -218,9 +218,9 @@ test.describe("rows of the gateway's skill-note shape", () => {
     });
     const card = page.getByTestId("turn-error");
     await expect(card).toBeVisible();
-    // The gateway's words are behind Details, and nowhere else.
-    await expect(transcript(page).getByText(ERROR)).toHaveCount(0);
-    await card.getByRole("button", { name: "Details" }).click();
+    // The card says them whole, and nothing else does: no Details repeats them.
+    await expect(card.getByText(ERROR)).toHaveCount(1);
+    await expect(card.getByRole("button", { name: "Details" })).toHaveCount(0);
     await expect(transcript(page).getByText(ERROR)).toHaveCount(1);
     await expect(transcript(page).getByText(NOTE_TEXT)).toHaveCount(1);
     await expect(page.getByTestId("incomplete")).toHaveCount(0);

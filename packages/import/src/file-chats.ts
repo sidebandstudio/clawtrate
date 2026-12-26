@@ -9,11 +9,12 @@ import { closeSync, createReadStream } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { Newest, newBudget, parseEvent, reportOver, shownPath, type DatabaseIds } from "./chats.ts";
 import { WHY, entries, findInside, isDir } from "./files.ts";
-import { record, text, time, toMessage } from "./message.ts";
+import { record, text, time, toMessage, type SaidMessage } from "./message.ts";
 import { isSafeSessionId, storeKey } from "./session-key.ts";
 import { Forward, Refused, failedRead, lines, openInside, readStart, whyOf } from "./streams.ts";
 import { treeRecordOf, type TreeRecord } from "./transcript-tree.ts";
-import type { OpenClawChat, OpenClawMessage, Skipped } from "./types.ts";
+import type { OpenClawChat, Skipped } from "./types.ts";
+import { withWriters } from "./writers.ts";
 
 const MAX_INDEX_BYTES = 64 * 1024 * 1024;
 /** Where a transcript's header must be. */
@@ -133,7 +134,8 @@ export function readFileChats(
         ...(title === undefined ? {} : { title }),
         ...(startedAt === undefined ? {} : { startedAt }),
         ...(updatedAt === undefined ? {} : { updatedAt }),
-        messages: () => readFileMessages({ ...reading, skipped: chat.skipped }),
+        messages: () =>
+          withWriters(key, entry.chatType, readFileMessages({ ...reading, skipped: chat.skipped })),
         skipped: [],
       };
       chats.push(chat);
@@ -220,7 +222,7 @@ async function* events(
  * limit, a link, a second name) would fail the same way on every read: it is counted under
  * `unreadableChats` and the chat ends with what was read (`failedRead`).
  */
-async function* readFileMessages(reading: Reading): AsyncGenerator<OpenClawMessage> {
+async function* readFileMessages(reading: Reading): AsyncGenerator<SaidMessage> {
   const { root, rel, where, skipped } = reading;
   const fail = (error: unknown) => failedRead(skipped, where, whyOf(error));
   const budget = newBudget();

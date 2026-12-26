@@ -1,0 +1,720 @@
+- status
+- region "Conversation":
+  - button "Back to bots"
+  - button "Otto, Disk almost full on the media box. Show details.": Otto
+  - button "Hide work panel" [pressed]
+  - region "Transcript":
+    - heading "Disk almost full on the media box" [level=1]
+    - paragraph: "Context: 18,432 of 128,000 tokens"
+    - text: Today 5:20 PM
+    - group "You":
+      - paragraph: Put both trail reviews in one PDF and attach it.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Both reviews are in this two-page draft.
+    - button "reviews-draft.pdf, PDF, 861 B. Open in the Work pane.": reviews-draft.pdf PDF · 861 B
+    - button "Save reviews-draft.pdf": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - button "reviews.txt, Text, 55 B. Open in the Work pane.": reviews.txt Text · 55 B
+    - button "Save reviews.txt": Save
+    - status
+    - button "trail-photos.zip, ZIP archive, 6 MB. Open in the Work pane.": trail-photos.zip ZIP archive · 6 MB
+    - status: "Too large to save here: Clawtrate saves files up to 5 MB."
+    - button "voice-note.wav, Recording, 178 KB. Open in the Work pane.": voice-note.wav Recording · 178 KB
+    - button "Save voice-note.wav": Save
+    - status
+    - group "You":
+      - paragraph: And the route as a spreadsheet?
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - toolbar "Actions for Otto's message":
+        - button "More for Otto's message"
+      - button "route.csv, CSV, 1.2 KB. Open in the Work pane.": route.csv CSV · 1.2 KB
+      - button "Save route.csv": Save
+      - status
+    - group "You":
+      - paragraph: Send the leg log as a table.
+    - toolbar "Actions for your message":
+      - button "Add a reaction to your message"
+      - button "Reply in a thread to your message"
+      - button "More for your message"
+    - group "Otto":
+      - paragraph: Here it is.
+    - button "trail-log.csv, CSV, 507 B. Open in the Work pane.": trail-log.csv CSV · 507 B
+    - button "Save trail-log.csv": Save
+    - status
+    - toolbar "Actions for Otto's message":
+      - button "Add a reaction to Otto's message"
+      - button "Reply in a thread to Otto's message"
+      - button "More for Otto's message"
+    - status
+  - button "Attach files"
+  - textbox "Message Otto"
+  - button "Send" [disabled]
+  - status
+- button "Close work panel"
+- dialog "Work":
+  - button "Bot settings"
+  - button "Close work panel"
+  - button "Change Otto's picture"
+  - heading "Otto" [level=2]:
+    - button "Otto. Rename": Otto
+  - button "Change Otto's label, home server operations": home server operations
+  - tablist "Work":
+    - tab "Library" [selected]
+    - tab "Details"
+  - tabpanel "Library":
+    - button "Back to this task's files"
+    - heading "trail-log.csv" [level=3]
+    - button "About trail-log.csv"
+    - button "Save trail-log.csv"
+    - button "Copy the text of trail-log.csv"
+    - button "Show in the whole window"
+    - paragraph:
+      - button "Show in chat"
+    - button "Previous file"
+    - text: File 5 of 5
+    - button "Next file" [disabled]
+    - tablist "View":
+      - tab "Preview" [selected]
+      - tab "Source"
+    - region "trail-log.csv":
+      - textbox "Filter rows"
+      - tablist "See as":
+        - tab "Table"
+        - tab "Chart" [selected]
+      - status: 200 rows
+      - button "Copy table"
+      - radiogroup "Kind of chart":
+        - radio "Bars" [checked]
+        - radio "Line"
+      - text: By
+      - 'button "By category: trail"': trail
+      - group "Values drawn":
+        - button "km out values" [pressed]: km out
+        - button "km back values": km back
+        - button "day values": day
+      - group "Chart of km out by trail. Arrow keys go through the values.":
+        - strong: Summit by the old road 200
+        - text: "km out: 15"
+      - status: "Summit by the old road 200: km out: 15"
+      - 'table "trail-log.csv: km out by trail"':
+        - caption: "trail-log.csv: km out by trail"
+        - rowgroup:
+          - row "trail km out":
+            - columnheader "trail"
+            - columnheader "km out"
+        - rowgroup:
+          - row "Ridge over the quarry 1 0":
+            - rowheader "Ridge over the quarry 1"
+            - cell "0"
+          - row "Lake car park 2 1":
+            - rowheader "Lake car park 2"
+            - cell "1"
+          - row "Fern gully 3 2":
+            - rowheader "Fern gully 3"
+            - cell "2"
+          - row "Summit by the old road 4 3":
+            - rowheader "Summit by the old road 4"
+            - cell "3"
+          - row "Ridge over the quarry 5 4":
+            - rowheader "Ridge over the quarry 5"
+            - cell "4"
+          - row "Lake car park 6 5":
+            - rowheader "Lake car park 6"
+            - cell "5"
+          - row "Fern gully 7 6":
+            - rowheader "Fern gully 7"
+            - cell "6"
+          - row "Summit by the old road 8 7":
+            - rowheader "Summit by the old road 8"
+            - cell "7"
+          - row "Ridge over the quarry 9 8":
+            - rowheader "Ridge over the quarry 9"
+            - cell "8"
+          - row "Lake car park 10 9":
+            - rowheader "Lake car park 10"
+            - cell "9"
+          - row "Fern gully 11 10":
+            - rowheader "Fern gully 11"
+            - cell "10"
+          - row "Summit by the old road 12 11":
+            - rowheader "Summit by the old road 12"
+            - cell "11"
+          - row "Ridge over the quarry 13 12":
+            - rowheader "Ridge over the quarry 13"
+            - cell "12"
+          - row "Lake car park 14 13":
+            - rowheader "Lake car park 14"
+            - cell "13"
+          - row "Fern gully 15 14":
+            - rowheader "Fern gully 15"
+            - cell "14"
+          - row "Summit by the old road 16 15":
+            - rowheader "Summit by the old road 16"
+            - cell "15"
+          - row "Ridge over the quarry 17 16":
+            - rowheader "Ridge over the quarry 17"
+            - cell "16"
+          - row "Lake car park 18 17":
+            - rowheader "Lake car park 18"
+            - cell "17"
+          - row "Fern gully 19 18":
+            - rowheader "Fern gully 19"
+            - cell "18"
+          - row "Summit by the old road 20 19":
+            - rowheader "Summit by the old road 20"
+            - cell "19"
+          - row "Ridge over the quarry 21 20":
+            - rowheader "Ridge over the quarry 21"
+            - cell "20"
+          - row "Lake car park 22 21":
+            - rowheader "Lake car park 22"
+            - cell "21"
+          - row "Fern gully 23 22":
+            - rowheader "Fern gully 23"
+            - cell "22"
+          - row "Summit by the old road 24 0":
+            - rowheader "Summit by the old road 24"
+            - cell "0"
+          - row "Ridge over the quarry 25 1":
+            - rowheader "Ridge over the quarry 25"
+            - cell "1"
+          - row "Lake car park 26 2":
+            - rowheader "Lake car park 26"
+            - cell "2"
+          - row "Fern gully 27 3":
+            - rowheader "Fern gully 27"
+            - cell "3"
+          - row "Summit by the old road 28 4":
+            - rowheader "Summit by the old road 28"
+            - cell "4"
+          - row "Ridge over the quarry 29 5":
+            - rowheader "Ridge over the quarry 29"
+            - cell "5"
+          - row "Lake car park 30 6":
+            - rowheader "Lake car park 30"
+            - cell "6"
+          - row "Fern gully 31 7":
+            - rowheader "Fern gully 31"
+            - cell "7"
+          - row "Summit by the old road 32 8":
+            - rowheader "Summit by the old road 32"
+            - cell "8"
+          - row "Ridge over the quarry 33 9":
+            - rowheader "Ridge over the quarry 33"
+            - cell "9"
+          - row "Lake car park 34 10":
+            - rowheader "Lake car park 34"
+            - cell "10"
+          - row "Fern gully 35 11":
+            - rowheader "Fern gully 35"
+            - cell "11"
+          - row "Summit by the old road 36 12":
+            - rowheader "Summit by the old road 36"
+            - cell "12"
+          - row "Ridge over the quarry 37 13":
+            - rowheader "Ridge over the quarry 37"
+            - cell "13"
+          - row "Lake car park 38 14":
+            - rowheader "Lake car park 38"
+            - cell "14"
+          - row "Fern gully 39 15":
+            - rowheader "Fern gully 39"
+            - cell "15"
+          - row "Summit by the old road 40 16":
+            - rowheader "Summit by the old road 40"
+            - cell "16"
+          - row "Ridge over the quarry 41 17":
+            - rowheader "Ridge over the quarry 41"
+            - cell "17"
+          - row "Lake car park 42 18":
+            - rowheader "Lake car park 42"
+            - cell "18"
+          - row "Fern gully 43 19":
+            - rowheader "Fern gully 43"
+            - cell "19"
+          - row "Summit by the old road 44 20":
+            - rowheader "Summit by the old road 44"
+            - cell "20"
+          - row "Ridge over the quarry 45 21":
+            - rowheader "Ridge over the quarry 45"
+            - cell "21"
+          - row "Lake car park 46 22":
+            - rowheader "Lake car park 46"
+            - cell "22"
+          - row "Fern gully 47 0":
+            - rowheader "Fern gully 47"
+            - cell "0"
+          - row "Summit by the old road 48 1":
+            - rowheader "Summit by the old road 48"
+            - cell "1"
+          - row "Ridge over the quarry 49 2":
+            - rowheader "Ridge over the quarry 49"
+            - cell "2"
+          - row "Lake car park 50 3":
+            - rowheader "Lake car park 50"
+            - cell "3"
+          - row "Fern gully 51 4":
+            - rowheader "Fern gully 51"
+            - cell "4"
+          - row "Summit by the old road 52 5":
+            - rowheader "Summit by the old road 52"
+            - cell "5"
+          - row "Ridge over the quarry 53 6":
+            - rowheader "Ridge over the quarry 53"
+            - cell "6"
+          - row "Lake car park 54 7":
+            - rowheader "Lake car park 54"
+            - cell "7"
+          - row "Fern gully 55 8":
+            - rowheader "Fern gully 55"
+            - cell "8"
+          - row "Summit by the old road 56 9":
+            - rowheader "Summit by the old road 56"
+            - cell "9"
+          - row "Ridge over the quarry 57 10":
+            - rowheader "Ridge over the quarry 57"
+            - cell "10"
+          - row "Lake car park 58 11":
+            - rowheader "Lake car park 58"
+            - cell "11"
+          - row "Fern gully 59 12":
+            - rowheader "Fern gully 59"
+            - cell "12"
+          - row "Summit by the old road 60 13":
+            - rowheader "Summit by the old road 60"
+            - cell "13"
+          - row "Ridge over the quarry 61 14":
+            - rowheader "Ridge over the quarry 61"
+            - cell "14"
+          - row "Lake car park 62 15":
+            - rowheader "Lake car park 62"
+            - cell "15"
+          - row "Fern gully 63 16":
+            - rowheader "Fern gully 63"
+            - cell "16"
+          - row "Summit by the old road 64 17":
+            - rowheader "Summit by the old road 64"
+            - cell "17"
+          - row "Ridge over the quarry 65 18":
+            - rowheader "Ridge over the quarry 65"
+            - cell "18"
+          - row "Lake car park 66 19":
+            - rowheader "Lake car park 66"
+            - cell "19"
+          - row "Fern gully 67 20":
+            - rowheader "Fern gully 67"
+            - cell "20"
+          - row "Summit by the old road 68 21":
+            - rowheader "Summit by the old road 68"
+            - cell "21"
+          - row "Ridge over the quarry 69 22":
+            - rowheader "Ridge over the quarry 69"
+            - cell "22"
+          - row "Lake car park 70 0":
+            - rowheader "Lake car park 70"
+            - cell "0"
+          - row "Fern gully 71 1":
+            - rowheader "Fern gully 71"
+            - cell "1"
+          - row "Summit by the old road 72 2":
+            - rowheader "Summit by the old road 72"
+            - cell "2"
+          - row "Ridge over the quarry 73 3":
+            - rowheader "Ridge over the quarry 73"
+            - cell "3"
+          - row "Lake car park 74 4":
+            - rowheader "Lake car park 74"
+            - cell "4"
+          - row "Fern gully 75 5":
+            - rowheader "Fern gully 75"
+            - cell "5"
+          - row "Summit by the old road 76 6":
+            - rowheader "Summit by the old road 76"
+            - cell "6"
+          - row "Ridge over the quarry 77 7":
+            - rowheader "Ridge over the quarry 77"
+            - cell "7"
+          - row "Lake car park 78 8":
+            - rowheader "Lake car park 78"
+            - cell "8"
+          - row "Fern gully 79 9":
+            - rowheader "Fern gully 79"
+            - cell "9"
+          - row "Summit by the old road 80 10":
+            - rowheader "Summit by the old road 80"
+            - cell "10"
+          - row "Ridge over the quarry 81 11":
+            - rowheader "Ridge over the quarry 81"
+            - cell "11"
+          - row "Lake car park 82 12":
+            - rowheader "Lake car park 82"
+            - cell "12"
+          - row "Fern gully 83 13":
+            - rowheader "Fern gully 83"
+            - cell "13"
+          - row "Summit by the old road 84 14":
+            - rowheader "Summit by the old road 84"
+            - cell "14"
+          - row "Ridge over the quarry 85 15":
+            - rowheader "Ridge over the quarry 85"
+            - cell "15"
+          - row "Lake car park 86 16":
+            - rowheader "Lake car park 86"
+            - cell "16"
+          - row "Fern gully 87 17":
+            - rowheader "Fern gully 87"
+            - cell "17"
+          - row "Summit by the old road 88 18":
+            - rowheader "Summit by the old road 88"
+            - cell "18"
+          - row "Ridge over the quarry 89 19":
+            - rowheader "Ridge over the quarry 89"
+            - cell "19"
+          - row "Lake car park 90 20":
+            - rowheader "Lake car park 90"
+            - cell "20"
+          - row "Fern gully 91 21":
+            - rowheader "Fern gully 91"
+            - cell "21"
+          - row "Summit by the old road 92 22":
+            - rowheader "Summit by the old road 92"
+            - cell "22"
+          - row "Ridge over the quarry 93 0":
+            - rowheader "Ridge over the quarry 93"
+            - cell "0"
+          - row "Lake car park 94 1":
+            - rowheader "Lake car park 94"
+            - cell "1"
+          - row "Fern gully 95 2":
+            - rowheader "Fern gully 95"
+            - cell "2"
+          - row "Summit by the old road 96 3":
+            - rowheader "Summit by the old road 96"
+            - cell "3"
+          - row "Ridge over the quarry 97 4":
+            - rowheader "Ridge over the quarry 97"
+            - cell "4"
+          - row "Lake car park 98 5":
+            - rowheader "Lake car park 98"
+            - cell "5"
+          - row "Fern gully 99 6":
+            - rowheader "Fern gully 99"
+            - cell "6"
+          - row "Summit by the old road 100 7":
+            - rowheader "Summit by the old road 100"
+            - cell "7"
+          - row "Ridge over the quarry 101 8":
+            - rowheader "Ridge over the quarry 101"
+            - cell "8"
+          - row "Lake car park 102 9":
+            - rowheader "Lake car park 102"
+            - cell "9"
+          - row "Fern gully 103 10":
+            - rowheader "Fern gully 103"
+            - cell "10"
+          - row "Summit by the old road 104 11":
+            - rowheader "Summit by the old road 104"
+            - cell "11"
+          - row "Ridge over the quarry 105 12":
+            - rowheader "Ridge over the quarry 105"
+            - cell "12"
+          - row "Lake car park 106 13":
+            - rowheader "Lake car park 106"
+            - cell "13"
+          - row "Fern gully 107 14":
+            - rowheader "Fern gully 107"
+            - cell "14"
+          - row "Summit by the old road 108 15":
+            - rowheader "Summit by the old road 108"
+            - cell "15"
+          - row "Ridge over the quarry 109 16":
+            - rowheader "Ridge over the quarry 109"
+            - cell "16"
+          - row "Lake car park 110 17":
+            - rowheader "Lake car park 110"
+            - cell "17"
+          - row "Fern gully 111 18":
+            - rowheader "Fern gully 111"
+            - cell "18"
+          - row "Summit by the old road 112 19":
+            - rowheader "Summit by the old road 112"
+            - cell "19"
+          - row "Ridge over the quarry 113 20":
+            - rowheader "Ridge over the quarry 113"
+            - cell "20"
+          - row "Lake car park 114 21":
+            - rowheader "Lake car park 114"
+            - cell "21"
+          - row "Fern gully 115 22":
+            - rowheader "Fern gully 115"
+            - cell "22"
+          - row "Summit by the old road 116 0":
+            - rowheader "Summit by the old road 116"
+            - cell "0"
+          - row "Ridge over the quarry 117 1":
+            - rowheader "Ridge over the quarry 117"
+            - cell "1"
+          - row "Lake car park 118 2":
+            - rowheader "Lake car park 118"
+            - cell "2"
+          - row "Fern gully 119 3":
+            - rowheader "Fern gully 119"
+            - cell "3"
+          - row "Summit by the old road 120 4":
+            - rowheader "Summit by the old road 120"
+            - cell "4"
+          - row "Ridge over the quarry 121 5":
+            - rowheader "Ridge over the quarry 121"
+            - cell "5"
+          - row "Lake car park 122 6":
+            - rowheader "Lake car park 122"
+            - cell "6"
+          - row "Fern gully 123 7":
+            - rowheader "Fern gully 123"
+            - cell "7"
+          - row "Summit by the old road 124 8":
+            - rowheader "Summit by the old road 124"
+            - cell "8"
+          - row "Ridge over the quarry 125 9":
+            - rowheader "Ridge over the quarry 125"
+            - cell "9"
+          - row "Lake car park 126 10":
+            - rowheader "Lake car park 126"
+            - cell "10"
+          - row "Fern gully 127 11":
+            - rowheader "Fern gully 127"
+            - cell "11"
+          - row "Summit by the old road 128 12":
+            - rowheader "Summit by the old road 128"
+            - cell "12"
+          - row "Ridge over the quarry 129 13":
+            - rowheader "Ridge over the quarry 129"
+            - cell "13"
+          - row "Lake car park 130 14":
+            - rowheader "Lake car park 130"
+            - cell "14"
+          - row "Fern gully 131 15":
+            - rowheader "Fern gully 131"
+            - cell "15"
+          - row "Summit by the old road 132 16":
+            - rowheader "Summit by the old road 132"
+            - cell "16"
+          - row "Ridge over the quarry 133 17":
+            - rowheader "Ridge over the quarry 133"
+            - cell "17"
+          - row "Lake car park 134 18":
+            - rowheader "Lake car park 134"
+            - cell "18"
+          - row "Fern gully 135 19":
+            - rowheader "Fern gully 135"
+            - cell "19"
+          - row "Summit by the old road 136 20":
+            - rowheader "Summit by the old road 136"
+            - cell "20"
+          - row "Ridge over the quarry 137 21":
+            - rowheader "Ridge over the quarry 137"
+            - cell "21"
+          - row "Lake car park 138 22":
+            - rowheader "Lake car park 138"
+            - cell "22"
+          - row "Fern gully 139 0":
+            - rowheader "Fern gully 139"
+            - cell "0"
+          - row "Summit by the old road 140 1":
+            - rowheader "Summit by the old road 140"
+            - cell "1"
+          - row "Ridge over the quarry 141 2":
+            - rowheader "Ridge over the quarry 141"
+            - cell "2"
+          - row "Lake car park 142 3":
+            - rowheader "Lake car park 142"
+            - cell "3"
+          - row "Fern gully 143 4":
+            - rowheader "Fern gully 143"
+            - cell "4"
+          - row "Summit by the old road 144 5":
+            - rowheader "Summit by the old road 144"
+            - cell "5"
+          - row "Ridge over the quarry 145 6":
+            - rowheader "Ridge over the quarry 145"
+            - cell "6"
+          - row "Lake car park 146 7":
+            - rowheader "Lake car park 146"
+            - cell "7"
+          - row "Fern gully 147 8":
+            - rowheader "Fern gully 147"
+            - cell "8"
+          - row "Summit by the old road 148 9":
+            - rowheader "Summit by the old road 148"
+            - cell "9"
+          - row "Ridge over the quarry 149 10":
+            - rowheader "Ridge over the quarry 149"
+            - cell "10"
+          - row "Lake car park 150 11":
+            - rowheader "Lake car park 150"
+            - cell "11"
+          - row "Fern gully 151 12":
+            - rowheader "Fern gully 151"
+            - cell "12"
+          - row "Summit by the old road 152 13":
+            - rowheader "Summit by the old road 152"
+            - cell "13"
+          - row "Ridge over the quarry 153 14":
+            - rowheader "Ridge over the quarry 153"
+            - cell "14"
+          - row "Lake car park 154 15":
+            - rowheader "Lake car park 154"
+            - cell "15"
+          - row "Fern gully 155 16":
+            - rowheader "Fern gully 155"
+            - cell "16"
+          - row "Summit by the old road 156 17":
+            - rowheader "Summit by the old road 156"
+            - cell "17"
+          - row "Ridge over the quarry 157 18":
+            - rowheader "Ridge over the quarry 157"
+            - cell "18"
+          - row "Lake car park 158 19":
+            - rowheader "Lake car park 158"
+            - cell "19"
+          - row "Fern gully 159 20":
+            - rowheader "Fern gully 159"
+            - cell "20"
+          - row "Summit by the old road 160 21":
+            - rowheader "Summit by the old road 160"
+            - cell "21"
+          - row "Ridge over the quarry 161 22":
+            - rowheader "Ridge over the quarry 161"
+            - cell "22"
+          - row "Lake car park 162 0":
+            - rowheader "Lake car park 162"
+            - cell "0"
+          - row "Fern gully 163 1":
+            - rowheader "Fern gully 163"
+            - cell "1"
+          - row "Summit by the old road 164 2":
+            - rowheader "Summit by the old road 164"
+            - cell "2"
+          - row "Ridge over the quarry 165 3":
+            - rowheader "Ridge over the quarry 165"
+            - cell "3"
+          - row "Lake car park 166 4":
+            - rowheader "Lake car park 166"
+            - cell "4"
+          - row "Fern gully 167 5":
+            - rowheader "Fern gully 167"
+            - cell "5"
+          - row "Summit by the old road 168 6":
+            - rowheader "Summit by the old road 168"
+            - cell "6"
+          - row "Ridge over the quarry 169 7":
+            - rowheader "Ridge over the quarry 169"
+            - cell "7"
+          - row "Lake car park 170 8":
+            - rowheader "Lake car park 170"
+            - cell "8"
+          - row "Fern gully 171 9":
+            - rowheader "Fern gully 171"
+            - cell "9"
+          - row "Summit by the old road 172 10":
+            - rowheader "Summit by the old road 172"
+            - cell "10"
+          - row "Ridge over the quarry 173 11":
+            - rowheader "Ridge over the quarry 173"
+            - cell "11"
+          - row "Lake car park 174 12":
+            - rowheader "Lake car park 174"
+            - cell "12"
+          - row "Fern gully 175 13":
+            - rowheader "Fern gully 175"
+            - cell "13"
+          - row "Summit by the old road 176 14":
+            - rowheader "Summit by the old road 176"
+            - cell "14"
+          - row "Ridge over the quarry 177 15":
+            - rowheader "Ridge over the quarry 177"
+            - cell "15"
+          - row "Lake car park 178 16":
+            - rowheader "Lake car park 178"
+            - cell "16"
+          - row "Fern gully 179 17":
+            - rowheader "Fern gully 179"
+            - cell "17"
+          - row "Summit by the old road 180 18":
+            - rowheader "Summit by the old road 180"
+            - cell "18"
+          - row "Ridge over the quarry 181 19":
+            - rowheader "Ridge over the quarry 181"
+            - cell "19"
+          - row "Lake car park 182 20":
+            - rowheader "Lake car park 182"
+            - cell "20"
+          - row "Fern gully 183 21":
+            - rowheader "Fern gully 183"
+            - cell "21"
+          - row "Summit by the old road 184 22":
+            - rowheader "Summit by the old road 184"
+            - cell "22"
+          - row "Ridge over the quarry 185 0":
+            - rowheader "Ridge over the quarry 185"
+            - cell "0"
+          - row "Lake car park 186 1":
+            - rowheader "Lake car park 186"
+            - cell "1"
+          - row "Fern gully 187 2":
+            - rowheader "Fern gully 187"
+            - cell "2"
+          - row "Summit by the old road 188 3":
+            - rowheader "Summit by the old road 188"
+            - cell "3"
+          - row "Ridge over the quarry 189 4":
+            - rowheader "Ridge over the quarry 189"
+            - cell "4"
+          - row "Lake car park 190 5":
+            - rowheader "Lake car park 190"
+            - cell "5"
+          - row "Fern gully 191 6":
+            - rowheader "Fern gully 191"
+            - cell "6"
+          - row "Summit by the old road 192 7":
+            - rowheader "Summit by the old road 192"
+            - cell "7"
+          - row "Ridge over the quarry 193 8":
+            - rowheader "Ridge over the quarry 193"
+            - cell "8"
+          - row "Lake car park 194 9":
+            - rowheader "Lake car park 194"
+            - cell "9"
+          - row "Fern gully 195 10":
+            - rowheader "Fern gully 195"
+            - cell "10"
+          - row "Summit by the old road 196 11":
+            - rowheader "Summit by the old road 196"
+            - cell "11"
+          - row "Ridge over the quarry 197 12":
+            - rowheader "Ridge over the quarry 197"
+            - cell "12"
+          - row "Lake car park 198 13":
+            - rowheader "Lake car park 198"
+            - cell "13"
+          - row "Fern gully 199 14":
+            - rowheader "Fern gully 199"
+            - cell "14"
+          - row "Summit by the old road 200 15":
+            - rowheader "Summit by the old road 200"
+            - cell "15"
+      - status
+  - status
+- status

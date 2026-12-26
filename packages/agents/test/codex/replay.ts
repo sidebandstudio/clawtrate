@@ -13,6 +13,8 @@ import {
   type ReplayOptions,
   type StartProgram,
 } from "../../src/index.ts";
+import { HOOK_SERVER_NAME } from "../../src/codex/hook-server.ts";
+import { type Mark, markFor, marked, shellLine, shellWords } from "../../src/codex/command-mark.ts";
 import type { CodexLaunch } from "../../src/codex/launch.ts";
 import { loadRecording } from "../recordings.ts";
 
@@ -148,7 +150,75 @@ export function heldClock() {
     waiting = waiting.filter((each) => !over.includes(each));
     over.forEach(({ wake }) => wake());
   };
-  return { clock, pass, passAll: () => pass() };
+  /** Whether somebody waits for `ms`. */
+  const waits = (ms: number) => waiting.some((each) => each.ms === ms);
+  return { clock, pass, passAll: () => pass(), waits };
+}
+
+/** The word the lines of a replayed bot that asks are marked with. */
+export const MARK_WORD = "clawtrate-0f1e2d3c";
+export const MARK: Mark = markFor(MARK_WORD, "darwin", {});
+
+/** A command as Codex names it once our hook has been asked about it. */
+export function heldCommand(command: string, mark: Mark = MARK): string {
+  const words = shellWords(command) ?? [command];
+  const line = marked(words.at(-1)!, mark);
+  return typeof line === "string" ? shellLine([...words.slice(0, -1), line]) : command;
+}
+
+/** Our hook before a command, as Codex lists it once it is trusted. */
+export const OUR_HOOK = {
+  key: "/<session-flags>/config.toml:pre_tool_use:0:0",
+  eventName: "preToolUse",
+  handlerType: "mcpTool",
+  server: HOOK_SERVER_NAME,
+  tool: "hold_command",
+  matcher: "^Bash$",
+  source: "sessionFlags",
+  enabled: true,
+  isManaged: false,
+  currentHash: "sha256:ours",
+  trustStatus: "trusted",
+};
+
+/** The one before a tool of a tool server, and the one on Codex's own questions. */
+export const OUR_CHECK = {
+  ...OUR_HOOK,
+  key: "/<session-flags>/config.toml:pre_tool_use:1:0",
+  tool: "check_tool",
+  matcher: "^mcp__",
+  currentHash: "sha256:our-check",
+};
+export const OUR_ANSWER = {
+  ...OUR_HOOK,
+  key: "/<session-flags>/config.toml:permission_request:0:0",
+  eventName: "permissionRequest",
+  tool: "ask_first",
+  matcher: null,
+  currentHash: "sha256:our-answer",
+};
+
+/** What a Codex that asks says instead of what an earlier one said in the recording. */
+function asAsking(frame: unknown): unknown {
+  const { method, params, result } = frame as {
+    method?: string;
+    params?: { item?: { type?: string; command: string }; command?: string };
+    result?: { userAgent?: string };
+  };
+  if (typeof result?.userAgent === "string") {
+    const userAgent = result.userAgent.replace(/\/\d+\.\d+\.\d+\S*/u, "/0.180.0");
+    return { ...(frame as object), result: { ...result, userAgent } };
+  }
+  if (params?.item?.type === "commandExecution") {
+    const item = { ...params.item, command: heldCommand(params.item.command) };
+    return { ...(frame as object), params: { ...params, item } };
+  }
+  if (method === "item/commandExecution/requestApproval" && typeof params?.command === "string")
+    return {
+      ...(frame as object),
+      params: { ...params, command: heldCommand(params.command) },
+    };
+  return frame;
 }
 
 /** What Codex answers when asked for a server's tools, started for the `launch`th time. */
@@ -165,6 +235,7 @@ function answeringConfig(
   servers: readonly string[] | null | "not said",
   says?: (server: string) => unknown,
   origins?: unknown,
+  asking = false,
 ): AgentTransport {
   const listeners = new Set<(frame: unknown) => void>();
   const ours = new Map<number, number>();
@@ -185,6 +256,10 @@ function answeringConfig(
           const answer = result === undefined ? refused : { result };
           listeners.forEach((listener) => listener({ id, ...answer }));
         })();
+      } else if (method === "hooks/list") {
+        answered += 1;
+        const result = { data: [{ cwd: "<workspace>", hooks: [OUR_HOOK, OUR_CHECK] }] };
+        queueMicrotask(() => listeners.forEach((listener) => listener({ id, result })));
       } else if (method === "config/read") {
         answered += 1;
         const own = (names: readonly string[]) => Object.fromEntries(names.map((s) => [s, {}]));
@@ -204,7 +279,8 @@ function answeringConfig(
       const stop = transport.onFrame((frame) => {
         const { id, method } = frame as { id?: number; method?: string };
         const mine = method === undefined && id !== undefined ? ours.get(id) : undefined;
-        listener(mine === undefined ? frame : { ...(frame as object), id: mine });
+        const told = asking ? asAsking(frame) : frame;
+        listener(mine === undefined ? told : { ...(told as object), id: mine });
       });
       return () => (listeners.delete(listener), stop());
     },
@@ -248,6 +324,7 @@ export function playCodex(
   const adapter = new CodexAdapter({
     version: "1.2.3",
     clock,
+    markWord: () => MARK_WORD,
     ...(startProgram && { startProgram }),
     start(launch) {
       launches.push(launch);
@@ -276,6 +353,7 @@ export function playCodex(
           own,
           says && ((name) => says(name, launches.length)),
           origins,
+          launch.args.some((arg) => arg.startsWith("hooks.PreToolUse=")),
         ),
         stop() {
           stops++;

@@ -112,39 +112,58 @@ export const ASK_FIRST_TOOLS: readonly string[] = [
   "remove_routine",
 ];
 
-/** A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or a connected server or its tool. */
-export type AskKind = "own" | "connected";
+/**
+ * A tool a bot asks about first: one of `ASK_FIRST_TOOLS`, or one its agent program asks about: a
+ * connected server or its tool (`connected`), running commands (`shell`) or going online (`web`).
+ */
+export type AskKind = "own" | "connected" | "shell" | "web";
 
 /**
  * Which of them a bot on each agent program can be held to ask about. The engine asks about its own
- * tools as a call comes to it, on a program that waits for the answer. Of connected tools only
- * Claude Code's are asked about, before each is used.
+ * tools as a call comes to it, on a program that waits for the answer. Of the rest only Claude
+ * Code's are asked about, by the hook it calls before each tool is used. Codex has no such hook:
+ * its approval policy decides by itself which commands and tool calls ask, and its web search never
+ * does, so it can only turn them off.
  */
 export const ASKS_HELD: Readonly<Record<string, readonly AskKind[]>> = {
-  claude: ["own", "connected"],
+  claude: ["own", "connected", "shell", "web"],
   codex: ["own"],
   opencode: ["own"],
 };
 
 /**
- * The same, with what its adapter says where the bot works (`AgentCapabilities.askFirst`): a
- * connected tool is asked about by the adapter, so only by one that says it does.
+ * The same, with what its adapter says where the bot works (`AgentCapabilities.askFirst`): all but
+ * the engine's own are asked about by the adapter, so only by one that says it does. One on an
+ * engine from before commands and the web could go on the list asks about connected tools alone.
  */
 export const asksHeld = (
   agent: string,
-  says: { readonly askFirst?: boolean } = { askFirst: true },
-): AskKind[] => (ASKS_HELD[agent] ?? []).filter((kind) => kind === "own" || says.askFirst === true);
+  says: { readonly askFirst?: boolean; readonly asksShellAndWeb?: boolean } = {
+    askFirst: true,
+    asksShellAndWeb: true,
+  },
+): AskKind[] =>
+  (ASKS_HELD[agent] ?? []).filter(
+    (kind) =>
+      kind === "own" ||
+      (says.askFirst === true && (kind === "connected" || says.asksShellAndWeb === true)),
+  );
+
+/** Which kind `pattern` of a bot's Ask first list is. */
+export const askKindOf = (pattern: string): AskKind =>
+  heldByEngine(pattern) ? "own" : pattern === "shell" || pattern === "web" ? pattern : "connected";
 
 /**
  * `value` as the tools a bot asks about before each use, none for null, or why it is refused: each
- * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, or `mcp__<server>` or
- * `mcp__<server>__<tool>` for a connected one.
+ * `mcp__clawtrate__<tool>` for one of `ASK_FIRST_TOOLS`, `mcp__<server>` or
+ * `mcp__<server>__<tool>` for a connected one, `shell` or `web`.
  */
 export function checkAskFirst(value: unknown): string[] | { refused: string } {
   if (value === null) return [];
   if (!isList(value))
     return { refused: `The tools a bot asks about are a list of at most ${RULES_MAX} names.` };
   const bad = value.find((pattern) => {
+    if (pattern === "shell" || pattern === "web") return false;
     if (!isRulePattern(pattern) || !pattern.startsWith("mcp__")) return true;
     const { server, tool = "" } = serverOf(pattern);
     // Its server's name spelled another way could be about another server too.
@@ -160,16 +179,21 @@ export function checkAskFirst(value: unknown): string[] | { refused: string } {
 /** Those of `askFirst` that aren't of the kinds `held`, in plain words: "asking before using mail". */
 export const notAsked = (askFirst: readonly string[], held: readonly AskKind[] = []): string[] =>
   askFirst
-    .filter((pattern) => !held.includes(heldByEngine(pattern) ? "own" : "connected"))
+    .filter((pattern) => !held.includes(askKindOf(pattern)))
     .map((pattern) => `asking before ${deniedWords(pattern)}`);
 
 /**
  * Whether the program of a bot on `agent` runs with the person's own settings alone, and none of the
- * bot's folder: Codex, with any rule the engine doesn't hold itself. Codex then doesn't load the
- * folder's `AGENTS.md` either, so the engine gives the bot its text.
+ * bot's folder: Codex, with any rule the engine doesn't hold itself or while the bot `asks` before
+ * changes. Codex then doesn't load the folder's `AGENTS.md` either, so the engine gives the bot its
+ * text.
  */
-export const ownSettingsOnly = (agent: string, rules: BotRules | undefined): boolean =>
-  agent === "codex" && rules?.deny.some((pattern) => !heldByEngine(pattern)) === true;
+export const ownSettingsOnly = (
+  agent: string,
+  rules: BotRules | undefined,
+  asks: boolean,
+): boolean =>
+  agent === "codex" && (asks || rules?.deny.some((pattern) => !heldByEngine(pattern)) === true);
 
 /**
  * The one form a tool server's name, a rule about one or a tool of one is compared in: as Codex
@@ -413,9 +437,9 @@ export const SOMETIMES_ONLINE: ReadonlyMap<string, (input: ToolInput) => boolean
 ]);
 
 /**
- * Its tools that stay on the machine. `Bash` and `PowerShell` are the shell's rule instead, and the
- * tools that read a tool server's resources sit here, not under that server's rule. Making a
- * worktree may fetch from the repository's own remote, as a command can.
+ * Its tools that stay on the machine. `Bash` and `PowerShell` are the shell's rule instead. The
+ * tools that read a tool server's resources sit here, as only that server's rule is about them
+ * (`resourceRule`). Making a worktree may fetch from the repository's own remote, as a command can.
  */
 export const LOCAL_TOOLS: ReadonlySet<string> = new Set([
   "AgentOutputTool",
@@ -485,8 +509,8 @@ const isUnknown = (tool: string): boolean =>
 
 /**
  * The pattern of `deny` that refuses a call of `tool`, by Claude Code's name for it, with `input`;
- * or none. `web` refuses a tool of the program's own that the engine doesn't know, too. A tool
- * server and its tools are matched however either is spelled (`serverForm`).
+ * or none. `shell` and `web` each refuse a tool of the program's own that the engine doesn't know,
+ * too. A tool server and its tools are matched however either is spelled (`serverForm`).
  */
 export function denyingRule(
   deny: readonly string[],
@@ -496,7 +520,7 @@ export function denyingRule(
   return deny.find((pattern) => {
     switch (ruleKind(pattern)) {
       case "shell":
-        return SHELL_TOOLS.has(tool);
+        return SHELL_TOOLS.has(tool) || isUnknown(tool);
       case "web":
         return goesOnline(tool, input) || isUnknown(tool);
       case "server":
@@ -508,6 +532,75 @@ export function denyingRule(
     }
   });
 }
+
+/** Claude Code's tools for what a tool server offers beside its tools; `server` says which one's. */
+const RESOURCE_TOOLS: ReadonlySet<string> = new Set([
+  "ListMcpResourcesTool",
+  "McpEvents",
+  "ReadMcpResourceDirTool",
+  "ReadMcpResourceTool",
+]);
+
+/** Whether `tool` is about what tool servers offer beside their tools. */
+export const isAboutOffers = (tool: string): boolean => RESOURCE_TOOLS.has(tool);
+
+/**
+ * The server a call of `tool` with `input` asks for what it offers, as its tools' names start, or
+ * none. Its name is one word there, so it never reads as one of a server's tools.
+ */
+export const offeringServer = (tool: string, input: ToolInput): string | undefined =>
+  RESOURCE_TOOLS.has(tool) && !isForAllServers(tool, input)
+    ? `mcp__${String(input.server)
+        .trim()
+        .replace(/[^A-Za-z0-9-]+/gu, "_")
+        .slice(0, RULE_MAX_CHARS)}`
+    : undefined;
+
+/** Whether a call of `tool` with `input` is about what every tool server offers so at once. */
+export const isForAllServers = (tool: string, { server }: ToolInput): boolean =>
+  RESOURCE_TOOLS.has(tool) && (typeof server !== "string" || server.trim() === "");
+
+/** The patterns of `patterns` that are each about a whole tool server. */
+const wholeServers = (patterns: readonly string[]): string[] =>
+  patterns.filter((pattern) => ruleKind(pattern) === "server");
+
+/** Whether `deny` turns off the server whose prompt is run by the name `command`. */
+export const isPromptOff = (deny: readonly string[], command: string): boolean =>
+  denyingRule(wholeServers(deny), command) !== undefined;
+
+/**
+ * The whole-server pattern of `patterns` a call of `tool` for a server's resources falls under, or
+ * none: the one about the server `input` names or, when it names none, any. A server is matched as
+ * its tools' names are, and also with runs of `_` as one: Claude Code names some servers' tools so.
+ */
+export function resourceRule(
+  patterns: readonly string[],
+  tool: string,
+  input: ToolInput,
+): string | undefined {
+  if (!RESOURCE_TOOLS.has(tool)) return undefined;
+  const rules = wholeServers(patterns);
+  if (isForAllServers(tool, input)) return rules[0];
+  const named = `mcp__${String(input.server)}`;
+  const short = (name: string) => serverForm(name).replace(/_+/gu, "_").replace(/_$/u, "");
+  return rules.find((each) => isAboutServer(each, named) || short(each) === short(named));
+}
+
+/**
+ * Those of `askFirst` that `deny` leaves the bot to use. One it turns off, by itself or with its
+ * whole server, is refused and never asked about; a server with only some of its tools off stays.
+ * A server and another one's tool can have one spelling, as `my--docs` and `docs` on `my` do:
+ * neither stands for the other.
+ */
+export const leftToAsk = (askFirst: readonly string[], deny: readonly string[]): string[] =>
+  askFirst.filter(
+    (pattern) =>
+      !deny.some((each) =>
+        ruleKind(each) === ruleKind(pattern)
+          ? serverForm(each) === serverForm(pattern)
+          : ruleKind(each) === "server" && serverForm(pattern).startsWith(`${serverForm(each)}__`),
+      ),
+  );
 
 /** What a pattern denies, in plain words: "running commands", "using mail's send". */
 export function deniedWords(pattern: string): string {
@@ -532,12 +625,16 @@ export const OPAQUE_ONLINE: ReadonlySet<string> = new Set(["Workflow", "REPL", "
  * one the web rule blocks for what it can't see (`OPAQUE_ONLINE`), goes by its name.
  */
 export const refusedWords = (pattern: string, tool: string): string =>
-  pattern === "web" && (isUnknown(tool) || OPAQUE_ONLINE.has(tool))
+  ((pattern === "shell" || pattern === "web") && isUnknown(tool)) ||
+  (pattern === "web" && OPAQUE_ONLINE.has(tool))
     ? `using ${tool}`
     : deniedWords(pattern);
 
 /** What the agent is told of a refused call. */
 export const refusalText = (words: string): string => `Not allowed for this bot: ${words}.`;
+
+/** Told to the agent for a refused call `isForAllServers`: one server's may still be allowed. */
+export const NAME_A_SERVER = "Name one server.";
 
 /**
  * A call the rules refused: `what` it would have done, in plain words, and the `rule` that
@@ -555,12 +652,17 @@ export const denyRule = (pattern: string): string => `no ${pattern}`;
 /**
  * One action a person answered "Always allow" for, kept by the engine for that bot: a command by
  * its exact text, a change of one file by its exact path, or a built-in tool by name. The engine
- * lets that action through without asking, and no other; the bot's rules still win over it.
+ * lets that action through without asking, and no other; the bot's rules still win over it. It
+ * counts only on the computer where it was given: `on` is that machine's id, and one without `on`
+ * was given on the engine's own.
  */
-export type AllowedAction =
+export type AllowedAction = AllowedCall & { readonly on?: string };
+type AllowedCall =
   | { readonly kind: "command"; readonly command: string }
   | { readonly kind: "file_change"; readonly path: string }
   | { readonly kind: "tool"; readonly tool: string };
+/** One an app names to take it away: `on` is null for one given on the engine's own computer. */
+export type NamedAllowed = AllowedCall & { readonly on?: string | null };
 
 /** Each agent's option that allows a call once: Claude Code's, Codex's and Codex's older one. */
 export const ALLOW_ONCE: ReadonlySet<string> = new Set(["allow_once", "accept", "approved"]);
@@ -632,7 +734,7 @@ export function allowedOf(
 }
 
 /** The command, path or tool name of an allowed action. */
-export const allowedText = (allowed: AllowedAction): string =>
+export const allowedText = (allowed: NamedAllowed): string =>
   allowed.kind === "command"
     ? allowed.command
     : allowed.kind === "file_change"
@@ -640,7 +742,23 @@ export const allowedText = (allowed: AllowedAction): string =>
       : allowed.tool;
 
 export const sameAllowed = (a: AllowedAction, b: AllowedAction): boolean =>
-  a.kind === b.kind && allowedText(a) === allowedText(b);
+  a.kind === b.kind && allowedText(a) === allowedText(b) && a.on === b.on;
+
+/**
+ * The ones of `list` a person's app means by `value`: that one, where it was given. An app from
+ * before `on` names no computer at all: the one given on the engine's own then, else those given on
+ * others.
+ */
+export function allowedNamed(list: readonly AllowedAction[], value: unknown): AllowedAction[] {
+  if (typeof value !== "object" || value === null) return [];
+  const named = value as NamedAllowed;
+  const { kind, on } = named;
+  const alike = list.filter(
+    (each) => each.kind === kind && allowedText(each) === allowedText(named),
+  );
+  const exact = alike.filter((each) => each.on === (on ?? undefined));
+  return exact.length > 0 || on !== undefined ? exact : alike;
+}
 
 /**
  * Whether the bot's rules hold an allowed action back: a command while the shell is denied, a tool
@@ -666,15 +784,9 @@ export function checkAllowed(
   if (!Array.isArray(value) || value.length > ALLOWED_MAX) return { refused: ALLOWED_SHAPE };
   const kept: AllowedAction[] = [];
   for (const entry of value) {
-    const found = current.find(
-      (each) =>
-        typeof entry === "object" &&
-        entry !== null &&
-        each.kind === (entry as Record<string, unknown>).kind &&
-        allowedText(each) === allowedText(entry as AllowedAction),
-    );
-    if (found === undefined) return { refused: NOT_ALLOWED_YET };
-    if (!kept.some((each) => sameAllowed(each, found))) kept.push(found);
+    const found = allowedNamed(current, entry);
+    if (found.length === 0) return { refused: NOT_ALLOWED_YET };
+    kept.push(...found.filter((each) => !kept.some((one) => sameAllowed(one, each))));
   }
   return kept;
 }

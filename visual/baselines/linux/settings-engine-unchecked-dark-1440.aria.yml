@@ -23,8 +23,6 @@
       - button "Updates"
       - button "Advanced"
   - status
-  - button "This Mac, running."
-  - button "Settings"
 - separator "Sidebar width"
 - region "Providers":
   - heading "Providers" [level=3]
@@ -36,12 +34,12 @@
         - button "Check again for Codex": Check again
   - group "Bots":
     - heading "Bots" [level=4]
-    - button "main Codex": main Answers on the gateway's own channels. Codex
-    - button "Juniper Codex": Juniper Helps me find things out and keeps the other bots on track. Codex
-    - button "Marlow Codex": Marlow Edits what I write and keeps my drafts in one place. Codex
-    - button "Otto Codex": Otto Looks after the home server and tells me when something needs me. Codex
-    - button "Pip Codex": Pip Plans my week and reminds me of what's coming up. Codex
-    - button "Quartermaster of the Family Calendar and Errands Codex": Quartermaster of the Family Calendar and Errands Keeps the family calendar and the errands list. Codex
+    - button "main Codex"
+    - button "Juniper Codex": Juniper research Codex
+    - button "Marlow Codex": Marlow editing Codex
+    - button "Otto Codex": Otto home server operations Codex
+    - button "Pip Codex": Pip planning Codex
+    - button "Quartermaster of the Family Calendar and Errands Codex": Quartermaster of the Family Calendar and Errands household logistics Codex
   - button "View all usage"
   - status
 - status

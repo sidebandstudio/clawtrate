@@ -5,7 +5,9 @@
 import type { Bot, ListedDevice, WorkMachine } from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
+import { letsPhonesIn } from "../access.ts";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { homeInside } from "../computer-title.ts";
 import { ChevronIcon, PhoneIcon, PlusIcon } from "../icons.tsx";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import { loadingWord, machineView, OTHER_WORDS, useWait } from "../OtherComputer.tsx";
@@ -27,6 +29,7 @@ import {
 } from "../setup/MachinesSection.tsx";
 import { WorkRow } from "../setup/WorkMachines.tsx";
 import { botListStamp } from "../stamp.ts";
+import { computersWords } from "./computers-words.ts";
 import {
   PageAction,
   SettingsCard,
@@ -35,19 +38,6 @@ import {
   SettingsPage,
 } from "./parts.tsx";
 import "./computers.css";
-
-export const computersWords = {
-  live: "Where your bots live",
-  pairedWith: (name: string) => `Paired with ${name}`,
-  noBots: "No bots yet",
-  more: (count: number) => `and ${count} more`,
-  paired: "Paired",
-  add: "Add computer",
-  // A row's line before its bots: this computer where the bots live, and one reached over SSH.
-  thisDevice: "This device",
-  ssh: "SSH",
-  foot: "Open a computer to check its connection or switch to it.",
-};
 
 /**
  * The bots a computer's row names: the ones shown now for the computer in use once its engine has
@@ -186,6 +176,8 @@ export function ComputersList({
     connection.canManage,
     `${connection.gatewayId} ${connection.target} ${connection.hello}`,
   );
+  // What is paired is shown to who may read it; connecting a phone, to who may let one in.
+  const phoneGroup = phones && (paired || letsPhonesIn(connection));
   return (
     <div className="cp-list">
       <SettingsPage>
@@ -194,19 +186,32 @@ export function ComputersList({
         {removed && (
           <p className="settings-note mh-removed" role="status" data-testid="machine-removed">
             {removed.line}
-            {removed.lingerOffCommand && (
+            {(removed.lingerOffCommand || removed.tailscaleOff) && (
               <>
                 <InfoTip id={infoId} about={removed.line} />
                 <InfoCard id={infoId} block>
-                  {W.lingering}
-                  <Code line={removed.lingerOffCommand} />
+                  {/* What the line speaks of comes first. */}
+                  {removed.tailscaleOff && (
+                    <>
+                      {removed.tailscaleOff.line}
+                      {removed.tailscaleOff.commands.map((command) => (
+                        <Code key={command} line={command} />
+                      ))}
+                    </>
+                  )}
+                  {removed.lingerOffCommand && (
+                    <>
+                      {W.lingering}
+                      <Code line={removed.lingerOffCommand} />
+                    </>
+                  )}
                 </InfoCard>
               </>
             )}
           </p>
         )}
         {/* The page's one grey sentence closes its last group. */}
-        <SettingsGroup heading={computersWords.live} foot={phones ? null : computersWords.foot}>
+        <SettingsGroup heading={computersWords.live} foot={phoneGroup ? null : computersWords.foot}>
           <SettingsCard testId="machines">
             {machines.map((machine) => {
               const { homeId } = machine;
@@ -231,7 +236,7 @@ export function ComputersList({
                       computersWords.thisDevice
                     ) : (
                       <>
-                        {hereOffOf(machine)}
+                        {hereOffOf(machine, connection)}
                         {/* No full stop where bots or its state follow on the same line. */}
                         {named === null &&
                           (stateOf(machine, null) ? <span className="mh-stop">.</span> : ".")}
@@ -274,21 +279,25 @@ export function ComputersList({
                     ) : (
                       <>
                         {listState(machine, null)}
-                        {/* One whose session ended is connected again from its page, never here. */}
-                        {machine.state === "offline" && homeId && !machine.connecting && (
-                          <button
-                            type="button"
-                            className="button"
-                            data-size="sm"
-                            aria-label={`Retry ${machine.name}`}
-                            onClick={({ currentTarget: button }) => {
-                              retried.current = { button, row: button.closest(".mh-row") };
-                              void bridge.send({ type: "retryBotHome", homeId });
-                            }}
-                          >
-                            Retry
-                          </button>
-                        )}
+                        {/* One whose session ended, or that didn't show its key, is connected again
+                            from its page, never here. */}
+                        {machine.state === "offline" &&
+                          homeId &&
+                          !machine.connecting &&
+                          !machine.keyFound && (
+                            <button
+                              type="button"
+                              className="button"
+                              data-size="sm"
+                              aria-label={`Retry ${homeInside(machine)}`}
+                              onClick={({ currentTarget: button }) => {
+                                retried.current = { button, row: button.closest(".mh-row") };
+                                void bridge.send({ type: "retryBotHome", homeId });
+                              }}
+                            >
+                              Retry
+                            </button>
+                          )}
                       </>
                     )}
                     <ChevronIcon className="mh-chev sp-chevron" aria-hidden="true" />
@@ -302,7 +311,7 @@ export function ComputersList({
             })}
           </SettingsCard>
         </SettingsGroup>
-        {phones &&
+        {phoneGroup &&
           (paired ? (
             // What is paired, by name: a press opens the computer's page, where each is listed.
             <SettingsGroup
@@ -312,7 +321,6 @@ export function ComputersList({
               <SettingsCard>
                 <SettingsOpenRow
                   icon={<PhoneIcon />}
-                  tile
                   title={OTHER_WORDS.phones}
                   line={paired.map((device) => device.name).join(", ")}
                   value={computersWords.paired}
@@ -326,7 +334,6 @@ export function ComputersList({
               <SettingsCard>
                 <SettingsOpenRow
                   icon={<PhoneIcon />}
-                  tile
                   title={W.yourPhone}
                   line={phonesLineOf(living, here)}
                   onOpen={onPhone}

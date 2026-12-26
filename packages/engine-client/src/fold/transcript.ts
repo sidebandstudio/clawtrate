@@ -22,11 +22,14 @@ import {
   type LimitLowered,
   type MissedRun,
   MAX_HISTORY_ITEMS,
+  MAX_REACTION_NAMES,
+  MAX_REACTIONS_PER_MESSAGE,
   MAX_SHOWN_NAME_CHARS,
   MAX_STEP_BODY_CHARS,
   MAX_TEAM_STOPPED,
   parseThreadLinkMarkdown,
   type OutgoingMessage,
+  type PersonShown,
   type RoutineBrief,
   type Run,
   type SentThreadLink,
@@ -56,6 +59,7 @@ import {
   drawnAs,
   questionCard,
   sentFilesOf,
+  settingId,
 } from "./cards.ts";
 import { filesRefusedLine } from "./files-refused.ts";
 import { onAttempt, type ShownMessage, type TaskRecord } from "./record.ts";
@@ -160,13 +164,13 @@ const CHANGED_PARTS: ReadonlySet<string> = new Set<BotChangedPart["what"]>([
 
 /** What a `bot-changed` line says, of the parts this build names; a newer engine's others are counted. */
 function changesSaid(said: WireChangesSaid): BotChangesSaid {
-  const { people, others = 0, unknown = false, since, at } = said;
+  const { people, others = 0, unknown = false, device, since, at } = said;
   const changes = said.changes.filter(({ what }) => CHANGED_PARTS.has(what));
   const more = said.changes.reduce(
     (sum, { what, count = 1 }) => (CHANGED_PARTS.has(what) ? sum : sum + count),
     0,
   );
-  return { people, others, unknown, changes, more, since, at };
+  return { people, others, unknown, ...(device && { device }), changes, more, since, at };
 }
 
 /**
@@ -176,26 +180,48 @@ function changesSaid(said: WireChangesSaid): BotChangesSaid {
 function drawnLine(line: NonNullable<Message["line"]>, messageId: string): EngineLine | null {
   switch (line.kind) {
     case "fresh-start":
-      return { kind: line.kind, product: line.product, at: line.at };
+      return {
+        kind: line.kind,
+        product: line.product,
+        at: line.at,
+        ...(line.goesOn === true && { goesOn: true }),
+      };
     case "skill-left":
       return { kind: line.kind, reason: line.reason, name: line.name, path: line.path };
     case "skills-left":
       return { kind: line.kind, count: line.count };
     case "tools-shadowed":
       return { kind: line.kind, agent: line.agent };
+    case "folder-tools-off":
+    case "folder-asks-each":
+      return { kind: line.kind };
+    case "folder-settings-off":
+      return {
+        kind: line.kind,
+        // A line from before `missing` says only this.
+        missing: line.missing ?? (line.helpers ? ["helpers", "commands"] : []),
+        ...(line.skills && { skills: line.skills }),
+      };
     case "blocked":
       return { kind: line.kind, what: line.what, rule: line.rule };
     case "bot-made": {
-      const { botId, name, makeId, job, jobCut, undone } = line;
-      return { kind: line.kind, botId, name, makeId, job, jobCut, undone };
+      const { kind, botId, name, makeId, job, jobCut, copyOf, undone } = line;
+      const copy = typeof copyOf === "string" ? { copyOf } : {};
+      return { kind, botId, name, makeId, job, jobCut, ...copy, undone };
     }
     case "bot-renamed": {
       const { botId, renameId, from, to, undone } = line;
       return { kind: line.kind, botId, renameId, from, to, undone };
     }
     case "bot-changed": {
-      const { kind, botId, runs } = line;
-      return { kind, botId, ...changesSaid(line), ...(runs && { runs: changesSaid(runs) }) };
+      const { kind, botId, runs, outside } = line;
+      return {
+        kind,
+        botId,
+        ...changesSaid(line),
+        ...(runs && { runs: changesSaid(runs) }),
+        ...(outside && { outside }),
+      };
     }
     case "skill-learned": {
       const { botId, changeId, name, change, noUndo, undone } = line;
@@ -227,6 +253,14 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         receipt: receipt && { did: receipt.did, teamId: receipt.teamId, name: receipt.name },
       };
     }
+    case "bot-proposed": {
+      const { kind, botId, proposalId, name, job, receipt } = line;
+      return {
+        ...{ kind, botId, proposalId, name, job },
+        receipt:
+          receipt === null || receipt.failed ? null : { botId: receipt.botId, name: receipt.name },
+      };
+    }
     case "runs-on-changed": {
       const { botId, changeId, bot, from, to, undone } = line;
       return { kind: line.kind, botId, changeId, bot, from: { ...from }, to: { ...to }, undone };
@@ -253,6 +287,15 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
     case "asking-turned-off": {
       const { botId, by, device } = line;
       return { kind: line.kind, botId, by, ...(device === undefined ? {} : { device }) };
+    }
+    case "bot-moved": {
+      const { kind, botId, from, permissions, decides, rules, routines } = line;
+      return {
+        ...{ kind, botId, permissions, routines },
+        ...(from !== undefined && { from }),
+        ...(decides !== undefined && { decides }),
+        ...(rules && { rules }),
+      };
     }
     case "run-setting-changed": {
       // The words name the level as the engine says it; what Undo puts back stays the engine's.
@@ -293,6 +336,16 @@ function drawnLine(line: NonNullable<Message["line"]>, messageId: string): Engin
         ...(answered && { answered }),
       };
     }
+    case "run-stopped": {
+      const { turnId, name, owner, you } = line;
+      return {
+        kind: line.kind,
+        turnId,
+        ...(name !== undefined && { name }),
+        ...(owner && { owner }),
+        ...(you && { you }),
+      };
+    }
     default:
       return null;
   }
@@ -309,6 +362,35 @@ function senderOf(message: Message): NonNullable<TranscriptItem["sender"]> | nul
   return message.fromBot !== null ? "bot" : null;
 }
 
+/** Someone of a team, as the engine says them. */
+export const personOf = ({ name, owner, you, unknown }: PersonShown): PersonShown => ({
+  ...(typeof name === "string" && { name }),
+  ...(owner === true && { owner }),
+  ...(you === true && { you }),
+  ...(unknown === true && { unknown }),
+});
+
+/** The service a message came through, where this app knows it. */
+export const viaOf = ({ via }: Pick<Message, "via">): Pick<TranscriptItem, "via"> =>
+  via !== undefined && CHAT_SERVICES.includes(via) ? { via } : {};
+
+/**
+ * Who sent a person's message, the service it came through, whether it was brought over and its
+ * writer isn't known, and whether it isn't this person's to change, as the engine says.
+ */
+function whoseOf(
+  message: Message,
+): Pick<TranscriptItem, "from" | "via" | "writerUnknown" | "broughtOver" | "cantChange"> {
+  const { from, writerUnknown, broughtOver, cantChange } = message;
+  return {
+    ...(from && { from: personOf(from) }),
+    ...viaOf(message),
+    ...(writerUnknown === true && { writerUnknown }),
+    ...(broughtOver === true && { broughtOver }),
+    ...(cantChange === true && { cantChange }),
+  };
+}
+
 /** What a reply answers, as the engine kept it when the reply was sent. */
 const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) => ({
   id: messageId,
@@ -322,7 +404,7 @@ const answered = ({ messageId, text, from }: NonNullable<Message["replyTo"]>) =>
  * when the record reaches the task's start; a routine's run is never one. Nor is a message a client
  * sent, which has its command: with the brief removed, the person's own message is the first.
  */
-function briefOf(record: TaskRecord): string | null {
+export function briefOf(record: TaskRecord): string | null {
   const { task, messages, earlier } = record;
   const first = messages[0];
   if (!task?.startedBy || task.startedBy.botId !== task.botId || earlier || first === undefined)
@@ -564,19 +646,41 @@ function handedOfItem(
   };
 }
 
-/** A bot's change to one of the person's settings says, once undone, what Undo put back. */
-const settingWords = ({ text, change }: Message): string => change?.undoneText ?? text;
+/**
+ * The words of a message that isn't a bot's: the engine's as it wrote them. A bot's change to one of
+ * the person's settings says, once undone, what Undo put back, and whoever started a main chat that
+ * is somebody else's reads that it was them.
+ */
+const toldWords = ({ text, change, line }: Message): string =>
+  change?.undoneText ??
+  (line?.kind === "main-started" && line.you ? "You started a new main chat." : text);
 
 /** What the line of a bot's change to one of the person's settings offers: Undo, while it may work. */
-const settingChangeOf = ({ changeId, undone, replacedBy }: NonNullable<Message["change"]>) => ({
-  settingChange: { changeId, undone, replaced: replacedBy !== undefined },
+const settingChangeOf = ({
+  changeId,
+  setting,
+  undone,
+  replacedBy,
+  yours,
+}: NonNullable<Message["change"]>) => ({
+  settingChange: {
+    changeId,
+    setting: settingId(setting),
+    undone,
+    replaced: replacedBy !== undefined,
+    ...(yours !== undefined && { yours }),
+  },
 });
 
 /** Older missed runs have just checkInId and text. Leave those words alone. */
 function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
-  if (role !== "system" || !isId(checkInId) || missedRun?.kind !== "routine-missed") return null;
-  const { kind, name, dueAt, timeZone, wallAt } = missedRun;
-  if (!isId(name)) return null;
+  if (role !== "system" || !isId(checkInId) || missedRun === undefined) return null;
+  const { kind, name, dueAt, timeZone, wallAt, plan } = missedRun;
+  const out =
+    kind === "routine-plan-out" && plan !== undefined && isId(plan.id) && isId(plan.name)
+      ? { id: plan.id, name: plan.name, until: plan.until }
+      : undefined;
+  if (!isId(name) || (kind !== "routine-missed" && !(out && isCount(out.until)))) return null;
   const date = (at: unknown) =>
     isCount(at) && Number.isFinite(new Date(at).getTime()) ? at : null;
   return {
@@ -586,6 +690,7 @@ function missedLine({ role, checkInId, missedRun }: Message): MissedRun | null {
     dueAt: dueAt >= 0 ? date(dueAt) : null,
     timeZone: words(timeZone),
     wallAt: date(wallAt),
+    ...(out && { plan: out }),
   };
 }
 
@@ -619,20 +724,24 @@ function itemOf(
   const item: TranscriptItem = {
     id: message.id,
     role,
-    timestamp: message.createdAt,
+    timestamp: line?.kind === "run-stopped" ? null : message.createdAt,
     blocks: [
       bot
         ? { kind: "text", text: message.text, messageId: message.id }
-        : { kind: "text", text: answer?.words ?? settingWords(message) },
+        : { kind: "text", text: answer?.words ?? toldWords(message) },
     ],
     model: null,
     messageId: message.id,
     ...(bot && message.turnId !== null ? { runId: message.turnId } : {}),
     ...(message.status === "steered" ? { steered: true } : {}),
     ...(message.status === "steered" && message.handed === false ? { steerWaiting: true } : {}),
+    ...(message.turnId !== null && (message.status === "steered" || message.answers !== undefined)
+      ? { intoRun: message.turnId }
+      : {}),
     // In the person's place, sent by a routine or a bot: said, so nothing takes it as the person's.
     ...(sender === null ? {} : { sender }),
-    ...(message.via !== undefined && CHAT_SERVICES.includes(message.via) && { via: message.via }),
+    ...(sender === "check-in" && message.checkInId !== null && { routineId: message.checkInId }),
+    ...whoseOf(message),
     ...(brief ? { brief: true as const } : {}),
     ...(message.files.length > 0 ? { attachments: attachmentsOf(message) } : {}),
     ...(message.links.length > 0 ? { links: linksOf(message) } : {}),
@@ -960,6 +1069,7 @@ function outgoing(
     ...(message.call && { callId: message.call.id }),
     // Where its turn was bound as it was queued, whatever its bot moved to since.
     ...(turn.worksOn !== undefined && { waitsFor: turn.worksOn }),
+    ...whoseOf(message),
   };
 }
 
@@ -1068,14 +1178,31 @@ function gaveBack(
 }
 
 /**
- * The emoji a person put on each message, by the message's id, as a gateway counts them: every one
- * on the engine is the person's own.
+ * With a team, everyone's reactions on a message, counted, with the first others by name. Of more
+ * than the state keeps, one's own stay and then the newest.
+ */
+function everyones({ reactions, reactedBy = [] }: Message): MessageReaction[] {
+  const all = reactedBy.map(({ emoji, by }) => {
+    const others = by.filter((person) => person.you !== true).slice(0, MAX_REACTION_NAMES);
+    const mine = reactions.includes(emoji);
+    return { emoji, count: by.length, mine, ...(others.length > 0 && { others }) };
+  });
+  let over = all.length - MAX_REACTIONS_PER_MESSAGE;
+  return all.filter((each) => each.mine || over-- <= 0);
+}
+
+/**
+ * The emoji people put on each message, by the message's id, as a gateway counts them. With one
+ * person on the engine every one is their own.
  */
 function reactionsOf(record: TaskRecord): Record<string, MessageReaction[]> {
   const reactions: Record<string, MessageReaction[]> = {};
   for (const message of record.messages) {
-    if (message.reactions.length === 0) continue;
-    reactions[message.id] = message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }));
+    const all =
+      message.reactedBy === undefined
+        ? message.reactions.map((emoji) => ({ emoji, count: 1, mine: true }))
+        : everyones(message);
+    if (all.length > 0) reactions[message.id] = all;
   }
   return reactions;
 }
@@ -1278,9 +1405,13 @@ function staticFoldOf(
     if (from !== null) incoming.push(from);
     if (turn !== undefined && own) {
       outbox.push(outgoing(message, turn, answerOf(turnIndexes.requestByKey, message)));
-    } else if (message.line && drawnLine(message.line, message.id) === null) {
+    } else if (
+      message.line &&
+      message.line.kind !== "main-started" &&
+      drawnLine(message.line, message.id) === null
+    ) {
       // A system line is drawn from its fields, in place: one of a kind this build does not draw
-      // is left out (`drawnLine`).
+      // is left out (`drawnLine`). Who started a main chat is said in words alone (`toldWords`).
       continue;
     } else if (message.role === "system" && message.text === RESTARTED_LINE) {
       // The run an earlier engine's restart stopped says so itself (`restarted`).

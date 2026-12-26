@@ -13,6 +13,7 @@ import { selectContents } from "../clipboard.ts";
 import { CopyFace, useCopied } from "../copied.tsx";
 import { CopyIcon, ChevronIcon, DownloadIcon, ExpandIcon } from "../icons.tsx";
 import { codeExcerpt, cutBlocks, linesOf, MAX_HIGHLIGHT_CHARS } from "./code-lines.ts";
+import { useExactCopy } from "./exact-copy.ts";
 import type { Line } from "./highlight.ts";
 import { useBridgeIfAny } from "../bridge.tsx";
 import type { ReplyPage } from "../reply-markup.ts";
@@ -25,7 +26,7 @@ export const CODE_NUMBERED_PAST = 3;
 function useCode(text: string, language: string | null, expanded: boolean) {
   const { source, foldedCount } = useMemo(() => codeExcerpt(text, expanded), [text, expanded]);
   const lines = useLines(source, text.length > MAX_HIGHLIGHT_CHARS ? null : language);
-  return { lines, foldedCount };
+  return { source, lines, foldedCount };
 }
 
 /** The text's lines, plain until the highlighter has coloured them. */
@@ -109,10 +110,10 @@ export function CodeBlock({
   children?: React.ReactNode;
 }) {
   const [all, setAll] = useState(false);
-  const { lines, foldedCount } = useCode(text, language, all);
+  const { source, lines, foldedCount } = useCode(text, language, all);
   const [say, said] = useSay();
   const { copied, copy: copyNow } = useCopied();
-  const pre = useRef<HTMLPreElement>(null);
+  const pre = useExactCopy(source);
   const numbered = lines.length > CODE_NUMBERED_PAST;
   const copy = async () => {
     if ((await copyNow(whole)) === "copied") say(`Copied ${name}`);

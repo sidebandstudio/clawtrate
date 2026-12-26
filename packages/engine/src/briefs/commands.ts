@@ -6,8 +6,16 @@
 import { isClosedTo } from "../bots/bot.ts";
 import { clockTime, lineZone } from "../checkins/commands.ts";
 import { BRIEF_READS, type CheckIn } from "../checkins/state.ts";
+import { googleReadOnly } from "../connections/google-models.ts";
 import { usableTimeZone } from "../situation.ts";
-import { chatsOf, holdsService, notAllOwners, routinesOf, usedAccount } from "../turns/speaker.ts";
+import {
+  chatsOf,
+  holdsService,
+  notAllOwners,
+  othersRead,
+  routinesOf,
+  usedAccount,
+} from "../turns/speaker.ts";
 import type { Decider, Message, Payload, StateView } from "../types.ts";
 import {
   BRIEF_SECTIONS,
@@ -419,8 +427,9 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
    * turn: the runner's, as a brief routine's run starts; or `start_brief`'s, `checkInId` null with
    * `botId` and `timeZone`, for a running turn of that bot's own task with no routine behind its
    * brief. The first one a turn is handed stays. One that used the owner's connected accounts is
-   * handed no list made from a chat with words from Slack or Discord (`tools/turn-reads.ts`): a
-   * routine's run made a brief's since it began, which a restart starts again.
+   * handed no list made from a chat with words from Slack or Discord, or with a team someone else's
+   * (`tools/turn-reads.ts`): a routine's run made a brief's since it began, which a restart starts
+   * again.
    */
   "brief.hand"(state, command) {
     const { turnId, checkInId, read, botId, timeZone } = command.payload;
@@ -448,15 +457,18 @@ export const BRIEF_DECIDERS: Record<string, Decider> = {
     const chats = chatsOf(state, sources).filter((id) => id !== taskId);
     const given = { chats, routines: routinesOf(sources) };
     const service = chats.some((id) => holdsService(state, id));
-    if (service && usedAccount(state, turnId)) return NOTHING;
+    const others = othersRead(state, chats);
+    if ((service || others !== undefined) && usedAccount(state, turnId)) return NOTHING;
+    const googleFrom = googleReadOnly(state, [...chats, ...given.routines]);
     const payload = {
       turnId,
       checkInId,
       ...(checkInId === null ? { timeZone } : {}),
+      ...(googleFrom.length > 0 && { googleFrom }),
       sources,
       read,
       ...(service && { readService: true }),
-      ...(notAllOwners(state, given) && { readUnproven: true }),
+      ...((others !== undefined || notAllOwners(state, given)) && { readUnproven: others ?? true }),
     };
     return { events: [{ kind: "brief.handed", taskId, payload }], effects: [] };
   },

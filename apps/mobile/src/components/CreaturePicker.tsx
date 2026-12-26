@@ -50,16 +50,20 @@ export function PictureForCapture({
   );
 }
 
-export function capturePicture(svg: Svg | null): Promise<string> {
+/** The drawing as base64; at `side` points, else at the size the view was last drawn on screen. */
+export function capturePicture(svg: Svg | null, side?: number): Promise<string> {
   return new Promise((resolve, reject) => {
     if (!svg) return reject(new Error(PICTURE_FAILED));
     // The native module may return without a callback if the view goes away.
     const timer = setTimeout(() => reject(new Error(PICTURE_FAILED)), 2500);
     try {
-      svg.toDataURL((base64) => {
-        clearTimeout(timer);
-        resolve(base64 ?? "");
-      });
+      svg.toDataURL(
+        (base64) => {
+          clearTimeout(timer);
+          resolve(base64 ?? "");
+        },
+        side === undefined ? undefined : { width: side, height: side },
+      );
     } catch (error) {
       clearTimeout(timer);
       reject(error);

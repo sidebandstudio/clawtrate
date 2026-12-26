@@ -70,6 +70,15 @@ it("#3535: a hidden call leaves replies off the badge, but failures, waits and o
   expect(badgeCount({ otto: [waiting] }, {}, null, atHide, reply.key)).toBe(1);
 });
 
+it("#5612: the badge counts a failed chat the same while its message waits for the reset and after", () => {
+  const atHide = task(100, false);
+  const failed: Task = { ...task(150), status: "failed" };
+  const waits: Task = { ...failed, status: "idle", waitsForReset: true };
+  for (const calling of [null, failed.key])
+    for (const each of [failed, waits])
+      expect(badgeCount({ otto: [each] }, {}, null, atHide, calling)).toBe(1);
+});
+
 it("#3535: my spoken message stays off the hidden badge while queued or running, but a failure of that same turn counts", () => {
   const hidden = task(100, false);
   for (const status of ["queued", "running"] as const) {
@@ -83,4 +92,14 @@ it("#3535: my spoken message stays off the hidden badge while queued or running,
     for (const calling of [current.key, null])
       expect(badgeCount({ otto: [failure] }, {}, null, heard, calling)).toBe(1);
   }
+});
+
+it("#3617: another person's chat has no place on the badge while it waits for someone else, and one's own keeps it", () => {
+  const badge = (each: Task) => badgeCount({ otto: [each] }, {}, null);
+  const own: Task = { ...task(100), status: "running", waitsForOthers: true };
+  expect(own.unread).toBe(true);
+  expect(badge(own)).toBe(1);
+  expect(badge({ ...own, cantWrite: true })).toBe(0);
+  const mine = { status: "waiting", waitingFor: "approval", cantWrite: true } as const;
+  expect(badge({ ...task(100), ...mine })).toBe(1);
 });

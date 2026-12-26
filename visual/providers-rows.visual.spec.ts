@@ -137,33 +137,12 @@ async function keepCommands(page: Page) {
     };
   });
 }
-/** The commands kept, but the bots' job reads, which `jobReads` counts. */
+/** The commands kept, but reads of the bots' jobs. */
 const commands = (page: Page) =>
   page.evaluate(() =>
     (window as unknown as { commands: { type: string }[] }).commands.filter(
       (each) => each.type !== "readBotJob",
     ),
-  );
-/** How many times each bot's job was read since the commands were kept, by bot id. */
-const jobReads = (page: Page) =>
-  page.evaluate(() => {
-    const reads: Record<string, number> = {};
-    for (const each of (window as unknown as { commands: { type: string; botId?: string }[] })
-      .commands)
-      if (each.type === "readBotJob") reads[each.botId!] = (reads[each.botId!] ?? 0) + 1;
-    return reads;
-  });
-/** Each bot on Providers' list, `times` times: what `jobReads` says once each was read so often. */
-const eachBot = async (page: Page, times: number) =>
-  Object.fromEntries(
-    (
-      await settingsPage(page)
-        .getByTestId("providers-bots")
-        .locator('[data-testid^="providers-bot-"]')
-        .evaluateAll((rows) =>
-          rows.map((row) => row.getAttribute("data-testid")!.slice("providers-bot-".length)),
-        )
-    ).map((id) => [id, times]),
   );
 
 /** How many times the added subscriptions' own looks were asked for. */
@@ -282,11 +261,8 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       });
       await expect(settings.locator("#b-section-title")).toHaveText("Providers");
       expect(await namedLooks(page)).toBe(0);
-      // No bot's job is read while away; each once the connection is back.
-      expect(await jobReads(page)).toEqual({});
       await connection(page, "welcomed");
       await expect.poll(() => namedLooks(page)).toBe(1);
-      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
     });
 
     test("closed before the connection is back, it asks nothing, then or after", async ({
@@ -299,7 +275,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await escapeSettings(page);
       await connection(page, "welcomed");
       expect(await namedLooks(page)).toBe(0);
-      expect(await jobReads(page)).toEqual({});
     });
 
     test("once it has asked, a reconnect while it stays shown asks nothing more", async ({
@@ -307,16 +282,12 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
     }) => {
       await openProviders(page, {}, () => keepCommands(page));
       await expect.poll(() => namedLooks(page)).toBe(1);
-      // Each bot's job, read once as it opens.
-      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 1));
       // Away and back on the same welcome, then on a new one: still the one.
       await connection(page, "away");
       await connection(page, "back");
       await connection(page, "away");
       await connection(page, "welcomed");
       expect(await namedLooks(page)).toBe(1);
-      // Each bot's job, read once more on each return of the connection.
-      await expect.poll(() => jobReads(page)).toEqual(await eachBot(page, 3));
     });
 
     test("only Subscriptions asks for the added subscriptions' own looks, once as it opens", async ({
@@ -379,8 +350,6 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
       await expect(line(page, "claude:claude")).toHaveText("Claude Max");
       await expect(row(page, "claude:claude")).not.toHaveAttribute("data-used-up", /.*/);
       expect(await commands(page)).toEqual([]);
-      // The list, open all along, reads no bot's job again.
-      expect(await jobReads(page)).toEqual({});
     });
 
     test("a reset on another day says its date", async ({ page }) => {

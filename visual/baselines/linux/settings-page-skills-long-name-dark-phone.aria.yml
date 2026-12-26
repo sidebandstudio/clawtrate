@@ -1,6 +1,6 @@
 - status
 - region "Skills":
-  - button "Back to settings"
+  - button "Back to settings": Settings
   - heading "Skills" [level=3]
   - button "New skill"
   - searchbox "Find a skill"

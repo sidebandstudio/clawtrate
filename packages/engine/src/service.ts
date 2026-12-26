@@ -16,7 +16,6 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
   readSync,
   renameSync,
   rmSync,
@@ -25,19 +24,31 @@ import {
   writeSync,
   type Stats,
 } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type { Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parseArgs } from "node:util";
 import { NoAnswerError, NoEngineError, type ControlAnswer } from "./control.ts";
-import { SERVICE_LABEL } from "./control-client.ts";
+import { launcherFile, SERVICE_LABEL } from "./control-client.ts";
 import { prepareHome } from "./home.ts";
+import {
+  CARRIED_ENV,
+  MAC_MARKER,
+  macUnitOurs,
+  macUnitProgram,
+  SERVICE_MARKER,
+  statOf,
+  unitText,
+} from "./mac-unit.ts";
+import { CURRENT_LINK } from "./program-folder.ts";
+import { CLOSED_MS } from "./record-switch.ts";
 import { Refusal, type RefusalReason } from "./refusal.ts";
-import { defaultServeHome } from "./serve.ts";
+import { closedLine, defaultServeHome } from "./serve.ts";
 import { shellWord } from "./shell-word.ts";
 import { PORT_TAKEN_EXIT, PortTakenError } from "./start.ts";
+import { updateRunning } from "./update-lock.ts";
 
-export { SERVICE_LABEL };
+export { CARRIED_ENV, SERVICE_LABEL };
 /** The systemd user unit's name. */
 export const SYSTEMD_UNIT = "clawtrate-engine.service";
 /** The service's output, in the engine's home. */
@@ -48,19 +59,13 @@ export const SERVICE_LOG = "service.log";
  * `CARRIED_ENV` are kept.
  */
 export const SERVICE_ENV = "CLAWTRATE_ENGINE_SERVICE";
-/**
- * The variables that say where the person keeps the homes bots are brought over from, copied into
- * the unit when they are set where `install` runs, so the service's engine finds the same homes.
- * Nothing else of the environment is copied. One that is not an absolute folder once a leading
- * `~/` is made the person's home is left out, and `install` says so; it never fails over one.
- */
-export const CARRIED_ENV = ["OPENCLAW_STATE_DIR", "OPENCLAW_WORKSPACE_DIR", "HERMES_HOME"] as const;
 /** Past this size, the log is moved aside when `serve` starts under the service. */
 export const SERVICE_LOG_LIMIT = 10 * 1024 * 1024;
-/** A unit larger than this is not one of ours. */
-const MAX_UNIT_BYTES = 64 * 1024;
-const MARKER =
-  "Written by clawtrate-engine service install; clawtrate-engine service uninstall removes it.";
+
+/** What has macOS name the app where it lists the engine: the app's own bundle identifier. */
+const APP_LINES = `  <key>AssociatedBundleIdentifiers</key>
+  <string>dev.clawtrate.desktop</string>
+`;
 
 /** How a command ended; `code` is null when it could not be started. */
 export interface ServiceRun {
@@ -165,6 +170,8 @@ export interface ServiceOptions {
   platform: NodeJS.Platform;
   /** The person's home folder: the service's working folder and its `HOME`. */
   personHome: string;
+  /** This program as its lines tell the person to type it (`typedProgram`); else its name alone. */
+  program?: string;
   /**
    * The program the service runs: the Node program and the engine's entry file. From a packaged
    * folder the unit names them through its `current` link (`stableProgram`).
@@ -200,6 +207,8 @@ interface UnitValues {
   log: string;
   /** Each of `CARRIED_ENV` that is set, in that order, with its value. */
   carried: readonly (readonly [string, string])[];
+  /** Whether a Mac's launch file names the app (`APP_LINES`): only one written anew does. */
+  namesApp: boolean;
 }
 
 interface System {
@@ -226,7 +235,12 @@ interface System {
   ended(run: ServiceRun): number | undefined;
   /** Whether the system's answer to `state` says the service is not loaded or not active. */
   gone(run: ServiceRun): boolean;
+  /** The service's process, from `state`'s answer. */
+  process(run: ServiceRun): ServiceProcess;
 }
+
+/** The id of the service's process; `none` while none runs; `unread` for an answer that doesn't say. */
+export type ServiceProcess = number | "none" | "unread";
 
 /** Loaded and running; loaded and not running; not loaded; or the system did not say. */
 export type ServiceState = "running" | "stopped" | "unloaded" | "unknown";
@@ -256,8 +270,6 @@ const hasControlCharacter = (value: string): boolean =>
 
 const xml = (value: string): string =>
   value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-const unXml = (value: string): string =>
-  value.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 
 /** A word of a unit's command line as systemd reads it: quoted, with specifiers and variables kept literal. */
 const systemdWord = (value: string): string =>
@@ -305,17 +317,16 @@ function systemdWords(line: string): string[] {
 
 function macSystem(folder: string, uid: number): System {
   const file = join(folder, `${SERVICE_LABEL}.plist`);
-  const marker = `<!-- ${MARKER} -->`;
   const target = `gui/${uid}/${SERVICE_LABEL}`;
   const bootstrap = ["launchctl", "bootstrap", `gui/${uid}`, file];
   return {
     file,
-    marker,
-    render: ({ program, personHome, path, log, carried }) =>
+    marker: MAC_MARKER,
+    render: ({ program, personHome, path, log, carried, namesApp }) =>
       [
         `<?xml version="1.0" encoding="UTF-8"?>`,
         `<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">`,
-        marker,
+        MAC_MARKER,
         `<plist version="1.0">`,
         `<dict>`,
         `  <key>Label</key>`,
@@ -349,25 +360,12 @@ function macSystem(folder: string, uid: number): System {
         `  <string>${xml(log)}</string>`,
         `  <key>StandardErrorPath</key>`,
         `  <string>${xml(log)}</string>`,
-        `</dict>`,
+        `${namesApp ? APP_LINES : ""}</dict>`,
         `</plist>`,
         ``,
       ].join("\n"),
-    program(text) {
-      const lines = text.split("\n");
-      const start = lines.indexOf("  <key>ProgramArguments</key>");
-      const end = lines.indexOf("  </array>", start);
-      if (start === -1 || end === -1 || lines[start + 1] !== "  <array>") return undefined;
-      const words = lines
-        .slice(start + 2, end)
-        .map((line) => /^ {4}<string>(.*)<\/string>$/.exec(line));
-      return words.every((word) => word !== null)
-        ? words.map((word) => unXml(word[1]!))
-        : undefined;
-    },
-    ours: (text) =>
-      text.split("\n").includes(marker) &&
-      text.includes(`<key>Label</key>\n  <string>${SERVICE_LABEL}</string>\n`),
+    program: macUnitProgram,
+    ours: macUnitOurs,
     start: [bootstrap],
     // Taking out a job that is not loaded fails, and is no failure here.
     restart: [["launchctl", "bootout", target], bootstrap],
@@ -390,6 +388,13 @@ function macSystem(folder: string, uid: number): System {
         ? codeOf(/^\s*last exit code = (\d+)(?:: [^\n]*)?\s*$/m.exec(run.stdout)?.[1])
         : undefined,
     gone: (run) => run.code === LAUNCHCTL_NOT_FOUND,
+    process(run) {
+      if (run.code !== 0) return run.code === LAUNCHCTL_NOT_FOUND ? "none" : "unread";
+      const pid = /^\s*pid = (\d+)\s*$/m.exec(run.stdout)?.[1];
+      if (pid !== undefined) return Number(pid);
+      const state = /^\s*state = (.+?)\s*$/m.exec(run.stdout)?.[1];
+      return state === undefined || state === "running" ? "unread" : "none";
+    },
   };
 }
 
@@ -410,7 +415,7 @@ function systemdSaid(run: ServiceRun): Map<string, string> | undefined {
 
 function linuxSystem(folder: string): System {
   const file = join(folder, SYSTEMD_UNIT);
-  const marker = `# ${MARKER}`;
+  const marker = `# ${SERVICE_MARKER}`;
   const user = (...args: string[]) => ["systemctl", "--user", ...args];
   // Starting again after the start limit was reached needs the failure reset first.
   const start = [
@@ -440,6 +445,8 @@ function linuxSystem(folder: string): System {
         `ExecStart=${[systemdProgram(program[0]!), ...program.slice(1).map(systemdWord)].join(" ")}`,
         "Restart=always",
         "RestartSec=5",
+        // One program of the engine's that runs out of memory, an installer say, ends alone.
+        "OOMPolicy=continue",
         `StandardOutput=append:${log.replaceAll("%", "%%")}`,
         `StandardError=append:${log.replaceAll("%", "%%")}`,
         "",
@@ -466,6 +473,7 @@ function linuxSystem(folder: string): System {
       "--property=UnitFileState",
       "--property=ExecMainCode",
       "--property=ExecMainStatus",
+      "--property=MainPID",
     ),
     stateOf(run) {
       const said = systemdSaid(run);
@@ -486,17 +494,13 @@ function linuxSystem(folder: string): System {
       const said = systemdSaid(run);
       return said?.get("LoadState") === "not-found" || said?.get("ActiveState") === "inactive";
     },
+    process(run) {
+      const pid = systemdSaid(run)?.get("MainPID");
+      if (pid === undefined || !/^\d+$/.test(pid)) return "unread";
+      return pid === "0" ? "none" : Number(pid);
+    },
   };
 }
-
-const statOf = (path: string): Stats | undefined => {
-  try {
-    return lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
-  }
-};
 
 type Found =
   | { kind: "none" }
@@ -505,24 +509,10 @@ type Found =
 
 /** What is at the unit's path, read without following a link. */
 function readUnit(system: System): Found {
-  const { file } = system;
-  const found = statOf(file);
-  if (found === undefined) return { kind: "none" };
-  const leftAlone = (what: string): Found => ({ kind: "other", what });
-  if (found.isSymbolicLink()) return leftAlone("is a link");
-  if (found.isDirectory()) return leftAlone("is a folder");
-  if (!found.isFile()) return leftAlone("is not a regular file");
-  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW);
-  let text: string;
-  try {
-    const opened = fstatSync(fd);
-    if (!opened.isFile()) return leftAlone("is not a regular file");
-    if (opened.size > MAX_UNIT_BYTES) return leftAlone("was not written by clawtrate-engine");
-    text = readFileSync(fd, "utf8");
-  } finally {
-    closeSync(fd);
-  }
-  if (!system.ours(text)) return leftAlone("was not written by clawtrate-engine");
+  const found = unitText(system.file);
+  if ("kind" in found) return found;
+  const { text } = found;
+  if (!system.ours(text)) return { kind: "other", what: "was not written by clawtrate-engine" };
   return { kind: "ours", text, program: system.program(text) };
 }
 
@@ -579,14 +569,39 @@ export function rotateServiceLog(
   }
 }
 
+/** The engine's program by its name alone, as a person types it where its folder is on their `PATH`. */
+export const PROGRAM_NAME = "clawtrate-engine";
+
+/**
+ * Whether the person's launcher (`launcherFile`) leads to the packaged program in `programRoot`: the
+ * same file, however each path is spelled.
+ */
+export function launcherLeads(programRoot: string, personHome: string): boolean {
+  try {
+    const [launcher, program] = [
+      statSync(launcherFile(personHome)),
+      statSync(join(programRoot, CURRENT_LINK, "bin", PROGRAM_NAME)),
+    ];
+    return launcher.dev === program.dev && launcher.ino === program.ino;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * This program as a line for the person to type names it: the launcher's whole path from `~`, which
+ * works whatever their `PATH` holds, when it leads here; else the name alone.
+ */
+export const typedProgram = (programRoot: string | undefined, personHome: string): string =>
+  programRoot !== undefined && launcherLeads(programRoot, personHome)
+    ? `~/${relative(personHome, launcherFile(personHome))}`
+    : PROGRAM_NAME;
+
 /** How `stableProgram` looks at a path: without following a link, and following it. */
 export interface StableLook {
   lstat(path: string): Pick<Stats, "isSymbolicLink">;
   stat(path: string): Pick<Stats, "dev" | "ino" | "isFile">;
 }
-
-/** The link beside a packaged engine's version folders that names the version in use. */
-export const CURRENT_LINK = "current";
 
 /**
  * The Node program and entry file a unit names. Run from a packaged folder, where `entry` is
@@ -650,7 +665,14 @@ export interface PackagedService {
    * not loaded is loaded, as `install` would.
    */
   restart(): Promise<void>;
+  /** Its process now, as the service manager says; nothing of the engine is asked. */
+  process(): Promise<ServiceProcess>;
+  /** Adds a line to its log, where it has one; what stands in the way is not said. */
+  log(line: string): void;
 }
+
+/** How long the service manager has to say which process the service runs. */
+const PROCESS_LOOK_MS = 5_000;
 
 /**
  * The service installed for the packaged engine at `root`: a unit of ours whose program is
@@ -668,8 +690,23 @@ export function packagedService(
   if (program === undefined || program[0] !== join(root, CURRENT_LINK, "lib", "node")) {
     return undefined;
   }
+  const home = program.at(-1)!;
   return {
-    home: program.at(-1)!,
+    home,
+    process: async () => system.process(await starter(system.state, PROCESS_LOOK_MS)),
+    log(line) {
+      try {
+        const { O_WRONLY, O_APPEND, O_NOFOLLOW, O_NONBLOCK } = constants;
+        const fd = openSync(join(home, SERVICE_LOG), O_WRONLY | O_APPEND | O_NOFOLLOW | O_NONBLOCK);
+        try {
+          writeSync(fd, `${line}\n`);
+        } finally {
+          closeSync(fd);
+        }
+      } catch {
+        // No log, or none it can write to.
+      }
+    },
     restart: async () => {
       const ran = await starter(system.again[0]!);
       // Not loaded, so not running: loaded and started, never stopped first.
@@ -790,11 +827,11 @@ const lingerJson = (user: string, lingering: Lingering) => ({
 /** One JSON object, on its own line. */
 const jsonLine = (value: object): string => `${JSON.stringify(value)}\n`;
 
-/** The version the engine on `home` runs, or why it could not be learned. */
+/** The version the engine on `home` runs, or why it could not be learned; `held`: by its service. */
 async function runningVersion(
   options: ServiceOptions,
   home: string,
-): Promise<{ version: string; unknown?: never } | { version?: never; unknown: RefusalReason }> {
+): Promise<{ version?: string; unknown?: RefusalReason; held?: boolean }> {
   let answer: ControlAnswer;
   try {
     answer = await options.ask(home);
@@ -803,8 +840,13 @@ async function runningVersion(
     return { unknown: error instanceof NoEngineError ? "no-engine" : "failed" };
   }
   if (answer.ok && typeof answer.version === "string") return { version: answer.version };
+  if (isHeld(answer) && answer.service === true) return { held: true };
   return { unknown: !answer.ok && answer.reason === "busy" ? "busy" : "failed" };
 }
+
+/** Whether the answer is an engine's that stays closed to apps until it is started again (`HeldStart`). */
+const isHeld = (answer: ControlAnswer | undefined): answer is ControlAnswer & { ok: false } =>
+  answer?.ok === false && answer.reason === "held";
 
 /** Whether an engine answers on `home`'s control socket. */
 const answering = (options: ServiceOptions, home: string): Promise<ControlAnswer | undefined> =>
@@ -845,7 +887,7 @@ export async function runService(options: ServiceOptions): Promise<void> {
   const fallback = defaultServeHome(options.personHome);
   const home = given ?? unitHome ?? fallback;
   const homeFlag = home === fallback ? "" : ` --home ${shellWord(home)}`;
-  const repair = `clawtrate-engine service install --home ${shellWord(home)}`;
+  const repair = `${options.program ?? PROGRAM_NAME} service install --home ${shellWord(home)}`;
   if (command === "install") {
     const moves = unitHome !== undefined && unitHome !== home ? unitHome : undefined;
     return install(options, system, found, { home, homeFlag, moves, json });
@@ -928,15 +970,29 @@ async function install(
   const refused = options.platform === "linux" ? systemdProgramRefused(node) : undefined;
   if (refused !== undefined) throw new Refusal(refused, "unit-value");
   const { carried, left } = carriedEnv(options.env, personHome);
-  const text = system.render({ program, personHome, path, log, carried });
+  // A launch file that is there keeps naming the app or not: macOS can take one that names it anew
+  // for a new item, and one a person switched off must stay off.
+  const namesApp = found.kind !== "ours" || found.text.includes(APP_LINES);
+  const text = system.render({ program, personHome, path, log, carried, namesApp });
   // Said once, before anything else: in `--json`, as `notCarried`.
   const notCarried = left.length === 0 ? {} : { notCarried: left };
   if (left.length > 0 && !json) options.stdout.write(`${notCarriedLine(left)}\n`);
   if (found.kind === "other") throw leftAlone(system, found.what);
   const ask = () => answering(options, home);
   const stateNow = async () => system.stateOf(await starter(system.state));
-  const finish = (first: string): Promise<void> =>
-    finishInstall(options, system, { home, homeFlag, json }, first, notCarried);
+  const finish = (first: string, retriedAt?: number): Promise<void> =>
+    finishInstall(options, system, { home, homeFlag, json }, first, notCarried, retriedAt);
+  /**
+   * An update that goes on, or a going back, starts the engine itself, on the version it ends on.
+   * Started here meanwhile, that could be the version it leaves, or cut the other one's start short.
+   */
+  const leaveToUpdate = () => {
+    if (updateRunning(dirname(dirname(dirname(options.entry)))) === undefined) return;
+    throw new Refusal(
+      `The engine's program is being updated or going back, which starts the engine itself; nothing is changed. To see how it went: ${options.program ?? PROGRAM_NAME} status${homeFlag}`,
+      "busy",
+    );
+  };
   if (found.kind === "ours" && found.text === text) {
     // The same unit: started when the system has not loaded it or it is not running. One whose
     // runs end on a taken port, its engine not answering, is started afresh and watched below.
@@ -946,7 +1002,19 @@ async function install(
     // The same unit after an update: the engine it runs is of another version, so it is started
     // again, once, on this one.
     const older = state === "running" ? await runningVersion(options, home) : undefined;
+    // Its service's engine stays closed until a restart, which tries again. Nothing is asked in
+    // between, and a start still under way says so instead (`settling`): it is left to finish.
+    if (older?.held === true) {
+      leaveToUpdate();
+      const logged = statSync(log, { throwIfNoEntry: false })?.size ?? 0;
+      await runAll(starter, system, system.restart, options.stopWaitMs);
+      return finish(
+        `The engine was staying closed to apps, so its service in ${system.file} is started again.`,
+        logged,
+      );
+    }
     if (older?.version !== undefined && older.version !== options.version) {
+      leaveToUpdate();
       await runAll(starter, system, system.restart, options.stopWaitMs);
       return finish(
         `The service in ${system.file} ran version ${older.version}; it is started again on ${options.version}.`,
@@ -956,7 +1024,7 @@ async function install(
     // known for it to be the one installed.
     if (older?.unknown !== undefined && current) {
       throw new Refusal(
-        `The service still runs the version it had, as its engine did not say which version it runs; run clawtrate-engine service install again to apply ${options.version}.`,
+        `The service still runs the version it had, as its engine did not say which version it runs; run ${options.program ?? PROGRAM_NAME} service install again to apply ${options.version}.`,
         older.unknown,
       );
     }
@@ -1006,6 +1074,8 @@ async function install(
   if (moves !== undefined && !json) {
     options.stdout.write(`The service runs on ${moves}; it moves to ${home}.\n`);
   }
+  // Run by a version no longer in use, the unit would name that version's own folder.
+  if (found.kind === "ours" && !current) leaveToUpdate();
   prepareHome(home);
   writeUnit(system.file, text);
   await runAll(
@@ -1042,46 +1112,72 @@ export const PORT_WATCH_STEP_MS = 500;
 /** How much of the end of the service's log is read for its taken port. */
 const LOG_TAIL_BYTES = 8 * 1024;
 
-/** The port the service's `serve` last said was taken (`PortTakenError`), in its log's end. */
-function loggedTakenPort(home: string): number | undefined {
-  let text: string;
+/** The end of the service's log, past its first `from` bytes unless it was emptied since. */
+function logEnd(home: string, from = 0): string {
   try {
     const fd = openSync(join(home, SERVICE_LOG), constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const { size } = fstatSync(fd);
-      const buffer = Buffer.alloc(Math.min(size, LOG_TAIL_BYTES));
+      const buffer = Buffer.alloc(Math.min(size - (from > size ? 0 : from), LOG_TAIL_BYTES));
       readSync(fd, buffer, 0, buffer.length, size - buffer.length);
-      text = buffer.toString("utf8");
+      return buffer.toString("utf8");
     } finally {
       closeSync(fd);
     }
   } catch {
-    return undefined;
+    return "";
   }
+}
+
+/** The port the service's `serve` last said was taken (`PortTakenError`), in its log's end. */
+function loggedTakenPort(home: string): number | undefined {
+  const text = logEnd(home);
   const said = [...text.matchAll(/^Port (\d{1,5}) is in use by another program;/gm)].at(-1);
   const port = Number(said?.[1]);
   return Number.isInteger(port) && port >= 1 && port <= 65_535 ? port : undefined;
 }
 
 /**
+ * Why a run that ended with 1 failed, from what it added to the log past `from`: `serve` says it
+ * last, in one line. Undefined for none, and after a crash, whose last line is Node's version.
+ */
+function loggedFailure(home: string, from: number): string | undefined {
+  const last = logEnd(home, from).trimEnd().split("\n").at(-1)!.trim();
+  if (last === "" || hasControlCharacter(last) || last.startsWith("Node.js v")) return undefined;
+  return last.slice(0, 500);
+}
+
+/**
  * Watches the service just started, for at most `watchMs`: the port its engine said was taken
- * when a run of it ended with `PORT_TAKEN_EXIT`, with the system's last answer to `state`.
+ * when a run of it ended with `PORT_TAKEN_EXIT`, and the engine's own answer. One `retried` is
+ * waited for past its time closed (`CLOSED_MS`), to say whether it opened. `failed`: no engine
+ * answers, and a run of it `ended`, with that code, or the system says it is not running.
  */
 async function watchStart(
   options: ServiceOptions,
   system: System,
   home: string,
-): Promise<{ taken: number | undefined; said: ServiceRun }> {
-  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS);
+  retried: boolean,
+): Promise<{
+  taken: number | undefined;
+  answer?: ControlAnswer | undefined;
+  failed?: boolean;
+  ended?: number | undefined;
+}> {
+  const until = Date.now() + (options.watchMs ?? PORT_WATCH_MS + (retried ? CLOSED_MS : 0));
   for (;;) {
     // Each look is held to the watch's time left (a second at least), so a stalled system program
     // can't hold the install long past it.
     const said = await options.starter(system.state, Math.max(until - Date.now(), 1_000));
     const ended = system.ended(said);
-    if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), said };
+    if (ended === PORT_TAKEN_EXIT) return { taken: loggedTakenPort(home), failed: true, ended };
     const left = until - Date.now();
-    if (ended !== undefined || left <= 0 || (await answering(options, home)) !== undefined) {
-      return { taken: undefined, said };
+    const over = ended !== undefined || left <= 0;
+    const answer = over && !retried ? undefined : await answering(options, home);
+    const undecided = retried && answer?.ok === false && !isHeld(answer);
+    if (over || (answer !== undefined && !undecided)) {
+      const down = ended !== undefined || ["stopped", "unloaded"].includes(system.stateOf(said));
+      return { taken: undefined, answer, failed: answer === undefined && down, ended };
     }
     await sleep(Math.min(PORT_WATCH_STEP_MS, left));
   }
@@ -1093,8 +1189,11 @@ async function finishInstall(
   { home, homeFlag, json }: Omit<InstallHome, "moves">,
   first: string,
   notCarried: { notCarried?: string[] },
+  /** For an engine held closed that was tried again: how long the log was before. */
+  retriedAt: number | undefined,
 ): Promise<void> {
-  const { taken } = await watchStart(options, system, home);
+  const retried = retriedAt !== undefined;
+  const { taken, answer, failed, ended } = await watchStart(options, system, home, retried);
   if (taken !== undefined) {
     options.stdout.write(
       json
@@ -1110,6 +1209,8 @@ async function finishInstall(
     );
     return;
   }
+  // Read before anything else is waited for: the next run writes to the log too.
+  const why = retried && ended === 1 ? loggedFailure(home, retriedAt) : undefined;
   const lingering = options.platform === "linux" ? await lingeringTried(options) : undefined;
   if (json) {
     // Asked again after the lingering try: a service the watch saw stopped may have started since.
@@ -1119,17 +1220,31 @@ async function finishInstall(
         installed: true,
         running,
         unit: system.file,
+        ...(retried &&
+          isHeld(answer) && {
+            held: { why: answer.why, ...(answer.copyGone === true && { copyGone: true }) },
+          }),
         ...(lingering !== undefined && lingerJson(options.user, lingering)),
         ...notCarried,
       }),
     );
     return;
   }
-  const lines = [
-    first,
-    `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`,
-    `To let a device in, run: clawtrate-engine pair${homeFlag}`,
-  ];
+  const typed = options.program ?? PROGRAM_NAME;
+  const starting = `The engine is starting in ${home}; its log is ${join(home, SERVICE_LOG)}.`;
+  const pair = `To let a device in, run: ${typed} pair${homeFlag}`;
+  const lines = [first];
+  if (!retried) lines.push(starting, pair);
+  else if (answer?.ok === true) lines.push("It is open to apps now.", pair);
+  else if (isHeld(answer)) {
+    lines.push(`It tried again. ${closedLine(answer, typed).trimEnd()}`);
+  } else if (failed === true) {
+    lines.push(
+      `It tried again and failed to start${why === undefined ? "." : `: ${why}`}`,
+      `Fix the cause first; its log is ${join(home, SERVICE_LOG)}. The system starts it again by itself a few times.`,
+      `Once it is fixed, see whether it opened: ${typed} status${homeFlag}`,
+    );
+  } else lines.push(starting, `To see whether it opened, run: ${typed} status${homeFlag}`);
   if (lingering === undefined) lines.push("It runs while you are logged in on this Mac.");
   else lines.push(lingerLine(options.user, lingering));
   options.stdout.write(`${lines.join("\n")}\n`);

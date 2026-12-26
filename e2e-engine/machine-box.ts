@@ -215,6 +215,13 @@ export async function madeUpBox(dir: string) {
     async known() {
       return answer();
     },
+    // Its key is among the known ones.
+    async newKey() {
+      return null;
+    },
+    async keepKey() {
+      return false;
+    },
     async forward() {
       const front = await socketInFront(dir, engine.port);
       fronts.push(front);

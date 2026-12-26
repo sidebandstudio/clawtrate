@@ -1,0 +1,22 @@
+- status
+- main "Routines":
+  - button "Back to routines"
+  - heading "Plan the week" [level=1]
+  - paragraph: Pip
+  - button "Run now"
+  - button "More"
+  - status:
+    - text: Was due today at 4:40 PM. It runs once Pip's folder is back.
+    - button "Open chat"
+  - heading "Instruction" [level=3]
+  - paragraph: Plan next week's dinners from what is in the fridge and the calendar.
+  - heading "When to run" [level=3]
+  - term: Schedule
+  - definition: Once, Nov 16, 2026 at 4:40 PM
+  - term: Time zone
+  - definition: New York
+  - region "Runs":
+    - heading "Runs" [level=3]
+    - paragraph: No runs yet.
+  - status
+- status

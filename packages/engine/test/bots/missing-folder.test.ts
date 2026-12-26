@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   renameSync,
+  symlinkSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -12,6 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { tempDir } from "../../../../test/temp-dir.ts";
+import * as skills from "../../src/bots/skills.ts";
 import { claim, laneHeads, MAX_ATTEMPTS, recoverRunning } from "../../src/effects.ts";
 import {
   botEffectHandlers,
@@ -84,6 +86,55 @@ const putBack = (root: string, own: boolean) =>
   });
 
 describe("a bot missing its folder", () => {
+  it.each(["linux", "win32"])(
+    "#2112: startup on %s waits for queued writes and checks the bot's own folder before repair",
+    async (platform) => {
+      const { botsRoot, record } = missingBot((ready) => {
+        commit(ready, "bot.update", { botId: BOT_ID, model: "newer" }, "update");
+      });
+      const row = () => record.view((state) => state.bot(BOT_ID));
+      const missing = { status: "ready", failure: "missing", model: "newer" };
+      const folder = join(botsRoot, BOT_ID);
+      const file = join(folder, "CLAUDE.md");
+      putBack(botsRoot, true);
+      unlinkSync(file);
+      const scan = vi.spyOn(skills, "carriesLinksOutSync").mockReturnValue(true);
+      onTestFinished(() => void scan.mockRestore());
+      vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      checkBots({ record, botsRoot });
+      expect(row()).toMatchObject({ ...missing, pending: 1 });
+      expect(existsSync(file)).toBe(false);
+      expect(scan).not.toHaveBeenCalled();
+
+      // A write that could not finish leaves the newer model in the record.
+      const payload = { botId: BOT_ID, work: "change", ok: false, failure: "unavailable" };
+      const handlers = { "bot.change": async () => ({ kind: "bot.settle", payload }) };
+      await record.startWorker({ handlers }).drain();
+      expect(row()).toMatchObject({ ...missing, pending: 0 });
+      const aside = join(botsRoot, ".aside");
+      renameSync(folder, aside);
+      putBack(botsRoot, false);
+      unlinkSync(file);
+      checkBots({ record, botsRoot });
+      expect(row()?.failure).toBe("missing");
+      expect(existsSync(file)).toBe(false);
+      renameSync(folder, join(botsRoot, ".other"));
+      renameSync(aside, folder);
+      if (platform === "win32") {
+        checkBots({ record, botsRoot });
+        expect(row()).toMatchObject(missing);
+        expect(existsSync(file)).toBe(false);
+        expect(scan).toHaveBeenCalledOnce();
+        scan.mockReturnValue(false);
+      }
+      checkBots({ record, botsRoot });
+      expect(row()).toMatchObject({ status: "ready", failure: null, model: "newer" });
+      expect(existsSync(file)).toBe(true);
+      expect(scan).toHaveBeenCalledTimes(platform === "win32" ? 2 : 0);
+    },
+  );
+
   it("#3149: a queued change never writes into another bot's folder put at its path, and stays missing", async () => {
     const botsRoot = tempDir("bots-");
     const record = testRecord(recordPath(), { botsRoot });
@@ -147,6 +198,90 @@ describe("a bot missing its folder", () => {
     });
     expect(scheduler.tick()).toBe(sent);
     expect(record.view((state) => state.bot(BOT_ID))).toMatchObject(row);
+  });
+
+  it.each(["file", "junction", "denied lookup"])(
+    "#2112: a %s at a missing bot's path fails one recurring run and leaves a one-time run due",
+    (kind) => {
+      const at = T0 + HOUR;
+      let recurring = "";
+      let once = "";
+      const { botsRoot, record } = missingBot((ready) => {
+        const create = (name: string, schedule: Record<string, unknown>) => {
+          const payload = { botId: BOT_ID, name, text: "Plan the day.", schedule };
+          return commit(ready, "checkin.create", payload, name).receipt.made[0]!;
+        };
+        recurring = create("Hourly", { kind: "every", ms: HOUR, anchor: at });
+        once = create("Once", { kind: "once", at });
+      });
+      const path = join(botsRoot, BOT_ID);
+      if (kind === "file") writeFileSync(path, "not a folder");
+      else if (kind === "junction") symlinkSync(tempDir("other-bot-"), path, "junction");
+      else {
+        const lookup = vi.spyOn(skills, "folderSeen").mockImplementation(() => {
+          throw Object.assign(new Error("Access denied"), { code: "EACCES" });
+        });
+        onTestFinished(() => void lookup.mockRestore());
+      }
+      vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+      onTestFinished(() => void vi.unstubAllGlobals());
+      const scheduler = createCheckInScheduler({
+        record,
+        clock: { now: () => at, after: () => () => {} },
+        recheckBot: (id, signal) => recheckFolder(record, botsRoot, id, signal),
+      });
+      expect(scheduler.tick()).toBe(0);
+      expect(scheduler.tick()).toBe(0);
+      expect(scheduler.lastError).toBeUndefined();
+      expect(record.view((s) => s.bot(BOT_ID))).toMatchObject({ failure: "missing" });
+      expect(record.view((s) => s.checkIn(once)?.nextRunAt)).toBe(at);
+      expect(record.view((s) => s.checkIn(recurring)?.nextRunAt)).toBe(at + HOUR);
+      const runs = record.readers()["checkin.runs"]!({ checkInId: recurring, limit: 10 });
+      expect(runs).toMatchObject({
+        value: { runs: [{ status: "failed", reason: "Bot wasn't ready to run it." }] },
+      });
+    },
+  );
+
+  it("#2112: due routines share a pending folder check and none fires after shutdown", async () => {
+    const { botsRoot, record } = missingBot((ready) => {
+      for (const name of ["First", "Second"]) {
+        const schedule = { kind: "once", at: T0 + HOUR };
+        const payload = { botId: BOT_ID, name, text: "Plan the day.", schedule };
+        expect(commit(ready, "checkin.create", payload, name).receipt.error).toBeNull();
+      }
+    });
+    putBack(botsRoot, true);
+    const checks: AbortSignal[] = [];
+    const waiting = Promise.withResolvers<void>();
+    const scheduler = createCheckInScheduler({
+      record,
+      clock: { now: () => T0 + HOUR, after: () => () => {} },
+      recheckBot: async (botId, signal) => {
+        checks.push(signal);
+        await waiting.promise;
+        if (!signal.aborted) await recheckFolder(record, botsRoot, botId, signal);
+      },
+    });
+    expect(scheduler.tick()).toBe(0);
+    expect(scheduler.tick()).toBe(0);
+    expect(checks).toHaveLength(1);
+    expect(record.view((state) => state.bot(BOT_ID)?.failure)).toBe("missing");
+    // Another reader finds the folder before the scheduler's check finishes.
+    await recheckFolder(record, botsRoot, BOT_ID);
+    expect(record.view((state) => state.bot(BOT_ID)?.status)).toBe("ready");
+    scheduler.stop();
+    expect(checks[0]?.aborted).toBe(true);
+    waiting.resolve();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const due = () => record.readers()["checkins.due"]?.({ now: T0 + HOUR });
+    expect(due()).toMatchObject({ value: [{ botId: BOT_ID }, { botId: BOT_ID }] });
+    scheduler.start();
+    expect(scheduler.tick()).toBe(0);
+    await vi.waitFor(() => expect(due()).toMatchObject({ value: [] }), { timeout: 10_000 });
+    expect(checks).toHaveLength(2);
+    expect(scheduler.lastError).toBeUndefined();
+    scheduler.stop();
   });
 
   it.each([

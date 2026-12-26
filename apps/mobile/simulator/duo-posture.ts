@@ -61,6 +61,29 @@ export function tapDuo(
   duoTouch("tap", ...target, "--wait-timeout", "20", "--post-delay", "0.35");
 }
 
+export function holdDuo(selector: { id: string }) {
+  duoTouch("long-press", "--id", selector.id, "--wait-timeout", "20", "--post-delay", "0.35");
+}
+
+/** Opens a row's leading actions: a swipe right across part of it, short of a full swipe. */
+export function swipeDuoRight(target: { id: string }) {
+  const [entry] = duoEntries(target).entries;
+  if (!entry) throw new Error(`${target.id} is not on the Duo's inner display.`);
+  const { x, y, width, height } = entry.frame;
+  const at = (share: number) => `${Math.round(x + width * share)},${Math.round(y + height / 2)}`;
+  duoTouch(
+    "swipe",
+    "--from",
+    at(0.25),
+    "--to",
+    at(0.55),
+    "--duration",
+    "0.3",
+    "--post-delay",
+    "0.35",
+  );
+}
+
 /** An element on the inner display, by its accessibility label or its test id. */
 export type DuoTarget = RegExp | { id: string } | (DuoTab & { selected?: boolean });
 type Entry = { label: string; uniqueId?: string; role: string; states: string[] };

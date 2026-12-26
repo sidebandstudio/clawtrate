@@ -73,6 +73,7 @@
     - paragraph: Otto can't answer yet
     - paragraph: Claude Code isn't signed in on this Mac.
     - button "Sign in"
+    - button "Get help"
     - status
   - button "Attach files"
   - textbox "Message Otto"

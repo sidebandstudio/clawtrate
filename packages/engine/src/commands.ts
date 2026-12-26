@@ -1,11 +1,19 @@
 import { BOT_COMMANDS_DECIDERS } from "./bots/agent-commands.ts";
 import { LEARNED_DECIDERS } from "./bots/learned.ts";
+import { SKILL_CHANGE_DECIDERS } from "./bots/skill-changes.ts";
+import { ASKED_BOT_DECIDERS } from "./bots/asked.ts";
 import { MAKE_DECIDERS } from "./bots/make.ts";
 import { CHANGE_DECIDERS } from "./bots/changes.ts";
 import { MAC_LEVEL_DECIDERS } from "./bots/mac-level.ts";
 import { OWN_SETTING_DECIDERS } from "./bots/own-settings.ts";
 import { RUN_SETTING_DECIDERS } from "./bots/run-settings.ts";
+import { INSTALL_LINE_DECIDERS } from "./agents/install-line.ts";
 import { SETTING_CHANGE_DECIDERS } from "./setting-changes.ts";
+import { ASKED_UPDATE_DECIDERS } from "./asked-update.ts";
+import { COMPUTER_ADD_DECIDERS } from "./computer-adds.ts";
+import { APP_SETTING_DECIDERS } from "./app-settings.ts";
+import { COMPUTER_NAME_DECIDERS } from "./computer-renames.ts";
+import { DEVICE_CHANGE_DECIDERS } from "./device-changes.ts";
 import { BOT_DECIDERS, missingFolderLine } from "./bots/record.ts";
 import { BOT_TEAM_CHAT_DECIDERS } from "./bots/team-chat.ts";
 import { BOT_TEAM_DECIDERS } from "./bots/teams.ts";
@@ -16,6 +24,7 @@ import { CHAT_DECIDERS } from "./chat/commands.ts";
 import { BOT_CHANGE_DECIDERS, LINE_UNDO_DECIDERS } from "./checkins/bot-changes.ts";
 import { CHECKIN_DECIDERS } from "./checkins/commands.ts";
 import { CONNECTION_DECIDERS } from "./connections/record.ts";
+import { PERSON_DECIDERS } from "./devices/people-commands.ts";
 import { PEOPLE_DECIDERS } from "./devices/people.ts";
 import { SETTINGS_DECIDERS } from "./settings.ts";
 import { T3_HEARD_DECIDERS } from "./t3code/heard.ts";
@@ -114,7 +123,7 @@ const BUILT_IN: Record<string, Decider> = {
     const botId = text(command, "botId");
     if (botId === undefined) return { refused: "A task needs a bot." };
     const bot = state.bot(botId);
-    if (bot?.status !== "ready")
+    if (bot?.status !== "ready" || bot.failure === "missing")
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     const { payload } = command;
     if (payload.files !== undefined) return { refused: FIRST_MESSAGE_FILES };
@@ -148,7 +157,7 @@ const BUILT_IN: Record<string, Decider> = {
     const taskId = text(command, "taskId");
     const task = taskId === undefined ? undefined : state.task(taskId);
     const bot = task && state.bot(task.botId);
-    if (task !== undefined && bot?.status !== "ready") {
+    if (task !== undefined && (bot?.status !== "ready" || bot.failure === "missing")) {
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     }
     return (TURN_DECIDERS["message.send"] as Decider)(state, command, newId);
@@ -158,11 +167,19 @@ const BUILT_IN: Record<string, Decider> = {
   ...MAIN_TASK_DECIDERS,
   ...BOT_DECIDERS,
   ...MAKE_DECIDERS,
+  ...ASKED_BOT_DECIDERS,
   ...LEARNED_DECIDERS,
   ...OWN_SETTING_DECIDERS,
   ...MAC_LEVEL_DECIDERS,
   ...RUN_SETTING_DECIDERS,
   ...SETTING_CHANGE_DECIDERS,
+  ...COMPUTER_NAME_DECIDERS,
+  ...APP_SETTING_DECIDERS,
+  ...COMPUTER_ADD_DECIDERS,
+  ...DEVICE_CHANGE_DECIDERS,
+  ...SKILL_CHANGE_DECIDERS,
+  ...INSTALL_LINE_DECIDERS,
+  ...ASKED_UPDATE_DECIDERS,
   ...BOT_COMMANDS_DECIDERS,
   ...BOT_TEAM_DECIDERS,
   ...BOT_TEAM_CHAT_DECIDERS,
@@ -185,6 +202,7 @@ const BUILT_IN: Record<string, Decider> = {
   ...T3_DECIDERS,
   ...T3_HEARD_DECIDERS,
   ...PEOPLE_DECIDERS,
+  ...PERSON_DECIDERS,
   ...CHANGE_DECIDERS,
 };
 

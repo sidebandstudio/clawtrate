@@ -27,9 +27,8 @@ const sentOf = (page: Page, type: string) =>
     type,
   );
 
-/** The file open in the whole window, from its row in the chat. */
-async function reading(page: Page, name = PDF, access = "write") {
-  await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=${access}`, "dark");
+/** The file open in Work, from its row in the chat. */
+async function openFile(page: Page, name: string) {
   const row = page
     .getByTestId("bot-file")
     .filter({ has: page.getByText(name, { exact: true }) })
@@ -37,6 +36,12 @@ async function reading(page: Page, name = PDF, access = "write") {
   await row.scrollIntoViewIfNeeded();
   await row.click();
   await expect(reader(page)).toHaveAttribute("data-state", "content");
+}
+
+/** The file open in the whole window. */
+async function reading(page: Page, name = PDF, access = "write") {
+  await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=${access}`, "dark");
+  await openFile(page, name);
   await page.getByTestId("artifact-wide").click();
   await expect(bar(page)).toBeVisible();
   if (name === PDF) await expect(count(page)).toHaveText("1 / 2");
@@ -118,6 +123,99 @@ for (const size of [WIDE, PHONE])
       await picture(page, `reading-sent-dark-${size.name}.png`);
     });
   });
+
+// Below 960 beside the sidebar Work is a drawer, and the window alone can be wider than that.
+test.describe("the whole window at every width", () => {
+  test.use(contextFor(WIDE, "dark"));
+
+  for (const [sidebar, widths] of [
+    ["unfolded", [900, 1000, 1100, 1239, 1240]],
+    ["folded", [900, 1000, 1031, 1032, 1100]],
+  ] as const)
+    test(`#4995: with the sidebar ${sidebar}, a file fills the window at ${widths.join(", ")} and goes back`, async ({
+      page,
+    }) => {
+      await openFixture(page, `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write`, "dark");
+      if (sidebar === "folded") {
+        await page.keyboard.press("ControlOrMeta+b");
+        await expect(page.locator("#bots-rail")).toHaveAttribute("data-width", "pictures");
+      }
+      await openFile(page, CODE);
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 800 });
+        await settle(page);
+        await page.getByTestId("artifact-wide").click();
+        await settle(page);
+        await expect(bar(page), `${width}`).toBeVisible();
+        const panel = await page.locator(".work-panel").boundingBox();
+        expect({ x: panel?.x, width: panel?.width }, `${width}`).toEqual({ x: 0, width });
+        await page.keyboard.press("Escape");
+        await settle(page);
+        await expect(bar(page), `${width}`).toHaveCount(0);
+        await expect(reader(page), `${width}`).toBeVisible();
+      }
+    });
+
+  test("#4995: at 1100 a question asked over the whole window shows its conversation, not the drawer over it", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await reading(page);
+    await field(page).fill("What changed on this page?");
+    await page.keyboard.press("Enter");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(reader(page)).toBeHidden();
+    await expect(
+      page.locator(".transcript").getByText("What changed on this page?"),
+    ).toBeInViewport();
+    await expect(page.locator(".composer-input")).toBeFocused();
+  });
+
+  test("#4995: at 1100 Show in chat from the whole window goes to the file's row, the drawer closed", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await reading(page);
+    await page.getByTestId("reading-pill").click();
+    await page.getByRole("menuitem", { name: "Show in chat" }).click();
+    await expect(bar(page)).toHaveCount(0);
+    await expect(reader(page)).toBeHidden();
+    const row = page
+      .getByTestId("bot-file")
+      .filter({ has: page.getByText(PDF, { exact: true }) })
+      .locator(".bot-file-open");
+    await expect(row).toBeFocused();
+    await expect(row).toBeInViewport();
+  });
+
+  test("#4995: at 1100 a message opened from Search over the whole window shows in its chat, the drawer closed", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1100, height: 800 });
+    await openFixture(
+      page,
+      `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on`,
+      "dark",
+    );
+    await openFile(page, PDF);
+    await page.getByTestId("artifact-wide").click();
+    await expect(bar(page)).toBeVisible();
+    await page.keyboard.press("ControlOrMeta+k");
+    const palette = page.getByTestId("search-palette");
+    await palette.getByRole("combobox", { name: "Search" }).fill("disk report");
+    await palette
+      .getByTestId("search-group-messages")
+      .getByRole("option")
+      .filter({ hasText: "Write up the disk report" })
+      .click();
+    await expect(palette).toHaveCount(0);
+    await expect(bar(page)).toHaveCount(0);
+    await expect(reader(page)).toBeHidden();
+    const found = page.locator(".transcript .msg-unit[data-found]");
+    await expect(found).toContainText("Write up the disk report");
+    await expect(found).toBeInViewport();
+  });
+});
 
 test.describe("the reading view's rules", () => {
   test.use(contextFor(WIDE, "dark"));

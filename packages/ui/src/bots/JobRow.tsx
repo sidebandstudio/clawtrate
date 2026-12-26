@@ -5,6 +5,7 @@
 // (`JobLine.tsx`), until asked or declined (`setup-offers.ts`). Saving alone sends nothing.
 
 import {
+  gatewayStamp,
   JOB_CHANGED,
   jobDigest,
   MAX_BOT_JOB_CHARS,
@@ -68,8 +69,21 @@ export function JobRow({
   }, [bridge, bot.id, at, visible, online, stale, instructionsRev]);
   // A read counts for the bot and the connection it was made on.
   const shown = read?.botId === bot.id && read.at === at ? read : null;
-  const open = editing?.botId === bot.id && editing.at === at ? editing : null;
-  const canEdit = canChangeJob(connection) && shown !== null && shown !== stale;
+  // An open field keeps its text while the connection or the person's access is gone, and after it
+  // is back on the same engine. Its save is still held to the job it opened on.
+  const open =
+    editing?.botId === bot.id &&
+    (editing.at === at ||
+      (editing.stamp.gatewayId !== null && editing.stamp.gatewayId === connection.gatewayId))
+      ? editing
+      : null;
+  // Left for another bot or engine, the field closed with its text: it doesn't open again by itself.
+  const left = editing !== null && open === null;
+  useEffect(() => {
+    if (left) setEditing(null);
+  }, [left]);
+  const mayChange = canChangeJob(connection);
+  const canEdit = mayChange && shown !== null && shown !== stale;
   const value = shown?.job ?? null;
   // A new read after a refused save may be a full personality. Leave the field
   // and its draft in place until the person dismisses the conflict.
@@ -78,7 +92,7 @@ export function JobRow({
     () => (document && value ? personalityExcerpt(value) : null),
     [document, value],
   );
-  const scope = offerScope(shown?.stamp);
+  const scope = offerScope((shown ?? open)?.stamp);
   const offer = useSetupOffer(scope, bot, value);
   return (
     <dl className="facts b-job-fact" data-testid="bot-job">
@@ -101,7 +115,7 @@ export function JobRow({
                 </button>
               )}
             </div>
-          ) : open && shown ? (
+          ) : open ? (
             <InPlaceField
               value={open.job ?? ""}
               label={`What ${bot.name} is for`}
@@ -111,13 +125,16 @@ export function JobRow({
               multiline
               className="b-job-field"
               testId="bot-job-field"
+              saves={mayChange}
               onSave={async (text) => {
+                // The same engine as it is connected now: a new connection has a target of its own.
+                const stamp = { ...gatewayStamp(connection), gatewayId: open.stamp.gatewayId };
                 const { job } = await bridge
                   .invoke({
                     type: "setBotJob",
                     botId: bot.id,
                     job: text,
-                    stamp: open.stamp,
+                    stamp,
                     expected: jobDigest(open.job),
                   })
                   .catch((error: unknown) => {
@@ -130,7 +147,7 @@ export function JobRow({
                   });
                 // A first job is offered; an offer still standing follows the job's new text.
                 if (scope && offeredAfterSave(open.job, offer)) offerSetup(scope, bot, job);
-                setRead({ ...shown, job });
+                setRead({ botId: bot.id, at, job, stamp });
                 noteJobSaved(scope, bot.id, job);
                 announce("Saved");
               }}

@@ -1,6 +1,6 @@
 // Reaching the machine a person picked: their own SSH settings, their own known hosts, and one
 // do-nothing command. Each step stops at its first failure, with a fixed state.
-import { boxNamed } from "./box.ts";
+import { type Box, boxNamed } from "./box.ts";
 import {
   answered,
   callOptions,
@@ -9,7 +9,8 @@ import {
   portOf,
   USER_PATTERN,
 } from "./checks.ts";
-import type { ReachFailure, ReachResult, StopSignal, Transport } from "./transport.ts";
+import type { Answer, ReachFailure, ReachResult, StopSignal, Transport } from "./transport.ts";
+import { type NewKey, readNewKey } from "./trust.ts";
 
 /** The command that proves the sign-in: it does nothing. */
 export const TRUE_COMMAND = "true";
@@ -53,6 +54,9 @@ export const SSH_PHRASES: readonly {
   { phrase: "Host is down", state: "unreachable" },
   // "connect to host … port …: Network is unreachable": this computer has no network to it.
   { phrase: "Network is unreachable", state: "unreachable" },
+  // The same two, in the words of Windows' own `ssh`.
+  { phrase: "Host is unreachable", state: "unreachable" },
+  { phrase: "Network unreachable", state: "unreachable" },
   // "Could not resolve hostname …": the name has no address.
   { phrase: SSH_RESOLVE_FAILED, state: "unreachable" },
 ];
@@ -63,25 +67,58 @@ export const SSH_PHRASES: readonly {
  */
 const SSH_KEY_REFUSED = "Host key verification failed.";
 
-/** The line a person runs once in a terminal to add an unknown host: `ssh <name>`. */
-export function runOnceLine(name: string): string {
-  return `ssh ${name}`;
+/** `ssh`'s own words for a host none of its known hosts name, whichever file or program holds them. */
+const SSH_HOST_UNKNOWN =
+  /^No \S+ host key is known for .+ and you have requested strict checking\.$/m;
+/** The host a refused key was for, in `ssh`'s words for each: the one on the way says its own. */
+const SSH_KEY_OF =
+  /host key (?:is known )?for (\S+) (?:has changed |was revoked )?and you have requested strict checking\.$/im;
+/** And for a key that isn't the one kept, or was taken back: that is no new computer. */
+const SSH_KEY_CHANGED = /has changed|revoked/i;
+
+/** The lookup's code when a known-hosts file that is there couldn't be read. */
+const KEYS_UNREAD = 255;
+
+/** What the person's SSH settings resolve the box's name to; null when `ssh` can't say. */
+export async function settingsOf(
+  box: Box,
+  signal: StopSignal | undefined,
+): Promise<Resolved | null> {
+  return settingsIn(await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal)), box);
+}
+
+const settingsIn = (resolved: Answer, box: Box): Resolved | null =>
+  isWhole(resolved) && resolved.code === 0 ? readResolved(resolved.stdout, box.home) : null;
+
+/** Where `ssh` goes for a name, as the person's settings have it. */
+export type SshPlace = Pick<Resolved, "user" | "hostName" | "port">;
+
+/** Where `ssh <name>` would go, without going there: null when `ssh` can't say. */
+export async function placeOf(transport: Transport, name: string): Promise<SshPlace | null> {
+  const box = boxNamed(transport, name);
+  const settings = box && (await settingsOf(box, undefined));
+  return settings && { user: settings.user, hostName: settings.hostName, port: settings.port };
 }
 
 export async function reach(
   transport: Transport,
   name: string,
-  options: { signal?: StopSignal; onCheck?: (link: string | null) => void } = {},
+  options: {
+    signal?: StopSignal;
+    onCheck?: (link: string | null) => void;
+    /** Asks for the key of a host that isn't known, and is given what `keepKey` keeps of it. */
+    onNewKey?: (key: NewKey) => void;
+  } = {},
 ): Promise<ReachResult> {
-  const { signal, onCheck } = options;
+  const { signal, onCheck, onNewKey } = options;
   const box = boxNamed(transport, name);
   if (box === null) return { state: "bad-name" };
 
   const resolved = await box.resolve(callOptions(RESOLVE_TIMEOUT_MS, signal));
-  if (!isWhole(resolved) || resolved.code !== 0) return { state: "ssh-failed" };
-  const settings = readResolved(resolved.stdout);
+  if (resolved.missing) return { state: "ssh-failed", why: "no-ssh" };
+  const settings = settingsIn(resolved, box);
   if (settings === null) return { state: "ssh-failed" };
-  const { user, hostName, port, hostKeyAlias, knownHostsFiles } = settings;
+  const { user, hostName, port } = settings;
   if (user === "root") return { state: "root" };
 
   const proof = await box.run(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal, onCheck));
@@ -94,22 +131,91 @@ export async function reach(
 
   // ssh itself failed: a name that does not resolve first, then an unknown host, then its own
   // words. The lookup never gates the dial: strict host-key checking is what refuses a key, and a
-  // host ssh accepts in a way a lookup cannot see is never refused here. With a host key alias, ssh
-  // looks the alias up alone, without the port.
-  if (sshLines(proof.stderr).includes(SSH_RESOLVE_FAILED)) return { state: "unreachable" };
-  const known = await box.known(
-    hostKeyAlias ?? hostName,
-    hostKeyAlias === null ? port : 22,
-    knownHostsFiles,
-    callOptions(KNOWN_TIMEOUT_MS, signal),
-  );
-  if (!isWhole(known) || (known.code !== 0 && known.code !== 1)) return { state: "ssh-failed" };
-  if (known.code === 1) {
-    return keepsNoKey(settings)
-      ? { state: "key-not-kept" }
-      : { state: "host-unknown", runOnce: runOnceLine(box.name) };
+  // host ssh accepts in a way a lookup cannot see is never refused here.
+  const said = sshLines(proof.stderr);
+  if (said.includes(SSH_RESOLVE_FAILED)) return { state: "unreachable" };
+  const known = await lookUp(box, settings, signal);
+  if (!isWhole(known) || ![0, 1, KEYS_UNREAD].includes(known.code ?? -1))
+    return { state: "ssh-failed" };
+  const changed = SSH_KEY_CHANGED.test(said);
+  const revoked = /revoked/i.test(said) ? ({ revoked: true } as const) : null;
+  const refused = said.includes(SSH_KEY_REFUSED) && !changed;
+  const unknown = SSH_HOST_UNKNOWN.test(said);
+  // A computer on the way is checked by an `ssh` of its own, by the person's settings, which may
+  // say only that it failed. Its key is never taken for this one's.
+  if (
+    said.includes(SSH_KEY_REFUSED) &&
+    (settings.proxyJump || settings.proxyCommand) &&
+    SSH_KEY_OF.exec(said)?.[1]?.toLowerCase() !== keyName(settings)
+  ) {
+    const on = { why: "jump", ...(settings.via !== null && { via: settings.via }) } as const;
+    return changed
+      ? { state: "ssh-failed", hostKey: true, ...on, ...revoked }
+      : { state: "host-unknown", ...on };
   }
-  return sshFailure(proof.stderr);
+  if (!refused || known.code === 0) {
+    const failure = sshFailure(proof.stderr);
+    if (failure.state === "sign-in-failed") {
+      const tried = await box.triedKeys(TRUE_COMMAND, callOptions(TRUE_TIMEOUT_MS, signal));
+      const locked =
+        tried !== null && isWhole(tried) && tried.code === SSH_FAILED && keyLocked(tried.stderr);
+      return locked ? { ...failure, why: "passphrase" } : failure;
+    }
+    if (failure.state !== "ssh-failed" || !failure.hostKey) return failure;
+    if (revoked) return { ...failure, ...revoked };
+    const forget = await forgetLine(box, settings, signal);
+    return { ...failure, ...(forget !== null && { forget }) };
+  }
+  // A key it has may be in the file that couldn't be read, which `ssh` passes over in silence.
+  if (known.code === KEYS_UNREAD) return { state: "host-unknown", why: "settings" };
+  if (keepsNoKey(settings)) return { state: "key-not-kept" };
+  if (onNewKey === undefined) return { state: "host-unknown" };
+  // Both have to say so, ssh and the lookup: a host that only one of them knows is a known one.
+  if (!unknown || !settings.plainKeys) return { state: "host-unknown", why: "settings" };
+  const key = await readNewKey(box, settings, signal);
+  if (key === null) return { state: "host-unknown", why: "unread" };
+  onNewKey(key);
+  return { state: "host-unknown", key: { type: key.type, fingerprint: key.fingerprint } };
+}
+
+/** What `ssh` looks a host up by: with a host key alias, the alias alone, without the port. */
+export const lookedUpAs = ({ hostKeyAlias, hostName, port }: Resolved) =>
+  hostKeyAlias === null ? { host: hostName, port } : { host: hostKeyAlias, port: 22 };
+
+/** The host as `ssh` writes it in the known hosts, and says it when it refuses its key. */
+export function keyName(settings: Resolved): string {
+  const { host, port } = lookedUpAs(settings);
+  return (port === 22 ? host : `[${host}]:${port}`).toLowerCase();
+}
+
+const BARE_WORD = /^[A-Za-z0-9._~/-]+$/;
+
+/**
+ * The line that forgets the host's key in the file `ssh` adds keys to, for a person who knows why it
+ * changed; null when it isn't there, or the file's path can't be typed as it is.
+ */
+async function forgetLine(
+  box: Box,
+  settings: Resolved,
+  signal: StopSignal | undefined,
+): Promise<string | null> {
+  const file = settings.userKnownHostsFile;
+  if (file === null || !settings.plainKeys) return null;
+  // `ssh-keygen` works on `ssh`'s own file when told none.
+  const own = settings.ownKeys;
+  if (!own && !BARE_WORD.test(file)) return null;
+  const { host, port } = lookedUpAs(settings);
+  const held = await box.known(host, port, [file], callOptions(KNOWN_TIMEOUT_MS, signal));
+  if (!isWhole(held) || held.code !== 0) return null;
+  const name = keyName(settings);
+  const typed = BARE_WORD.test(name) ? name : `'${name}'`;
+  return `ssh-keygen -R ${typed}${own ? "" : ` -f ${file}`}`;
+}
+
+/** The host's entries among the person's known hosts. */
+export function lookUp(box: Box, settings: Resolved, signal: StopSignal | undefined) {
+  const { host, port } = lookedUpAs(settings);
+  return box.known(host, port, settings.knownHostsFiles, callOptions(KNOWN_TIMEOUT_MS, signal));
 }
 
 /** The known-hosts paths that can hold no key: `ssh` reads and writes nothing there. */
@@ -148,6 +254,30 @@ export function sshFailure(stderr: string): ReachFailure {
   return { state: "ssh-failed", ...(lines.includes(SSH_KEY_REFUSED) && { hostKey: true }) };
 }
 
+const KEY_ACCEPTED = "debug1: Server accepts key: ";
+/** `ssh` going on to its next key, or its next way of signing in, with nothing sent for the last. */
+const NEXT_TRY =
+  /^debug1: (?:Offering public key: |Trying private key: |Next authentication method: |No more authentication methods to try\.)/;
+/** The key's file isn't there. */
+const KEY_GONE = /no such identity: |Load key "/;
+
+/**
+ * Whether the box takes a key that `ssh` couldn't open for want of its passphrase, by what `ssh` says
+ * at `SSH_KEYS_OPTIONS`. It has no words for that: with `BatchMode` it goes on to the next key in
+ * silence, where every other reason not to use a key the box takes has a line of its own.
+ */
+function keyLocked(stderr: string): boolean {
+  const lines = sshLines(stderr).split(/\r*\n/);
+  return lines.some((line, at) => {
+    if (!line.startsWith(KEY_ACCEPTED)) return false;
+    const after = lines.slice(at + 1);
+    const next = after.findIndex((each) => !/^debug[23]: /.test(each));
+    return (
+      NEXT_TRY.test(after[next] ?? "") && !after.slice(0, next).some((each) => KEY_GONE.test(each))
+    );
+  });
+}
+
 /**
  * `stderr` without Tailscale SSH's banner, whose lines start with `#`: a call that watches for its
  * check runs at `LogLevel=INFO`, where `ssh` prints a server's banner there too.
@@ -172,12 +302,44 @@ export interface Resolved {
   readonly knownHostsFiles: readonly string[];
   /** The first path `userknownhostsfile` names: where `ssh` adds a key it accepts. */
   readonly userKnownHostsFile: string | null;
+  /** The person's files are the two `ssh` has by itself. */
+  readonly ownKeys: boolean;
   /** The person's own `nohostauthenticationforlocalhost` is `yes`. */
   readonly noHostAuthenticationForLocalhost: boolean;
   /** A `proxyjump` line is there and is not `none`. */
   readonly proxyJump: boolean;
+  /** The one computer `proxyjump` goes through, by its name; null for none, several, or no plain name. */
+  readonly via: string | null;
   /** A `proxycommand` line is there and is not `none`. */
   readonly proxyCommand: boolean;
+  /**
+   * Every known host is in a file the lookup reads as `ssh` does: no `knownhostscommand` gives more,
+   * and each path is whole and plain, none left out, split at a space of its own, or with a part
+   * `ssh` fills in (`%h`, `${HOME}`).
+   */
+  readonly plainKeys: boolean;
+}
+
+/**
+ * A path under the home or from the root, with nothing in it that `ssh` fills in or unquotes; or one
+ * on Windows, where a `\` parts folders and `__PROGRAMDATA__` is the folder of every account's
+ * programs.
+ */
+const PLAIN_PATH = /^(?:(?:~\/|\/)[^%$"'\\]*|(?:[A-Za-z]:|__PROGRAMDATA__)[\\/][^%$"']*)$/;
+
+/** The paths of a files line, which `ssh` parts at a space and prints unquoted. */
+const pathsIn = (value: string) => value.split(" ").filter((path) => path !== "");
+
+/**
+ * `ssh`'s own two files, where the line names just those: by `home` as the system says it, which on
+ * Windows may hold a space. Any other path with one can't be told from two paths.
+ */
+function ownFilesIn(value: string, home: string | undefined): string[] | null {
+  for (const at of ["~", ...(home === undefined ? [] : [home])]) {
+    const [first, second] = [`${at}/.ssh/known_hosts`, `${at}/.ssh/known_hosts2`];
+    if (value === `${first} ${second}`) return [first, second];
+  }
+  return null;
 }
 
 /**
@@ -187,9 +349,10 @@ export interface Resolved {
  * or fails. The two files lines are each a list of paths split at spaces, kept as given: at most
  * `KNOWN_HOSTS_FILES_LIMIT`, none longer than 1024 characters or holding a control character.
  * The last is true only for `yes`. `proxyjump` and `proxycommand` are read only for whether they
- * are set: a line there that is not `none`.
+ * are set: a line there that is not `none`. `home` is this account's, by which `ssh` names its own
+ * files.
  */
-export function readResolved(text: string): Resolved | null {
+export function readResolved(text: string, home?: string): Resolved | null {
   const values = new Map<string, string>();
   for (const line of text.split("\n")) {
     const pair = /^([a-z]+) (.*)$/.exec(line.trimEnd());
@@ -204,16 +367,17 @@ export function readResolved(text: string): Resolved | null {
   if (!USER_PATTERN.test(user) || !HOST_NAME_PATTERN.test(hostName) || port === null) return null;
   const hostKeyAlias = alias === undefined || alias === "none" ? null : alias;
   if (hostKeyAlias !== null && !HOST_NAME_PATTERN.test(hostKeyAlias)) return null;
+  const own = ownFilesIn(values.get("userknownhostsfile") ?? "", home);
+  const pathsOf = (key: string) =>
+    (key === "userknownhostsfile" ? own : null) ?? pathsIn(values.get(key) ?? "");
   const paths = (key: string) =>
-    (values.get(key) ?? "")
-      .split(" ")
-      .filter(
-        (path) =>
-          path !== "" &&
-          path.length <= KNOWN_HOSTS_PATH_LIMIT &&
-          [...path].every((character) => character >= " " && character !== "\u007f"),
-      );
+    pathsOf(key).filter(
+      (path) =>
+        path.length <= KNOWN_HOSTS_PATH_LIMIT &&
+        [...path].every((character) => character >= " " && character !== "\u007f"),
+    );
   const userFiles = paths("userknownhostsfile");
+  const named = ["userknownhostsfile", "globalknownhostsfile"].flatMap(pathsOf);
   const knownHostsFiles = [...userFiles, ...paths("globalknownhostsfile")].slice(
     0,
     KNOWN_HOSTS_FILES_LIMIT,
@@ -225,10 +389,22 @@ export function readResolved(text: string): Resolved | null {
     hostKeyAlias,
     knownHostsFiles,
     userKnownHostsFile: userFiles[0] ?? null,
+    ownKeys: own !== null,
     noHostAuthenticationForLocalhost: values.get("nohostauthenticationforlocalhost") === "yes",
     proxyJump: isSet(values.get("proxyjump")),
     proxyCommand: isSet(values.get("proxycommand")),
+    via: viaOf(values.get("proxyjump")),
+    plainKeys:
+      !isSet(values.get("knownhostscommand")) &&
+      named.length === knownHostsFiles.length &&
+      named.every((path) => PLAIN_PATH.test(path) || NO_KEY_FILES.includes(path)),
   };
+}
+
+/** The host of a single `proxyjump` hop, `[user@]host[:port]`. */
+function viaOf(jump: string | undefined): string | null {
+  const host = /^(?:[^@,\s]+@)?([^@,:\s]+)(?::\d+)?$/.exec(jump ?? "")?.[1];
+  return host !== undefined && host !== "none" && HOST_NAME_PATTERN.test(host) ? host : null;
 }
 
 /** A setting `ssh -G` printed with a value other than `none`. */

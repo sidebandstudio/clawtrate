@@ -17,7 +17,8 @@ import {
 } from "../src/main/speech-request.ts";
 
 /** Made up. No service gave it out. */
-const KEY = "made-up-KEY-0123456789-abcdef";
+// No six characters of it in a row are ones an id or a time can have.
+const KEY = "made-up-KEY-qrstuvwxyz-klmnop";
 const SOUND = Buffer.from([1, 0, 2, 0, 3, 0, 4, 0]);
 const recording = (service: SpeechServiceId, language: string | null = null) => ({
   service,

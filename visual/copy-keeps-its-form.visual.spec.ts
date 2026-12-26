@@ -607,14 +607,18 @@ test.describe("the clean copy does nothing anywhere else", () => {
     expect(kept["text/html"]).toMatch(/^<p style="/);
   });
 
-  test("F-641: a selection in Source view and a code block's own Copy are as they were", async ({
+  test("F-641: a selection in Source view is the source alone, and a code block's own Copy is as it was", async ({
     page,
   }) => {
     await openFile(page, "artifact-pane", "disk-report.md", "markdown");
     await reader(page).getByRole("tab", { name: "Source" }).click();
     await selectAll(reader(page).locator(".code-view"));
-    const source = await asTheBrowser(page, () => page.keyboard.press("ControlOrMeta+C"));
-    expect(source["text/plain"]).toContain("# Disk report");
+    await page.keyboard.press("ControlOrMeta+C");
+    // The file's own text (#1490): no number, no colour, and a blank line with nothing on it.
+    expect(await clipboard(page)).toEqual({
+      "text/plain":
+        "# Disk report\n\nThe volume is **82% full**. The largest folders:\n\n- `cache/` 41 GB\n- `logs/` 12 GB\n\nClearing the cache frees most of it.\n",
+    });
     // A reply's code block, by its own Copy: the code alone, as ever.
     await openFixture(page, `scene=bot-pages&${OTTO_DISK}&panel=closed`, "dark");
     const block = page.getByTestId("reply-code");

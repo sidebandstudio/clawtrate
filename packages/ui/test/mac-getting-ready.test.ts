@@ -248,7 +248,6 @@ function view(
       connection: state.connection,
       online: status === "connected",
       current: true,
-      granted: false,
       machine: "engine-a",
     }),
   });

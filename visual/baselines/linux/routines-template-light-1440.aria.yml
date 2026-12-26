@@ -61,14 +61,7 @@
     - button "Schedule" [pressed]
     - button "Calendar"
     - button "History"
-  - combobox "Bots":
-    - option "All bots" [selected]
-    - option "main"
-    - option "Juniper"
-    - option "Marlow"
-    - option "Otto"
-    - option "Pip"
-    - option "Quartermaster of the Family Calendar and Errands"
+  - 'button "Bots: All bots"': All bots
   - region "Today":
     - heading "Today" [level=2]
     - text: Nov 16
@@ -145,7 +138,7 @@
     - button "Use the Weekly tidy-up template":
       - strong: Weekly tidy-up
       - text: Your bot cleans up its memory and skills.
-  - paragraph: Routines on this Mac run only while Clawtrate is open.
+  - paragraph: Routines on this Mac run only while Clawtrate is open and this Mac is awake.
   - status
   - dialog "New routine":
     - heading "New routine" [level=2]
@@ -156,24 +149,13 @@
         - /placeholder: Morning briefing
         - text: Reading roundup
       - text: Bot
-      - combobox "Bot":
-        - option "Juniper"
-        - option "Marlow"
-        - option "Otto" [selected]
-        - option "Pip"
-        - option "Quartermaster of the Family Calendar and Errands"
+      - 'button "Bot: Otto"': Otto
       - text: Instructions
       - textbox "Instructions":
         - /placeholder: What should Otto do each time?
         - text: Find this week's best writing on what I'm working on. List five pieces, with a line on why each is worth reading.
       - text: Repeats
-      - combobox "Repeats":
-        - option "Every day"
-        - option "Weekdays"
-        - option "Weekly" [selected]
-        - option "Choose days"
-        - option "Every few hours or minutes"
-        - option "Once"
+      - 'button "Repeats: Weekly"': Weekly
       - text: Time New York
       - textbox "Time": 17:00
       - slider "Time of day": "1020"
@@ -187,8 +169,7 @@
         - button "Sunday": Su
       - paragraph: Next run · Wed Nov 18 at 5:00 PM
       - text: Time zone
-      - combobox "Time zone":
-        - option "Auto-detect (New York)"
+      - 'button "Time zone: New York"': New York
       - group: More
     - text: Creating it doesn't run it.
     - button "Cancel"

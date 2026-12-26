@@ -28,7 +28,6 @@ const WALKED = new Set([
   "ObservableStore",
   "FileTransfers",
   "PendingSaves",
-  "ComputerViews",
 ]);
 /**
  * Classes whose instances hold no collection of their own: handles. An `AbortController`'s
