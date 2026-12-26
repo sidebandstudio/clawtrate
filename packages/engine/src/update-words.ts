@@ -50,7 +50,7 @@ export function startBlocked(detail: string | undefined): string | undefined {
     case "note:EBUSY":
     case "note:EPERM":
     case "note:EACCES":
-      return "Clawtrate couldn't change a file it needs for the update. Another program may be using it. Close that program.";
+      return "Clawtrate couldn't use a file it needs for the update. Another program may be using it. Close that program.";
     case "restore:ENOSPC":
       return "There isn't enough free space to put the records back as they were before the update. Free some space.";
     case "restore:EACCES":
@@ -60,7 +60,7 @@ export function startBlocked(detail: string | undefined): string | undefined {
       return "Clawtrate couldn't put the records back. Check that it can read the copy it made before the update and that no other program is using the files.";
     default:
       if (detail?.startsWith("note:")) {
-        return "Clawtrate couldn't save a file it needs for the update. Check the disk.";
+        return "Clawtrate couldn't read or write a file it needs for the update. Check the disk.";
       }
       return detail?.startsWith("restore:")
         ? "Clawtrate couldn't put the records back as they were before the update."

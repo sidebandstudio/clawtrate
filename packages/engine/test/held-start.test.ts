@@ -733,11 +733,15 @@ const copyFiles = (home: string): Record<string, string> =>
   );
 
 describe("a start blocked during recovery", () => {
-  function block(home: string, step: "write" | "remove" | "restore", code: string) {
-    const { renameSync, rmSync, copyFileSync } = fs;
+  function block(home: string, step: "read" | "write" | "remove" | "restore", code: string) {
+    const { readFileSync, renameSync, rmSync, copyFileSync } = fs;
     const fail = () => {
       throw Object.assign(new Error("blocked"), { code });
     };
+    fs.readFileSync = ((...args: Parameters<typeof readFileSync>) => {
+      if (step === "read" && args[0] === join(home, ATTEMPT_FILE)) fail();
+      return readFileSync(...args);
+    }) as typeof readFileSync;
     fs.renameSync = (from, to) => {
       if (step === "write" && to === join(home, ATTEMPT_FILE)) fail();
       renameSync(from, to);
@@ -752,12 +756,32 @@ describe("a start blocked during recovery", () => {
     };
     syncBuiltinESMExports();
     const release = () => {
-      Object.assign(fs, { renameSync, rmSync, copyFileSync });
+      Object.assign(fs, { readFileSync, renameSync, rmSync, copyFileSync });
       syncBuiltinESMExports();
     };
     onTestFinished(release);
     return release;
   }
+
+  it("#5672: a locked note keeps an unfinished migration closed until the next start can read it", () => {
+    const { home, record } = oldHome();
+    const made = endedStarts(home, 1);
+    const release = block(home, "read", "EBUSY");
+    expect(readAttempt(home)).toBeUndefined();
+    const held = openForStart(home, { version: "2.0.0", now: 2 });
+    held.db.close();
+    held.lock.release();
+    expect(markAt(record)).toBe(BEFORE);
+    expect(held.mode).toBe("held");
+    expect(held).toMatchObject({ why: "no-copy", detail: "note:EBUSY" });
+    release();
+    expect(readAttempt(home)).toEqual(made);
+    expect(isOwnCopy(home, made.copy)).toBe(true);
+    const next = openForStart(home, { version: "2.0.0", now: 3 });
+    next.db.close();
+    next.lock.release();
+    expect(next).toMatchObject({ mode: "closed", attempt: { ...made, failures: 2 } });
+  });
 
   for (const [times, code, cause] of [
     [1, "EBUSY", "another program"],

@@ -133,13 +133,19 @@ function writeWhole(path: string, value: object): void {
   }
 }
 
-function readJson(path: string): Record<string, unknown> | undefined {
+function readJson(path: string, atStart = false): Record<string, unknown> | undefined {
   try {
     const said: unknown = JSON.parse(readFileSync(path, "utf8"));
     return typeof said === "object" && said !== null && !Array.isArray(said)
       ? (said as Record<string, unknown>)
       : undefined;
-  } catch {
+  } catch (error) {
+    // Missing, a directory in its place, or malformed: no note. A read failure can hide
+    // a valid attempt, so a start must stay closed. Cleanup still keeps every copy.
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (atStart && !(error instanceof SyntaxError) && code !== "ENOENT" && code !== "EISDIR") {
+      throw blocked("note", error);
+    }
     return undefined;
   }
 }
@@ -148,8 +154,8 @@ const isVersion = (value: unknown): value is string =>
   typeof value === "string" &&
   /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(value);
 
-export function readAttempt(home: string): Attempt | undefined {
-  const said = readJson(join(home, ATTEMPT_FILE));
+export function readAttempt(home: string, atStart = false): Attempt | undefined {
+  const said = readJson(join(home, ATTEMPT_FILE), atStart);
   if (said === undefined) return undefined;
   const { version, from, to, failures, copy, copyLink, reason, held } = said;
   // Any engine's own version word, a build from source's (`source`) included.
@@ -552,11 +558,7 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
   const { version, now } = options;
   const reads = options.reads ?? SCHEMA_VERSION;
   const recordPath = join(home, RECORD);
-  const found = readAttempt(home);
-  let mine = found?.version === version && found.to === reads ? found : undefined;
-  // A start after one that held the record closed is a deliberate restart: it tries again. Its note
-  // says so once it is written again, before anything migrates.
-  if (mine?.held === true) mine = { ...mine, failures: 0, held: false };
+  let mine: Attempt | undefined;
   const held = (problem: HeldStart, copyGone = false): Decided => {
     if (problem.why === "failing" && mine !== undefined) {
       try {
@@ -578,6 +580,17 @@ function openLocked(home: string, options: StartOpen, lock: HomeLock): Decided {
       ...(copyGone && { copyGone }),
     };
   };
+  let found: Attempt | undefined;
+  try {
+    found = readAttempt(home, true);
+  } catch (error) {
+    if (error instanceof HeldStart) return held(error);
+    throw error;
+  }
+  mine = found?.version === version && found.to === reads ? found : undefined;
+  // A start after one that held the record closed is a deliberate restart: it tries again. Its note
+  // says so once it is written again, before anything migrates.
+  if (mine?.held === true) mine = { ...mine, failures: 0, held: false };
   const peek = peekRecord(recordPath);
   if (peek !== undefined && peek.schema > reads) {
     try {
