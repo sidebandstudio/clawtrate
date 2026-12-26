@@ -23,12 +23,26 @@ import { tempDir } from "../../../test/temp-dir.ts";
 
 // A file held open elsewhere can still be read while its deletion is refused.
 const lockedFiles = vi.hoisted(() => new Set<string>());
+const interrupted = vi.hoisted(() => ({
+  rename: vi.fn<(from: string) => boolean>(),
+  removing: vi.fn<() => Promise<void>>(),
+}));
 vi.mock("node:fs/promises", async (original) => {
   const fs = await original<typeof Files>();
   return {
     ...fs,
+    rename: async (from: string, to: string) => {
+      if (interrupted.rename(from)) {
+        lockedFiles.add(from);
+        throw new Error("Cannot rename");
+      }
+      return fs.rename(from, to);
+    },
     rm: async (path: string, options?: Parameters<typeof fs.rm>[1]) => {
-      if (lockedFiles.has(path)) throw Object.assign(new Error("Busy"), { code: "EBUSY" });
+      if (lockedFiles.has(path)) {
+        await interrupted.removing();
+        throw Object.assign(new Error("Busy"), { code: "EBUSY" });
+      }
       return fs.rm(path, options);
     },
   };
@@ -330,6 +344,72 @@ describe("checking the list before removing a device", () => {
       await retry();
       expect(calls).toBe(2);
       expect(queue.pending(() => undefined)).toEqual([{}]);
+    },
+  );
+
+  it.each(["after", "during"])(
+    "#6058: confirmation %s a failed temporary deletion leaves only file cleanup to retry",
+    async (when) => {
+      const dir = tempDir("kept-");
+      const path = join(dir, "store");
+      const { box: sealer } = box();
+      const queue = sealedComputerStore(path, sealer).cancelled!;
+      const slot = queue.reserve("Study");
+      if ("waiting" in slot) throw new Error("Full too soon");
+      const entry = {
+        engineId: kept.engineId,
+        deviceId: kept.device.id,
+        token: kept.device.token,
+        key: "A".repeat(43),
+      };
+      // A second device on the same engine needs its own confirmation.
+      const other = queue.reserve("Study");
+      if ("waiting" in other) throw new Error("Full too soon");
+      other.remember({ ...entry, deviceId: "other", token: "other-session", via: "lan" });
+      other.release();
+      await queue.flush();
+      const before = readdirSync(dir);
+      expect(before).toHaveLength(1);
+      const removing = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      interrupted.rename.mockImplementationOnce((from) => dirname(from) === dir);
+      interrupted.removing.mockImplementationOnce(async () => {
+        removing.resolve();
+        await release.promise;
+      });
+      const dial = vi.fn(() => {
+        throw new Error("Offline");
+      });
+      const retry = () => queue.retry(kept.engineId, dial, 1000, AbortSignal.timeout(5000));
+      try {
+        slot.remember(entry);
+        slot.release();
+        await removing.promise;
+        const [file] = lockedFiles;
+        expect(JSON.parse(await sealer.decrypt(readFileSync(file!)))).toEqual(entry);
+        if (when === "after") {
+          release.resolve();
+          await queue.flush();
+        }
+        const forgotten = queue.forget(entry);
+        const flushed = queue.flush();
+        if (when === "during") expect(await settlesWithin(flushed, STILL_WAITING_MS)).toBe(false);
+        release.resolve();
+        await Promise.all([forgotten, flushed]);
+        await retry();
+        expect(queue.pending((_engine, _key, via) => via)).toEqual([{ homeId: "lan" }]);
+        expect(dial).not.toHaveBeenCalled();
+        expect(existsSync(file!)).toBe(true);
+      } finally {
+        release.resolve();
+        lockedFiles.clear();
+        interrupted.rename.mockReset();
+        interrupted.removing.mockReset();
+        await queue.flush();
+      }
+      await retry();
+      expect(dial).not.toHaveBeenCalled();
+      expect(readdirSync(dir)).toEqual(before);
     },
   );
 

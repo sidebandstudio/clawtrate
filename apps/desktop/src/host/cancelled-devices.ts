@@ -96,7 +96,7 @@ const REMOVAL =
 export function cancelledDevices(path: string, box: SecretBox | null) {
   // Reserve before sending a code. A late yes exchanges its reservation for the device,
   // so even a failed removal and failed write together can never displace an older one.
-  const held = new Map<string, { computer: string; entry?: Pending }>();
+  const held = new Map<string, { computer: string; entry?: Pending; mayHaveFile?: true }>();
   const writes = new Map<string, Promise<void>>();
   let protectedList: ((ssh: boolean) => Promise<Saved[] | null>) | undefined;
   // Both the removal and the saved list can wait on secure storage past this connection.
@@ -226,26 +226,39 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
     const save = async () => {
       if (!(await box.available())) return;
       const data = await box.encrypt(JSON.stringify(entry));
-      if (!held.has(name)) return;
+      const slot = held.get(name);
+      if (!slot) return;
+      // A failed rename can leave the temporary file behind even while we still hold the entry.
+      slot.mayHaveFile = true;
       const next = at(`${name}.${randomUUID()}`);
       const handle = await open(next, "wx", 0o600);
       try {
         await handle.writeFile(data).finally(() => handle.close());
         await rename(next, at(name));
       } catch {
-        if (held.has(name)) await rm(next, { force: true });
-        else await removeFiles(name);
+        await rm(next, { force: true });
         return;
       }
-      // Removal could have finished during the write.
-      if (!held.delete(name)) await removeFiles(name);
+      held.delete(name);
     };
     track(name, save());
   };
   const forget = (entry: Cancelled) => {
     const name = file(entry);
     clear(name);
-    if (!held.delete(name) && box && !confirmed.has(name)) return track(name, removeFiles(name));
+    const slot = held.get(name);
+    held.delete(name);
+    if (!box || confirmed.has(name) || (slot && !slot.mayHaveFile)) return;
+    // Confirmation can arrive during the rename or its failed cleanup. Keep the write in
+    // the chain that flush waits for, without making confirmation wait on secure storage.
+    const writing = writes.get(name);
+    if (writing) {
+      confirmed.add(name);
+      track(
+        name,
+        writing.then(() => removeFiles(name)),
+      );
+    } else return track(name, removeFiles(name));
   };
 
   return {
