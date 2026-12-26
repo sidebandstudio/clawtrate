@@ -30,7 +30,10 @@ type Renderer = {
 const { create, act } = createRequire(import.meta.url)(
   "../../../apps/mobile/node_modules/react-test-renderer",
 ) as {
-  create(element: unknown): Renderer;
+  create(
+    element: unknown,
+    options: { createNodeMock(element: { props: Record<string, unknown> }): unknown },
+  ): Renderer;
   act(work: () => Promise<void> | void): Promise<void>;
 };
 vi.mock("../src/bots/Dialog.tsx", async () => {
@@ -69,6 +72,8 @@ const theirs: ConnectionState = { ...mine, scopes: ["read", "operate", "manage"]
 
 let shown: Renderer;
 let asked: string[];
+/** The titles given the keyboard, each by its class. */
+let focused: unknown[];
 /** Another `screen` in the place of the one mounted, on the same bridge. */
 let change: (screen: React.ReactElement) => Promise<void>;
 /** Mounts `screen`; each command is answered by the next of its answers. */
@@ -78,6 +83,7 @@ async function mount(
   connection = mine,
 ) {
   asked = [];
+  focused = [];
   const state = { ...initialState, connection, botsElsewhere: true as const };
   const bridge = {
     info: { kind: "desktop", version: "1.0.0" } as HostInfo,
@@ -90,7 +96,10 @@ async function mount(
   } as unknown as ClawtrateBridge;
   const on = (children: React.ReactElement) => createElement(BridgeProvider, { bridge, children });
   await act(async () => {
-    shown = create(on(screen));
+    shown = create(on(screen), {
+      createNodeMock: ({ props }) =>
+        props.tabIndex === -1 ? { focus: () => focused.push(props.className) } : null,
+    });
   });
   change = (next) => act(async () => shown.update(on(next)));
 }
@@ -521,11 +530,12 @@ describe("#5752: a key that can't be read is asked for once more before a new on
     );
     expect(text()).toContain(KEY_UNREADABLE);
     expect(choices()).toEqual(["Try again", "Make a new key", "Turn off sharing…"]);
-    // Only what a try was answered is an alert, and it goes while the next one asks.
+    // Only what a try was answered is an alert. The sentence stays in place while one asks.
     expect(alerts()).toEqual([]);
     await press("Try again");
     expect(choices()).toEqual(["Turning on…", "Make a new key", "Turn off sharing…"]);
-    expect(text()).not.toContain(KEY_UNREADABLE);
+    expect(text()).toContain(KEY_UNREADABLE);
+    expect(alerts()).toEqual([]);
     await press("Turning on…");
     await press("Make a new key");
     expect(text()).not.toContain("Make a new key?");
@@ -533,7 +543,7 @@ describe("#5752: a key that can't be read is asked for once more before a new on
     expect(asked).toEqual(["phoneWifiOn"]);
     expect(alerts()).toEqual([AGAIN]);
     await press("Try again");
-    expect(alerts()).toEqual([]);
+    expect(alerts()).toEqual([AGAIN]);
     await second.answer(unreadable);
     expect(alerts()).toEqual([AGAIN]);
     // The key can be read now, and something else is in the way: no words of the key any more.
@@ -568,45 +578,71 @@ describe("#5752: a key that can't be read is asked for once more before a new on
   const TAKEN = { ...UNREAD, reason: "port-taken" } as const;
   const IN_THE_WAY = "Another program on this Mac is in the way (port 4791).";
 
-  it("#5995: a port taken by then is said once by the Sharing card, and by it and Make a code when the page is opened again", async () => {
+  const ON = { on: true, listening: true, port: 4791 } as const;
+  /** The one alert there is, to tell a new one with the same words from the one before. */
+  const alert = () => {
+    const found = shown.root.findAll((node) => node.props.role === "alert");
+    expect(found).toHaveLength(1);
+    return found[0];
+  };
+
+  it("#5995: the Sharing card's sentence stays while a try asks, and each failed try says it anew", async () => {
+    const [second, third] = [later(), later()];
+    const answers = { phoneWifiOn: [unreadable, second.promise, third.promise] };
+    const { says } = await page(answers, UNREAD);
+    await press("Try again");
+    const first = alert();
+    await press("Try again");
+    expect(alert()).toBe(first);
+    await second.answer(unreadable);
+    expect(alerts()).toEqual([AGAIN]);
+    expect(alert()).not.toBe(first);
+    // One that works says nothing: the engine's own word that it listens comes next.
+    const last = alert();
+    await press("Try again");
+    await third.answer({ kind: "on" });
+    expect(alert()).toBe(last);
+    await says(ON);
+    expect(alerts()).toEqual([]);
+    expect(text()).toContain("Reachable on your Wi-Fi");
+  });
+
+  it("#5995: what a try was answered is forgotten once the engine's reason is another, also when the first one comes back", async () => {
     const { says } = await page({ phoneWifiOn: [{ kind: "port-taken", port: 4791 }] }, UNREAD);
     await press("Try again");
-    // The answer comes before the engine's reason, and that changes nothing on the card.
-    const said = alerts();
-    expect(said).toEqual([expect.stringContaining(IN_THE_WAY)]);
+    // The answer comes a moment before the engine's reason, which changes nothing on the card.
+    const said = alert();
+    expect(alerts()).toEqual([expect.stringContaining(IN_THE_WAY)]);
     await says(TAKEN);
-    expect(alerts()).toEqual(said);
-    await act(() => shown.unmount());
+    expect(alert()).toBe(said);
+    await says(ON);
+    await says(UNREAD);
+    expect(text()).toContain(KEY_UNREADABLE);
+    expect(text()).not.toContain(IN_THE_WAY);
+    expect(choices()).toContain("Make a new key");
+  });
 
-    await page({}, TAKEN);
-    expect(text()).toContain(IN_THE_WAY);
-    expect(alerts()).toEqual([]);
+  it("#5995: once Make a new key goes with its reason, the Sharing card's first line has the keyboard", async () => {
+    const { says } = await page({ engineKeyRenew: [{ kind: "made" }] }, UNREAD);
+    await press("Make a new key");
+    await press("Make a new key");
+    expect(focused).toEqual([]);
+    await says(TAKEN);
+    expect(choices()).toEqual(["*Make a code", "Try again", "Turn off sharing…"]);
+    expect(focused).toEqual([expect.stringContaining("settings-card-title")]);
+  });
+
+  it("#5995: Make a code's sheet follows the engine's reason while it is open", async () => {
+    const { says } = await page({}, UNREAD);
     await press("Make a code");
-    expect(alerts()).toEqual([expect.stringContaining(IN_THE_WAY)]);
-    expect(text()).not.toContain(KEY_UNREADABLE);
-    expect(choices()).not.toContain("Make a new key");
-  });
-
-  it("#5995: the Sharing card says the engine's own reason once it is another than the last try's", async () => {
-    const { says } = await page({ phoneWifiOn: [unreadable] }, UNREAD);
-    await press("Try again");
-    expect(alerts()).toEqual([AGAIN]);
-    // Another ask read the key, and the engine tried the Wi-Fi by itself.
+    expect(alerts()).toEqual([KEY_UNREADABLE]);
+    expect(choices()).toContain("*Try again");
     await says(TAKEN);
     expect(alerts()).toEqual([expect.stringContaining(IN_THE_WAY)]);
-    expect(text()).not.toContain("Tried again");
-    await says({ on: true, listening: true, port: 4791 });
+    expect(text()).not.toContain("Make a new key");
+    await says(ON);
     expect(alerts()).toEqual([]);
-    expect(text()).toContain("Reachable on your Wi-Fi");
-  });
-
-  it("#5995: a try that worked says no failure before the engine says it listens", async () => {
-    const { says } = await page({ phoneWifiOn: [{ kind: "on" }] }, UNREAD);
-    await press("Try again");
-    expect(alerts()).toEqual([]);
-    expect(text()).not.toContain(KEY_UNREADABLE);
-    await says({ on: true, listening: true, port: 4791 });
-    expect(text()).toContain("Reachable on your Wi-Fi");
+    expect(choices().filter((label) => label === "*Make a code")).toHaveLength(2);
   });
 
   it("#5752: a device's and a computer's code on this Mac's bots have Try again, and Make a new key under it", async () => {
