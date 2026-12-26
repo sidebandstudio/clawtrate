@@ -17,6 +17,7 @@ import {
 } from "@clawtrate/core";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
+import { focusUnmoved } from "../chat-focus.ts";
 import { screenStamp, shownStamp } from "../stamp.ts";
 import { BackIcon, ChevronIcon, ClockIcon } from "../icons.tsx";
 import { AccountChoices } from "./AccountChoices.tsx";
@@ -294,8 +295,9 @@ export function BotSettings({
   }, [bot.id]);
   const focusIn = useCallback((selector: string) => {
     const forBot = drawnBot.current;
+    const unmoved = focusUnmoved();
     requestAnimationFrame(() => {
-      if (drawnBot.current !== forBot) return;
+      if (drawnBot.current !== forBot || !unmoved()) return;
       rootRef.current?.querySelector<HTMLElement>(selector)?.focus();
     });
   }, []);
