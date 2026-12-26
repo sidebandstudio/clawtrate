@@ -342,6 +342,115 @@ describe("saving a file the Work pane holds", () => {
     },
   );
 
+  it.each(["replaced", "deleted", "folder moved"])(
+    "#6117: a retry checks again if the original changed during the read (%s)",
+    async (change) => {
+      const dir = join(folder(), "chosen");
+      mkdirSync(dir);
+      const target = join(dir, "plan.txt");
+      writeFileSync(target, "before");
+      const move = vi
+        .fn<SaveFs["rename"]>((from, to) => rename(from, to))
+        .mockRejectedValueOnce(Object.assign(new Error("held"), { code: "EBUSY" }));
+      let reads = 0;
+      const disk: SaveFs = {
+        ...real,
+        rename: move,
+        async readFile(path) {
+          const old = await readFile(path);
+          if (++reads === 2) {
+            if (change === "deleted") rmSync(target);
+            else if (change === "folder moved") {
+              renameSync(dir, dir + "-old");
+              mkdirSync(dir);
+              renameSync(join(dir + "-old", "plan.txt"), target);
+            } else {
+              writeFileSync(target + ".new", "newer");
+              renameSync(target + ".new", target);
+            }
+          }
+          return old;
+        },
+      };
+      expect(await writeExactly(disk, target, bytes, noMark)).toMatchObject({
+        status: "failed",
+        message: "The file or its folder changed. Choose where to save it again.",
+      });
+      expect(move).toHaveBeenCalledOnce();
+      if (change === "deleted") expect(readdirSync(dir)).toEqual([]);
+      else expect(readFileSync(target, "utf8")).toBe(change === "replaced" ? "newer" : "before");
+    },
+  );
+
+  it.each(["released", "edited", "still held"])(
+    "#6117: a lock that starts after the first read needs another successful check before replacement (%s)",
+    async (state) => {
+      const dir = folder();
+      const target = join(dir, "plan.txt");
+      writeFileSync(target, "before");
+      const held = Object.assign(new Error(`busy: ${target}`), { code: "EBUSY" });
+      let reads = 0;
+      const move = vi.fn<SaveFs["rename"]>(async (from, to) => {
+        if (reads === 1) throw held;
+        expect(reads).toBeGreaterThanOrEqual(3);
+        await rename(from, to);
+      });
+      const disk: SaveFs = {
+        ...real,
+        rename: move,
+        async readFile(path) {
+          if (++reads === 2 || (reads > 2 && state === "still held")) {
+            if (state === "edited") writeFileSync(path, "edited");
+            throw held;
+          }
+          return readFile(path);
+        },
+      };
+      const result = await writeExactly(disk, target, bytes, noMark);
+      if (state === "released") {
+        expect(result).toEqual({ status: "saved", name: "plan.txt" });
+        expect(readFileSync(target).equals(bytes)).toBe(true);
+      } else {
+        expect(move).toHaveBeenCalledOnce();
+        expect(result).toMatchObject({
+          status: "failed",
+          message:
+            state === "edited"
+              ? "The file or its folder changed. Choose where to save it again."
+              : "Another program may have this file open. Close it there and try again.",
+        });
+        expect(readFileSync(target, "utf8")).toBe(state === "edited" ? "edited" : "before");
+      }
+      expect(readdirSync(dir)).toEqual(["plan.txt"]);
+    },
+  );
+
+  it.each(["EIO", "EACCES"])(
+    "#6117: an initial stat failure never shows the file path (%s)",
+    async (code) => {
+      const dir = folder();
+      const target = join(dir, "plan.txt");
+      writeFileSync(target, "before");
+      const disk: SaveFs = {
+        ...real,
+        async stat(path) {
+          if (path === target) throw Object.assign(new Error(`${code}: stat ${path}`), { code });
+          return stat(path);
+        },
+      };
+      expect(await writeExactly(disk, target, bytes, noMark)).toEqual({
+        status: "failed",
+        message:
+          code === "EACCES"
+            ? "Another program may have this file open. Close it there and try again."
+            : "Couldn't check the file. Choose where to save it again.",
+        target: "unknown",
+      });
+      expect(readFileSync(target, "utf8")).toBe("before");
+      expect(readdirSync(dir)).toEqual(["plan.txt"]);
+    },
+  );
+
   it("#6117: one save at a time can replace a given file, and a retry keeps a later save", async () => {
     const dir = folder();
     const target = join(dir, "plan.txt");

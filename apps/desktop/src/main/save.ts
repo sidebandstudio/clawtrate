@@ -131,6 +131,12 @@ const besideOf = (target: string) =>
 
 const CHANGED = "The file or its folder changed. Choose where to save it again.";
 const HELD = "Another program may have this file open. Close it there and try again.";
+const CHECK_FAILED = "Couldn't check the file. Choose where to save it again.";
+
+function held(error: unknown): boolean {
+  const code = (error as NodeJS.ErrnoException | null)?.code;
+  return code === "EBUSY" || code === "EPERM" || code === "EACCES";
+}
 
 const identity = (entry: Stats) => `${entry.dev}:${entry.ino}:${entry.birthtimeMs}`;
 
@@ -150,7 +156,8 @@ async function versionOf(fs: SaveFs, target: string) {
     return `${identity(file)}:${file.size}:${file.mtimeMs}:${file.ctimeMs}`;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return "absent";
-    throw error;
+    if (held(error)) throw error;
+    throw new Error(CHECK_FAILED, { cause: error });
   }
 }
 
@@ -164,6 +171,13 @@ async function replace(
   original: { folder: string; version: string; before: string },
   signal?: AbortSignal,
 ): Promise<void> {
+  const check = async () => {
+    if (
+      (await folderOf(fs, target)) !== original.folder ||
+      (await versionOf(fs, target)) !== original.version
+    )
+      throw new Error(CHANGED);
+  };
   const name = basename(target);
   const key =
     original.folder + "/" + (process.platform === "linux" ? name : name.normalize().toLowerCase());
@@ -186,19 +200,20 @@ async function replace(
         }
       } else await previous;
       signal?.throwIfAborted();
-      if (
-        (await folderOf(fs, target)) !== original.folder ||
-        (await versionOf(fs, target)) !== original.version ||
-        (retries > 0 &&
-          original.before !== "unreadable" &&
-          (await look(fs, target)) !== original.before)
-      )
-        throw new Error(CHANGED);
+      await check();
+      let current = original.before;
+      if (retries > 0 && original.before !== "unreadable") {
+        current = await look(fs, target);
+        if (current !== "unreadable" && current !== original.before) throw new Error(CHANGED);
+        // A read can return the old bytes even after another program replaced the file.
+        await check();
+      }
       signal?.throwIfAborted();
-      return await fs.rename(temp, target);
+      if (current === original.before) return await fs.rename(temp, target);
+      // An exclusive hold can prevent a second read. Wait until the bytes can be checked again.
+      if (retries === 5) throw new Error(HELD);
     } catch (error) {
-      const code = (error as NodeJS.ErrnoException | null)?.code;
-      if (code !== "EBUSY" && code !== "EPERM" && code !== "EACCES") throw error;
+      if (!held(error)) throw error;
       if (retries === 5) throw new Error(HELD, { cause: error });
     } finally {
       turn.resolve();
@@ -223,12 +238,16 @@ async function save(
   if (folder == null) {
     return { status: "failed", message: CHANGED, target: folder === null ? "absent" : "unknown" };
   }
+  let version: string;
+  try {
+    version = await versionOf(fs, target);
+  } catch (error) {
+    return { status: "failed", message: held(error) ? HELD : CHECK_FAILED, target: "unknown" };
+  }
+  const before = await look(fs, target);
   const temp = besideOf(target);
-  let before = "unreadable";
   let failure: unknown = null;
   try {
-    const version = await versionOf(fs, target);
-    before = await look(fs, target);
     signal?.throwIfAborted();
     wanted = (await write(temp)) ?? wanted;
     await mark(temp);
