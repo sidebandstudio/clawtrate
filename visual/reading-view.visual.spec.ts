@@ -47,10 +47,16 @@ async function reading(page: Page, name = PDF, access = "write") {
   if (name === PDF) await expect(count(page)).toHaveText("1 / 2");
 }
 
-async function searchWhileReading(page: Page, group: string, term: string, match: string) {
+async function searchWhileReading(
+  page: Page,
+  group: string,
+  term: string,
+  match: string,
+  extra = "",
+) {
   await openFixture(
     page,
-    `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on`,
+    `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on${extra}`,
     "dark",
   );
   await openFile(page, CODE);
@@ -159,6 +165,37 @@ for (const size of [WIDE, PHONE])
       await picture(page, `reading-sent-dark-${size.name}.png`);
     });
   });
+
+test.describe("Search over a file on a phone", () => {
+  test.use(contextFor(PHONE, "dark"));
+
+  test("#1411: a message that needs its history opens without moving focus to the heading or transcript", async ({
+    page,
+  }) => {
+    await searchWhileReading(
+      page,
+      "messages",
+      "transcode",
+      "Old transcode settings",
+      "&src=unlisted",
+    );
+    await expect(page.locator(".transcript [data-found]")).toBeInViewport();
+    await expect(page.locator(".conversation h1")).not.toBeFocused();
+    await expect(page.locator(".transcript")).not.toBeFocused();
+  });
+
+  for (const [which, term, title] of [
+    ["the open task", "disk almost", "Disk almost full on the media box"],
+    ["another task", "router", "Router firmware"],
+  ] as const)
+    test(`#1411: choosing ${which} in Search closes the drawer and focuses the chat heading`, async ({
+      page,
+    }) => {
+      await searchWhileReading(page, "tasks", term, title);
+      await expect(page.getByTestId("work-panel")).toBeHidden();
+      await expect(page.getByRole("heading", { name: title, level: 1 })).toBeFocused();
+    });
+});
 
 // Below 960 beside the sidebar Work is a drawer, and the window alone can be wider than that.
 test.describe("the whole window at every width", () => {

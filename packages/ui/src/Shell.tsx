@@ -1869,9 +1869,9 @@ export function Shell({
         rail?.querySelector<HTMLElement>(".bot")
       )?.focus();
     }
-    // Re-shown from under Routines, the conversation is the destination even though
-    // view and taskKey did not change.
-  }, [view, taskKey, routinesOpen, botHomeId]);
+    // Returning from Routines or choosing the open task in Search can leave both
+    // view and taskKey unchanged.
+  }, [view, taskKey, routinesOpen, botHomeId, searchOpen]);
 
   // One connection state drives the strip, the footer and the composer.
   const transcript = taskKey ? state.transcripts[taskKey] : undefined;
@@ -1970,8 +1970,9 @@ export function Shell({
           term: term.trim(),
         });
         openDetail();
-        // Opened within the press: Search closes in it, and the chat's transcript takes focus as it
-        // shows. Opened once its history loaded, after the press, it moves no focus.
+        // A message skips the heading. The transcript takes focus in the press,
+        // never later when a history finishes loading.
+        navigatedTo.current = null;
         if (!pressed) return closePalette(false);
         flushSync(() => closePalette(false));
         const shown = mainRef.current?.querySelector<HTMLElement>(".transcript") ?? null;
