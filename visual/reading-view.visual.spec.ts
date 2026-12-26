@@ -188,6 +188,78 @@ test.describe("the whole window at every width", () => {
     await expect(row).toBeInViewport();
   });
 
+  for (const [group, term, match, width] of [
+    ["messages", "disk report", "Write up the disk report", 1440],
+    ["tasks", "disk almost", "Disk almost full on the media box", 1440],
+    ["tasks", "disk almost", "Disk almost full on the media box", 1100],
+    ["bots", "marlow", "Marlow", 900],
+  ] as const)
+    test(`#1411: at ${width} choosing a result in ${group} uncovers the chat and keeps the file where it fits`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height: 800 });
+      await openFixture(
+        page,
+        `scene=artifact-pane&${OTTO_DISK}&panel=closed&access=write&search=on`,
+        "dark",
+      );
+      await openFile(page, CODE);
+      await page.getByTestId("artifact-wide").click();
+      await expect(bar(page)).toBeVisible();
+      await page.keyboard.press("ControlOrMeta+k");
+      const palette = page.getByTestId("search-palette");
+      await palette.getByRole("combobox", { name: "Search" }).fill(term);
+      await palette
+        .getByTestId(`search-group-${group}`)
+        .getByRole("option")
+        .filter({ hasText: match })
+        .click();
+      await expect(palette).toHaveCount(0);
+      await expect(bar(page)).toHaveCount(0);
+      await expect(page.locator(".transcript")).toBeInViewport();
+      if (width === 1440) await expect(reader(page)).toBeVisible();
+      else await expect(page.getByTestId("work-panel")).toBeHidden();
+      if (group === "bots") await expect(page.locator(".title-pill")).toContainText(match);
+      if (group === "messages") {
+        const found = page.locator(".transcript .msg-unit[data-found]");
+        await expect(found).toContainText(match);
+        await expect(found).toBeInViewport();
+        await expect(page.locator(".transcript")).toBeFocused();
+      }
+    });
+
+  test("#1411: Escape from the floating composer returns to the file in the drawer first", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await reading(page, CODE);
+    await field(page).fill("What does this do?");
+    await page.keyboard.press("Escape");
+    await expect(bar(page)).toHaveCount(0);
+    await expect(reader(page)).toBeVisible();
+    await expect(page.getByTestId("artifact-wide")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(reader(page)).toBeHidden();
+    await expect(page.locator(".composer-input")).toHaveValue("What does this do?");
+  });
+
+  test("#1411: Tab wraps both ways between the last link in a file and the first button in the drawer", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 900, height: 800 });
+    await openFixture(page, `scene=artifact-word&${OTTO_DISK}&panel=closed`, "dark");
+    await openFile(page, "trail-report.docx");
+    const first = page
+      .getByRole("dialog", { name: "Work" })
+      .getByRole("button", { name: "Bot settings" });
+    const link = reader(page).getByRole("link", { name: "the trail page" });
+    await first.focus();
+    await page.keyboard.press("Shift+Tab");
+    await expect(link).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(first).toBeFocused();
+  });
+
   test("#4995: at 1100 a message opened from Search over the whole window shows in its chat, the drawer closed", async ({
     page,
   }) => {
