@@ -3,10 +3,12 @@
 import {
   initialState,
   type Bot,
+  type BotBinding,
   type BotHome,
   type BridgeCommand,
   type ClawtrateBridge,
   type ClawtrateState,
+  type GatewayAccount,
   type HostInfo,
   type PairedDevicesRead,
 } from "@clawtrate/core";
@@ -16,7 +18,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { OTHER_WORDS } from "../src/OtherComputer.tsx";
-import { AddComputer, botsLine, botsOf, ComputersList } from "../src/settings/ComputersPage.tsx";
+import {
+  AddComputer,
+  botsLine,
+  botsOf,
+  ComputerBots,
+  ComputersList,
+} from "../src/settings/ComputersPage.tsx";
 import { computersWords as W } from "../src/settings/computers-words.ts";
 import { MachinePage, machinesOf, type Machine } from "../src/setup/MachinesSection.tsx";
 
@@ -205,8 +213,8 @@ describe("#4657: Settings › Computers' list", () => {
     expect(botsOf(here, [PIP], HOMES, true)).toEqual([PIP]);
     expect(botsOf(box, [PIP], HOMES, true)).toEqual([OTTO]);
     expect(botsOf(studio, [PIP], HOMES, true)).toBeNull();
-    // Connected with no bots: there are none yet.
-    expect(botsOf(box, [], [home("box", { kind: "ssh", bots: [] })], true)).toEqual([]);
+    // Connected with an empty list read on this connection.
+    expect(botsOf(box, [], [home("box", { kind: "ssh", tasksRead: true })], true)).toEqual([]);
     // Connected, its bots still being read: none known yet.
     expect(
       botsOf(box, [], [home("box", { kind: "ssh", bots: [], connecting: true })], true),
@@ -248,6 +256,105 @@ describe("#4657: Settings › Computers' list", () => {
     const none = { ...stateOf(HOMES), bots: [] };
     expect(draw(HOMES, none)).toContain(`This device · ${W.noBots}`);
   });
+});
+
+function computerBots(state: ClawtrateState, homeId: string) {
+  const machine = machinesOf(state.connection, [], undefined, state.botHomes).find(
+    (each) => each.homeId === homeId,
+  )!;
+  return renderToStaticMarkup(
+    createElement(BridgeProvider, {
+      bridge: bridgeOf(state),
+      children: createElement(ComputerBots, { machine }),
+    }),
+  ).replaceAll("\u00a0", " ");
+}
+
+it("#5505: the same bot id on two computers keeps each name and model, and the subscription stays on its own computer", () => {
+  const state = stateOf([
+    HOMES[0]!,
+    home("box", { kind: "ssh", bots: [{ ...PIP, name: "Finch", model: "sample/blue" }] }),
+  ]);
+  state.bots = [{ ...PIP, model: "green" }];
+  state.accounts = {
+    ...state.accounts,
+    readOn: state.discovery.botsRead!,
+    bindings: [{ botId: "pip", account: "codex:work", provider: "codex" } as BotBinding],
+    accounts: [{ id: "codex:work", provider: "codex", label: "Work" } as GatewayAccount],
+  };
+  const here = computerBots(state, "here");
+  expect(here).toContain(">Pip</span>");
+  expect(here).toContain("Codex · Work · green");
+  const away = computerBots(state, "box");
+  expect(away).toContain(">Finch</span>");
+  expect(away).toContain(">blue</small>");
+  expect(away).not.toMatch(/Codex|Work|green|Pip|sample/);
+
+  // The bot still lives here when another computer runs it on its own sign-in.
+  state.bots = [{ ...PIP, model: "green", worksOn: "office" }];
+  expect(computerBots(state, "here")).toContain(">Codex · green</small>");
+  state.bots = [{ ...PIP, needsSubscription: true }];
+  expect(computerBots(state, "here")).toContain(">Needs a subscription</small>");
+
+  state.bots = [{ ...PIP, model: "green" }];
+  state.accounts.readOn = { ...state.discovery.botsRead!, gatewayId: "previous" };
+  expect(computerBots(state, "here")).toContain(">green</small>");
+});
+
+it("#5505: a bot moved to a new subscription shows its model only once chosen there", () => {
+  const state = stateOf();
+  state.bots = [{ ...PIP, model: "bravo/large" }];
+  const binding = {
+    botId: "pip",
+    provider: "opencode",
+    model: "bravo/large",
+    modelChoice: "needed",
+  } as BotBinding;
+  state.accounts = { ...state.accounts, readOn: state.discovery.botsRead!, bindings: [binding] };
+  expect(computerBots(state, "here")).toContain(">OpenCode</small>");
+  binding.modelChoice = "made";
+  expect(computerBots(state, "here")).toContain(">OpenCode · large</small>");
+});
+
+it("#5505: switching computers keeps the previous subscription's model hidden on the first computer", () => {
+  const first = stateOf();
+  first.bots = [
+    { ...PIP, model: "bravo/large", needsModel: true },
+    { ...JUNE, model: "sample/green" },
+  ];
+  first.accounts = {
+    ...first.accounts,
+    readOn: first.discovery.botsRead!,
+    bindings: [{ botId: "pip", provider: "opencode", modelChoice: "needed" } as BotBinding],
+  };
+  expect(computerBots(first, "here")).toContain(">OpenCode</small>");
+
+  const here = home("here", { kind: "here", bots: first.bots });
+  const box = home("box", { kind: "ssh", current: true, bots: [{ ...PIP, model: "blue" }] });
+  const switched = stateOf([here, box], true, { gatewayId: "engine-2", computer: "box" });
+  switched.bots = box.bots;
+  expect(computerBots(switched, "box")).toContain(">blue</small>");
+  const original = computerBots(switched, "here");
+  expect(original).toContain(">Pip</span>");
+  expect(original).not.toMatch(/large|blue/);
+  expect(original).toContain(">green</small>");
+});
+
+it("#5505: another computer can connect before it reports that it has no bots", () => {
+  const box = home("box", { kind: "ssh", connected: true, bots: [] });
+  const state = stateOf([HOMES[0]!, box]);
+  expect(computerBots(state, "box")).toBe("");
+  box.tasksRead = true;
+  expect(computerBots(state, "box")).toContain(W.noBots);
+});
+
+it("#5505: the computer page lists every bot and says none only after a list arrives", () => {
+  const state = stateOf();
+  expect(computerBots(stateOf(HOMES, false), "here")).toBe("");
+  expect(computerBots(state, "studio")).toBe("");
+  expect(computerBots({ ...state, bots: [] }, "here")).toContain(W.noBots);
+  state.bots = Array.from({ length: 8 }, (_, i) => bot(String(i), `Bot ${i}`));
+  expect(computerBots(state, "here").match(/role="listitem"/g)).toHaveLength(8);
 });
 
 /** This Mac's bots live on `homelab`: this Mac isn't in use, `here` changing its own record. */
@@ -319,7 +426,9 @@ describe("#4657: Switch is on each computer's own page", () => {
       backgroundEngine: { state: "open", app: "on" } as never,
     });
     expect(page.html).toContain(">Bots here work while this Mac is awake.<");
-    expect(page.html).toContain("<small>Pip, June</small>");
+    expect(page.html.match(/role="listitem"/g)).toHaveLength(2);
+    expect(page.html).toContain(">Pip</span>");
+    expect(page.html).toContain(">June</span>");
     expect(page.html).toContain(">Connected<");
     // Switch is all there is to press: no agents, bringing bots over, phones, details or Remove.
     expect(page.buttons().map(({ props }) => props["aria-label"])).toEqual(["Switch to this Mac"]);

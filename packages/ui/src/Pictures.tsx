@@ -9,6 +9,7 @@ import { BotFiles } from "./BotFiles.tsx";
 import { useBridge } from "./bridge.tsx";
 import { readChatPicture } from "./chat-picture.ts";
 import { ChevronIcon } from "./icons.tsx";
+import { InfoCard, InfoTip } from "./InfoTip.tsx";
 import { lookedAtWords } from "./picture-words.ts";
 import { OpenablePicture } from "./PictureViewer.tsx";
 import { keptPicture, pictureSource } from "./reduced-picture.ts";
@@ -20,6 +21,8 @@ type Shown =
   | { status: "failed"; message: string }
   /** Over 5 MB with more pixels than this device reduces: the file it is, by its name and size. */
   | { status: "file" };
+
+const FAILED = "The picture didn't load.";
 
 /** The text a picture is read out as: what it was asked to show, when the gateway says. */
 export function pictureAlt(picture: ChatPicture): string {
@@ -95,15 +98,17 @@ function Picture({
   // The gateway's own size keeps the place while the picture loads, so the transcript doesn't jump.
   const ratio =
     picture.width && picture.height ? `${picture.width} / ${picture.height}` : undefined;
+  const reason = shown.status === "failed" && shown.message !== FAILED && shown.message;
+  const reasonId = `${rowId}-reason`;
   return (
     <figure
       id={rowId}
       className={thumbnail ? "picture picture-thumb" : "picture"}
       data-testid="picture"
       data-state={shown.status}
-      // A thumbnail is a box of one size with the picture fitted inside it.
+      // Thumbnails have their own size. A failure fits the message and Try again.
       style={
-        thumbnail
+        thumbnail || shown.status === "failed"
           ? undefined
           : { aspectRatio: ratio, maxWidth: picture.width ? `${picture.width}px` : undefined }
       }
@@ -123,7 +128,10 @@ function Picture({
         </figcaption>
       ) : (
         <figcaption className="picture-note" role="alert">
-          <span>Couldn't show the picture. {shown.message}</span>
+          <span>
+            {FAILED}
+            {reason && <InfoTip id={reasonId} about="this picture" describes={false} />}
+          </span>
           <button
             type="button"
             className="button"
@@ -134,6 +142,7 @@ function Picture({
           >
             Try again
           </button>
+          {reason && <InfoCard id={reasonId}>{reason}</InfoCard>}
         </figcaption>
       )}
     </figure>

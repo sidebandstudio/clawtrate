@@ -88,7 +88,7 @@
       - button "Add a reaction to your message"
       - button "Reply in a thread to your message"
       - button "More for your message"
-    - figure: "Loading Your picture: map.png"
+    - 'figure "Loading your picture: map.png"'
     - group "You":
       - paragraph: and the map
     - toolbar "Actions for your message":

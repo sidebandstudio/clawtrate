@@ -1395,11 +1395,16 @@ test.describe("installer refusals", () => {
           )
           .toBe(reason),
       );
-      await expect(page.getByTestId("update-line")).toContainText(
+      const line = page.getByTestId("update-line");
+      await expect(line).toContainText(
         reason === "artifact-changed"
           ? "Couldn't verify the saved update again."
-          : "is downloaded and checked. It can't be installed from this screen.",
+          : reason === "inspection-failed"
+            ? "was downloaded."
+            : "is downloaded and checked. It can't be installed from this screen.",
       );
+      // A check that didn't finish is never said to have passed.
+      if (reason === "inspection-failed") await expect(line).not.toContainText("checked");
       await expect(page.getByRole("button", { name: "Restart to Update" })).toHaveCount(0);
       expect(feedRequests(server)).toEqual(["/stable", filePath]);
       expect(existsSync(join(profile, "restart-calls"))).toBe(false);

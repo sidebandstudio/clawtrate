@@ -24,7 +24,7 @@ import { refusalNow, UNHEARD_NOTICES } from "../adapter.ts";
 import type { Clock } from "../clock.ts";
 import { SYSTEM_CLOCK } from "../codex/rpc.ts";
 import { Secrets } from "../codex/scrub.ts";
-import { childEnded, type CodexProcess as AgentProcess } from "../codex/transport.ts";
+import { exitOf, LEAVE_MS, type CodexProcess as AgentProcess } from "../codex/transport.ts";
 import { forConversation, turnText } from "../context.ts";
 import { TOOL_SERVER_NAME } from "../engine-tools.ts";
 import { guardMarks, mark } from "../marks.ts";
@@ -111,6 +111,9 @@ export interface StartedProgram {
  * conversation at a time: past this, none is started, and the session closes.
  */
 export const RETIRED_EXIT_MS = 10_000;
+
+/** How long a close waits for its program to end: one still there after `LEAVE_MS` is ended. */
+export const CLOSED_EXIT_MS = LEAVE_MS + 1_000;
 
 /**
  * A setting written to a process that was retired before it answered: it may have taken effect
@@ -246,6 +249,8 @@ export class AcpSession implements AgentSession {
   } | null = null;
   /** The session is closing, or a restore failed: no turn starts from here. */
   #notReady = false;
+  /** The end of the program this session stopped as it closed, or `CLOSED_EXIT_MS` of waiting. */
+  #stopped: Promise<unknown> | undefined;
   /** How many `config_option_update`s arrived: an answer to a set they overtook is older. */
   #configUpdates = 0;
   /** The session's mode as the person chose it, set again before each prompt. */
@@ -476,7 +481,7 @@ export class AcpSession implements AgentSession {
       });
     } catch {
       this.#rpc.detach();
-      this.#process.stop();
+      this.#stop();
       // No turn may start from here: the one waiting ends, and the session closes.
       this.#notReady = true;
       this.#dropModeWaiting();
@@ -790,9 +795,7 @@ export class AcpSession implements AgentSession {
       // The protocol has the client answer what it still asks as cancelled.
       for (const reply of this.#asks.cancel(turn.id)) this.#rpc.respond(reply.id, reply.result);
       void this.#clock.sleep(CANCEL_WAIT_MS).then(() => {
-        if (this.#turn !== turn) return;
-        this.#end(turn, { outcome: "stopped" });
-        void this.close();
+        if (this.#turn === turn) this.#close({ outcome: "stopped" });
       });
     }
     return turn.ended;
@@ -819,8 +822,22 @@ export class AcpSession implements AgentSession {
     await this.#rpc.request("session/delete", { sessionId: id });
   }
 
+  /**
+   * Resolves once the program has ended too: until then it can hold the conversation and the bot's
+   * folder. Another call waits for the same end.
+   */
   async close(): Promise<void> {
     this.#close({ outcome: "stopped" });
+    await this.#stopped;
+  }
+
+  /** Lets the program end by itself, once `answered` settles; one still there after that is ended. */
+  #stop(answered?: Promise<unknown>) {
+    const program = this.#process;
+    // Heard from before it is asked to end: an exit can come at once.
+    this.#stopped = Promise.race([exitOf(program), this.#clock.sleep(CLOSED_EXIT_MS)]);
+    if (program.leave) program.leave(answered);
+    else program.stop();
   }
 
   /** Ends the running turn as `ending` says, then the program and the session. */
@@ -831,12 +848,15 @@ export class AcpSession implements AgentSession {
     this.#notReady = true;
     this.#dropModeWaiting();
     const turn = this.#turn;
+    // It answers a cancelled prompt once it has ended what the turn's work runs.
+    const answered = turn?.dispatched && this.#rpc.waiting ? answerOf(this.#process) : undefined;
     if (turn) {
-      if (turn.dispatched) this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
+      if (turn.dispatched && !turn.stopping)
+        this.#rpc.notify("session/cancel", { sessionId: this.#sessionId });
       this.#end(turn, ending);
     }
     this.#rpc.detach();
-    this.#process.stop();
+    this.#stop(answered);
     this.#emit({ ...this.#state, status: "closed" });
   }
 
@@ -1388,19 +1408,12 @@ function ranCall(update: Record<string, unknown>): string | undefined {
   return status === "completed" || shows ? text(update.toolCallId) : undefined;
 }
 
-/**
- * Resolves once `process` itself has ended, whenever that is. A failure only of its transport (a
- * kill that failed) proves no end: then this never resolves, and the wait's bound decides.
- */
-export function exitOf(process: AgentProcess): Promise<true> {
-  return new Promise((resolve) => {
-    let heard = false;
-    const off = process.transport.onExit((exit) => {
-      if (!childEnded(exit)) return;
-      heard = true;
-      resolve(true);
+/** Resolves with the next answer `process` gives to a request of ours. */
+const answerOf = (process: AgentProcess): Promise<void> =>
+  new Promise((resolve) => {
+    const off = process.transport.onFrame((frame) => {
+      if (!isRecord(frame) || frame.id === undefined || frame.method !== undefined) return;
+      off();
+      resolve();
     });
-    // Heard at once (it had already ended): nothing more to hear.
-    if (heard) off();
   });
-}

@@ -394,7 +394,7 @@ export async function launchedFile(
  * of a package's program below `node_modules` (`["@anthropic-ai", "claude-code", "bin",
  * "claude.exe"]`), and starts as a Windows program does (`isProgramImage`). Undefined otherwise.
  */
-async function launchedProgram(
+export async function launchedProgram(
   launcher: string,
   program: readonly string[],
   files: WindowsFiles,
