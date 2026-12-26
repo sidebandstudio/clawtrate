@@ -144,7 +144,8 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
       // device held at the start one turn, even if it has to wait for those writes.
       for (const name of [...held.keys()]) {
         if (writes.has(name)) continue;
-        if (writes.size >= MAX_PENDING) await Promise.race(writes.values());
+        // Deletions count too, and another flush can take the place that just opened.
+        while (writes.size >= MAX_PENDING) await Promise.race(writes.values());
         const entry = held.get(name)?.entry;
         if (entry) seal(name, entry);
       }

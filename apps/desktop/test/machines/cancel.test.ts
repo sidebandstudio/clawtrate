@@ -872,32 +872,72 @@ it("#6058: a failed list write saves the device before a revoke can take the res
   expect(await readdir(store.dir)).toEqual(["machine"]);
 });
 
-it("#6058: quit saves the next removal as soon as one of 100 older writes finishes", async () => {
-  const store = protectedStore();
-  const pending = cancelledDevices(store.path, store.box);
-  const gate = Promise.withResolvers<boolean>();
-  const slow = Promise.withResolvers<boolean>();
-  store.box.available = () => slow.promise;
-  vi.spyOn(store.box, "available").mockImplementationOnce(() => gate.promise);
-  const entry = { engineId: "engine", key: "key", deviceId: "last", token: "stand-in" };
+/** All 100 saves are still waiting, even though their devices have been removed. */
+function holdWrites(pending: Pending, store: ReturnType<typeof protectedStore>) {
+  const first = Promise.withResolvers<boolean>();
+  const rest = Promise.withResolvers<boolean>();
+  store.box.available = () => rest.promise;
+  vi.spyOn(store.box, "available").mockImplementationOnce(() => first.promise);
   for (let i = 0; i < 100; i++) {
-    const old = { ...entry, deviceId: String(i) };
+    const old = { engineId: "engine", key: "key", deviceId: String(i), token: "stand-in" };
     reserve(pending).remember(old);
     pending.forget(old);
   }
-  store.box.available = async () => true;
+  store.box.available = vi.fn(async () => true);
+  return { first, rest };
+}
+
+it("#6058: quit saves the next removal as soon as one of 100 older writes finishes", async () => {
+  const store = protectedStore();
+  const pending = cancelledDevices(store.path, store.box);
+  const { first, rest } = holdWrites(pending, store);
+  const entry = { engineId: "engine", key: "key", deviceId: "last", token: "stand-in" };
   reserve(pending).remember(entry);
   const flushed = pending.flush();
-  gate.resolve(true);
+  first.resolve(true);
   try {
     await savedRemoval(store.dir);
   } finally {
-    slow.resolve(true);
+    rest.resolve(true);
     await flushed;
   }
   const files = await readdir(store.dir);
   expect(files).toHaveLength(1);
   expect(await store.box.decrypt(await readFile(join(store.dir, files[0]!)))).toBe(
     JSON.stringify(entry),
+  );
+});
+
+it("#6058: two flushes wait for room after a sealed deletion leaves 100 writes running", async () => {
+  const store = protectedStore();
+  const pending = cancelledDevices(store.path, store.box);
+  const sealed = { engineId: "engine", key: "key", deviceId: "sealed", token: "stand-in" };
+  reserve(pending).remember(sealed);
+  await pending.flush();
+  await savedRemoval(store.dir);
+
+  const { first, rest } = holdWrites(pending, store);
+  const next = { ...sealed, deviceId: "next" };
+  reserve(pending).remember(next);
+  const removed = pending.forget(sealed);
+  const flushed = Promise.all([pending.flush(), pending.flush()]);
+  try {
+    // Both passes wake for the deletion. Neither can start another write yet.
+    await removed;
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(store.box.available).not.toHaveBeenCalled();
+    expect(await readdir(store.dir)).toEqual([]);
+    first.resolve(false);
+    await savedRemoval(store.dir);
+    expect(store.box.available).toHaveBeenCalledOnce();
+  } finally {
+    first.resolve(false);
+    rest.resolve(false);
+    await flushed;
+  }
+  const files = await readdir(store.dir);
+  expect(files).toHaveLength(1);
+  expect(await store.box.decrypt(await readFile(join(store.dir, files[0]!)))).toBe(
+    JSON.stringify(next),
   );
 });
