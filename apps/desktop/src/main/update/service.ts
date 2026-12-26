@@ -846,6 +846,7 @@ export class DesktopUpdateService {
     const { state } = this.snapshot;
     const engine = this.engine;
     if (this.closed) return this.reply("invalid");
+    if (this.options.installer?.unavailable === "windows-all-users") return this.reply("invalid");
     if (this.restarting || this.switching) return this.reply("busy");
     if (this.quietClear && !background) {
       // The offer already shows, so the press counts: it waits for the clearing, then starts

@@ -97,12 +97,17 @@ export function showUpdateFooter(s: DesktopUpdateSnapshot | null, pending = s?.p
 }
 
 type UpdateAction =
+  | "Windows download page"
   | "Check for updates"
   | "Try again"
   | "Download"
   | "Restart to Update"
   | "Move to Applications"
   | "Quit and open";
+
+function installedForEveryone({ install }: DesktopUpdateSnapshot) {
+  return install.kind === "unavailable-in-this-build" && install.reason === "windows-all-users";
+}
 
 /**
  * The app's own update action as the card shows it: none without a track to act on. The move that
@@ -113,6 +118,7 @@ export function shownUpdateAction(
   pending: UpdateTrack | null,
 ): UpdateAction | null {
   if (!s) return null;
+  if (installedForEveryone(s)) return "Windows download page";
   const move = misplacedLines(s.install)?.button;
   if (move) return move;
   const { action } = updateRow(s, pending);
@@ -120,11 +126,12 @@ export function shownUpdateAction(
 }
 
 /**
- * The page's one filled button (Settings, Updates): "Move to Applications" or "Quit and open", else
+ * The page's one filled button: the Windows download page or the move to Applications, else
  * "Restart to Update", else "Download", else OpenClaw's "Update OpenClaw to …". Every other button on the page is quiet.
  */
 export function filledUpdate(appAction: UpdateAction | null): "app" | "openclaw" {
   return appAction === "Restart to Update" ||
+    appAction === "Windows download page" ||
     appAction === "Download" ||
     appAction === "Move to Applications" ||
     appAction === "Quit and open"
@@ -695,7 +702,9 @@ export function Updates({
     s.install.kind === "unavailable-in-this-build" ? refusalLine(s.install.reason) : null;
   // Where this copy can't be updated has a row of its own, there from the first moment.
   const misplaced = misplacedLines(s.install);
+  const everyone = installedForEveryone(s);
   const installNotice =
+    !everyone &&
     !misplaced &&
     (source ||
       (state.kind === "failed" &&
@@ -849,6 +858,23 @@ export function Updates({
             </button>
           )}
         </div>
+        {everyone && (
+          <div className="sp-row update-move">
+            <span className="sp-words">
+              <span className="sp-title">Installed for everyone on this PC</span>
+              <small className="sp-line">{unavailable}</small>
+            </span>
+            <a
+              className="button"
+              data-variant="primary"
+              href="https://clawtrate.dev/download/windows/"
+              target="_blank"
+              rel="noreferrer noopener"
+            >
+              Windows download page
+            </a>
+          </div>
+        )}
         {misplaced && (
           <div className="sp-row update-move">
             <span className="sp-words">

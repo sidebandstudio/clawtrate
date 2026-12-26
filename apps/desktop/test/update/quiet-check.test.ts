@@ -1,7 +1,7 @@
 // The checks the app makes by itself: at launch and every hour, out of sight, with nothing
 // downloaded unless background downloads are on, and never leaving an older download to install.
 import type { DesktopUpdateReply, DesktopUpdateSnapshot } from "@clawtrate/core";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createUpdatePreferenceStore } from "../../src/main/update/preferences.ts";
@@ -329,6 +329,33 @@ const startWindows = (overrides: Partial<Parameters<typeof start>[0]> = {}) => {
   });
 };
 type Offered = Extract<DesktopUpdateSnapshot["state"], { kind: "offered" }>;
+
+it("#5946: Windows clears an old download and never fetches a new one for an all-users install", async () => {
+  mkdirSync(updates());
+  writeFileSync(join(updates(), "older.exe"), fixture.body);
+  const store = createUpdatePreferenceStore(join(dir.path, "preferences.json"));
+  await store.set("backgroundDownload", "true");
+  const service = await startWindows({
+    store,
+    installer: { ...installer, unavailable: "windows-all-users" },
+  });
+  expect(existsSync(updates())).toBe(false);
+  expect(service.get()).toMatchObject({
+    backgroundDownload: true,
+    state: { kind: "not-checked" },
+    install: { kind: "unavailable-in-this-build", reason: "windows-all-users" },
+  });
+  await service.checkQuietly();
+  const offer = state(service) as Offered;
+  expect(offer.kind).toBe("offered");
+  expect((await service.download(offer.offerId)).outcome).toBe("invalid");
+  expect((await service.download(offer.offerId, true)).outcome).toBe("invalid");
+  expect(state(service)).toEqual(offer);
+  expect(snapshots.some((s) => s.state.kind === "downloading")).toBe(false);
+  expect(snapshots.some((s) => s.install.kind === "restart-available")).toBe(false);
+  expect(requests()).toEqual(["/stable"]);
+  expect(existsSync(updates())).toBe(false);
+});
 
 it("#312: a Download pressed as the launch check's offer shows waits for older downloads to clear, then downloads it", async () => {
   // The press comes in the very broadcast that first shows the offer, before anything else runs.

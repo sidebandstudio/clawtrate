@@ -14,6 +14,7 @@ const CANT_HERE = "Clawtrate can't update itself from where it is now.";
 const IN_APPLICATIONS = "Clawtrate is in Applications now.";
 const reasons: Record<Exclude<Reason, "no-verified-download">, string> = {
   "windows-install-pending-trial": "Restart to update on Windows is unavailable in this build.",
+  "windows-all-users": "To update this copy, quit Clawtrate and run the new Windows installer.",
   "build-not-signed": "This build can't install updates itself.",
   "no-installer-path": "Clawtrate can't install updates on this system.",
   "windows-folder-quote":
