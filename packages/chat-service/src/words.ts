@@ -13,6 +13,9 @@ export const LINES = {
   restarted: (bot: string) => `${bot} couldn't finish this because Clawtrate restarted. Ask again.`,
   unreachable: (bot: string) =>
     `${bot}'s computer can't be reached right now, so this won't run. Try again when it's awake.`,
+  /** Its engine is too old for this service, so waiting wouldn't help. */
+  outdated: (bot: string) =>
+    `${bot}'s computer needs an update of Clawtrate before it can answer here. Update it there, then ask again.`,
   /** Until then (`HOLD_MS`). */
   held: (bot: string) =>
     `${bot}'s computer can't be reached right now. If it's back within two minutes, the answer comes here.`,

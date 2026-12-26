@@ -301,6 +301,56 @@ it("#4187: a service that says it is another address, or takes the engine for an
   expect(service.calls).toEqual([]);
 });
 
+it("#5859: an engine too old for the service says so, tries again only after an hour, and is let in once updated", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  const linkId = await engine.link();
+  const outdated = () =>
+    soon(() => expect(engine.links()).toMatchObject({ reachable: false, outdated: true }));
+  /** The service has a new version, which it can only have after a restart. */
+  service.protocol += 1;
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  expect(engine.links()).not.toHaveProperty("outdated");
+  engine.clock.advance(2_000);
+  await outdated();
+  expect(service.tried).toBe(2);
+  // Nor does a computer that slept try sooner.
+  engine.clock.advance(59 * 60_000);
+  await pause(50);
+  expect(service.tried).toBe(2);
+  engine.clock.advance(17 * 60_000);
+  await soon(() => expect(service.tried).toBe(3));
+  await outdated();
+  // The person asks for it.
+  await engine.call("retry");
+  await soon(() => expect(service.tried).toBe(4));
+  await outdated();
+  expect(service.signedIn).toHaveLength(1);
+
+  await engine.close();
+  service.protocol -= 1;
+  const updated = await chatEngine(service, { home: engine.home });
+  await soon(() => expect(updated.links()?.reachable).toBe(true));
+  expect(updated.links()).not.toHaveProperty("outdated");
+  expect(await service.got(service.deliver(linkId))).toBe("running");
+});
+
+it("#5859: an engine newer than the service signs nothing there, and isn't said to need an update", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service);
+  await engine.link();
+  service.protocol -= 1;
+  service.cut();
+  await soon(() => expect(engine.links()?.reachable).toBe(false));
+  engine.clock.advance(2_000);
+  await soon(() => expect(service.tried).toBe(2));
+  await pause(50);
+  expect(engine.links()).toMatchObject({ reachable: false });
+  expect(engine.links()).not.toHaveProperty("outdated");
+  expect(service.signedIn).toHaveLength(1);
+});
+
 it("#4187: a cut line comes back, and what was said meanwhile is taken once", async () => {
   const service = await chatService();
   const engine = await chatEngine(service);

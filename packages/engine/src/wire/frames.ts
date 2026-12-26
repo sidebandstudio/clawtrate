@@ -438,6 +438,8 @@ export interface ShellServiceLinks {
   offered: ChatService[];
   /** Whether the engine and the channel service reach each other now. */
   reachable: boolean;
+  /** The channel service doesn't take this engine before it is updated. Not said: nothing of that. */
+  outdated?: true;
   links: ServiceLink[];
   /** Each bot that can't be linked. An agent's id: that agent can't be held to only answering. */
   cannotLink: { botId: string; why: BotAgent | "other" }[];

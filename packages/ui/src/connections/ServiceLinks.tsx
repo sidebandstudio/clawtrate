@@ -20,6 +20,7 @@ import { Avatar } from "../Avatar.tsx";
 import { useBridge, useClawtrateState } from "../bridge.tsx";
 import type { SectionView } from "../bots/AccountsSection.tsx";
 import { Confirm } from "../bots/Dialog.tsx";
+import { machineName } from "../format.ts";
 import { InfoCard, InfoTip } from "../InfoTip.tsx";
 import {
   BlocksIcon,
@@ -43,6 +44,8 @@ import {
   SettingsRow,
   SettingsSwitchRow,
 } from "../settings/parts.tsx";
+import { EngineUpdate } from "../Updates.tsx";
+import type { useDesktopUpdateSnapshot } from "../update-reading.ts";
 import { ConnectionRow, connectionPage } from "./ConnectionsList.tsx";
 import {
   ChooseChannel,
@@ -198,6 +201,7 @@ export function useServiceLinks({
   shown,
   asked: opened,
   onServiceShown,
+  engine,
 }: {
   bots: readonly Bot[];
   /** The bot the person came from, chosen as linking asks which. */
@@ -208,6 +212,8 @@ export function useServiceLinks({
   asked: AskedService | null;
   /** Told the service whose page is on screen, and null for none. */
   onServiceShown?: ((service: ChatServiceName | null) => void) | undefined;
+  /** The engine when it is older than this app, as Updates has it (`EngineUpdate`). */
+  engine?: ReturnType<typeof useDesktopUpdateSnapshot>["engine"];
 }): {
   /** On the list, a row for each of `places`. */
   rows: ReactNode;
@@ -1036,22 +1042,29 @@ export function useServiceLinks({
                   <SettingsRow
                     icon={<WarnIcon />}
                     title={SERVICE_WORDS.unreachable(service)}
-                    line={SERVICE_WORDS.unreachableLine}
+                    line={
+                      links.outdated
+                        ? SERVICE_WORDS.outdatedLine(service, machineName(state.connection))
+                        : SERVICE_WORDS.unreachableLine
+                    }
                     testId="service-unreachable"
                   >
-                    <button
-                      type="button"
-                      className="button"
-                      data-size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
-                      }
-                    >
-                      {SERVICE_WORDS.tryAgain}
-                    </button>
+                    {!links.outdated && (
+                      <button
+                        type="button"
+                        className="button"
+                        data-size="sm"
+                        disabled={busy}
+                        onClick={() =>
+                          void run(() => bridge.invoke({ type: "retryServiceLinks", stamp }), null)
+                        }
+                      >
+                        {SERVICE_WORDS.tryAgain}
+                      </button>
+                    )}
                   </SettingsRow>
                 )}
+                {unreachable && links.outdated && <EngineUpdate engine={engine} offered />}
                 {stands && (
                   <SettingsRow
                     icon={<LinkIcon />}

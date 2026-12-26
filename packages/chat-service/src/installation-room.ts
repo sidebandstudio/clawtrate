@@ -537,6 +537,7 @@ export const SAID = {
   "not-linked": LINES.gone,
   away: LINES.unreachable,
   silent: LINES.unreachable,
+  outdated: LINES.outdated,
   duplicate: LINES.settled,
   "let-go": LINES.letGo,
   spent: LINES.today,

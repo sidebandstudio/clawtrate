@@ -7,8 +7,13 @@
 // who it is by signing the service's first frame, so knowing an engine's id gives nothing.
 import { fromBase64, sha256Hex, toBase64 } from "./bytes.ts";
 
-/** Raised with every change that one side alone would misread. An unknown one never signs in. */
+/**
+ * Raised with every change that one side alone would misread. An engine signs in with its own, also
+ * at a newer service, which decides. At an older one it doesn't.
+ */
 export const CHAT_PROTOCOL = 6;
+/** The close code for an engine whose version is too old. It stays the same in every version. */
+export const CHAT_OUTDATED = 4426;
 /** A frame is refused above this, and `text` above its own bound. */
 export const CHAT_FRAME_MAX_BYTES = 256 * 1024;
 export const CHAT_TEXT_MAX_BYTES = 8 * 1024;
@@ -153,7 +158,10 @@ export interface ChatFace {
 
 // --- Signing in ------------------------------------------------------------------------------
 
-/** First, from the service. */
+/**
+ * First, from the service. These four fields, `ChatSignIn` and `chatSignInText` stay as they are in
+ * every later version, as an older engine has to be able to say that it is one.
+ */
 export interface ChatHello {
   t: "hello";
   protocol: number;
@@ -167,6 +175,7 @@ export interface ChatHello {
  */
 export interface ChatSignIn {
   t: "engine";
+  /** The engine's own. */
   protocol: number;
   key: string;
   signature: string;
@@ -186,8 +195,11 @@ export function chatEngineId(key: string): string | null {
 }
 /** Where an engine opens its socket. The key it signs with must be the one this id is made from. */
 export const chatEnginePath = (engineId: string): string => `/engine/${engineId}`;
-export const chatSignInText = ({ origin, nonce }: Pick<ChatHello, "origin" | "nonce">): string =>
-  `clawtrate chat service ${CHAT_PROTOCOL}\n${origin}\n${nonce}`;
+/** `protocol` is the engine's own version. */
+export const chatSignInText = (
+  { origin, nonce }: Pick<ChatHello, "origin" | "nonce">,
+  protocol = CHAT_PROTOCOL,
+): string => `clawtrate chat service ${protocol}\n${origin}\n${nonce}`;
 /**
  * The service's answer to a sign-in: the links it holds for this engine. The engine ends each of
  * its own that isn't there, and sends `end` for each it doesn't know.

@@ -197,6 +197,9 @@ export const SERVICE_WORDS = {
   unreachable: (service: ChatServiceName) => `${SERVICE_NAMES[service]} can't reach your bots`,
   unreachableLine:
     "Clawtrate's server and your computer can't reach each other right now, so your bots can't answer.",
+  /** In its place once the engine on that computer (`machineName`) is too old for the service. */
+  outdatedLine: (service: ChatServiceName, computer: string) =>
+    `Clawtrate on ${computer} needs an update. After that your bots answer in ${SERVICE_NAMES[service]} again.`,
   tryAgain: "Try again",
   cleanup: (service: ChatServiceName) =>
     `Unlinked. Still removing Clawtrate from ${SERVICE_NAMES[service]}.`,

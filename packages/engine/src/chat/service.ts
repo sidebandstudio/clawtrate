@@ -1845,6 +1845,7 @@ export class ChatServices {
     return {
       offered: [...offered, ...new Set(kept)],
       reachable: this.#socket.reachable,
+      ...(this.#socket.outdated && { outdated: true as const }),
       links,
       cannotLink: this.#state.bots().flatMap(({ id: botId }) => {
         const why = this.chat.notLinkable(botId);

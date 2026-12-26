@@ -92,10 +92,10 @@ function createRoom(entries: [string, unknown][], port: Partial<InstallationPort
   };
 }
 /** What an engine says to the greeting of its room. */
-const signedIn = (own: EngineKey, hello: unknown) => {
-  const text = chatSignInText(hello as { origin: string; nonce: string });
+const signedIn = (own: EngineKey, hello: unknown, protocol = CHAT_PROTOCOL, signed = protocol) => {
+  const text = chatSignInText(hello as { origin: string; nonce: string }, signed);
   const signature = sign(null, Buffer.from(text), own.privateKey).toString("base64url");
-  return JSON.stringify({ t: "engine", protocol: CHAT_PROTOCOL, key: own.key, signature });
+  return JSON.stringify({ t: "engine", protocol, key: own.key, signature });
 };
 const about = (values: Map<string, unknown>, linkId: string) =>
   [...values.keys()].filter((key) => key.includes(linkId));
@@ -234,6 +234,100 @@ describe("an engine's room", () => {
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(2 * SIGN_IN_MS);
     expect(closed).toEqual([]);
+  });
+});
+
+describe("an engine of an older version", () => {
+  const link: [string, unknown] = ["link:link-1", { installationId: "slack:T0" }];
+  const OLD = CHAT_PROTOCOL - 1;
+  /** Its room, how each try to sign in ended, and how often the store was written to. */
+  const old = (entries: [string, unknown][], port: Partial<InstallationPort> = {}) => {
+    const own = engineKey();
+    const made = createRoom(entries, port, own.id);
+    const { room, socket, values } = made;
+    const written = [vi.spyOn(values, "set"), vi.spyOn(values, "delete")];
+    const comes = async (protocol = OLD, signed = protocol) => {
+      const one = socket();
+      room.opened(one.made);
+      await room.message(one.made, signedIn(own, one.frames[0], protocol, signed));
+      return one;
+    };
+    const writes = () => written.reduce((all, { mock }) => all + mock.calls.length, 0);
+    return { ...made, comes, writes };
+  };
+  const asks = (eventId: string, more: object = {}) =>
+    ({
+      t: "event",
+      kind: "message",
+      service: "slack",
+      audience: "private",
+      linkId: "link-1",
+      eventId,
+      threadId: "1",
+      sentAt: Date.now(),
+      ...("kind" in more ? {} : { text: "hello", files: [] }),
+      ...more,
+    }) as unknown as ChatDelivery;
+
+  it("#5859: is told so, which costs one row however often it comes back, until it is let in", async () => {
+    vi.useFakeTimers();
+    const { comes, values, writes } = old([link]);
+    for (const _ of ["first", "an hour later", "two hours later"]) {
+      const { closed, frames } = await comes();
+      expect(closed).toEqual([CLOSED.outdated]);
+      expect(frames).toMatchObject([{ t: "hello" }]);
+      expect(vi.getTimerCount()).toBe(0);
+    }
+    expect([...values.keys()]).toEqual(["link:link-1", "outdated"]);
+    expect(writes()).toBe(1);
+    expect((await comes(CHAT_PROTOCOL)).frames.at(-1)).toMatchObject({ t: "ready" });
+    expect([...values.keys()]).toEqual(["link:link-1"]);
+  });
+
+  it("#5859: that nobody has linked is told so too, and nothing is kept of it", async () => {
+    const { comes, values, writes } = old([]);
+    expect((await comes()).closed).toEqual([CLOSED.outdated]);
+    expect(writes()).toBe(0);
+    expect(values.size).toBe(0);
+  });
+
+  it("#5859: whose signature doesn't hold for the version it says is refused, and nothing is kept", async () => {
+    const { comes, writes } = old([link]);
+    // One of the service's own version, said to be an older one's.
+    expect((await comes(OLD, CHAT_PROTOCOL)).closed).toEqual([CLOSED.refused]);
+    expect((await comes(CHAT_PROTOCOL, OLD)).closed).toEqual([CLOSED.refused]);
+    // A newer one isn't told to update.
+    expect((await comes(CHAT_PROTOCOL + 1)).closed).toEqual([CLOSED.refused]);
+    expect(writes()).toBe(0);
+  });
+
+  it("#5859: ends the wait of a question at once, and none waits for it any more", async () => {
+    vi.useFakeTimers();
+    const told: [string, string][] = [];
+    const { comes, room } = old([link], {
+      held: async (_, run, now) => void told.push([run.eventId, now]),
+      away: async () => {},
+    });
+    expect(await room.deliver(asks("e1"))).toBe("held");
+    await comes();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(told).toEqual([["e1", "outdated"]]);
+    expect(await room.deliver(asks("e2"))).toBe("outdated");
+    const press = { kind: "press", press: "post", card: "card-1" };
+    expect(await room.deliver(asks("e3", press))).toBe("outdated");
+    // Stop as when the computer is away.
+    expect(await room.deliver(asks("e4", { kind: "stop" }))).toBe("away");
+    await vi.advanceTimersByTimeAsync(HOLD_MS);
+    expect(told).toHaveLength(1);
+  });
+
+  it("#5859: is forgotten with its last link", async () => {
+    const { comes, room, values } = old([link], { end: async () => null });
+    await comes();
+    await room.ended({ linkId: "link-1", why: "app-removed" } as Parameters<
+      EngineRoom["ended"]
+    >[0]);
+    expect(values.has("outdated")).toBe(false);
   });
 });
 
