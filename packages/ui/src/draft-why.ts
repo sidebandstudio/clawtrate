@@ -8,6 +8,50 @@ export type Why = { id: string; title: string; reason: string | null };
 type Said = { words: string; lines: readonly Why[] };
 
 const NONE: readonly Why[] = [];
+/** What is said once of several messages that came back for the same reason, by what one says. */
+const OF_SEVERAL = [
+  {
+    one: {
+      title: "This message wasn't sent.",
+      reason: "Clawtrate closed before it went out. It's back here.",
+    },
+    all: {
+      title: "These messages weren't sent.",
+      reason: "Clawtrate closed before they went out. They're back here.",
+    },
+  },
+  {
+    one: {
+      title: "Couldn't send this message.",
+      reason: "The connection was lost. Your message is back here.",
+    },
+    all: {
+      title: "Couldn't send these messages.",
+      reason: "The connection was lost. They're back here.",
+    },
+  },
+  {
+    one: {
+      title: "Couldn't confirm this message.",
+      reason: "It may have arrived. Look in the chat before you send it again.",
+    },
+    all: {
+      title: "Couldn't confirm these messages.",
+      reason: "They may have arrived. Look in the chat before you send them again.",
+    },
+  },
+];
+type Line = Omit<Why, "id">;
+const same = (a: Line, b: Line) => a.title === b.title && a.reason === b.reason;
+/** `lines` with `line`, the latest last: the same twice is one, that speaks of all where it can. */
+function withLine(lines: readonly Why[], line: Why): Why[] {
+  const both = OF_SEVERAL.find(({ one, all }) => same(line, one) || same(line, all));
+  const alike = (each: Line) =>
+    same(each, line) || (both !== undefined && (same(each, both.one) || same(each, both.all)));
+  const others = lines.filter((each) => !alike(each));
+  const several = both !== undefined && others.length < lines.length;
+  return [...others, { ...line, ...(several && both.all) }];
+}
 /** By draft key, once looked for in the browser's storage: null for none. */
 const said = new Map<string, Said | null>();
 const readers = new Set<() => void>();
@@ -51,12 +95,10 @@ export function whyBack(key: string): readonly Why[] {
   return now !== null && now.words === readDraft(key) ? now.lines : NONE;
 }
 /** Says it of the draft as it is now, beside what is said of what else came back to it. */
-export function sayWhy(key: string, { title, reason }: Omit<Why, "id">): void {
-  const others = (at(key)?.lines ?? NONE).filter(
-    (each) => each.title !== title || each.reason !== reason,
-  );
+export function sayWhy(key: string, { title, reason }: Line): void {
   const id = `why:${Date.now()}:${Math.random()}`;
-  put(key, { words: readDraft(key), lines: [...others, { id, title, reason }] });
+  const lines = withLine(at(key)?.lines ?? NONE, { id, title, reason });
+  put(key, { words: readDraft(key), lines });
 }
 /** The person dismissed `id`; without one, all of it: the draft was sent, or its words changed. */
 export function endWhy(key: string, id?: string): void {
@@ -67,7 +109,7 @@ export function endWhy(key: string, id?: string): void {
 }
 /** The draft of `from` went to `to` (`followDraft`), as part of what is there. */
 export function moveWhy(from: string, to: string): void {
-  const lines = [...(at(to)?.lines ?? NONE), ...(at(from)?.lines ?? NONE)];
+  const lines = (at(from)?.lines ?? NONE).reduce(withLine, at(to)?.lines ?? NONE);
   endWhy(from);
   if (lines.length > 0) put(to, { words: readDraft(to), lines });
 }

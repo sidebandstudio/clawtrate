@@ -14,6 +14,7 @@ import {
   type ReplyQuote,
 } from "@clawtrate/core";
 import { useCallback, useSyncExternalStore } from "react";
+import { inOrder } from "./came-back.ts";
 import { onDropped, storage } from "./kept-drafts.ts";
 
 /**
@@ -311,9 +312,9 @@ const NOTHING_TAKEN: QuoteSend = { quotes: NONE, settle: () => {} };
  * Take every passage in `place` to send it: none are left there. Null, and nothing taken, while a
  * send of this place's passages is still on its way, unless this one goes `behind` it, only after
  * it and only if it goes, and so comes back before it. A send with no passages takes nothing and
- * holds nothing, so settling it ends no other send's hold.
+ * holds nothing, so settling it ends no other send's hold. `at`: when it was pressed.
  */
-export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null {
+export function takeQuotes(place: QuotePlace, behind = false, at?: number): QuoteSend | null {
   const key = keyOf(place);
   // Bound to the session they go to before they go.
   bindQuotes(place);
@@ -331,7 +332,7 @@ export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null 
       if (sending.get(key) !== owners || !owners.delete(owner)) return;
       if (owners.size === 0) sending.delete(key);
       // Didn't go: its passages come back.
-      if (!went) putQuotesBack(place, now);
+      if (!went) putQuotesBack(place, now, at);
     },
   };
 }
@@ -340,9 +341,10 @@ export function takeQuotes(place: QuotePlace, behind = false): QuoteSend | null 
  * A send that didn't go: its passages come back in front of any added since, every one of them.
  * That alone can take a place past `MAX_QUOTES`, to twice it at most (one message's, and one more
  * message's added while it was on its way), and once more for each send behind it; the composer
- * then says how many to remove to send.
+ * then says how many to remove to send. With `at`, its press, they go after those of a message
+ * pressed before it.
  */
-export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): void {
+export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[], at?: number): void {
   const key = keyOf(place);
   if (!key || quotes.length === 0) return;
   const entry = stillAt(key);
@@ -351,7 +353,9 @@ export function putQuotesBack(place: QuotePlace, quotes: readonly HeldQuote[]): 
   if (entry?.session && place.sessionId && entry.session !== place.sessionId) return;
   // Whatever is kept here is this session's, seen or not yet: these join it, never replace it.
   const kept = entry?.quotes ?? NONE;
-  const back = [...quotes, ...kept.filter((each) => !quotes.includes(each))];
+  const others = kept.filter((each) => !quotes.includes(each));
+  const back =
+    at === undefined ? [...quotes, ...others] : inOrder(key, at, quotes, others, ({ id }) => id);
   store(place, back, false);
 }
 

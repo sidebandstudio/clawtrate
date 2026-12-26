@@ -126,7 +126,7 @@
     - text: Goes to Juniper
     - group "You":
       - paragraph: Also keep anything from this month.
-    - text: Couldn't send this message. The connection was lost. Your message is back here. The message goes back to the message box once that is empty.
+    - text: Couldn't send this message. The connection was lost. It goes back to the message box once that's empty.
     - button "Copy"
     - button "Delete"
   - button "Attach files"

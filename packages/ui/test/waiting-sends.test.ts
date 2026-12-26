@@ -9,7 +9,9 @@ import {
 } from "@clawtrate/core";
 import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BACK } from "../../engine-client/src/client.ts";
 import { BridgeProvider } from "../src/bridge.tsx";
+import { CAME_BACK } from "../src/Composer.tsx";
 import type { KeptSend } from "../src/kept-sends.ts";
 import { useWaitingSends, WaitingSends } from "../src/WaitingSends.tsx";
 import { act, create, setUpRailWorld, textOf } from "./rail-harness.ts";
@@ -44,6 +46,8 @@ const WHY = {
   title: "Couldn't send this message.",
   reason: "The connection was lost. Your message is back here.",
 };
+/** What the row says of it: where the message goes, it says itself. */
+const REASON = "The connection was lost.";
 /** One that is back in the chat `t1` of `engine` and waits there. */
 const waits = (engine: string, more: Partial<KeptSend> = {}) => {
   const send = { id: "send-1", at: 1, emptied: true, text: "Water the beds", handTo: null };
@@ -59,7 +63,7 @@ const file = (id: string, name: string) => {
 async function rows(
   engine: string,
   take: (command: BridgeCommand) => unknown = () => ({ found: "not-sent" }),
-  { box = true } = {},
+  { box = true, connected = true } = {},
 ) {
   const sent: BridgeCommand[] = [];
   const announced: string[] = [];
@@ -78,7 +82,7 @@ async function rows(
   const keys = [`engine:${engine}|t1`];
   const Rows = () =>
     createElement(WaitingSends, {
-      ...{ waiting: useWaitingSends(keys), taskKey: "t1", keys, box, connected: true },
+      ...{ waiting: useWaitingSends(keys), taskKey: "t1", keys, box, connected },
       onAnnounce: (words: string) => void announced.push(words),
     });
   let tree!: ReturnType<typeof create>;
@@ -122,14 +126,7 @@ it("#5864: a message that waits for its box stands in its chat with its bot, its
   for (const _start of ["first", "second"]) {
     const at = await rows(engine);
     expect(at.count()).toBe(1);
-    const shown = [
-      "Water the beds",
-      "Goes to Juniper",
-      "plan.pdf",
-      "beds.png",
-      WHY.title,
-      WHY.reason,
-    ];
+    const shown = ["Water the beds", "Goes to Juniper", "plan.pdf", "beds.png", WHY.title, REASON];
     for (const words of [...shown, "Wasn't kept. Add it again."]) expect(at.has(words)).toBe(true);
     // Nothing goes, and nothing is asked, by itself.
     expect(at.sent).toEqual([]);
@@ -173,10 +170,11 @@ it("#5864: Copy copies the words of one that waits, and it stays", async () => {
 it("#5864: one with a file nothing is left of says so, and each says when it goes back to the box", async () => {
   const engine = engineId();
   const line = "A file from this message is missing.";
-  const goesBack = "The message goes back to the message box once that is empty.";
+  const goesBack = "The message goes back to the message box once that's empty.";
+  const whole = "It goes back to the message box once that's empty.";
   waits(engine, { files: [file("a1", "plan.pdf"), { ...file("a2", "beds.png"), info: null }] });
   const at = await rows(engine);
-  expect([WHY.reason, line, goesBack].map(at.has)).toEqual([true, true, true]);
+  expect([REASON, line, goesBack, whole].map(at.has)).toEqual([true, true, true, false]);
   expect(at.offers()).toEqual(["Copy", "Delete"]);
   await at.close();
   // With no box there, it goes back to none.
@@ -184,10 +182,65 @@ it("#5864: one with a file nothing is left of says so, and each says when it goe
   expect([line, goesBack].map(closed.has)).toEqual([true, false]);
   await closed.close();
   waits(engine);
-  const whole = await rows(engine);
-  expect([line, goesBack].map(whole.has)).toEqual([false, true]);
-  expect(whole.offers()).toEqual(["Copy", "Delete"]);
-  await whole.close();
+  const none = await rows(engine);
+  expect([line, goesBack, whole].map(none.has)).toEqual([false, false, true]);
+  expect(none.offers()).toEqual(["Copy", "Delete"]);
+  await none.close();
+});
+
+it.each([
+  [BACK.lost, REASON],
+  [BACK.newer, "The connection was lost, and there's a newer message in this chat."],
+  [BACK.old, "The connection was gone for more than 10 minutes."],
+  [CAME_BACK["not-sent"].reason, "Clawtrate closed before it went out."],
+  [CAME_BACK.unsure.reason, CAME_BACK.unsure.reason],
+])("#5864: the row says once where the message goes, after %j", async (reason, shown) => {
+  const engine = engineId();
+  waits(engine, { said: { title: WHY.title, reason } });
+  const at = await rows(engine);
+  expect(at.has(`"${shown}"`)).toBe(true);
+  expect(at.has("back here")).toBe(false);
+  await at.close();
+});
+
+const CHECKING = "Clawtrate is checking whether it arrived.";
+const TIMERS = ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] as const;
+it("#5864: one whose engine is slow to say whether it arrived is shown meanwhile, to be copied", async () => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never });
+    const answer = Promise.withResolvers<unknown>();
+    const at = await rows(engine, () => answer.promise, { box: false });
+    const checking = ["This message isn't confirmed yet.", CHECKING];
+    expect(at.count()).toBe(0);
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5_000)));
+    expect(at.count()).toBe(1);
+    expect(checking.map(at.has)).toEqual([true, true]);
+    expect(at.offers()).toEqual(["Copy"]);
+    await act(async () => answer.resolve({ found: "sent" }));
+    expect([at.count(), sendings()]).toEqual([0, []]);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("#5864: with no connection one that isn't confirmed says only that", async () => {
+  vi.useFakeTimers({ toFake: [...TIMERS], shouldAdvanceTime: true });
+  try {
+    const engine = engineId();
+    waits(engine, { said: undefined as never });
+    const gone = () => Promise.reject(new Error("Not connected to the engine."));
+    const at = await rows(engine, gone, { box: false, connected: false });
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)));
+    const shown = ["This message isn't confirmed yet.", CHECKING, "It may have arrived."];
+    expect(shown.map(at.has)).toEqual([true, false, false]);
+    expect(at.offers()).toEqual(["Copy"]);
+    await at.close();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("#5864: Copy includes my comment on a quote that waits, also with no words beside it", async () => {
