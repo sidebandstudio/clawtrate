@@ -115,6 +115,22 @@ describe("#1370 F-640: scales and their ticks", () => {
     expect(valueWords(null)).toBe("No value");
   });
 
+  it("#1584: month and year marks stay in the first century of the ISO calendar", () => {
+    const months = dateTicks(Date.parse("0099-10-01"), Date.parse("0100-03-01"));
+    expect(months.ticks).toEqual([
+      { at: Date.parse("0099-11-01"), words: "Nov 99" },
+      { at: Date.parse("0100-01-01"), words: "Jan 100" },
+      { at: Date.parse("0100-03-01"), words: "Mar 100" },
+    ]);
+    const years = dateTicks(Date.parse("0000-01-01"), Date.parse("0099-01-01"));
+    expect(years.ticks.map(({ at }) => new Date(at).getUTCFullYear())).toEqual([0, 20, 40, 60, 80]);
+  });
+
+  it("#1584: the chart accepts leap day in year zero and rejects it in year one", () => {
+    expect(dateOf("0000-02-29")).toBe(Date.parse("0000-02-29"));
+    expect(dateOf("0001-02-29")).toBeNull();
+  });
+
   it("F-640: dates have ticks at whole days, months or years as the span asks", () => {
     const days = dateTicks(Date.UTC(2026, 4, 14), Date.UTC(2026, 4, 21));
     expect(days.ticks[0]!.words).toBe("14 May");

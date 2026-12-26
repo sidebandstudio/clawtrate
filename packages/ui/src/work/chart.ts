@@ -69,12 +69,17 @@ export function numberOf(cell: string): number | null {
   return Number.isFinite(value) ? value : null;
 }
 
+/** Midnight UTC without Date.UTC's adjustment of years 0 to 99 into the 1900s. */
+function utcDay(year: number, month = 0, day = 1): number {
+  return new Date(0).setUTCFullYear(year, month, day);
+}
+
 /** A cell's date as milliseconds since 1970 (UTC), or null: a day that isn't in the calendar is none. */
 export function dateOf(cell: string): number | null {
   const text = cell.trim();
   if (!ISO_DATE.test(text)) return null;
   const [year, month, day] = text.slice(0, 10).split("-").map(Number) as [number, number, number];
-  const real = new Date(Date.UTC(year, month - 1, day));
+  const real = new Date(utcDay(year, month - 1, day));
   if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== day) return null;
   const clock = /[T ](\d{2}):(\d{2})(?::(\d{2}))?/.exec(text);
   if (clock && (Number(clock[1]) > 23 || Number(clock[2]) > 59 || Number(clock[3] ?? 0) > 59))
@@ -379,7 +384,7 @@ export function dateTicks(
     for (;;) {
       year += Math.floor(month / 12);
       month %= 12;
-      const at = Date.UTC(year, month, 1);
+      const at = utcDay(year, month);
       if (at > max) break;
       ticks.push({ at, words: `${MONTHS[month]} ${year}` });
       month += every;
@@ -388,7 +393,7 @@ export function dateTicks(
     const years = span / (365 * DAY);
     const every = [1, 2, 5, 10, 20, 50, 100].find((each) => years / each <= count) ?? 100;
     let year = Math.ceil(new Date(min).getUTCFullYear() / every) * every;
-    for (let at = Date.UTC(year, 0, 1); at <= max; at = Date.UTC((year += every), 0, 1))
+    for (let at = utcDay(year); at <= max; at = utcDay((year += every)))
       if (at >= min) ticks.push({ at, words: String(year) });
   }
   return { min, max, ticks };

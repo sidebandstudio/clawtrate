@@ -6,7 +6,15 @@ import type { BridgeCommand, ClawtrateBridge } from "../packages/core/src/index.
 import { test, type Page } from "@playwright/test";
 import { pickFrom } from "../e2e/pick-from.ts";
 import { TRAIL_LOG } from "../apps/desktop/src/fixture/bot-tables.ts";
-import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
+import {
+  contextFor,
+  expect,
+  openFixture,
+  OTTO_DISK,
+  pictureOnly,
+  settle,
+  SIZES,
+} from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
 const PHONE = SIZES.find((size) => size.phone)!;
@@ -119,6 +127,23 @@ for (const size of [WIDE, PHONE]) {
       await page.mouse.move(0, 0);
       await settle(page);
       await expect(page).toHaveScreenshot(`chart-line-dark-${size.name}.png`);
+    });
+
+    test("#1584: year marks on a line chart include years 0 to 99", async ({ page }) => {
+      const text = "date,count\n0000-01-01,8\n0040-01-01,16\n0099-01-01,12\n";
+      await chartOf(page, "artifact-table", "trail-log.csv", "table", "dark", text);
+      await expect(box(page).locator("path.chart-line")).toHaveCount(1);
+      await page.mouse.move(0, 0);
+      await settle(page);
+      // The SVG is hidden from the text record, which reads the table instead.
+      await pictureOnly(page).toHaveScreenshot(`chart-early-years-dark-${size.name}.png`);
+      await expect(box(page).locator(".chart-svg > text.chart-tick")).toHaveText([
+        "0",
+        "20",
+        "40",
+        "60",
+        "80",
+      ]);
     });
 
     test("#1584: a line with more rows than fit explains which end of the axis it draws", async ({
