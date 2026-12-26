@@ -12,9 +12,17 @@ type Cancelled = {
   key: string;
   deviceId: string;
   token: string;
-  /** A setup code's address or the LAN listener. Absent for SSH and the local engine. */
+  /** A setup code's address or the LAN listener. Absent for SSH and codes made without a host. */
   via?: string;
 };
+type Saved = { engineId?: string; device: { id: string; token: string } };
+const kept = (list: Saved[], entry: Cancelled) =>
+  list.some(
+    ({ device, engineId }) =>
+      device.token !== "" &&
+      device.id === entry.deviceId &&
+      (engineId === undefined || engineId === entry.engineId),
+  );
 const MAX_PENDING = 100;
 export type RemovalSlot = {
   remember(entry: Cancelled): void;
@@ -85,6 +93,7 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   // so even a failed removal and failed write together can never displace an older one.
   const held = new Map<string, { computer: string; entry?: Cancelled }>();
   const writes = new Map<string, Promise<void>>();
+  let protectedList: (() => Promise<Saved[] | null>) | undefined;
   const prefix = (engineId: string) => `${basename(path)}.cancelled-${hash(engineId)}-`;
   const file = ({ engineId, deviceId }: Cancelled) => prefix(engineId) + hash(deviceId);
   const at = (name: string) => join(dirname(path), name);
@@ -124,6 +133,13 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
   };
 
   return {
+    /** A saved device wins over a stale pending removal. Null means the list is locked. */
+    protect(read: () => Promise<Saved[] | null>) {
+      protectedList = read;
+    },
+    saved(list: Saved[]) {
+      for (const { entry } of held.values()) if (entry && kept(list, entry)) forget(entry);
+    },
     get full() {
       return held.size >= MAX_PENDING;
     },
@@ -167,11 +183,11 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
 
     async retry(
       engineId: string,
-      dial: Dial,
+      dial: (key: string, via?: string) => EngineSocket,
       waitMs: number,
       signal: AbortSignal,
       key?: string,
-      via?: string,
+      routes: readonly (string | undefined)[] = [undefined],
     ) {
       const start = prefix(engineId);
       const names = new Set([...held.keys()].filter((name) => name.startsWith(start)));
@@ -206,8 +222,14 @@ export function cancelledDevices(path: string, box: SecretBox | null) {
               continue;
           }
           // A different listener can refuse a live session as an unknown credential.
-          if (entry.via !== via || (key !== undefined && entry.key !== key)) continue;
-          if (await revokeCancelled(entry, dial, waitMs, signal, true)) {
+          const { via } = entry;
+          if (!routes.includes(via) || (key !== undefined && entry.key !== key)) continue;
+          const list = await protectedList?.();
+          if (list === null) return;
+          if (
+            (list && kept(list, entry)) ||
+            (await revokeCancelled(entry, (key) => dial(key, via), waitMs, signal, true))
+          ) {
             if (name === final) await forget(entry);
             else await rm(at(name), { force: true });
           }

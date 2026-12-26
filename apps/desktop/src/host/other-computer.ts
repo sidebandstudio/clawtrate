@@ -136,9 +136,10 @@ export interface ComputerStore {
   load(): Promise<Computers | null>;
   /**
    * Whether it is kept as this store keeps anything: false when a store that keeps a file couldn't
-   * write it now. A store with no secure storage keeps nothing past the run, so it says true.
+   * write it now. With requireSave, a failed write leaves the in-memory list alone too.
+   * A store with no secure storage keeps nothing past the run, so it says true.
    */
-  save(kept: Computers | null): Promise<boolean>;
+  save(kept: Computers | null, requireSave?: boolean): Promise<boolean>;
 }
 
 const isLanWays = (value: unknown): value is LanWays => {
@@ -260,7 +261,11 @@ export function sealedListStore<T extends { current: boolean }>(
     marks: (kept: T) => string[];
     fields?: (kept: T) => T;
   },
-): { load(): Promise<Listed<T> | null>; save(kept: Listed<T> | null): Promise<boolean> } {
+): {
+  load(): Promise<Listed<T> | null>;
+  save(kept: Listed<T> | null, requireSave?: boolean): Promise<boolean>;
+  beforeRemoval(): Promise<T[] | null>;
+} {
   let held: Listed<T> | null = null;
   let writes: Promise<void> = Promise.resolve();
   // Bound: the entries the file held that couldn't be used, read once at load.
@@ -379,15 +384,27 @@ export function sealedListStore<T extends { current: boolean }>(
       }
       const [one, ...others] = [...(read?.kept ?? []), ...restored];
       if (one === undefined) return null;
-      return { ...one, ...(others.length === 0 ? {} : { others }) } as Listed<T>;
+      const found = { ...one, ...(others.length === 0 ? {} : { others }) } as Listed<T>;
+      if (first) held = found;
+      return found;
+    },
+    // The background engine retries at startup, before the app has opened the list.
+    async beforeRemoval() {
+      await writes;
+      if (!loaded) await this.load();
+      if (unopened || skipped) {
+        const read = (await sealed()) && (await unsealFile());
+        return read ? [...listOf(held), ...read.kept, ...restored] : null;
+      }
+      return [...listOf(held), ...carried];
     },
     // One write at a time, in the order asked: a later one is never overtaken by an earlier.
-    save(kept) {
-      held = kept;
+    save(kept, requireSave = false) {
       const here = listOf(kept);
       const mine = here.flatMap(marks);
       /** Kept only while the app runs: the host lists them all the same, so they are saved here. */
       const forTheRun = () => {
+        if (requireSave) return false;
         for (const mark of mine) saves.add(mark);
         return false;
       };
@@ -452,7 +469,11 @@ export function sealedListStore<T extends { current: boolean }>(
           await rm(path, { force: true }).catch(() => {});
         return true;
       };
-      const written = writes.then(write);
+      const written = writes.then(async () => {
+        const saved = await write();
+        if (saved || !requireSave) held = kept;
+        return saved;
+      });
       writes = written.then(
         () => {},
         () => {},
@@ -471,8 +492,8 @@ export const sealedComputerStore = (
   path: string,
   box: SecretBox | null,
   cancelled = cancelledDevices(path, box),
-): ComputerStore => ({
-  ...sealedListStore<KeptComputer>(path, box, {
+): ComputerStore => {
+  const store = sealedListStore<KeptComputer>(path, box, {
     usable: isKept,
     marks: (kept) => [
       `id ${idOf(kept)}`,
@@ -481,9 +502,18 @@ export const sealedComputerStore = (
         ? []
         : [`engine ${JSON.stringify([kept.host, kept.engineId])}`]),
     ],
-  }),
-  cancelled,
-});
+  });
+  cancelled.protect(() => store.beforeRemoval());
+  return {
+    load: store.load,
+    async save(kept, requireSave) {
+      const saved = await store.save(kept, requireSave);
+      if (saved || !requireSave) cancelled.saved(listOf(kept));
+      return saved;
+    },
+    cancelled,
+  };
+};
 
 /** The name this device gives the other engine: the computer's own, else the app's. */
 export function deviceNameOf(hostname: string): string {
@@ -570,6 +600,8 @@ export type OtherComputerOptions = {
     shown(): BackgroundEngine | undefined;
     readonly engineId: string | null;
     follow(told: () => void): void;
+    /** The background engine made this code for the app itself, without tying it to a port. */
+    madeForHere?(code: string): boolean;
     /** Joins it by a link it made, for an app that runs on it (`ThisMac.enter`). */
     enter?(link: EngineLink, waits: Waits, isPast: () => boolean): Promise<OtherComputerAnswer>;
   };
@@ -928,7 +960,7 @@ export function retryCodeRemovals(
         waitMs,
         signal,
         lan?.pin ?? key,
-        lan ? "lan" : engineUrl(host),
+        [lan ? "lan" : engineUrl(host)],
       ),
     quit,
   );
@@ -942,7 +974,7 @@ export function retryCodeRemovals(
 export async function pairByCode(options: {
   removals: ReturnType<typeof cancelledDevices>;
   key: string | undefined;
-  via?: string;
+  via: string | undefined;
   open: Dial;
   deviceName: string;
   joinWaitMs: number;
@@ -965,7 +997,8 @@ export async function pairByCode(options: {
   const { open, deviceName, joinWaitMs, url, code, name, expired, here, quit } = options;
   const { removals, revokeWaitMs, key, via } = options;
   if (removals.full) {
-    const engineId = key && removals.heldFor(key, via);
+    // This Mac already tried its removals when it looked up the engine, before join or list.
+    const engineId = here !== true && via !== undefined && key && removals.heldFor(key, via);
     if (engineId) {
       await withinRemovalWait(
         revokeWaitMs,
@@ -976,7 +1009,7 @@ export async function pairByCode(options: {
             revokeWaitMs,
             signal,
             key,
-            via,
+            [via],
           ),
         quit,
       );
@@ -1756,7 +1789,7 @@ export async function withOtherComputer(
     const paired = await pairByCode({
       removals,
       key,
-      via: pin ? "lan" : url,
+      via: pin ? "lan" : link.loopback && background?.madeForHere?.(code) ? undefined : url,
       open: (address, kept, required = key) =>
         pin === undefined
           ? open(address, kept, required, (what) => (found = what))

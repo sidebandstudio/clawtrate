@@ -260,6 +260,40 @@ describe("bots on another computer", () => {
     expect(await other.devices()).toHaveLength(1);
   });
 
+  it("#6058: saving the same device releases its pending removal and keeps other engines pending", async () => {
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), null);
+    const queue = store.cancelled!;
+    const device = { id: "desk", token: "stand-in" };
+    for (const engineId of ["study", "office"]) {
+      const slot = queue.reserve(engineId);
+      if ("waiting" in slot) throw new Error("Full too soon");
+      slot.remember({ engineId, key: engineId, deviceId: device.id, token: device.token });
+    }
+    await store.save({
+      engineId: "study",
+      device,
+      host: "study.example.com",
+      name: null,
+      current: false,
+    });
+    expect(queue.heldFor("study")).toBeNull();
+    expect(queue.heldFor("office")).toBe("office");
+  });
+
+  it("#6058: a refused setup code returns the last place for the next join", async () => {
+    const other = await otherComputer();
+    const store = sealedComputerStore(join(tempDir("kept-"), "other"), null);
+    const queue = store.cancelled!;
+    for (let i = 0; i < 99; i++) queue.reserve("Study");
+    const { runtime } = await app(await thisMac(), store);
+    expect(await runtime.connect(engineLink(other.host, "ABCDEFGHIJKLMNOPQRST"))).toMatchObject({
+      kind: "used",
+    });
+    expect(queue.full).toBe(false);
+    expect(await runtime.connect(await other.link())).toEqual({ kind: "connected" });
+    expect(queue.full).toBe(false);
+  });
+
   it("#6058: a full queue tries saving again after the removal times out", async () => {
     const local = await thisMac();
     const other = await otherComputer();
