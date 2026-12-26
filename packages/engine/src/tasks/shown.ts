@@ -11,3 +11,11 @@ export const ANYONES = "COALESCE(json_extract(line_json, '$.kind'), '') <> 'bot-
 export const LAST_SHOWN = `(SELECT ordinal FROM messages WHERE task_id = tasks.id
            AND ${ANYONES}
            ORDER BY ordinal DESC LIMIT 1)`;
+
+/**
+ * The place of the last thing said in a task, as SQL on the row `tasks`: by the person, its bot or
+ * another bot, never a line of Clawtrate's own. A routine's missed run is the one line that counts.
+ */
+export const LAST_SAID = `(SELECT ordinal FROM messages WHERE task_id = tasks.id
+           AND (role <> 'system' OR check_in_id IS NOT NULL)
+           ORDER BY ordinal DESC LIMIT 1)`;

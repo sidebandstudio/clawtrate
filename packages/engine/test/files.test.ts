@@ -1290,6 +1290,13 @@ describe("a file the task holds, sent again by its id", () => {
     return { record, commit, taskId, other, put, send, sent, reason, sql };
   }
 
+  it("#5843: a message of files alone stays its chat's preview under a line of Clawtrate's own", () => {
+    const { record, commit, taskId, put } = held();
+    commit("message.send", { taskId, files: [put("plan.txt"), put("map.txt")] });
+    commit("turn.line", { taskId, text: "Continued on Codex with the conversation so far." });
+    expect(record.shell().tasks.find(({ id }) => id === taskId)?.preview).toBe("plan.txt, map.txt");
+  });
+
   it("refuses every file but one a person's own client-sent message of the task carries, with one sentence", () => {
     const { commit, taskId, other, put, send, sent, reason, sql } = held();
     const ofOther = put("other.txt", 10, other);

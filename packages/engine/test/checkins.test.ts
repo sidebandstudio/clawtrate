@@ -478,6 +478,22 @@ describe("check-ins", () => {
     );
   });
 
+  it("#5843: a missed run stays its chat's preview under a line of Clawtrate's own, until someone says something", () => {
+    const { e, row, id } = firstMiss(recordPath());
+    const { taskId, text } = row;
+    const listed = () => e.record.shell().tasks.find((task) => task.id === taskId);
+    e.command("turn.line", { taskId, text: "Continued on Codex with the conversation so far." });
+    expect(listed()).toMatchObject({
+      preview: text,
+      previewPlain: true,
+      missedRun: { ...row.missedRun, routineId: id },
+    });
+    e.command("message.send", { taskId, text: "Do it now" });
+    expect(listed()?.preview).toBe("Do it now");
+    expect(listed()).not.toHaveProperty("missedRun");
+    expect(listed()).not.toHaveProperty("previewPlain");
+  });
+
   it("#3612: a reply cannot quote the fallback text of a missed routine", () => {
     const { e, row } = firstMiss(recordPath());
     const result = e.command("message.send", {
