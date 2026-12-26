@@ -371,7 +371,7 @@ export function useConnectionsSection({
       if (first !== undefined) setBotId(first);
     } else if (botId !== GONE) {
       if (bot) return;
-      goneSaid.current = false;
+      goneSaid.current = !permits;
       setBotId(GONE);
     } else if (permits && !goneSaid.current) {
       goneSaid.current = true;
