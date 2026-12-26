@@ -40,7 +40,7 @@ import { folderOf, shownFolder, taskFileKey, uncheckedSentence } from "./files-f
 import { choose, type FileRequest, type StepRef } from "./links.tsx";
 import { artifactBelongs, type ArtifactRequest } from "./artifact-request.ts";
 import { ArtifactReader } from "./ArtifactReader.tsx";
-import { Reader, type View } from "./Reader.tsx";
+import { Reader } from "./Reader.tsx";
 import {
   handedFiles,
   opens,
@@ -105,8 +105,7 @@ export type Level =
       /** On the engine, the other computer it was changed on (`TaskFile.worksOn`). */
       worksOn?: string;
       size: number | null;
-      view: View | null;
-      step: StepRef | null;
+      open: FileRequest | null;
       from: string | null;
     }
   | { kind: "artifact"; request: ArtifactRequest; from: string | null };
@@ -276,7 +275,10 @@ export function FilesTab({
   useEffect(() => {
     // A handed-over file is never part of the remembered place: it belongs to one gateway.
     rememberPlace(taskKey, {
-      stack: stack.filter((each) => each.kind !== "artifact"),
+      // A step chooses the view only for that press. A restored reader uses its saved place.
+      stack: stack
+        .filter((each) => each.kind !== "artifact")
+        .map((each) => (each.kind === "file" && each.open ? { ...each, open: null } : each)),
       scroll: scrolls.current,
     });
     onPathChange(
@@ -334,8 +336,7 @@ export function FilesTab({
           ? { name: request.path.split("/").pop()!, folder: folderOf(request.path) }
           : {}),
         size: null,
-        view: request.view,
-        step: request.step,
+        open: request,
         from: `task:${request.path}`,
       },
     ]);
@@ -627,8 +628,7 @@ export function FilesTab({
                     }
                   : {}),
                 size: file.size,
-                view: null,
-                step: null,
+                open: null,
                 from: null,
               },
               taskFileKey(file),
@@ -673,8 +673,7 @@ export function FilesTab({
                     path: entry.path,
                     ...(connection.engine ? { name: entry.name, folder: level.shown ?? "" } : {}),
                     size: entry.size,
-                    view: null,
-                    step: null,
+                    open: null,
                     from: null,
                   },
                   `folder:${entry.path}`,
@@ -684,8 +683,9 @@ export function FilesTab({
       )}
       {level.kind === "file" && (
         <Reader
-          key={`${levelKey(level)}:${request?.nonce ?? 0}`}
+          key={`${levelKey(level)}:${level.open?.nonce ?? 0}`}
           bridge={bridge}
+          visible={visible}
           source={
             level.source === "task"
               ? {
@@ -714,8 +714,8 @@ export function FilesTab({
           }
           list={level.source === "task" ? files.list : null}
           now={now}
-          initialView={level.view}
-          focusStep={level.step}
+          initialView={level.open?.view ?? null}
+          focusStep={level.open?.step ?? null}
           backLabel={backLabel(stack)}
           onBack={back}
           onShowInChat={onShowInChat && ((step) => onShowInChat(step, { path: level.path }))}
