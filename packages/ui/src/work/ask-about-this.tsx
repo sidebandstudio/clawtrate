@@ -147,6 +147,22 @@ export function inSight(
   return false;
 }
 
+/** A range across pages includes whole page and canvas boxes, even on a blank page. */
+function pdfTextInSight(viewer: Element, range: Range, sight: DOMRect): boolean {
+  const part = document.createRange();
+  for (const layer of viewer.querySelectorAll(".pdf-text:not(:empty)")) {
+    if (!range.intersectsNode(layer) || !inSight([layer.getBoundingClientRect()], sight)) continue;
+    const text = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+    for (let node = text.nextNode(); node; node = text.nextNode()) {
+      if (!range.intersectsNode(node)) continue;
+      part.setStart(node, node === range.startContainer ? range.startOffset : 0);
+      part.setEnd(node, node === range.endContainer ? range.endOffset : node.textContent!.length);
+      if (!part.collapsed && inSight(part.getClientRects(), sight)) return true;
+    }
+  }
+  return false;
+}
+
 /**
  * The action for a selection in `bodyRef`'s reader: the button by the selection, or the sentence
  * that says one message holds no more, to be drawn right after the reader's body (so Tab reaches
@@ -240,7 +256,10 @@ export function useAskAboutThis({
       top: at - frame.top,
       left: Math.max(left + 8, Math.min(box.left, right - 160)) - frame.left,
       // Out of the viewer's sight: none of its text above, below or, zoomed in, beside it.
-      hidden: !inSight(range.getClientRects(), { top, bottom, left, right }),
+      hidden:
+        viewer && sight
+          ? !pdfTextInSight(viewer, range, sight)
+          : !inSight(range.getClientRects(), { top, bottom, left, right }),
     });
   }, [writes, bodyRef, title]);
 
@@ -256,6 +275,18 @@ export function useAskAboutThis({
       window.removeEventListener("resize", read);
     };
   }, [read]);
+
+  // After a jump, the scroll event can arrive before the selected page draws its text.
+  const hidden = found?.hidden;
+  useEffect(() => {
+    if (!hidden) return;
+    const pages = bodyRef.current?.querySelector(".pdf-pages");
+    if (!pages) return;
+    const observer = new MutationObserver(read);
+    observer.observe(pages, { childList: true, subtree: true });
+    read();
+    return () => observer.disconnect();
+  }, [hidden, bodyRef, read]);
 
   // A connection that stops being able to send takes the action away at once.
   const shown = writes ? found : null;
