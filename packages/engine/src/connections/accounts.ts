@@ -277,7 +277,7 @@ export function googleAccounts(record: EngineRecord, options?: GoogleOptions) {
         if (account(id).state !== "connected") return;
         const value = await store!.get(id);
         const now = account(id);
-        if (value?.clientId === clientId || now.state !== "connected") return;
+        if (!value || value.clientId === clientId || now.state !== "connected") return;
         report(now, { ...now, state: "needs-reconnect" });
       }).catch(() => {});
     }
