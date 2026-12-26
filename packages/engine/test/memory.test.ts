@@ -1,3 +1,4 @@
+import type * as nodeFs from "node:fs";
 import {
   existsSync,
   mkdirSync,
@@ -41,7 +42,7 @@ import { recordPath, testRecord } from "./helpers.ts";
 /** A program holding a notes file open can keep the system from removing it. */
 const held = vi.hoisted(() => ({ path: undefined as string | undefined }));
 vi.mock("node:fs", async (actual) => {
-  const fs = await actual<typeof import("node:fs")>();
+  const fs = await actual<typeof nodeFs>();
   return {
     ...fs,
     rmSync: (...args: Parameters<typeof fs.rmSync>) => {
