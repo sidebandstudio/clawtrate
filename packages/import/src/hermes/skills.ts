@@ -10,7 +10,6 @@ import {
   isDir,
   isFile,
   readText,
-  rootFolder,
   skipUnlessMissing,
   unchanged,
   type SeenFolder,
@@ -43,6 +42,7 @@ const EXCLUDED = new Set([
 
 export function readHermesSkills(
   profile: string,
+  above: readonly SeenFolder[],
   settings: SkillSettings,
   skipped: Skipped[],
 ): OpenClawSkill[] {
@@ -107,6 +107,6 @@ export function readHermesSkills(
       ...(settings.disabled.has(name) ? { disabled: true } : {}),
     });
   };
-  walk(top.path, andFolder(rootFolder(profile), top.path));
+  walk(top.path, andFolder(above, top.path));
   return skills;
 }

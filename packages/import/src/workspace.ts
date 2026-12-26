@@ -9,9 +9,9 @@ import {
   findInside,
   goneReason,
   isFile,
-  rootFolder,
   type SeenFolder,
 } from "./files.ts";
+import type { Allowed } from "./roots.ts";
 import type { OpenClawFile, OpenClawPicture, Skipped } from "./types.ts";
 
 const ROOT_FILES = new Set(["AGENTS.md", "SOUL.md", "USER.md", "IDENTITY.md", "MEMORY.md"]);
@@ -23,13 +23,11 @@ const SKILL_FOLDERS = new Set(["skills", ".agents"]);
  * workspace outside the home, what is left is only counted: those files are not OpenClaw's.
  */
 export function readWorkspaceFiles(
-  workspace: string,
+  { path: workspace, outside, folders }: Allowed,
   into: Skipped[],
-  outside: boolean,
 ): OpenClawFile[] {
   const files: OpenClawFile[] = [];
   const skipped: Skipped[] = outside ? [] : into;
-  const folders = rootFolder(workspace);
   const found = entriesOf(folders);
   if (found === undefined) skipped.push(gone("folder", workspace, WHY.changed));
   for (const entry of found ?? []) {

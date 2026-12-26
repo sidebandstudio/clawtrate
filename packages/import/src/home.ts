@@ -8,7 +8,14 @@ import { withDatabase, type GaveUp } from "./database.ts";
 import { readFileChats } from "./file-chats.ts";
 import { WHY, entries, findInside, isDir, readText } from "./files.ts";
 import { parseIdentity } from "./identity.ts";
-import { builtRoot, checkRoot, homePolicy, type HomePolicy, type Root } from "./roots.ts";
+import {
+  builtRoot,
+  checkRoot,
+  homePolicy,
+  type Allowed,
+  type HomePolicy,
+  type Root,
+} from "./roots.ts";
 import { readSchedules } from "./schedules.ts";
 import { readSkills } from "./skills.ts";
 import type {
@@ -305,12 +312,14 @@ function readBot(
   context: Context,
   id: string,
   entry: AgentEntry,
-  workspace: { path: string; outside: boolean } | undefined,
+  workspace: Allowed | undefined,
 ): OpenClawBot {
   const { dir } = context;
   // This bot's own: tagged with it below, for the summary.
   const skipped: Skipped[] = [];
-  const identityText = workspace && readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES);
+  const identityText =
+    workspace &&
+    readText(workspace.path, "IDENTITY.md", MAX_IDENTITY_BYTES, workspace.folders);
   const file = identityText ? parseIdentity(identityText) : {};
   const configured = entry.identity;
   const emoji = configured.emoji ?? file.emoji;
@@ -331,19 +340,17 @@ function readBot(
     [
       ...(workspace
         ? [
-            { from: "workspace" as const, root: workspace.path, rel: "skills" },
-            { from: "project" as const, root: workspace.path, rel: ".agents/skills" },
+            { from: "workspace" as const, root: workspace, rel: "skills" },
+            { from: "project" as const, root: workspace, rel: ".agents/skills" },
           ]
         : []),
-      ...("path" in agentDir
-        ? [{ from: "agent" as const, root: agentDir.path, rel: "skills" }]
-        : []),
-      { from: "home", root: dir, rel: "skills" },
+      ...("path" in agentDir ? [{ from: "agent" as const, root: agentDir, rel: "skills" }] : []),
+      { from: "home", root: { path: dir, folders: context.policy.folders }, rel: "skills" },
     ],
     skipped,
   );
   const owner = { home: context.homeId, agent: id };
-  const files = workspace ? readWorkspaceFiles(workspace.path, skipped, workspace.outside) : [];
+  const files = workspace ? readWorkspaceFiles(workspace, skipped) : [];
   // Chat keys and window ids in the database: a file chat among them is not read twice.
   const ids = { keys: new Set<string>(), windows: new Set<string>() };
   // A bot whose settings move its agent folder keeps its database there (`<agentDir>/
@@ -387,7 +394,7 @@ function readBot(
   };
 }
 
-type Placed = { path: string; outside: boolean } | { why: string; where: string };
+type Placed = Allowed | { why: string; where: string };
 
 /** OpenClaw's order: the entry's own; the default bot's shared one; else one per bot beside it. */
 function workspaceOf(

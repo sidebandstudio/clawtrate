@@ -7,19 +7,23 @@ import {
   isDir,
   isFile,
   readText,
-  rootFolder,
   skipUnlessMissing,
   unchanged,
   type SeenFolder,
 } from "./files.ts";
+import type { Allowed } from "./roots.ts";
 import type { OpenClawSkill, OpenClawSkillSource, Skipped } from "./types.ts";
 
 /** A place skills are kept: the folder `rel` inside `root`. Earlier places win a name. */
-export type SkillPlace = { from: OpenClawSkillSource; root: string; rel: string };
+export type SkillPlace = {
+  from: OpenClawSkillSource;
+  root: Pick<Allowed, "path" | "folders">;
+  rel: string;
+};
 
 const MAX_SKILL_BYTES = 1024 * 1024;
 
-/** Another skill or folder of skills is in its place by now, or its `SKILL.md` is another file. */
+/** One that is another by now, or that comes behind such a one: the next import looks again. */
 export const changedSkill = (what: string, where: string): Skipped => ({
   what,
   where,
@@ -33,20 +37,23 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
   const skills: OpenClawSkill[] = [];
   // Skills that changed as they were read: one of a later place doesn't come over instead.
   const changed = new Set<string>();
-  for (const place of places) {
-    const folder = findInside(place.root, place.rel);
+  // A whole place did: whether it has a skill of the same name can't be told until the next import.
+  let lost = false;
+  for (const { from, root, rel } of places) {
+    const folder = findInside(root.path, rel);
     if (!isDir(folder)) {
-      skipUnlessMissing(skipped, "skills", join(place.root, place.rel), folder);
+      skipUnlessMissing(skipped, "skills", join(root.path, rel), folder);
       continue;
     }
     // Each folder on the way to the skills, the place's own root first.
-    let folders: readonly SeenFolder[] | undefined = rootFolder(place.root);
-    const steps = relative(place.root, folder.path).split(sep);
+    let folders: readonly SeenFolder[] | undefined = root.folders;
+    const steps = relative(root.path, folder.path).split(sep);
     for (const at of steps.keys())
-      folders = folders && andFolder(folders, join(place.root, ...steps.slice(0, at + 1)));
+      folders = folders && andFolder(folders, join(root.path, ...steps.slice(0, at + 1)));
     const found = folders && entriesOf(folders);
     if (folders === undefined || found === undefined) {
       skipped.push(changedSkill("skills", folder.path));
+      lost = true;
       continue;
     }
     for (const entry of found) {
@@ -72,6 +79,10 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
         skipped.push({ what: "skill", where: dir, why: "no SKILL.md" });
         continue;
       }
+      if (lost) {
+        skipped.push(changedSkill("skill", dir));
+        continue;
+      }
       const front = frontMatter(body);
       const name = front.name ?? entry.name;
       if (changed.has(name) || skills.some((each) => each.name === name)) {
@@ -82,7 +93,7 @@ export function readSkills(places: SkillPlace[], skipped: Skipped[]): OpenClawSk
         name,
         dir,
         id: own.at(-1)!.id,
-        from: place.from,
+        from,
         ...(front.description === undefined ? {} : { description: front.description }),
       });
     }

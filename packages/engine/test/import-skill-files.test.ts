@@ -21,11 +21,11 @@ import { databaseOf, keyBlock, madeUp, zipOf } from "./key-files-made-up.ts";
 import { owner, SECRET } from "./socket.ts";
 
 // What another program does to the home while it is copied: once the home was read, and just
-// before and just after the import opens the file at `path`; `first` is that open as the home itself
-// is read.
+// before and just after the import opens the file at `path`; `first` is the same for the open as the
+// home itself is read.
 const during = vi.hoisted(() => ({
   read: undefined as (() => void) | undefined,
-  first: undefined as { path: string; act: () => void } | undefined,
+  first: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
   open: undefined as { path: string; when: "before" | "after"; act: () => void } | undefined,
 }));
 // Every file the import opened.
@@ -37,8 +37,10 @@ vi.mock("node:fs", async (importOriginal) => {
     openSync(...args: Parameters<typeof original.openSync>) {
       const step = during.first?.path === args[0] ? during.first : undefined;
       if (step) during.first = undefined;
-      step?.act();
-      return original.openSync(...args);
+      if (step?.when === "before") step.act();
+      const fd = original.openSync(...args);
+      if (step?.when === "after") step.act();
+      return fd;
     },
   };
 });
@@ -432,24 +434,18 @@ describe("a skill's folder is checked again as it is copied", () => {
 });
 
 describe("what is replaced while the home is first read", () => {
-  it("#2112: a bot's file is named, and the next import brings what is there", async () => {
+  it("#2112: a bot's file saved again is named, and the next import brings it", async () => {
     const e = await withBrew();
     const soul = join(e.made.mainWorkspace, "SOUL.md");
     const act = () => {
-      renameSync(soul, `${soul}-before`);
-      symlinkSync(`${soul}-before`, soul);
-      renameSync(soul, `${soul}-link`);
-      write(soul, "# Another\n");
-      renameSync(dirname(soul), `${dirname(soul)}-before`);
-      mkdirSync(dirname(soul));
+      write(`${soul}.new`, "# Another\n");
+      renameSync(`${soul}.new`, soul);
     };
-    const row = await e.bringOver({ first: { path: soul, act } });
+    const row = await e.bringOver({ first: { path: soul, when: "after", act } });
     expect(row.bots[0]?.items).toContainEqual({
       code: "filesChanged",
       where: join("workspace", "SOUL.md"),
     });
-    renameSync(dirname(soul), `${dirname(soul)}-other`);
-    renameSync(`${dirname(soul)}-before`, dirname(soul));
     const next = await e.bringOver();
     const own = join(e.home, "bots", String(next.bots[0]?.botId), "SOUL.md");
     expect(readFileSync(own, "utf8")).toBe("# Another\n");
@@ -458,7 +454,9 @@ describe("what is replaced while the home is first read", () => {
   it("#2112: a skill is named, none of the same name takes its place, and the next import brings it", async () => {
     const e = await withBrew({ "notes.md": "Grind.\n" });
     const act = () => replaceFolder(e.brew, { "SKILL.md": `# ${DECOY}\n` });
-    const row = await e.bringOver({ first: { path: join(e.brew, "SKILL.md"), act } });
+    const row = await e.bringOver({
+      first: { path: join(e.brew, "SKILL.md"), when: "before", act },
+    });
     expect(left(row)).toEqual(["skillsUnreadable workspace/skills/brew"]);
     expect(readdirSync(e.skills(row)).sort()).toEqual(["notes", "weather"]);
     renameSync(e.brew, join(e.made.root, "other"));

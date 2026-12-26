@@ -98,6 +98,31 @@ describe.runIf(process.platform === "win32")("what the import copies on a Window
     expect(await readSource(file.path, MAX, file.id)).toBe("changed");
   });
 
+  it("#2112: a skill's file is not read through a junction in the place of the folder all skills are in", async () => {
+    const { workspace, seen, elsewhere } = madeUpHome();
+    const notes = skillFiles(seen, never)[1]!;
+    const other = join(elsewhere, "brew", "docs");
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "notes.md"), "Not this one.\n");
+    beforeOpen.act = () => replaceWithJunction(join(workspace, "skills"), elsewhere);
+    expect(await readSource(notes.path, MAX, notes.id, notes.folders)).toBe("changed");
+    expect(() => skillFiles(seen, never)).toThrow("changed while it was listed");
+  });
+
+  // Such a link needs a right to make, which CI's Windows machine has.
+  it("#2112: a link put in a file's place just before its open is not followed", async () => {
+    const { seen, elsewhere, bot } = madeUpHome();
+    const notes = skillFiles(seen, never)[1]!;
+    const garden = bot.files.find((each) => each.path.endsWith("garden.md"))!;
+    for (const { path, id } of [notes, garden]) {
+      beforeOpen.act = () => {
+        renameSync(path, `${path}-before`);
+        symlinkSync(join(elsewhere, "notes.md"), path, "file");
+      };
+      expect(await readSource(path, MAX, id)).toBe("not-plain");
+    }
+  });
+
   it("#2112: another file in a listed file's place, or one with a second name, is not read", async () => {
     const { workspace, bot } = madeUpHome();
     const file = bot.files.find((each) => each.path.endsWith("garden.md"))!;
