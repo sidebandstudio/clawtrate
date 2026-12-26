@@ -23,7 +23,7 @@ export {
 } from "./commands.ts";
 export { quotedName } from "./files.ts";
 export { guardMarks, mark, MARKS, type MarkName } from "./marks.ts";
-export { isFileInside, pathFacts, type PathFacts } from "./paths.ts";
+export { isFileInside, pathFacts, type PathFacts, steadyPathFacts, walkedFolder } from "./paths.ts";
 export {
   LOADED_BELOW,
   LOADED_FILES,
@@ -78,7 +78,8 @@ export {
   programOnPath,
   SignInNeededError,
 } from "./find.ts";
-export { untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
+export { isFrom } from "./acp/protocol.ts";
+export { majorOf, untriedLine, untriedOf, UntriedVersionError, type Untried } from "./tried.ts";
 export {
   CLAUDE_HOME_VARIABLE,
   CLAUDE_SIGN_IN,
@@ -103,6 +104,8 @@ export {
   NAME_MAX_CHARS,
   type ProgramCall,
   type ProgramResult,
+  runProgram,
+  spawnProgram,
   type StartedProgram,
   type StartProgram,
 } from "./name.ts";

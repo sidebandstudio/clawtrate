@@ -2156,7 +2156,8 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
       const { messages, earlier } = record;
       if (messages.some((message) => message.commandId === id)) return true;
       const whole = !earlier || messages.some((message) => message.id === after);
-      return namesCommands && whole ? false : null;
+      // No task: it is gone, or this device may not see it, which looks the same.
+      return namesCommands && whole && record.task !== null ? false : null;
     },
     going(taskId, rowId) {
       const going = sendings.get(rowId);

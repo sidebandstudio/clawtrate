@@ -426,7 +426,9 @@ export type BridgeCommand =
   | { type: "machineForget"; homeId?: string }
   | { type: "machineUse"; computer: "this" | "machine"; homeId?: string }
   | { type: "machinePhoneRemove"; deviceId: string }
-  | { type: "machineVerify"; homeId?: string }
+  // A first Add has no home yet. Match its SSH name and the check the window showed.
+  | { type: "machineVerify"; key: number; target: string; homeId?: never }
+  | { type: "machineVerify"; key: number; homeId: string; target?: never }
   // The engine's own update, run on that machine over SSH: for one too old to be asked
   // (`updateEngine`). It goes on as `engineUpdate` shows it. `stops`: the person was told which bots
   // at work it stops; without it, it starts only while none is at work.
@@ -1059,6 +1061,8 @@ export type BridgeCommand =
    * or start or stop the program's own sign-in there. Nothing the person types goes with them.
    */
   | { type: "installAgent"; agent: EngineAgentKind }
+  /** Its program there, too old for a bot, is updated where it is (`EngineAgent.canUpdate`). */
+  | { type: "updateAgent"; agent: EngineAgentKind }
   /** Its bots may use OpenCode's free models: the person's choice, once told what that means. */
   | { type: "useFreeModels" }
   /**
@@ -2251,6 +2255,7 @@ export type BridgeResultByType = {
   claudeCodeSetUp: ClaudeCodeSetUpState;
   findAccounts: void;
   installAgent: AgentInstallEnd;
+  updateAgent: AgentInstallEnd;
   useFreeModels: void;
   checkEngineUpdate: void;
   updateEngine: void;
@@ -3290,8 +3295,10 @@ export type SkillStanding = {
   current: boolean;
   /** It changed the skill for itself; null when the engine doesn't know. */
   changed: boolean | null;
-  /** Why the bot's last run didn't bring it, as the engine says it (#4860). */
+  /** Why the bot's last run couldn't bring it or remove it. */
   left?: string;
+  /** The name on the copy we couldn't remove, if the shared skill has since been renamed. */
+  copyName?: string;
 };
 
 /** A skill several bots follow. `hash` is alike for skills alike in every file. */
@@ -3318,8 +3325,16 @@ export type OwnSkill = {
   hash: string | null;
 };
 
-/** A shared skill deleted while its text is still kept, and the bots it was on for. */
-export type DeletedSkill = { id: string; name: string; wasOn: string[] };
+/** A deleted skill with files to restore or a copy still to remove. */
+export type DeletedSkill = {
+  id: string;
+  name: string;
+  wasOn: string[];
+  /** False once the files to restore are gone. */
+  canRestore?: boolean;
+  /** Only bots whose last run could not remove the copy. */
+  bots?: SkillStanding[];
+};
 
 export type SkillLibrary = { shared: SharedSkill[]; own: OwnSkill[]; deleted: DeletedSkill[] };
 
@@ -4359,7 +4374,8 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "recheckSignIn":
     case "useFreeModels":
       return { type: command.type };
-    case "installAgent": {
+    case "installAgent":
+    case "updateAgent": {
       const { agent } = command;
       if (
         agent !== "claude" &&
@@ -5170,11 +5186,13 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
     case "otherComputerConnect":
       if (typeof command.text !== "string" || command.text.length > MAX_OTHER_COMPUTER_LINK_CHARS)
         throw new Error("That isn't a setup code Clawtrate can use.");
+      if (command.type === "otherComputerRead")
+        return { type: command.type, text: command.text, ...byOf(command.by) };
       return {
         type: command.type,
         text: command.text,
         ...byOf(command.by),
-        ...(command.type === "otherComputerRead" || command.homeId === undefined
+        ...(command.homeId === undefined
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
@@ -5391,9 +5409,18 @@ export function parseBridgeCommand(value: unknown): BridgeCommand {
           ? {}
           : { homeId: shortText(command.homeId, MAX_ID_CHARS, "home") }),
       };
+    case "machineVerify": {
+      const key = count(command.key, Number.MAX_SAFE_INTEGER, "check key");
+      if (command.homeId === undefined)
+        return {
+          type: command.type,
+          key,
+          target: shortText(command.target, MAX_SSH_NAME_CHARS, "machine"),
+        };
+      return { type: command.type, key, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
+    }
     case "machineRemove":
     case "machineForget":
-    case "machineVerify":
       if (command.homeId === undefined) return { type: command.type };
       return { type: command.type, homeId: shortText(command.homeId, MAX_ID_CHARS, "home") };
     case "machineUpdateEngine":

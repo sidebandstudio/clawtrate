@@ -22,6 +22,9 @@ export const AGENT_COMMANDS = {
   async installAgent({ agent }, { client }) {
     return (await client.call("agent.install", { agent })) as AgentInstallEnd;
   },
+  async updateAgent({ agent }, { client }) {
+    return (await client.call("agent.update", { agent })) as AgentInstallEnd;
+  },
   // Then its list as it is now: one read right after an install can still have models that are gone.
   async useFreeModels(_command, { client }) {
     await client.command("settings.set", { freeModels: true });

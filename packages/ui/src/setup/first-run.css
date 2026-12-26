@@ -327,6 +327,11 @@
   margin: 8px 0 0 -6px;
 }
 
+/* Straight under a card, whatever comes first stands as far from it as Update's button. */
+.fr-update.fr-under-card > :first-child {
+  margin-top: 10px;
+}
+
 /* A command straight under an agent's row: the row's own space below it. */
 .fr-by-hand {
   padding-bottom: 13px;

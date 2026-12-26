@@ -4,7 +4,7 @@
 // answer to the file's read carries a made-up workbook built here in plain code.
 import { test, type Page } from "@playwright/test";
 import { zip } from "../packages/ui/test/docx-fixtures.ts";
-import { workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
+import { sheetXml, workbookFiles } from "../packages/ui/test/xlsx-fixtures.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES } from "./fixture.ts";
 
 const WIDE = SIZES.find((size) => size.name === "1440")!;
@@ -23,7 +23,7 @@ const opener = (page: Page, name: string) =>
     .locator(".bot-file-open");
 
 /** The fixture's own answer to a file's read, with this workbook's bytes in place of its own. */
-async function readsGauge(page: Page) {
+async function readsGauge(page: Page, workbook = BYTES) {
   await page.evaluate(
     ({ data, bytes }) => {
       type Read = { status: string; bytes?: number; transfer?: object };
@@ -37,13 +37,38 @@ async function readsGauge(page: Page) {
           : answer;
       };
     },
-    { data: Buffer.from(BYTES).toString("base64"), bytes: BYTES.length },
+    { data: Buffer.from(workbook).toString("base64"), bytes: workbook.length },
   );
 }
 
 for (const size of [WIDE, PHONE]) {
   test.describe(`spreadsheet row count ${size.name}`, () => {
     test.use(contextFor(size, "dark"));
+
+    test("#1531: the reader shows rows numbered by their cells and warns when only blank rows fit", async ({
+      page,
+    }) => {
+      const sheets = [
+        { name: "Gauge", xml: GAUGE.replace(/<row r='\d+'>/g, "<row>") },
+        {
+          name: "Later",
+          xml: sheetXml([...Array.from({ length: 500 }, () => []), [{ n: "1.84" }]]),
+        },
+      ];
+      await openFixture(page, `scene=artifact-sheet&${OTTO_DISK}&panel=closed`, "dark");
+      await readsGauge(page, zip(workbookFiles({ sheets, strings: [] })));
+      await opener(page, "gauge-log.xlsx").click();
+      await expect(table(page).locator("tbody tr")).toHaveCount(9);
+      await expect(table(page).locator("tbody tr").last()).toHaveText("1.84");
+      await reader(page).getByRole("tab", { name: "Later" }).click();
+      await expect(reader(page).getByTestId("xlsx-empty")).toHaveText(
+        "The first 500 rows have no values to show. Save gives the whole file.",
+      );
+      await page.mouse.move(0, 0);
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await settle(page);
+      await expect(page).toHaveScreenshot(`sheet-blank-preview-dark-${size.name}.png`);
+    });
 
     test("F-651: a row numbered in single quotes far below the first is drawn in its own row", async ({
       page,

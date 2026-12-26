@@ -275,7 +275,7 @@ function Sources({
           </div>
         </div>
       )}
-      <p className="other-fine bring-fine">{W.keysNever}</p>
+      <p className="other-fine bring-fine">{W.keys}</p>
     </>
   );
 }

@@ -246,6 +246,8 @@ async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms 
   const claude = claudeLooks();
   const codex = codexServer();
   const awayChildren: AwayChild[] = [];
+  /** Each line of a sign-in's output the address check was given, and what it took of it. */
+  const offered: { line: string; taken: string | undefined }[] = [];
   const agents = new Map<string, AgentAdapter>([
     ["claude", claude.adapter],
     ...(options.codex === false
@@ -264,7 +266,11 @@ async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms 
         throw new Error("not this way");
       },
       startAway: (launch, pick) => {
-        const child = spawnAwayProgram(launch, pick);
+        const child = spawnAwayProgram(launch, (line) => {
+          const taken = pick(line);
+          offered.push({ line, taken });
+          return taken;
+        });
         awayChildren.push(child);
         return child;
       },
@@ -309,7 +315,7 @@ async function awayEngine(options: { codex?: boolean; windows?: WindowsPrograms 
   };
   return {
     ...{ folder, cwd, path, record, clock, claude, codex, work, server, me, entry, device },
-    ...{ awayChildren, shellAgents, watch },
+    ...{ awayChildren, offered, shellAgents, watch },
   };
 }
 
@@ -727,11 +733,17 @@ describe("Claude Code's sign-in from another computer", () => {
 
   it("is ended when no address comes in time, or the address is on another host", async () => {
     const engine = await awayEngine();
-    claudeScript(engine.folder, ["Opening…", "https://claude.ai.evil.example/oauth"]);
+    const elsewhere = "https://claude.ai.evil.example/oauth";
+    claudeScript(engine.folder, ["Opening…", elsewhere]);
     const phone = await engine.device();
     const answer = ask(phone.peer, "agent.sign-in.away", { agent: "claude" });
-    await until(() => expect(engine.awayChildren).toHaveLength(1));
-    await settle();
+    // The address on another host is read, and not taken, before the time is up.
+    await until(() =>
+      expect(engine.offered).toEqual([
+        { line: "Opening…", taken: undefined },
+        { line: elsewhere, taken: undefined },
+      ]),
+    );
     engine.clock.advance(SIGN_IN_ADDRESS_WAIT_MS);
     expect(await answer).toEqual({ value: { result: "failed", reason: "no-address" } });
     expect(await engine.awayChildren[0]!.exited).toMatchObject({ signal: "SIGTERM" });

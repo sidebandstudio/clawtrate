@@ -9,6 +9,7 @@ import {
   programOnPath,
   ProgramNotFoundError,
   THESE_FILES,
+  untilStopped,
   windowsPathFolders,
   type WindowsFiles,
 } from "../find.ts";
@@ -59,6 +60,9 @@ export const THIS_CODEX_HOST: CodexHost = {
   files: THESE_FILES,
 };
 
+/** How long the look for Codex may take before a sign-in with a code is given up. */
+export const CODEX_FIND_MS = 10_000;
+
 /** What a turn on a computer with no Codex ends with. */
 export const CODEX_NOT_INSTALLED = "Codex is not installed: there is no `codex` on the PATH";
 
@@ -76,21 +80,26 @@ export function codexEnv(
 /**
  * The `codex` a session would start, as the system would find it: `codexPath`, or the first on the
  * session's PATH; undefined when there is none. On Windows, always a program to start directly, and
- * what Codex's own launcher would say of it (`codexOnWindows`).
+ * what Codex's own launcher would say of it (`codexOnWindows`). It rejects as soon as `signal`
+ * aborts, since a folder on a share that is gone may never answer.
  */
 export async function findCodexProgram(
   env: Readonly<Record<string, string>>,
   codexPath?: string,
   host: CodexHost = THIS_CODEX_HOST,
+  signal?: AbortSignal,
 ): Promise<CodexProgram | undefined> {
-  if (host.platform === "win32") return codexOnWindows(env, codexPath, host.arch, host.files);
-  const path =
-    codexPath === undefined
-      ? await programOnPath("codex", env)
-      : (await isProgram(codexPath))
-        ? codexPath
-        : undefined;
-  return path === undefined ? undefined : { path };
+  return untilStopped(signal, async () => {
+    if (host.platform === "win32")
+      return codexOnWindows(env, codexPath, host.arch, host.files, signal);
+    const path =
+      codexPath === undefined
+        ? await programOnPath("codex", env)
+        : (await isProgram(codexPath))
+          ? codexPath
+          : undefined;
+    return path === undefined ? undefined : { path };
+  });
 }
 
 /** The path of the `codex` a session would start (`findCodexProgram`); undefined when there is none. */
@@ -103,17 +112,16 @@ export async function findCodex(
 }
 
 /**
- * The `codex` to start now: elsewhere, `codexPath` or `codex`, which the system finds on the PATH
- * as before. On Windows, the one `codexOnWindows` finds; with none, Codex is not installed, and no
- * bare name is ever started, since Windows would look for it in the program's own folder first.
+ * The `codex` to start now, the one `findCodexProgram` finds. With none, Codex is not installed,
+ * and no bare name is ever started: Windows would look for it in the program's own folder first.
  */
 export async function codexToStart(
   env: Readonly<Record<string, string>>,
   codexPath?: string,
   host: CodexHost = THIS_CODEX_HOST,
+  signal?: AbortSignal,
 ): Promise<CodexProgram> {
-  if (host.platform !== "win32") return { path: codexPath ?? "codex" };
-  const found = await codexOnWindows(env, codexPath, host.arch, host.files);
+  const found = await findCodexProgram(env, codexPath, host, signal);
   if (found === undefined) throw new ProgramNotFoundError(CODEX_NOT_INSTALLED);
   return found;
 }

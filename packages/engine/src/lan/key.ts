@@ -254,6 +254,8 @@ export interface EngineKey {
    * engine can't.
    */
   renew(): LanMaterial | { refused: string } | { byHand: string };
+  /** Calls `listener` once `now` has a key it didn't have before, whoever asked for it. */
+  onRead(listener: () => void): void;
 }
 
 /** Why `key` has none to show, as it is refused; undefined while it has one. */
@@ -269,6 +271,8 @@ export function noKeyOf(key: EngineKey | undefined): { refused: string } | undef
  */
 export function engineKey(home: string, record: KeyKept, move = renameSync): EngineKey {
   let held: LanMaterial | undefined;
+  /** What `onRead` was given. */
+  let read = (): void => {};
   const hold = (found: LanMaterial): LanMaterial => {
     record.keepKey(found.pin);
     return (held = found);
@@ -278,12 +282,18 @@ export function engineKey(home: string, record: KeyKept, move = renameSync): Eng
     const { had, pin } = record.keyKept();
     const found = lanMaterial(home, !had);
     if ("refused" in found) return found;
-    return pin === undefined || pin === found.pin ? hold(found) : { refused: KEY_GONE };
+    if (pin !== undefined && pin !== found.pin) return { refused: KEY_GONE };
+    hold(found);
+    read();
+    return found;
   };
   const folder = join(home, LAN_FOLDER);
   const there = (path: string) => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
   return {
     now,
+    onRead(listener) {
+      read = listener;
+    },
     renew() {
       const found = now();
       if (!("refused" in found)) return found;

@@ -1151,7 +1151,7 @@ function RenameSheet({
   /** Sends it and closes, or answers why it waits, the words staying in the field. */
   onSave: (label: string) => string | null;
 }) {
-  const { c, scheme } = useTheme();
+  const { c } = useTheme();
   const sheet = useSheetAnimation();
   const [value, setValue] = useState(draft ?? title);
   const [error, setError] = useState<string | null>(null);
@@ -1212,7 +1212,6 @@ function RenameSheet({
             onSubmitEditing={save}
             placeholder={title}
             placeholderTextColor={c["text-faint"]}
-            keyboardAppearance={scheme}
             style={{
               minHeight: TOUCH.large,
               paddingHorizontal: S["space-3"],

@@ -94,6 +94,40 @@ for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
       });
     });
 
+for (const size of SIZES.filter((each) => each.phone || each.name === "1440"))
+  test.describe(`failed skill removals in Settings at ${size.name}`, () => {
+    test.use({ ...contextFor(size, "dark"), reducedMotion: "reduce" });
+
+    test("#2112: Skills names the bot that kept a copy after Off and Delete", async ({ page }) => {
+      const skills = await openSkills(page, "dark", "removal");
+      const deleted = skills.getByTestId("skills-deleted");
+      await deleted.locator("summary").click();
+      const tide = skills.getByRole("button", { name: /^tide-table/u });
+      const check = async (row: Locator, outcome: string) => {
+        await expect(row).toContainText("Otto");
+        const line = row.locator(".sp-line");
+        await expect(line).toContainText(`the bot ${outcome}. The next run tries again.`);
+        expect(
+          await line.evaluate(
+            (el) => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+          ),
+        ).toBe(true);
+      };
+      await check(tide, "can still use it");
+      await check(
+        deleted.locator(".sp-row", { hasText: "trip-costs" }),
+        "may still be able to use it",
+      );
+      await picture(page, `settings-page-skills-removal-dark-${size.name}.png`);
+      await tide.click();
+      const row = botRow(page, "Otto");
+      await check(row, "can still use it");
+      await expect(row).not.toContainText("Off from its next run");
+      await row.scrollIntoViewIfNeeded();
+      await picture(page, `settings-page-skills-removal-bot-dark-${size.name}.png`);
+    });
+  });
+
 /** Tall enough for a whole page. */
 const WIDE = { ...SIZES[0]!, height: 1300 };
 

@@ -116,7 +116,7 @@ export interface TakeCopy {
 export interface OwnMove {
   /**
    * `out`: a person agreed, and the bot's next run moves it. `away`: that run did. `back`: undone
-   * with the skill still on, and the next run puts back what gave way last.
+   * by the person. When the skill stays on, only what gave way last goes back.
    */
   move: "out" | "away" | "back";
   /** The shared skill's name as a person last agreed: only a skill of that name gives way. */
@@ -167,7 +167,7 @@ export const givesWay = (own: OwnMove | undefined, copy: Pick<BotCopy, "on" | "n
   own?.move === "out" && copy.on && (own.wasOn || agreedNow(own, copy));
 /** What an Undo that leaves the skill on puts back at the bot's next run. */
 export const comingBack = (own: OwnMove | undefined): OwnAside[] =>
-  own?.move === "back" ? own.entries.filter((entry) => entry.last) : [];
+  own?.move === "back" && own.wasOn ? own.entries.filter((entry) => entry.last) : [];
 /** Whether one that stands aside does so as the skill is now. */
 export const staysAside = (
   own: OwnMove,
@@ -277,11 +277,12 @@ export interface LibraryRows {
    * Whether why a skill isn't as it should be is kept for the bot.
    */
   hasLeft(botId: string): boolean;
-  /** Why the bot's last run didn't bring the skill's current version; nothing once it changed. */
-  leftWhy(skillId: string, botId: string): string | undefined;
+  /** Reasons from the last run, by version for updates and by skill for failed removals. */
+  leftFor(botId: string): Record<string, string>;
   /**
    * What the run `turnId` began with; `left` is why each skill that isn't as it should be isn't, by
-   * the id of the version that didn't come, and without it what an earlier run left stands.
+   * version for a copy that did not come and by skill for one that did not leave. Without it what
+   * an earlier run left stands.
    */
   ran(botId: string, turnId: string, at: number, ran: CopyRan[], left?: Map<string, string>): void;
 }
@@ -445,6 +446,11 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
     if (Object.keys(owns).length > 0) writeMeta(db, key, JSON.stringify(owns));
     else db.prepare("DELETE FROM meta WHERE key = ?").run(key);
   };
+  // An explicit Off or Delete supersedes a waiting Undo, even if its switch was already off.
+  const cancelUndo = (skillId: string, botId: string) => {
+    const own = ownsOf(botId)[skillId];
+    if (own?.move === "back") setOwn(skillId, botId, { ...own, move: "away" });
+  };
   const setCopy = (skillId: string, botId: string, versionId: string) =>
     db
       .prepare(
@@ -589,6 +595,7 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         const skill = live(skillId);
         const wasOn = isOn(skillId, botId);
         if (gives) giveWay(skillId, botId, skill.name, wasOn);
+        else if (!on || !wasOn) cancelUndo(skillId, botId);
         if (wasOn !== on) addSwitch(skillId, botId, on, whoOf(db, from), at);
       });
     },
@@ -601,8 +608,8 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
           ? on && (own.move === "out" || own.entries.some((entry) => entry.last))
           : own !== undefined;
         if (own === undefined || !some) throw new LibraryRefusal(LIBRARY_NOTHING_TO_UNDO);
-        if (own.wasOn) setOwn(skillId, botId, { ...own, move: "back" });
-        else if (on) addSwitch(skillId, botId, false, whoOf(db, from), at);
+        setOwn(skillId, botId, { ...own, move: "back" });
+        if (!own.wasOn && on) addSwitch(skillId, botId, false, whoOf(db, from), at);
       });
     },
     undoShare(skillId, from, at) {
@@ -612,7 +619,7 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         if (made.change !== "shared" || made.from_bot_id === null)
           throw new LibraryRefusal(LIBRARY_SHARE_CHANGED);
         const switches = db
-          .prepare("SELECT at FROM library_switches WHERE skill_id = ?")
+          .prepare("SELECT at, bot_id FROM library_switches WHERE skill_id = ?")
           .all(skillId);
         if (switches.some((row) => row.at !== made.at))
           throw new LibraryRefusal(LIBRARY_SHARE_CHANGED);
@@ -620,6 +627,11 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
         // The bot it came from keeps its folder, as its own again; the others get theirs back, as
         // from any skill that is deleted.
         gone(skillId, fromBotId);
+        for (const { bot_id } of switches) {
+          if (typeof bot_id !== "string") continue;
+          const own = ownsOf(bot_id)[skillId];
+          if (own) setOwn(skillId, bot_id, { ...own, move: "back" });
+        }
         const files = filesOf(versionId);
         addVersion(skillId, "deleted", name, files, whoOf(db, from), at, fromBotId);
         db.prepare("UPDATE library_skills SET deleted = 1 WHERE id = ?").run(skillId);
@@ -629,6 +641,10 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
       transaction(db, () => {
         const skill = live(skillId);
         const files = filesOf(skill.versionId);
+        const bots = db
+          .prepare("SELECT DISTINCT bot_id FROM library_switches WHERE skill_id = ?")
+          .all(skillId);
+        for (const { bot_id } of bots) if (typeof bot_id === "string") cancelUndo(skillId, bot_id);
         addVersion(skillId, "deleted", skill.name, files, whoOf(db, from), at);
         db.prepare("UPDATE library_skills SET deleted = 1 WHERE id = ?").run(skillId);
       });
@@ -853,11 +869,7 @@ export function libraryRows(db: DatabaseSync): LibraryRows {
       });
     },
     hasLeft: (botId) => readMeta(db, libraryLeftKey(botId)) !== undefined,
-    leftWhy(skillId, botId) {
-      const left = readMeta(db, libraryLeftKey(botId));
-      if (left === undefined) return undefined;
-      return (JSON.parse(left) as Record<string, string>)[skillRow(skillId).versionId];
-    },
+    leftFor: (botId) => JSON.parse(readMeta(db, libraryLeftKey(botId)) ?? "{}"),
     ran(botId, turnId, at, ran, left) {
       transaction(db, () => {
         const set = db.prepare(

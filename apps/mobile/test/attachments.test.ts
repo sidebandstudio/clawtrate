@@ -26,6 +26,7 @@ import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
 import {
   createPickers,
+  openedFile,
   type NativePaste,
   type Pasted,
   type Picked,
@@ -484,7 +485,7 @@ describe("the line about lost files, emptied early or sent and refused", () => {
       }),
     });
 
-  it("a field emptied before the kept drafts are read ends the line, as one emptied after does", async () => {
+  it("#5919: a field emptied before the kept drafts are read keeps the kept words and their line, which it never showed", async () => {
     const storage = kept();
     const read = deferred<void>();
     const drafts = createDrafts({
@@ -497,7 +498,7 @@ describe("the line about lost files, emptied early or sent and refused", () => {
     drafts.set(A, "");
     read.resolve();
     await drafts.ready;
-    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["", false]);
+    expect([drafts.get(A), drafts.lostFiles(A)]).toEqual(["Check the shelf", true]);
   });
 
   it("a send refused brings the line back with its words, unless the draft was emptied since", async () => {
@@ -696,14 +697,24 @@ describe("the system's pickers (host/pickers.ts)", () => {
     native.exists = new Set([
       "file:///cache/DocumentPicker/D4.pdf",
       "file:///elsewhere/lease.pdf",
+      "file:///app/tmp/notes.json",
+      "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json",
       "file:///cache/ImagePicker",
       "file:///cache/DocumentPicker",
     ]);
     pickers.remove("file:///elsewhere/lease.pdf");
+    pickers.remove("file:///app/tmp/notes.json");
     pickers.remove("file:///cache/DocumentPicker/D4.pdf");
-    expect(native.asked).toEqual([["delete", "file:///cache/DocumentPicker/D4.pdf"]]);
+    // iOS's copy of a file opened in Clawtrate, where iOS put it (#6036).
+    pickers.remove(
+      openedFile("file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json").uri,
+    );
+    expect(native.asked).toEqual([
+      ["delete", "file:///cache/DocumentPicker/D4.pdf"],
+      ["delete", "file:///app/tmp/dev.clawtrate.mobile-Inbox/wren.clawtrate-bot.json"],
+    ]);
     pickers.sweep();
-    expect(native.asked.slice(1)).toEqual([
+    expect(native.asked.slice(2)).toEqual([
       ["delete", "file:///cache/ImagePicker"],
       ["delete", "file:///cache/DocumentPicker"],
     ]);
@@ -766,7 +777,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
   it('F-284 #3417: "+" at the left of the bar opens a system menu of Photos, Camera and Files; what is chosen sits above the field with its name, its size and Remove', async () => {
     const { drawn } = await onEngine();
     // "+" comes first in the bar, a round 40-point button with a 44-point target.
-    const bar = one(drawn, "composer");
+    const bar = one(drawn, "composer-row");
     const first = bar.findAll(
       (node) => typeof node.type === "string" && node !== bar && node.props.testID,
     )[0]!;
@@ -1057,7 +1068,7 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(sent().at(-1)!.key).not.toBe(gone);
   });
 
-  it("#4899: a new task's message with files refused at the bot's weekly limit takes its empty task away; Send again makes another", async () => {
+  it("#5916: a new task's message with files refused at the bot's weekly limit leaves its empty task and deletes nothing; Send again goes into it", async () => {
     const atLimit = "Otto has used its 1,000 tokens this week. New work can start on Monday.";
     const weekLimit = {
       botId: BOT.id,
@@ -1085,11 +1096,13 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     expect(texts(drawn, "composer-notice")).toEqual([`Couldn't start this task.${atLimit}`]);
     expect(one(drawn, "composer-field").props.value).toBe("Here is the disk report");
     expect(chips(drawn)).toEqual(["file: shot.png, 1 KB"]);
-    await settle(() => tasks().length === before.length);
-    expect(tasks()).toEqual(before);
+    // A delete sent by itself could go again after a reconnect, once someone wrote in that chat.
+    expect(drawn.commands.filter((each) => each.type === "deleteTask")).toEqual([]);
+    expect(tasks()).toHaveLength(before.length + 1);
     await press(one(drawn, "send"));
-    await settle(() => sent().length === 1 && tasks().length === before.length + 1);
-    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(2);
+    await settle(() => sent().length === 1);
+    expect(drawn.commands.filter((each) => each.type === "newTask")).toHaveLength(1);
+    expect(tasks()).toHaveLength(before.length + 1);
   });
 
   it("F-708 F-284: a new task's first message with no answer opens its task and leaves its files out of New task", async () => {
@@ -1110,6 +1123,33 @@ describe('files from "+" in a task\'s composer on the engine (F-284)', () => {
     await act(() => sleep(20));
     expect(one(drawn, "composer-field").props.value).toBe("");
     expect(chips(drawn)).toEqual([]);
+  });
+
+  it("#5916: a message whose photo the engine took, though its answer was lost, leaves the photo out of the box so it can't go twice", async () => {
+    let lost = 1;
+    const engine = await onEngine(
+      {},
+      {
+        wait: (command) =>
+          command.type === "sendMessage" && lost > 0
+            ? engine.chat.session.apply(command).then(() => {})
+            : null,
+        refuse: (command) =>
+          command.type === "sendMessage" && lost-- > 0
+            ? Object.assign(new Error("No answer."), { unanswered: true })
+            : null,
+      },
+    );
+    const { drawn, kept } = engine;
+    await type(drawn, "Here is the disk report");
+    await choose(drawn, "photos", files(chosen(drawn.pickers, "shot.png", "image/png", SHOT)));
+    await press(one(drawn, "send"));
+    await settle(() => kept().length === 1 && lost === 0);
+    await act(() => sleep(20));
+    expect(kept()).toEqual([["Here is the disk report", ["shot.png"]]]);
+    expect(one(drawn, "composer-field").props.value).toBe("");
+    expect(chips(drawn)).toEqual([]);
+    expect(drawn.pickers.removed).toEqual(drawn.pickers.reads);
   });
 
   it("F-284: the files go with the words in one message, each read only as it is sent; the copies go once the engine has them", async () => {

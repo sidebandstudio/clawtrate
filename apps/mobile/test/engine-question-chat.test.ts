@@ -1,7 +1,6 @@
 // A bot's question card in a task's chat on iPhone on the engine (#57, #54), rendered over a real
 // engine in this process whose agent answers your first message and asks in your second's turn
-// (fixtures/engine-chat.ts): the
-// composer takes the app's appearance and follows it; a hold on
+// (fixtures/engine-chat.ts): a hold on
 // the bot's message above the card offers that message's actions and leaves the card as it is;
 // and files sent while the question is open go with their message, which the engine keeps queued
 // behind the turn until the card is answered. Every name and text is invented.
@@ -15,10 +14,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type * as StripModule from "../src/components/Strip.tsx";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createAttached } from "../src/attached.ts";
+import { RETRY_FIRST_MS } from "@clawtrate/engine-client";
+import { SENDS_ITSELF_MS } from "../../../packages/engine-client/src/client.ts";
+import { createDrafts } from "../src/drafts.ts";
+import { homeWork } from "../src/lists.ts";
 import type { Picked, Pickers } from "../src/host/pickers.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { chatScreen, drawAppearing, engineChat, type ScriptStep } from "./fixtures/engine-chat.ts";
-import { sleep, until } from "./fixtures/waits.ts";
+import { memoryStorage, sleep, until } from "./fixtures/waits.ts";
 
 type Sheet = {
   options: { title?: string; options: string[]; cancelButtonIndex?: number };
@@ -355,12 +358,9 @@ describe("a bot's question card in a chat on the engine", () => {
   });
 
   it("F-704 F-303: Own answer and Answer focus the one composer, which sends to the question", async () => {
-    const { chat, renderer, appearance, runtime, transcript } = await asked();
+    const { chat, renderer, runtime, transcript } = await asked();
     const field = () => one(renderer, "composer-field").props;
     expect(field().placeholder).toBe("Your answer");
-    expect(field().keyboardAppearance).toBe("light");
-    await appearance("dark");
-    expect(field().keyboardAppearance).toBe("dark");
     expect(renderer.root.findAll((node) => node.type === ("TextInput" as never))).toHaveLength(1);
     // With the keyboard down the card shows the question: no bar says it twice (#2805).
     expect(all(renderer, "answer-bar")).toHaveLength(0);
@@ -909,6 +909,284 @@ describe("a bot's question card in a chat on the engine", () => {
       ["Take these too", 1],
     ]);
     expect(transcript().outbox).toEqual([]);
+  });
+});
+
+describe("#5923: words for a bot's question and for a message stay apart, on the engine", () => {
+  const SECRET: ScriptStep[] = [{ ...ASKING[0]!, secret: true } as ScriptStep];
+  const EARLIER = "Pack snacks for the ridge";
+  const TYPED = "sk-example-not-a-real-key";
+  const draftOf = (chat: Awaited<ReturnType<typeof asked>>) =>
+    chat.runtime.drafts.place(chat.chat.me.client.state.connection, chat.chat.key).key;
+  /** Words in the box as the question arrives. */
+  const written = (chat: Awaited<ReturnType<typeof asked>>, words: string) =>
+    act(async () => chat.runtime.drafts.set(draftOf(chat), words));
+  const sentText = (chat: Awaited<ReturnType<typeof asked>>) =>
+    JSON.stringify([chat.chat.sent("message.send"), chat.chat.sent("request.answer")]);
+
+  it("#5923: words typed for a secret are never sent once its question closes, and Clear brings back the words from before", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(textOf(one(renderer, "secret-closed"))).toBe(
+      "That question has closed.What you typed was only meant as its answer, so it won't be sent as a message.Clear",
+    );
+    expect(all(renderer, "answer-clear")).toHaveLength(0);
+    expect(one(renderer, "send").props.disabled).toBeTruthy();
+    await press(one(renderer, "send"));
+    await chooseFiles(renderer);
+    expect(drawn.pickers.asked).toEqual([]);
+    await press(one(renderer, "secret-clear"));
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(all(renderer, "secret-closed")).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#5923: emptying the box keeps the words from before set aside until the question is answered", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, runtime } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(""));
+    await sleep(10);
+    expect(one(renderer, "composer-field").props.value).toBe("");
+    expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await press(one(renderer, "question-option-B"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(sentText(drawn)).not.toContain(TYPED);
+  });
+
+  it("#5923: words typed for a secret never reach the Keychain, and a relaunch drops them while the words set aside come back", async () => {
+    const storage = memoryStorage();
+    const writes: string[] = [];
+    const keychain = {
+      ...storage,
+      set: (key: string, value: string) => (writes.push(value), storage.set(key, value)),
+    };
+    const first = await asked(SECRET, false, false, {
+      runtime: { drafts: createDrafts(keychain, undefined) },
+    });
+    const { chat, renderer, transcript } = first;
+    await written(first, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await settle(() => writes.some((value) => value.includes(EARLIER)));
+    await act(async () => renderer.unmount());
+    const drafts = createDrafts(storage, undefined);
+    await drafts.ready;
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime: chat.runtime({ drafts }),
+      createNodeMock,
+    });
+    await settle(() => all(again, "question-card").length === 1);
+    expect(one(again, "composer-field").props).toMatchObject({
+      value: "",
+      placeholder: "Your answer",
+    });
+    for (const line of ["secret-closed", "as-message", "composer-notice"])
+      expect(all(again, line), line).toHaveLength(0);
+    await press(one(again, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await settle(() => one(again, "composer-field").props.value === EARLIER);
+    expect(writes.join("")).not.toContain(TYPED);
+    expect(sentText(first)).not.toContain(TYPED);
+  });
+
+  it("#5923: leaving the chat and coming back keeps words typed for a secret in the box", async () => {
+    const drawn = await asked(SECRET);
+    const { chat, renderer, runtime, transcript } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => renderer.unmount());
+    const { renderer: again } = await drawAppearing(chat, chatScreen(chat), {
+      runtime,
+      createNodeMock,
+    });
+    await settle(() => one(again, "composer-field").props.value === TYPED);
+    await press(one(again, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+  });
+
+  it("#5923: while words typed for a secret stand in the box, Edit and Add to Chat add nothing and say so", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    const refused = "Send or clear the answer in the box first.";
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox[0]?.status === "queued");
+    await settle(() => one(renderer, "composer-field").props.placeholder === "Your answer");
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "outgoing-takeBackMessage"));
+    expect(all(renderer, "outgoing-note").map(textOf)).toEqual([refused]);
+    expect(transcript().outbox.map((each) => [each.text, each.status])).toEqual([
+      [EARLIER, "queued"],
+    ]);
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await press(one(renderer, "add-to-chat"));
+    expect(textOf(one(renderer, "add-to-chat-note"))).toBe(refused);
+    expect(all(renderer, "select-text")).toHaveLength(1);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5864: a quote left unsent while words typed for a secret stand in the box waits with the words set aside, and comes back with them", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await act(async () =>
+      one(renderer, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: "Saturday".length } },
+      }),
+    );
+    await press(one(renderer, "select-quote"));
+    await act(async () => one(renderer, "quote-comment").props.onChangeText("Is this right?"));
+    await press(one(renderer, "quote-close"));
+    expect(all(renderer, "quote-sheet")).toHaveLength(0);
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    await press(one(renderer, "question-option-A"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    await press(one(renderer, "secret-clear"));
+    await settle(
+      () =>
+        one(renderer, "composer-field").props.value ===
+        `${EARLIER}\n\n> Saturday\n\nIs this right?`,
+    );
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+  });
+
+  it("#5923: a task's row says Unsent answer for words typed for a secret, which the box still shows", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, runtime, chat } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    const { state } = chat.me.client;
+    const rows = runtime.drafts.list(state.connection.gatewayId);
+    expect(rows.get(chat.key)?.text).toBe("Unsent answer");
+    const row = homeWork(state, {}, rows).all.find((each) => each.key === chat.key);
+    expect(row?.preview).toBe("Unsent answer");
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5923: while words typed for a secret stand in the box, Add to draft adds no quote and says so", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer } = drawn;
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await heldOn(one(renderer, "turn-bot")).choose("Select Text");
+    await act(async () =>
+      one(renderer, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: 5 } },
+      }),
+    );
+    await press(one(renderer, "select-quote"));
+    await press(one(renderer, "quote-add"));
+    expect(textOf(one(renderer, "quote-note"))).toBe("Send or clear the answer in the box first.");
+    expect(all(renderer, "quote-sheet")).toHaveLength(1);
+    expect(all(renderer, "composer-quote")).toHaveLength(0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+  });
+
+  it("#5923: Take back over words typed for a secret sets the message aside, and it comes back to the box after the answer", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    // Only a question its run left open, after Stop, leaves a send to wait for the connection.
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await press(one(renderer, "outgoing-cancelQueued"));
+    await settle(() => transcript().outbox.length === 0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(
+      one(renderer, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual(["Message taken back.", "It comes back to the box after your answer."]);
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+    await act(() => chat.held.release());
+    await act(async () => chat.me.clock.advance(2 * RETRY_FIRST_MS));
+    await settle(() => chat.me.client.state.connection.status === "connected");
+    await press(one(renderer, "send"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: TYPED } }]);
+    await settle(() => one(renderer, "composer-field").props.value === EARLIER);
+    expect(JSON.stringify(transcript().items)).not.toContain(EARLIER);
+  });
+
+  it("#5923: a message the connection gives up on over words typed for a secret is set aside, under its own first line", async () => {
+    const drawn = await asked(SECRET);
+    const { renderer, transcript, chat, runtime } = drawn;
+    await press(one(renderer, "stop"));
+    await settle(() => transcript().runs[1]?.state === "stopped");
+    // The connection dies but still looks open: what the phone writes reaches nothing.
+    const { socket, sent } = chat.me.sockets.at(-1)!;
+    socket.send = ((data: string) => void sent.push(JSON.parse(data))) as typeof socket.send;
+    chat.held.hold(() => true);
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send"));
+    await settle(() => transcript().outbox.length === 1);
+    chat.held.drop();
+    socket.terminate();
+    await settle(() => all(renderer, "outgoing-cancelQueued").length === 1);
+    await press(one(renderer, "question-own"));
+    await act(async () => one(renderer, "composer-field").props.onChangeText(TYPED));
+    await act(async () => chat.me.clock.advance(SENDS_ITSELF_MS));
+    await settle(() => transcript().outbox.length === 0);
+    expect(one(renderer, "composer-field").props.value).toBe(TYPED);
+    expect(
+      one(renderer, "composer-notice")
+        .findAll((node) => node.type === ("Text" as never))
+        .map(textOf),
+    ).toEqual(["Couldn't confirm this message.", "It comes back to the box after your answer."]);
+    expect(runtime.drafts.aside(draftOf(drawn))).toBe(EARLIER);
+  });
+
+  it("#5923: words written before a question arrives go as a message, not as its answer", async () => {
+    const drawn = await asked();
+    const { renderer, chat } = drawn;
+    await written(drawn, EARLIER);
+    expect(textOf(one(renderer, "as-message"))).toBe("This goes as a message, not as the answer.");
+    expect(all(renderer, "answer-resume")).toHaveLength(0);
+    await press(one(renderer, "send"));
+    await settle(() => chat.sent("message.send").length === 3);
+    expect(chat.sent("message.send")[2]).toMatchObject({ text: EARLIER });
+    expect(chat.sent("request.answer")).toEqual([]);
+    // Empty once, the box answers the question again.
+    await settle(() => all(renderer, "as-message").length === 0);
+    expect(one(renderer, "composer-field").props.placeholder).toBe("Your answer");
+  });
+
+  it("#5923: Send as the answer sends the words written before the question as its answer", async () => {
+    const drawn = await asked();
+    const { renderer, chat, transcript } = drawn;
+    await written(drawn, EARLIER);
+    await press(one(renderer, "send-as-answer"));
+    await settle(() => transcript().questions[0]?.status === "answered");
+    expect(chat.sent("request.answer")).toMatchObject([{ answer: { text: EARLIER } }]);
+    expect(chat.sent("message.send")).toHaveLength(2);
+    expect(one(renderer, "composer-field").props.value).toBe("");
   });
 });
 

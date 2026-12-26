@@ -15,6 +15,8 @@ import {
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { applyEvents, fromSnapshot } from "../../engine-client/src/fold/record.ts";
+import { transcriptOf } from "../../engine-client/src/fold/transcript.ts";
 import { BotFiles, hostReadsSave } from "../src/BotFiles.tsx";
 import { BridgeProvider } from "../src/bridge.tsx";
 import { WorkLinksContext, type WorkLinks } from "../src/work/links.tsx";
@@ -29,6 +31,7 @@ import {
   sentCut,
   sentEntries,
   sentList,
+  sentPlace,
   sentRowKey,
   shownSent,
   type SentDocument,
@@ -134,11 +137,22 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
   });
 
   it("F-635: a row's key is the file's own, for Back to come back to it", () => {
-    expect(sentRowKey(report)).toBe("sent:m1:artifact_managed_media_report.md");
+    expect(sentRowKey(report)).toBe("sent:id:artifact_managed_media_report.md");
     expect(sentRowKey(missing)).toBe("sent:m2:name:gps-track.bin");
     expect(html(sentList(TASK, null))).toContain(
-      'data-row="sent:m1:artifact_managed_media_report.md"',
+      'data-row="sent:id:artifact_managed_media_report.md"',
     );
+  });
+
+  it("#1540: a listed file keeps its place by id when two messages send the same name", () => {
+    const another = file("report.md", "later", { artifactId: "another-report" });
+    const held = item("later", NOW, [another]);
+    const listed = gateway([["report.md", 1]]);
+    const opened = sentList(transcript([held], true), listed).rows[1]!.file;
+    const loaded = sentList(transcript([item("m1", NOW - 1, [report]), held]), null);
+    expect(sentPlace(loaded.rows, opened)?.previous?.file).toBe(another);
+    expect(sentRowKey(opened)).toBe(sentRowKey(report));
+    expect(sentRowKey(opened)).not.toBe(sentRowKey(another));
   });
 
   it("F-635: Next from the group opens the row below, the next older file; from the conversation, the one below in the conversation", () => {
@@ -197,6 +211,84 @@ describe("F-635: the Files tab lists what the bot handed over in this task", () 
     expect(sentCut(list)).toBe("The newest 200 of 250 files sent in chat are listed here.");
     expect(html(list)).toContain("The newest 200 of 250 files sent in chat are listed here.");
     expect(sentCut(sentList(TASK, null))).toBeNull();
+  });
+
+  it("#1540: loading more than the newest 200 files counts each file once, including new arrivals", () => {
+    const files = Array.from({ length: 220 }, (_, at) => file(`note-${at}.txt`, `m${at}`));
+    const items = files.map((each, at) => item(`t${at}`, NOW - 220 + at, [each]));
+    const listed: HandedFileList = {
+      files: files
+        .slice(-MAX_HANDED_FILES)
+        .reverse()
+        .map((each, index) => ({
+          ...each,
+          artifactId: each.artifactId!,
+          seq: 250 - index,
+        })),
+      total: 250,
+    };
+    const numbered = items.map((each, at) => ({ ...each, handedOrdinal: 31 + at }));
+    for (const loaded of [items, numbered]) {
+      const list = sentList(transcript(loaded, true), listed);
+      expect(sentCut(list)).toBe("The newest 200 of 250 files sent in chat are listed here.");
+    }
+    const arrived = item("new", NOW, [memo]);
+    for (const loaded of [[], items.slice(-3), items]) {
+      const next = sentList(transcript([...loaded, arrived], true), listed);
+      expect(next.rows[0]!.file).toBe(memo);
+      expect(next.total).toBe(251);
+    }
+  });
+
+  it("#1540: a file sent after Send now counts even when its turn puts it below a listed file", () => {
+    const listed = gateway(
+      Array.from({ length: MAX_HANDED_FILES }, (_, i) => [
+        `note-${i}.txt`,
+        i === 0 ? 252 : 250 - i,
+      ]),
+      250,
+    );
+    const empty = fromSnapshot({
+      t: "task.snapshot",
+      taskId: KEY,
+      sequence: 0,
+      task: null,
+      messages: [],
+      turns: [],
+      items: [],
+      requests: [],
+      earlier: true,
+    });
+    const event = (sequence: number, kind: string, payload: Record<string, unknown>) => ({
+      sequence,
+      eventId: `e${sequence}`,
+      commandId: `c${sequence}`,
+      taskId: KEY,
+      kind,
+      occurredAt: NOW,
+      payload: { messageId: `m${sequence}`, ordinal: 249 + sequence, ...payload },
+    });
+    // The second request ran first. Both replies have the same time.
+    const first = listed.files[0]!;
+    const held = applyEvents(empty, [
+      event(1, "message.sent", { role: "person", startsTurn: "a" }),
+      event(2, "message.sent", { role: "person", startsTurn: "b" }),
+      event(3, "file.sent", {
+        turnId: "b",
+        file: { id: first.artifactId, name: first.name, type: "text/plain", size: 100 },
+      }),
+    ]);
+    for (const [name, type] of [
+      ["chart.png", "image/png"],
+      ["notes.txt", "text/plain"],
+    ]) {
+      const arrived = applyEvents(held, [
+        event(4, "file.sent", { turnId: "a", file: { id: "new", name, type, size: 100 } }),
+      ]);
+      const list = sentList(transcriptOf(KEY, arrived, NOW), listed);
+      expect(list.rows.slice(0, 2).map((row) => row.file.name)).toEqual([first.name, name]);
+      expect(list.total).toBe(251);
+    }
   });
 
   it("F-635: a name that looks like markup is drawn as its text", () => {

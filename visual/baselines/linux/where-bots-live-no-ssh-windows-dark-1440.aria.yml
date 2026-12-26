@@ -1,0 +1,36 @@
+- banner: Clawtrate
+- status
+- navigation "Bots":
+  - button "Search"
+  - button "Collapse sidebar"
+  - list:
+    - listitem:
+      - heading "Bots" [level=2]
+      - 'button "Sort bots: Recent activity"'
+      - button "Add a bot"
+    - listitem:
+      - strong: No bots
+  - status
+  - button "Routines"
+  - button "This PC, running."
+  - button "Settings"
+- separator "Sidebar width"
+- region "Conversation":
+  - heading "Set up your first bot" [level=1]
+  - button "Get started"
+  - text: Bots on another computer? Use this PC to work with them.
+  - button "Connect"
+  - status
+- dialog "Clawtrate couldn't find OpenSSH on this PC. About Clawtrate couldn't find OpenSSH on this PC.":
+  - button "Back"
+  - heading "Welcome to Clawtrate" [level=2]
+  - paragraph: Your bots work on a computer you choose, on your own Claude or ChatGPT plan.
+  - heading "Where your bots live" [level=3]
+  - list:
+    - listitem:
+      - heading "Clawtrate couldn't find OpenSSH on this PC. About Clawtrate couldn't find OpenSSH on this PC." [level=2]:
+        - text: Clawtrate couldn't find OpenSSH on this PC.
+        - button "About Clawtrate couldn't find OpenSSH on this PC."
+      - paragraph: Type Optional features in Start and open it. In Settings, add OpenSSH Client, then press Try again.
+      - button "Try again"
+- status

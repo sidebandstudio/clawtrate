@@ -57,6 +57,7 @@ import type { TurnInterruptParams } from "./protocol/v2/TurnInterruptParams.ts";
 import type { TurnStartResponse } from "./protocol/v2/TurnStartResponse.ts";
 import {
   APPROVE_TOOL_CALL,
+  askThere,
   type CodexAsk,
   DECLINE,
   describeAsk,
@@ -99,6 +100,7 @@ import {
   toolOn,
   TOOLS_MAX,
 } from "../rules.ts";
+import { homeOf } from "../paths.ts";
 import { OWN_SETTINGS_RULE, OwnSettings, WORK_SETTINGS_REFUSAL } from "../settings-files.ts";
 import { notificationEffect, type ConversationUsed } from "./notifications.ts";
 import { childEnded, type CodexProcess } from "./transport.ts";
@@ -229,7 +231,9 @@ export class CodexSession implements AgentSession {
     this.#secrets = new Secrets([input.toolServer?.bearerToken, ...(input.secrets ?? [])]);
     this.#own =
       input.workSettings ??
-      (input.permissionMode === "ask" ? new OwnSettings(input.cwd) : undefined);
+      (input.permissionMode === "ask"
+        ? new OwnSettings(input.cwd, undefined, [], homeOf(input.env))
+        : undefined);
     this.#engine = engineServer(input);
     this.#ownServers = ownServers;
     this.#ruled = ruledServers;
@@ -450,6 +454,16 @@ export class CodexSession implements AgentSession {
   }): Promise<void> {
     this.#input.beforeActing?.();
     const { event, reply } = this.#asks.answer(input.requestId, input.answer);
+    if (reply?.result instanceof Promise) {
+      const { id, result } = reply;
+      const hook = this.#hookAsks.has(id);
+      void result.then((said: unknown) => {
+        // The call can have ended meanwhile, and a question of our hook's with it.
+        if (this.#state.status === "closed" || (hook && !this.#hookAsks.has(id))) return;
+        this.#reply(id, said);
+      });
+      return this.#emit(event);
+    }
     if (reply) this.#reply(reply.id, reply.result);
     this.#emit(event);
   }
@@ -950,10 +964,26 @@ export class CodexSession implements AgentSession {
       const result = refusalNow(this.#input) === undefined ? APPROVE_TOOL_CALL : ask.reply([null]);
       return this.#reply(rpcId, result);
     }
+    const there =
+      own === undefined
+        ? ask
+        : askThere(ask, method, params, own, {
+            folder: this.#input.cwd,
+            changed: (id) => turn.changes.get(id),
+            hook: this.#hookAsks.has(rpcId),
+            over: () => turn.stopping || this.#turn !== turn,
+            blocked: (row) =>
+              this.#emit({
+                ...{ type: "work_item", turnId: turn.id, id: `access-${rpcId}` },
+                ...{ kind: "tool_call", status: "failed", title: "request_permissions" },
+                blocked: row,
+              }),
+          });
+    if ("refused" in there) return this.#reply(rpcId, there.refused);
     // A card can omit a move's destination or shorten a path. Check the original again at reply.
     const pending: CodexAsk = this.#input.workSettings
-      ? { ...ask, reply: (answers) => refusal() ?? ask.reply(answers) }
-      : ask;
+      ? { ...there, reply: (answers) => refusal() ?? there.reply(answers) }
+      : there;
     const once = this.#hookAsks.has(rpcId)
       ? {
           ...pending,

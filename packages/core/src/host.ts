@@ -2,6 +2,13 @@
 // Node APIs, so the same code runs in Electron's main process, plain Node and Expo.
 
 /**
+ * The computer the app runs on, as a sentence names it, by its host's `process.platform`: "this
+ * computer" on another system, and while the host hasn't said.
+ */
+export const computerOn = (platform: string | undefined): string =>
+  platform === "darwin" ? "this Mac" : platform === "win32" ? "this PC" : "this computer";
+
+/**
  * Async key/value persistence. Values are strings; core stores JSON. `set` and
  * `delete` resolve only once the change is kept; a change that could not be kept
  * rejects, and `get` goes on returning what was kept before.

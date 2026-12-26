@@ -109,6 +109,8 @@ export type Runtime = {
   prepareScan: IosHost["prepareScan"];
   /** Notifications tapped; absent where nothing can be tapped, such as a check's stand-in host. */
   taps?: IosHost["taps"];
+  /** Files opened in Clawtrate from another app; absent where none can be, as for `taps`. */
+  opened?: IosHost["opened"];
   /** Approvals answered from their notifications, where they can be (`host/push.ts`). */
   answers?: IosHost["answers"];
   /**
@@ -216,7 +218,8 @@ function createRuntime(
   const devEngine = on && "credential" in on ? on : null;
   const joined = on && "joined" in on ? on.joined : null;
   const engineAt = devEngine?.url ?? (joined && engineUrl(joined.host));
-  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, answers } = ios;
+  const { simulator, secrets, shareFile, previews, pickers, prepareScan, taps, opened, answers } =
+    ios;
   // Files a message is about to take, read into core's store as it is sent (`attached.ts`), to the
   // engine's limits and in its words.
   const attachments = new AttachmentStore({ newId: ios.randomId, ...ENGINE_ATTACHMENTS });
@@ -275,11 +278,14 @@ function createRuntime(
   const drafts = createDrafts(joined ? ios.keychain : NOTHING_KEPT, client.store, scope);
   // Once the session ended, or is being let go of here, nothing more of it is dialled or kept.
   let ended = false;
-  // What the phone read, and the bots it folded or unfolded, are kept by the engine's id. They go
-  // only after the session itself, and a saved value too damaged to read never holds that up.
-  const forgetReads = (engineId: string | null) => {
+  // What the phone read, the bots it folded or unfolded, and the bots' names its notifications show
+  // are kept by the engine's id. They go only after the session itself, and a saved value too
+  // damaged to read never holds that up.
+  const forgetKept = (engineId: string | null) => {
+    if (engineId === null) return;
+    push?.forget(engineId);
     try {
-      if (engineId !== null) phoneReads.forget(engineId);
+      phoneReads.forget(engineId);
     } catch {
       // Left as it is, rather than written over.
     }
@@ -288,7 +294,8 @@ function createRuntime(
   const letGo = async (drop: () => Promise<void>) => {
     ended = true;
     if (engine && dials && joined)
-      return forgetEngine(engine, joined.id, drop, dials)
+      // A computer that wasn't told would keep sending this phone's alerts.
+      return forgetEngine(engine, joined.id, drop, dials, () => push?.renew())
         .catch(async (error: unknown) => {
           // One that failed let go of nothing: the session's own end still clears it then.
           if (client.state.connection.error?.code !== DEVICE_SESSION_ENDED) {
@@ -317,7 +324,7 @@ function createRuntime(
       keepMachine(READS_STORE, scope!, null);
       void ios.engineSessions.forget(joined).catch(() => {});
       void drafts.forget().catch(() => {});
-      forgetReads(client.state.connection.gatewayId ?? joined.engineId ?? null);
+      forgetKept(client.state.connection.gatewayId ?? joined.engineId ?? null);
       if (machines.get().length > 1) removeMachine(ios, shown);
     });
   // The name the machine gives in each hello is kept for the next launch (`kept-machine.ts`), and
@@ -414,6 +421,8 @@ function createRuntime(
   const away = (background: boolean) => {
     if (!background) {
       leaving?.();
+      // The Keychain refuses drafts while the phone is locked; what it refused then goes again.
+      void drafts.reload().catch(() => {});
       // A socket opened again tells the engine on its own (`push.connected`).
       push?.foreground(!suspended);
       if (suspended) engine!.retry();
@@ -488,7 +497,7 @@ function createRuntime(
             );
             keepMachine(READS_STORE, scope!, null);
             if (replacement) return addMachine(ios, replacement, shown);
-            forgetReads(engineId);
+            forgetKept(engineId);
             documentThumbnails.clear();
             removeMachine(ios, shown);
           },
@@ -506,6 +515,7 @@ function createRuntime(
     pickers,
     prepareScan,
     taps,
+    opened,
     answers,
     // Codes join from the welcome screens and from Use another machine; the Simulator's own engine
     // takes none.

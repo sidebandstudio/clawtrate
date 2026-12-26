@@ -2,6 +2,7 @@
 // closed and opened. One the engine no longer has is named, and Send waits for the person.
 import { expect as baseExpect, test, type Page } from "@playwright/test";
 import type { AttachmentInfo, BridgeCommand } from "../packages/core/src/index.ts";
+import { DEFAULT_LIMITS } from "../packages/ui/src/file-limits.ts";
 import { contextFor, expect, openFixture, OTTO_DISK, settle, SIZES, THEMES } from "./fixture.ts";
 import { TASK, type Fixture } from "./link-chips-helpers.ts";
 
@@ -207,4 +208,36 @@ test("#4791: with no words in the box, a file only picked is still named once th
   await field(page).fill("Then");
   await field(page).fill("");
   await expect(page.getByText("beds.txt wasn't kept.")).toBeVisible();
+});
+
+test("#5864: files that come back all stay, more than a message carries too, and one that is gone can be added again", async ({
+  page,
+}) => {
+  await openFixture(page, QUERY, "dark");
+  await takeBack(page, ["seeds.txt", "beds.txt", "rows.txt"]);
+  await refuseNext(page, "seeds.txt");
+  await page.getByTestId("send").click();
+  await expect(chips(page)).toHaveText([/seeds\.txt.*Wasn't kept/, /beds/, /rows/]);
+  await page.evaluate(
+    (sendLimits) => {
+      const { clawtrateFixture } = window as unknown as { clawtrateFixture: Fixture };
+      clawtrateFixture.setState((state) => ({
+        ...state,
+        connection: { ...state.connection, sendLimits },
+      }));
+    },
+    { ...DEFAULT_LIMITS, files: 2 },
+  );
+  const box = page.locator(".composer");
+  await add(page, "seeds.txt");
+  await expect(chips(page)).toHaveText([/beds/, /rows/, /seeds\.txt1 KB/]);
+  await expect(box.getByText("No files added")).toHaveCount(0);
+  await expect(
+    box.getByText("3 files attached. A message can carry up to 2 files."),
+  ).not.toHaveCount(0);
+  await expect(page.getByTestId("send")).toBeDisabled();
+  // One more of its own is refused, and takes nothing away.
+  await add(page, "more.txt");
+  await expect(box.getByText("No files added. This message is full.")).toBeVisible();
+  await expect(chips(page)).toHaveText([/beds/, /rows/, /seeds\.txt1 KB/]);
 });

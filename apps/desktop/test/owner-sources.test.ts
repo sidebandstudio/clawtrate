@@ -255,7 +255,7 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/main/notifications.ts:startNotifications>waiting":
     "at most `MAX_NOTICES_SHOWN` notices, the oldest dropped first, only while every one shown on Windows waits for its toast; one whose request no longer waits is dropped",
   "apps/desktop/src/main/notifications.ts:startNotifications>ending":
-    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, the oldest let go first; each goes when made and closed, failed or closed, a home's when that home goes; kept through stop",
+    "at most `MAX_REQUESTS_KEPT` notifications marked to close once made, oldest released first. Each leaves when made and closed, failed or chosen. Kept through stop on both platforms and through computer removal on Windows",
   "apps/desktop/src/main/notifications.ts:startNotifications>late":
     "on macOS, the ids of questions' and approvals' notifications closed lately, each dropped after its `LATE_LOOKS` looks, one every `LATE_LOOK_MS`",
   "apps/desktop/src/main/notifications.ts:startNotifications>several":
@@ -388,6 +388,12 @@ const ALLOWED: Record<string, string> = {
   "apps/desktop/src/host/google.ts:OUTCOMES.disconnect":
     "static, the four outcomes of a disconnect",
   "apps/desktop/src/host/google.ts:OUTCOMES.forget": "static, the two outcomes of a forget",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>held":
+    "up to 100 pairings or unsaved removals across all computers, released on connection, a pairing that makes no device, removal or a sealed write",
+  "apps/desktop/src/host/cancelled-devices.ts:cancelledDevices>writes":
+    "one per file being sealed or deleted, dropped as soon as that operation settles",
+  "apps/desktop/src/host/machines.ts:withMachines>endings":
+    "one per engine still ending a cancelled pairing, dropped when the wait, removal and forward close finish",
   "apps/desktop/src/host/machines.ts:STARTS_NEXT":
     "static, the four failures Connect again answers by starting Clawtrate there first",
   "apps/desktop/src/host/machines.ts:withMachines>dials":

@@ -1,7 +1,7 @@
 // Sending a message again on the engine, against a real engine in this process with its scripted
 // agent: a turn that failed is tried again with the same words, link and file, the file by its id;
-// a message whose turn never started is sent again and its copy that never ran removed, or
-// dismissed.
+// a message whose turn never started is sent again and its copy that never ran removed. Closing its
+// card removes nothing.
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
 import {
@@ -18,7 +18,6 @@ import { readWhole } from "../src/commands/files.ts";
 import { NOT_TO_RETRY } from "../src/commands/retry.ts";
 import { OutcomeUnknownError } from "../src/errors.ts";
 import { accountIdOf, createEngineSession, DEFAULT_MODEL } from "../src/index.ts";
-import { EngineRefusal } from "../src/requests.ts";
 import { bot, engine, peer, stamp, until, type Peer } from "./engine.ts";
 
 const NOTES = Buffer.from("Water the beds on Tuesday.\n");
@@ -43,7 +42,8 @@ const ANSWER: ScriptStep[] = [{ type: "say", pieces: ["Done."] }];
  * `turns`; `start: false` makes the agent's program not start for it.
  */
 async function sent(turns: ScriptStep[][], start = true) {
-  const { address, agent } = await engine(turns);
+  const started = await engine(turns);
+  const { address, agent } = started;
   if (!start) {
     const open = agent.openSession.bind(agent);
     let refuse = true;
@@ -75,7 +75,7 @@ async function sent(turns: ScriptStep[][], start = true) {
     const found = me.client.record(key)?.turns.find((each) => each.messageId === messageId);
     return found?.status === "failed" && found;
   });
-  return { me, session, key, other, messageId, turn };
+  return { started, me, session, key, other, messageId, turn };
 }
 
 const frames = (me: Peer, kind: string) =>
@@ -273,7 +273,7 @@ describe("#5276: a message sent again when the plan resets", () => {
 });
 
 it("#5682: the brief a bot started its own task with is refused, as another bot's message is, and nothing goes", async () => {
-  const { me, session, key, messageId, turn } = await sent([FAIL, ANSWER]);
+  const { me, session, key, messageId } = await sent([FAIL, ANSWER]);
   const record = me.client.record(key)!;
   const [first, ...rest] = record.messages;
   const { botId } = record.task!;
@@ -292,12 +292,9 @@ it("#5682: the brief a bot started its own task with is refused, as another bot'
     await expect(session.apply({ type: "sendAgain", key, messageId })).rejects.toThrow(
       NOT_TO_RETRY,
     );
-    const put = { type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) } as const;
-    await expect(session.apply(put)).rejects.toThrow(NOT_TO_RETRY);
     reads.mockRestore();
   }
   expect(frames(me, "message.send")).toHaveLength(1);
-  expect(frames(me, "message.delete")).toHaveLength(0);
 });
 
 describe("a message whose turn never started, on the engine", () => {
@@ -328,15 +325,27 @@ describe("a message whose turn never started, on the engine", () => {
     expect(persons(me, key).map((each) => each.id)).toContain(messageId);
   });
 
-  it("is removed with its files when dismissed", async () => {
-    const { me, session, key, turn } = await sent([ANSWER], false);
-    const [file] = persons(me, key)[0]!.files;
+  it("#5899: closing its card keeps the message, its link and its file, also after a restart", async () => {
+    const { started, me, session, key, other, messageId, turn } = await sent([ANSWER], false);
     await session.apply({ type: "dismissNotRun", key, runId: turn.id, stamp: stamp(me.client) });
-    await until(me.client, () => persons(me, key).length === 0);
-    await expect(
-      me.client.read("task.file", { taskId: key, fileId: file!.id, offset: 0 }),
-    ).rejects.toBeInstanceOf(EngineRefusal);
-    expect(frames(me, "message.send")).toHaveLength(1);
+    expect(frames(me, "message.delete")).toHaveLength(0);
+    await started.close();
+
+    const { address } = await engine([ANSWER], { home: started.home });
+    const next = await peer(address);
+    await next.apply({ type: "openSession", key });
+    const [kept] = await until(next.client, () => {
+      const found = persons(next, key);
+      return found.length > 0 && found;
+    });
+    expect(kept).toMatchObject({ id: messageId, text: "Look at these" });
+    expect(kept!.links.map((link) => link.taskId)).toEqual([other]);
+    const [file] = kept!.files;
+    const bytes = await readWhole(next.client, key, file!.id, file!.size);
+    expect(Buffer.from(bytes!)).toEqual(NOTES);
+    // Try again still sends it.
+    await next.apply({ type: "retryNotRun", key, runId: turn.id, stamp: stamp(next.client) });
+    await answered(next, key);
   });
 
   it("keeps both rows, in the engine's words, when the engine says its program had it", async () => {
@@ -351,11 +360,14 @@ describe("a message whose turn never started, on the engine", () => {
   it("sends nothing for a write held to an earlier engine", async () => {
     const { me, session, key, turn } = await sent([ANSWER], false);
     const earlier = { ...stamp(me.client), gatewayId: "0f0e0d0c-0b0a-4908-8706-050403020100" };
-    for (const type of ["retryNotRun", "dismissNotRun"] as const) {
-      // As the card sends it, through the bridge's check of a command.
-      const command = parseBridgeCommand({ type, key, runId: turn.id, stamp: earlier });
-      await expect(session.apply(command)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
-    }
+    // As the card sends it, through the bridge's check of a command.
+    const command = parseBridgeCommand({
+      type: "retryNotRun",
+      key,
+      runId: turn.id,
+      stamp: earlier,
+    });
+    await expect(session.apply(command)).rejects.toThrow(CHANGED_WHILE_CHOOSING);
     expect(frames(me, "message.send")).toHaveLength(1);
     expect(frames(me, "message.delete")).toHaveLength(0);
     expect(frames(me, "file.put.begin")).toHaveLength(1);

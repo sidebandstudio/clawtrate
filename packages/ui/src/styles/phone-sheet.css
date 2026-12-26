@@ -183,6 +183,13 @@
   text-wrap: pretty;
 }
 
+/* The second choice under a key that can't be read. */
+.phone-new-key {
+  display: flex;
+  width: fit-content;
+  margin-top: 10px;
+}
+
 /* Words that unfold the typed address in place: no fill, a small chevron that turns. */
 .phone-address-toggle {
   display: inline-flex;
@@ -226,6 +233,11 @@
 
 .other-sheet .phone-address p.other-fine {
   margin: 6px 0 0;
+}
+
+/* Focus the Sharing card gives its title shows no box, as on the sheets' titles. */
+[data-testid="this-mac-sharing"] .settings-card-title:focus {
+  outline: none;
 }
 
 /* The Sharing card's two pills under its long title: left-aligned, together. */

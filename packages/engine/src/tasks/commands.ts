@@ -36,7 +36,8 @@ const isSpace = (grapheme: string | undefined): boolean =>
  * boundary when that keeps at least half of `max`; in the word otherwise.
  */
 export function cutAtWord(text: string, max: number): string {
-  const chars = graphemes(text);
+  // One more than fits says that it is cut: a long text isn't read to its end for that.
+  const chars = graphemes(text, max + 1);
   if (chars.length <= max) return text;
   let end = max - 1;
   if (!isSpace(chars[end])) {

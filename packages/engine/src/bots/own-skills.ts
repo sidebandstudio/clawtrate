@@ -40,7 +40,7 @@ export interface OwnSkills {
 export function createOwnSkills(options: {
   record: EngineRecord;
   botsRoot: string;
-  shared: Pick<LibraryCopies, "isShared" | "tookOut">;
+  shared: Pick<LibraryCopies, "isShared" | "tookOut" | "waiting">;
   /** Tells the bot's running turns that its skill `name` moved, so none takes it as its own. */
   moved(botId: string, name: string): void;
 }): OwnSkills {
@@ -98,6 +98,8 @@ export function createOwnSkills(options: {
         return { name, archived: removeSkill(botsRoot, botId, name, at) };
       }),
     putBack: (botId, archived, by) =>
-      move(botId, by, false, () => ({ name: restoreSkill(botsRoot, botId, archived) })),
+      move(botId, by, false, () => ({
+        name: restoreSkill(botsRoot, botId, archived, () => shared.waiting(botId)),
+      })),
   };
 }

@@ -33,6 +33,10 @@ export function countsWords(
 const areHere = (n: number) =>
   n === 0 ? "No bots came over" : n === 1 ? "1 bot is here" : `${n} bots are here`;
 
+/** Which sign-ins and keys stay behind, those `kept` by the programs named, and which can come. */
+const keysStay = (kept: string) =>
+  `The sign-ins and keys that ${kept} keeps stay behind. A key saved in a chat, note, routine or skill can come along.`;
+
 export const BRING_WORDS = {
   title: "Bring your bots over",
   lede: "Bringing bots over copies them here. Nothing changes where they are now.",
@@ -41,16 +45,18 @@ export const BRING_WORDS = {
   onThisComputer: (n: number, where: string) => `${many(n, "bot")} on ${where}`,
   /** A source's line while its home is read again. */
   lookingAgain: "Looking…",
-  keysNever: "Sign-ins and keys never come over.",
+  keys: keysStay(`${PRODUCT_NAMES.openclaw} or ${PRODUCT_NAMES.hermes}`),
   from: (product: ImportProduct) => `From ${PRODUCT_NAMES[product]}`,
   runsOn: "Runs on",
   footnote: (product: ImportProduct) =>
-    product === "hermes"
-      ? "Chats arrive as finished tasks. Routines arrive paused. Sign-ins and keys stay behind."
-      : "Each bot's main chat arrives in its conversation; its other chats as finished tasks. Routines arrive paused. Sign-ins and keys stay behind.",
+    `${
+      product === "hermes"
+        ? "Chats arrive as finished tasks."
+        : "Each bot's main chat arrives in its conversation; its other chats as finished tasks."
+    } Routines arrive paused. ${keysStay(PRODUCT_NAMES[product])}`,
   /** Behind the "i" after the footnote. */
   footnoteMore: (where: string) =>
-    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Sign-ins and keys are never opened: bots here use the agent signed in on ${where}.`,
+    `A bot's memory, skills and files come with it. It hasn't read its earlier chats; its memory carries what it knew. Bots here use the agent signed in on ${where}.`,
   bring: (n: number) => `Bring ${many(n, "bot")} over`,
   bringNew: "Bring over what's new",
   bringing: (n: number) => `Bringing ${many(n, "bot")} over`,
@@ -198,6 +204,8 @@ export const BRING_WORDS = {
   folderMissing: "There's no folder at that path.",
   /** The check itself failed, a dropped link or no answer: nothing is known of the folder. */
   folderFailed: "That folder couldn't be checked. Try again.",
+  /** On Windows, whatever the folder: trying again can't help. */
+  folderWindows: "Bringing bots over from a folder you choose isn't available on Windows yet.",
   /** The app moved to another engine, or this one reconnected, before the chosen folder was read. */
   folderInterrupted: "That folder wasn't checked because the connection changed. Choose it again.",
   folderEmpty: "No OpenClaw or Hermes bots in that folder.",
@@ -229,8 +237,8 @@ export const LEFT_GROUPS: readonly {
   codes: string[];
 }[] = [
   {
-    title: "Sign-ins and keys",
-    line: "Never opened. Your bots use the agent signed in here.",
+    title: "Skill files that look like keys",
+    line: "Clawtrate leaves the ones it recognizes where they are.",
     codes: ["skillSecretFiles"],
   },
   {
@@ -248,6 +256,16 @@ export const LEFT_GROUPS: readonly {
     line: (product) =>
       `${PRODUCT_NAMES[product]} was writing while they were read. Bring over again to fetch them.`,
     codes: ["messagesNotReadYet", "chatsCutShort"],
+  },
+  {
+    title: "Skills with what looks like a key in SKILL.md",
+    line: "Take the key out of that file, then bring the skill over again.",
+    codes: ["skillsWithKey"],
+  },
+  {
+    title: "Skill files that couldn't be checked for keys",
+    line: "They are locked or packed in a way that can't be checked, or take too long to check. Copy the ones your bot needs by hand.",
+    codes: ["skillFilesUnchecked", "skillsUnchecked"],
   },
   {
     title: "Skills not finished copying",

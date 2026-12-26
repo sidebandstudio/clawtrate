@@ -5,12 +5,21 @@
 // other file is its name and size.
 
 import { pictureBytes, pictureFileName, type SentAttachment } from "@clawtrate/core";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+  type ReactNode,
+} from "react";
 import {
   AccessibilityInfo,
   Image,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   View,
   type PressableStateCallbackType,
@@ -36,6 +45,7 @@ import { shownStamp, type ShownStamp } from "../../../../packages/ui/src/stamp.t
 import { CloseIcon, FileIcon, ShareIcon } from "./icons.tsx";
 import { Button, SHEET_TURNS, Txt } from "./ui.tsx";
 import { useMachine } from "../machine.ts";
+import { useReduceMotion } from "./motion.ts";
 
 /** A picture's frame, the desktop's: 70% of the row and at most 280 points wide, in its proportions. */
 export const pictureFrame = (c: Theme["c"], ratio: number): ViewStyle => ({
@@ -107,9 +117,11 @@ function FileLine({
 }
 
 /**
- * A picture over the whole app, at its own size and never larger; Close or the backdrop closes it.
- * Share offers the bytes it was drawn from to the share sheet, under `name` with the extension of
- * their real type, or as "picture" for one a bot made.
+ * A picture over the whole app. It opens fitted, at its own size and never larger; a pinch zooms it
+ * up to 4x around the fingers and a drag pans it, and a double tap switches between fit and 2.5x
+ * around the tap. Close or the backdrop beside the picture closes it. Share offers the bytes it was
+ * drawn from to the share sheet, under `name` with the extension of their real type, or as
+ * "picture" for one a bot made.
  */
 export function PictureViewer({
   uri,
@@ -151,6 +163,33 @@ export function PictureViewer({
       .finally(() => {
         if (!shown.gone()) setSharing(false);
       });
+  };
+  const reduce = useReduceMotion(true);
+  const zoomer = useRef<ComponentRef<typeof ScrollView>>(null);
+  const zoom = useRef(1);
+  const room = useRef({ width: 0, height: 0 });
+  // Where the picture sits in what zooms, for a double tap's point in it.
+  const box = useRef({ x: 0, y: 0 });
+  const lastTap = useRef(0);
+  const doubleTap = (tapX: number, tapY: number) => {
+    const now = Date.now();
+    if (now - lastTap.current > 500) {
+      lastTap.current = now;
+      return;
+    }
+    lastTap.current = 0;
+    const { width, height } = room.current;
+    const closer = { width: width / 2.5, height: height / 2.5 };
+    const rect =
+      zoom.current > 1
+        ? { x: 0, y: 0, width, height }
+        : {
+            x: box.current.x + tapX - closer.width / 2,
+            y: box.current.y + tapY - closer.height / 2,
+            ...closer,
+          };
+    // React Native reads `animated` from the second argument, and warns unless the rect has it too.
+    zoomer.current?.scrollResponderZoomTo({ ...rect, animated: !reduce }, !reduce);
   };
   const pill = ({ pressed }: PressableStateCallbackType): ViewStyle => ({
     flexDirection: "row",
@@ -215,23 +254,47 @@ export function PictureViewer({
             </Txt>
           )}
         </ClockRow>
-        <View
-          pointerEvents="box-none"
-          style={{ flex: 1, alignItems: "center", justifyContent: "center", padding: 16 }}
+        {/* Below Share and Close, so a zoomed picture never covers them. */}
+        <ScrollView
+          ref={zoomer}
+          testID="picture-viewer-zoom"
+          contentContainerStyle={{ flexGrow: 1 }}
+          minimumZoomScale={1}
+          maximumZoomScale={4}
+          bouncesZoom
+          centerContent
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          onLayout={({ nativeEvent }) => (room.current = nativeEvent.layout)}
+          onScroll={({ nativeEvent }) => (zoom.current = nativeEvent.zoomScale ?? 1)}
         >
-          <Image
-            source={{ uri }}
-            accessible
-            accessibilityRole="image"
-            accessibilityLabel={alt}
-            resizeMode="contain"
-            style={{
-              width: "100%",
-              height: "100%",
-              ...(size ? { maxWidth: size.width, maxHeight: size.height } : {}),
-            }}
-          />
-        </View>
+          <Pressable
+            accessible={false}
+            onPress={() => onClose()}
+            style={{ flexGrow: 1, alignItems: "center", justifyContent: "center", padding: 16 }}
+          >
+            <Pressable
+              accessible={false}
+              onLayout={({ nativeEvent }) => (box.current = nativeEvent.layout)}
+              onPress={({ nativeEvent }) => doubleTap(nativeEvent.locationX, nativeEvent.locationY)}
+              style={{
+                width: "100%",
+                height: "100%",
+                ...(size ? { maxWidth: size.width, maxHeight: size.height } : {}),
+              }}
+            >
+              <Image
+                testID="picture-viewer-picture"
+                source={{ uri }}
+                accessible
+                accessibilityRole="image"
+                accessibilityLabel={alt}
+                resizeMode="contain"
+                style={{ width: "100%", height: "100%" }}
+              />
+            </Pressable>
+          </Pressable>
+        </ScrollView>
       </ScreenFrame>
     </Modal>
   );

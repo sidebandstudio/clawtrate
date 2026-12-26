@@ -349,6 +349,8 @@ export interface EngineServerOptions {
   canAskEveryTimeNow?(agent: string, botId: string): Promise<boolean>;
   /** What each bot can be made to ask about first, for one shell (`bots/can-ask.ts`). */
   canAsk?(): (bot: ShellBot) => CanAsk;
+  /** How well what is on each bot's list holds, the same way. */
+  askStatus?(): (bot: ShellBot) => ShellBot["askStatus"];
   /** Told in the shell: the engine runs under its own service, whether or not Clawtrate is open. */
   runsOnItsOwn?: boolean;
   /**
@@ -1060,8 +1062,13 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
     const joins = devices.joins();
     const links = options.serviceLinks?.shown(fromOf(connection.scopes ?? [], connection.deviceId));
     const member = isMember(connection);
+    const askStatus = options.askStatus?.();
+    const listed = all.map((bot) => {
+      const held = bot.status === "removed" ? undefined : askStatus?.(bot);
+      return held === undefined ? bot : { ...bot, askStatus: held };
+    });
     // What bots may do without asking is on no page of a Member's, so none of it is sent there.
-    const bots = member ? all.map(({ allowed: _, allowedAt: _at, ...bot }) => bot) : all;
+    const bots = member ? listed.map(({ allowed: _, allowedAt: _at, ...bot }) => bot) : listed;
     const viewer = viewerOf(connection);
     const onlyReads = viewer.standing === "unassigned";
     const you = record.view((state) => viewerShown(state, viewer));

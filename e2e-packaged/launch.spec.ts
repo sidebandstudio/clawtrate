@@ -33,7 +33,8 @@ import { HANDED_OVER, twoPagePdf } from "../e2e-engine/handed.ts";
 import { CALLS } from "../packages/engine/src/calls/on.ts";
 import { checkCall, checkNoCall } from "./call.ts";
 import { checkDictate, checkKeptDictate } from "./dictate.ts";
-import { debuggingPort } from "./desktop-driver.ts";
+import { debuggingPort, ownWindow } from "./desktop-driver.ts";
+import { firstTask } from "./first-task.ts";
 import { computerLinkIdle } from "./first-run/computer.ts";
 import { hostCheck, hostCheckProblem, type Answer } from "./computer-host.ts";
 import { quitWithin } from "./quit.ts";
@@ -52,7 +53,7 @@ import {
   taskbarOverlayDescription,
   windowsProcesses,
 } from "./windows.ts";
-import { overlayEvidence, type OverlayStep } from "./overlay-diagnostics.ts";
+import { exitOf, overlayEvidence, reportedExit, type OverlayStep } from "./overlay-diagnostics.ts";
 
 const INSTANCE = process.env.CLAWTRATE_DEV_INSTANCE!;
 const APP = process.env.CLAWTRATE_PACKAGED_APP!;
@@ -63,6 +64,9 @@ const RECORD = process.env.CLAWTRATE_PACKAGED_RECORD ?? "";
 /** Where the runner writes the first app's exit status once it has reaped it. */
 const APP_EXIT = process.env.CLAWTRATE_PACKAGED_EXIT ?? "";
 const WINDOWS = process.platform === "win32";
+
+/** How long one press or one typed word in a copy's window may take. */
+const STEP_MS = 15_000;
 
 type Hello = { state: ClawtrateState };
 /** A window's own state, as its page has it from the main process: the run's app's by default. */
@@ -128,10 +132,7 @@ test.describe.configure({ mode: "serial", retries: 0 });
 
 test.beforeAll(async () => {
   browser = await chromium.connectOverCDP(process.env.CLAWTRATE_PACKAGED_CDP!);
-  await expect
-    .poll(() => browser.contexts().flatMap((context) => context.pages()).length)
-    .toBeGreaterThan(0);
-  page = browser.contexts().flatMap((context) => context.pages())[0]!;
+  page = await ownWindow(browser, () => reportedExit(APP_EXIT));
 });
 
 test.afterAll(async () => {
@@ -1191,6 +1192,19 @@ test("#311: the Windows app quit and opened again keeps its engine, bot, tasks a
   expect(running(second), "the second process's engine, still running").toEqual([]);
 });
 
+test("#311: a first Windows chat keeps the sent file, approved edit and reply after reopening", async () => {
+  test.skip(!WINDOWS, "the installed Windows app");
+  const task = firstTask("Allow");
+  await withCopy(task.dir, [], () => {}, task.send);
+  await withCopy(task.dir, [], () => {}, task.reopen);
+});
+
+test("#311: denying the first edit on Windows leaves the file unchanged and tells the bot", async () => {
+  test.skip(!WINDOWS, "the installed Windows app");
+  const task = firstTask("Don't allow");
+  await withCopy(task.dir, [], () => {}, task.send);
+});
+
 test("#3636: Dictate in a packaged Mac window keeps the draft on refusal, failure and cover", async () => {
   test.skip(process.platform !== "darwin", "Mac only");
   const dir = realpathSync.native(
@@ -1291,16 +1305,22 @@ async function withCopy(
   let left: number[];
   try {
     view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
-    await expect
-      .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
-      .toBeGreaterThan(0);
-    const shown = view.contexts().flatMap((context) => context.pages())[0]!;
+    const shown = await ownWindow(view, () => exitOf(copy));
+    // A press or a typed word that never lands fails by itself and names its step. Without this
+    // it waits out the whole test, whose report then says only that its time was up.
+    shown.setDefaultTimeout(STEP_MS);
     // The copy is on an engine of its own, in its own data folder.
     await expect(shown.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
-    await check(shown, copy.pid!);
-    // Windows refuses the close message until the window is shown.
+    // The page is ready a moment before its window is shown. Nobody can press anything in it until
+    // then, so no check does, and Windows refuses the close message below until then too.
     if (WINDOWS)
-      await expect.poll(() => mainWindowTitle(copy.pid!), { timeout: 20_000 }).toBe("Clawtrate");
+      await expect
+        .poll(() => mainWindowTitle(copy.pid!), {
+          message: "the copy's window is shown",
+          timeout: 20_000,
+        })
+        .toBe("Clawtrate");
+    await check(shown, copy.pid!);
     const quit = await quitWithin(
       () => {
         if (WINDOWS) expect(askToClose(copy.pid!), "asking the copy to close").toBeNull();

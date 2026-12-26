@@ -572,6 +572,7 @@ export function startNotifications(options: {
   let stopped = false;
   const platform = platformOf(options.platform);
   const windows = platform === "win32";
+  const failureStatus = windows ? "failed" : "off";
   const mac = platform === "darwin";
   // Older switches apply to every home until the person changes one.
   const inHome = (key: string, homeId: string | undefined): string[] => {
@@ -653,7 +654,7 @@ export function startNotifications(options: {
   // stops hearing it, and one that comes up then is never closed: dropping one is never how it
   // ends. They stay through stop: a Windows toast outlives the app's process in Action Center. At
   // most `MAX_REQUESTS_KEPT`, the oldest let go first, so a system that never answers can't grow
-  // it; a home's go with that home.
+  // it. On Windows a toast can still appear after its computer is removed.
   const ending = new Set<Kept>();
   const endWhenMade = (kept: Kept) => {
     kept.closing = true;
@@ -820,7 +821,7 @@ export function startNotifications(options: {
         failed: () => {
           done(kept);
           if (stopped) return;
-          setSystem("off");
+          setSystem(failureStatus);
           next();
         },
         closed: () => {
@@ -868,7 +869,7 @@ export function startNotifications(options: {
         },
         failed: () => {
           done();
-          if (!stopped) setSystem("off");
+          if (!stopped) setSystem(failureStatus);
         },
         // On Windows a banner that goes leaves its toast in Action Center.
         closed: () => {
@@ -1151,7 +1152,7 @@ export function startNotifications(options: {
       if (homes.has(id)) continue;
       notifier.stop();
       notifiers.delete(id);
-      for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
+      if (!windows) for (const kept of ending) if (kept.notice.homeId === id) ending.delete(kept);
     }
     for (const [id, client] of homes) update(id, client.state, client.handlingEvent());
     openWaitingChoice();

@@ -158,15 +158,3 @@ export function rememberModelChange(
     { ...receipt, target, stamp, id: (changes.at(-1)?.id ?? 0) + 1, ...(text && { text }) },
   ]);
 }
-
-export function requestedTaskEffort(
-  changes: readonly ModelChange[],
-  startedAt: number | null,
-  current: string | undefined,
-): string | null {
-  if (changes.length === 0) return current ?? null;
-  if (startedAt === null) return null;
-  const next = changes.find((change) => startedAt < change.at);
-  if (next) return next.previousEffort;
-  return changes.at(-1)?.patch.thinkingLevel ?? null;
-}

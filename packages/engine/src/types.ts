@@ -557,6 +557,16 @@ export interface StateView
   unfinishedTurns(): Turn[];
   /** The turn's latest attempt to start its work; undefined before its first began. */
   attempt(turnId: string): TurnAttempt | undefined;
+  /**
+   * What the worker had taken to give a turn's agent here, a message or an answer, and has no
+   * outcome of: read at a start, before the worker runs, what the last process was giving as it
+   * ended. One still waiting to be taken, or put back as not given, is not among them.
+   */
+  givingAtStop(): {
+    turnId: string;
+    messageId?: string;
+    requestId?: string;
+  }[];
   /** The turn's first attempt that began: its time limit counts from then, on what it began on. */
   firstAttempt(turnId: string): TurnAttempt | undefined;
   /**

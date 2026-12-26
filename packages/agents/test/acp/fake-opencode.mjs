@@ -29,7 +29,7 @@ const say = (text) =>
 let status = {};
 let folder;
 /** Whether its conversation was deleted. */
-let deleted = false;
+let deleted = env.FAKE_DELETED !== undefined;
 /** The open question of a turn that wants to read a file. */
 let reading;
 const FREE = {

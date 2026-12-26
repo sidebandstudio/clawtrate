@@ -857,6 +857,12 @@ function PendingApproval({
   const failureOrSending = phase !== "choose";
   const failed = phase === "unknown" || retrying;
   const formShown = formOpen && view.always;
+  // An agent's own reason has no line breaks: these are the engine's lines.
+  const reasons = view.reason?.split("\n").map((line, at) => (
+    <p className="request-reason" data-leads={view.asked?.command || undefined} key={at}>
+      {line}
+    </p>
+  ));
 
   return (
     <section
@@ -897,11 +903,7 @@ function PendingApproval({
         </p>
       )}
       {/* What a command is for comes before it: the reason says it to who doesn't read code. */}
-      {view.asked?.command && view.reason && (
-        <p className="request-reason" data-leads>
-          {view.reason}
-        </p>
-      )}
+      {view.asked?.command && reasons}
       {/* Text alone: nothing here opens it. */}
       {view.asked && (
         <p className="request-asked" data-address={view.asked.address || undefined}>
@@ -915,13 +917,7 @@ function PendingApproval({
         </p>
       )}
       <MessageFiles taskKey={env.taskKey} files={card.plugin?.files} />
-      {!view.asked?.command &&
-        view.reason &&
-        (view.saysAll ? view.reason.split("\n") : [view.reason]).map((line) => (
-          <p className="request-reason" key={line}>
-            {line}
-          </p>
-        ))}
+      {!view.asked?.command && reasons}
       {view.ruleLine && <p className="request-reason">{view.ruleLine}</p>}
       {view.askerLine && <p className="request-asker">{view.askerLine}</p>}
       {view.warnings.length > 0 && (

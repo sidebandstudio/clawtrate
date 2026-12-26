@@ -8,13 +8,16 @@ import {
   type BridgeCommand,
   type CatalogModel,
   type Bot,
+  type GatewayAccount,
   type Task,
 } from "@clawtrate/core";
+import type { EngineClient } from "@clawtrate/engine-client";
 import { createElement, useSyncExternalStore } from "react";
 import { act, create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import * as Haptics from "expo-haptics";
 import { afterEach, expect, it, vi } from "vitest";
 import { BOT_MODEL_NOTE } from "../../../packages/ui/src/bots/words.ts";
+import { engineProfile } from "../src/engine-profile.ts";
 import { modelChanges, taskModelSummary } from "../src/presentation/task-model.ts";
 import { BotModel, TaskModel } from "../src/screens/TaskModel.tsx";
 import { ThemeContext, themeFor } from "../src/theme/index.ts";
@@ -97,6 +100,7 @@ async function picker(
   engine = true,
   models = MODELS,
   modelChoice?: BotBinding["modelChoice"],
+  who = bot,
 ) {
   const store = createStore({
     ...initialState,
@@ -115,7 +119,7 @@ async function picker(
         bindings: [{ botId: bot.id, provider: "codex", modelChoice } as BotBinding],
       }),
     },
-    bots: [bot],
+    bots: [who],
     tasksByBot: { [bot.id]: [task] },
   });
   const send = vi.fn(async (command: BridgeCommand): Promise<unknown> => {
@@ -134,7 +138,7 @@ async function picker(
     const { connection } = useSyncExternalStore(store.subscribe, store.get);
     return createElement(TaskModel, {
       task,
-      bot,
+      bot: who,
       opened: stamp,
       connection,
       waiting: false,
@@ -315,7 +319,7 @@ it("#5230: Use Ada's own is gone while the bot needs a model chosen, but for an 
 });
 
 /** A bot's own Model page, on Garden Large with `binding`; `manage` false: who may not change bots. */
-async function botPage(binding: Partial<BotBinding>, manage = true, models = MODELS) {
+async function botPage(binding: Partial<BotBinding>, manage = true, models = MODELS, who = bot) {
   const store = createStore({
     ...initialState,
     connection: {
@@ -347,7 +351,7 @@ async function botPage(binding: Partial<BotBinding>, manage = true, models = MOD
   useRuntime.mockReturnValue({ client: { store }, send, redact: (text: string) => text });
   function Screen() {
     const state = useSyncExternalStore(store.subscribe, store.get);
-    return createElement(BotModel, { bot, state, shown: manage ? read : null, onSaved });
+    return createElement(BotModel, { bot: who, state, shown: manage ? read : null, onSaved });
   }
   await act(async () => {
     view = create(
@@ -513,4 +517,48 @@ it("#5406: VoiceOver reads a model's note after its name, in a chat's Model list
   await act(async () => view?.unmount());
   await botPage({}, true, NOTED);
   expect(choices()).toEqual(spoken);
+});
+
+it("#5922: a bot's profile reads its effort and its model's efforts from the subscription it runs on, not its agent's list", async () => {
+  // The subscription's own list has Garden Large with one effort and no fast mode.
+  const listed = { ...MODELS[1]!, levels: ["high"], defaultLevel: "high", supportsFast: false };
+  const engine = {
+    state: {
+      ...initialState,
+      connection: { ...initialState.connection, ...read, status: "connected", engine: true },
+      bots: [bot],
+      accounts: {
+        ...initialState.accounts,
+        models: MODELS,
+        accounts: [{ id: "codex:work", provider: "codex", models: [listed] } as GatewayAccount],
+        bindings: [{ botId: bot.id, provider: "codex", account: "codex:work" } as BotBinding],
+      },
+    },
+    bot: () => ({ id: bot.id, agent: "codex", model: "garden-large", effort: null, fast: false }),
+  } as unknown as EngineClient;
+  const reads = engineProfile(engine);
+  expect((await reads.readProfileSettings(bot.id, stamp)).effort.text).toBe("high");
+  expect(
+    await reads.readProfileModel(bot.id, stamp, {
+      provider: "codex",
+      model: "garden-large",
+      account: null,
+    }),
+  ).toMatchObject({ levels: ["high"], supportsFast: false });
+});
+
+it("#5922: for a bot with Google access, a model it can't use with it is held in its Model list and a chat's, saying why", async () => {
+  const why = "Only bots on some models can use your Google account.";
+  const google = { ...bot, google: { choice: why } };
+  const held = { ...MODELS[2]!, noGoogle: true as const };
+  const models = [MODELS[0]!, MODELS[1]!, held];
+  const off = (node: ReactTestInstance) => modifierOf(node.props, "disabled");
+  const shown = ["Codex picks, Garden Large today", "Garden Large", `Garden Small, ${why}`];
+  await botPage({}, true, models, google);
+  expect(choices()).toEqual(shown);
+  expect(byId("task-model-choice").map(off)).toEqual([false, false, true]);
+  await act(async () => view?.unmount());
+  await picker(own, true, models, undefined, google);
+  expect(choices()).toEqual(shown);
+  expect(byId("task-model-choice").map(off)).toEqual([false, false, true]);
 });

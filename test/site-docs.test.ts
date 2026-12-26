@@ -62,6 +62,25 @@ describe("the docs page (site/docs/index.html)", () => {
     expect(values(home, "href")).toContain("docs/#iphone-beta");
   });
 
+  it("#2112: every page says which sign-ins and keys stay behind when bots come over, and which keys can come", () => {
+    const words = (path: string) =>
+      readFileSync(new URL(path, DOCS), "utf8")
+        .replace(/<[^>]*>/g, "")
+        .replace(/\s+/g, " ");
+    const said =
+      "The sign-ins and keys that OpenClaw or Hermes keeps stay behind. " +
+      "A key saved in a chat, note, routine or skill can come along.";
+    const times = (path: string) => words(path).split(said).length - 1;
+    // Under Bring your bots over and Sign-ins and keys; the answer on the home page, and its data.
+    expect(times("index.html")).toBe(2);
+    expect(times("../index.html")).toBe(2);
+    expect(times("../llms.txt")).toBe(1);
+    // A card on Hermes alone, which leads to the docs.
+    expect(words("../integrations/index.html")).toContain(
+      "The sign-ins and keys that Hermes keeps stay behind.",
+    );
+  });
+
   it("lands every link inside the page on something", () => {
     const inside = values(page, "href").filter((href) => href.startsWith("#"));
     expect(inside.length).toBeGreaterThan(0);

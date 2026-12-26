@@ -16,6 +16,7 @@ import { ranOnComputer } from "./bots/works-on-words.ts";
 import { type AtReset, UsedUp, useNowUntil, WaitsForReset } from "./bots/UsedUp.tsx";
 import { useStillRefused, WeekLimitRefusal, type AtWeekLimit } from "./usage/WeekLimitRefusal.tsx";
 import { requestAgentsPage } from "./setup/agents-page.ts";
+import { AgentUpdate } from "./setup/FirstRun.tsx";
 import { AGENT_FACTS, FIRST_RUN_WORDS as FR } from "./setup/first-run-words.ts";
 import { GetHelpButton, useOpenHelp } from "./help-context.tsx";
 import {
@@ -1164,6 +1165,8 @@ function RunEndingCard({
         onClick={() => toggle(false)}
       >
         {title}
+        {/* Put away, its message still goes at the reset. */}
+        {waits !== null && ` · ${RUNS_ON_WORDS.tryingAt(untilWords(waits, Math.min(waits, now)))}`}
       </button>
     );
   }
@@ -1207,6 +1210,14 @@ function RunEndingCard({
       {way === "model" ? "Change model" : "Change account"}
     </button>
   );
+  // On the engine, its program there is too old for this bot, as the record says now: no run of it
+  // starts until that is updated, which the last run's card offers.
+  const old = programs.engineAgents?.find((each) => each.agent === binding?.provider)?.programNeeds;
+  const updates =
+    run.error?.kind === "other" &&
+    bot.worksOn == null &&
+    (old === "runs" || (old === "asks" && bot.permissions === "ask")) &&
+    transcript.runs.at(-1)?.id === run.id;
   const requestId = run.requestId ?? null;
   // The engine keeps a failed turn's sentence, never its program's raw output: no Raw there.
   const raw = connection?.engine === true ? undefined : run.error?.raw;
@@ -1252,23 +1263,8 @@ function RunEndingCard({
         data-variant="quiet"
         aria-label="Dismiss this error"
         title="Dismiss this error"
-        onClick={() => {
-          toggle(true);
-          // On the engine, a message that never ran is removed with its card.
-          if (
-            notRun &&
-            !othersChat &&
-            !runNow &&
-            (again !== null || retry?.kind === "retained" || retry?.kind === "again")
-          )
-            void bridge.send({
-              type: "dismissNotRun",
-              key: taskKey,
-              runId: run.id,
-              // Held to the engine the card was drawn from, as its other writes are.
-              ...(again !== null ? { stamp: gatewayStamp(connection) } : {}),
-            });
-        }}
+        // Only the card is put away: its message stays in the chat, also one that never ran.
+        onClick={() => toggle(true)}
       >
         <CloseIcon />
       </button>
@@ -1384,6 +1380,7 @@ function RunEndingCard({
           The full text of this message isn't available here. To try again, send it again in full.
         </p>
       )}
+      {updates && <AgentUpdate agent={binding?.provider} className="turn-error-reason" />}
       {runNow?.under}
       {(resend ||
         runNow?.button ||

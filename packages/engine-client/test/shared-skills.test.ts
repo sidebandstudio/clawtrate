@@ -166,6 +166,43 @@ describe("the skills bots share, through the bridge", () => {
     expect(left.own).toMatchObject([{ botId: otto, name: "tide" }]);
   });
 
+  it("#6067: Settings and comparison agree on a skill with a byte order mark", async () => {
+    const { me, home, ada, otto, add, list, now } = await twoBots();
+    await add(ada, "tide", "Ask which harbor.");
+    // A Windows editor saved the file as UTF-8 with a byte order mark before it was shared.
+    const head = '\ufeff---\r\nname: tide\r\ndescription: "Reads the tide."\r\n---\r\n\r\n';
+    const original = { description: "Reads the tide.", text: "Ask which harbor.\r\n" };
+    writeFileSync(join(home, "bots", ada, "skills", "tide", "SKILL.md"), head + original.text);
+    const { skillId, versionId } = await me.apply({
+      type: "shareSkill",
+      ...{ name: "tide", from: { botId: ada }, botIds: [otto], stamp: now() },
+    });
+    const { hash } = await me.apply({ type: "readBotSkill", botId: ada, name: "tide" });
+    await me.apply({
+      type: "saveBotSkill",
+      ...{ botId: ada, name: "tide", hash, description: original.description, stamp: now() },
+      text: "Ask which day.",
+    });
+    const [listed] = (await list()).shared;
+    expect(listed).toMatchObject({
+      description: original.description,
+      bots: [
+        { botId: ada, changed: true },
+        { botId: otto, changed: false },
+      ],
+    });
+    expect(await me.apply({ type: "readSharedSkill", skillId })).toMatchObject(original);
+    const shared = await me.apply({ type: "readSkillFiles", of: { skillId, versionId } });
+    expect(shared.hash).toBe(listed!.hash);
+    expect(shared.main).toMatchObject({ ...original, rest: "name: tide", head });
+    const copy = await me.apply({ type: "readSkillFiles", of: { skillId, botId: ada } });
+    expect(copy.main).toMatchObject({
+      description: original.description,
+      rest: "name: tide",
+      text: "Ask which day.\n",
+    });
+  });
+
   it("#4321: what a bot changed for itself is read beside the shared one, made the shared one as it was read, and undone", async () => {
     const { me, ada, otto, add, list, now } = await twoBots();
     await add(ada, "tide", "Ask which harbor.\n");
@@ -200,6 +237,92 @@ describe("the skills bots share, through the bridge", () => {
     });
     expect((await list()).shared[0]!.bots[0]).toMatchObject({ botId: ada, changed: true });
   });
+
+  it.each([
+    ["Off", "tide"],
+    ["Delete", "tide"],
+    ["Off", "boat"],
+    ["Delete", "boat"],
+  ])(
+    "#2112: after %s for %s a failed removal names the retained copy on the right bot and stays in Skills until the next successful run",
+    async (action, name) => {
+      const said = [{ type: "say" as const, pieces: ["Done."] }];
+      const { address, home, clock } = await engine([said, said, said]);
+      const me = await peer(address);
+      const otto = await bot(me, "Otto");
+      const ada = await bot(me);
+      const run = async () => {
+        const { key } = await me.apply({
+          type: "createTask",
+          botId: otto,
+          text: "Hi",
+          label: null,
+        });
+        await until(
+          me.client,
+          ({ transcripts }) => transcripts[key]?.runs[0]?.state === "completed",
+        );
+      };
+      const from = { description: "Reads the tide.", text: "Ask which harbor." };
+      const { skillId, versionId } = await me.apply({
+        type: "shareSkill",
+        name: "tide",
+        from,
+        botIds: [otto],
+        stamp: stamp(me.client),
+      });
+      await run();
+      if (name !== "tide") await me.client.call("library.rename", { skillId, versionId, name });
+      const stampNow = stamp(me.client);
+      if (action === "Off")
+        await me.apply({
+          type: "switchSharedSkill",
+          skillId,
+          botId: otto,
+          on: false,
+          stamp: stampNow,
+        });
+      else await me.apply({ type: "deleteSharedSkill", skillId, stamp: stampNow });
+      const skills = join(home, "bots", otto, "skills");
+      chmodSync(skills, 0o555);
+      try {
+        await run();
+      } finally {
+        chmodSync(skills, 0o755);
+      }
+      const botLeft = async (botId: string) =>
+        (await me.apply({ type: "listBotSkills", botId })).left;
+      const why =
+        "Clawtrate couldn't remove this skill from the bot's folder, so the bot can still use it. The next run tries again.";
+      const list = () => me.apply({ type: "listSharedSkills" });
+      const key = action === "Off" ? "shared" : "deleted";
+      expect((await list())[key]).toMatchObject([
+        { id: skillId, name, bots: [{ botId: otto, left: why }] },
+      ]);
+      expect(await botLeft(otto)).toEqual([{ name: "tide", why }]);
+      expect(await botLeft(ada)).toBeUndefined();
+      if (action === "Delete" && name !== "tide") {
+        // The deleted version expires while the bot still has the older one.
+        clock.step(31 * 24 * 60 * 60 * 1000);
+        await me.apply({
+          type: "shareSkill",
+          name: "moon",
+          from,
+          botIds: [],
+          stamp: stamp(me.client),
+        });
+        expect((await list()).deleted).toMatchObject([
+          { id: skillId, canRestore: false, bots: [{ botId: otto, left: why }] },
+        ]);
+        expect(await botLeft(otto)).toEqual([{ name: "tide", why }]);
+      }
+      await run();
+      expect(await botLeft(otto)).toBeUndefined();
+      const after = await list();
+      expect(JSON.stringify(after)).not.toContain(why);
+      if (action === "Delete" && name !== "tide") expect(after.deleted).toEqual([]);
+    },
+  );
 
   it("#4860: a skill that didn't reach a bot says why in the list and on the bot's own page, until a run brought it", async () => {
     const said = [{ type: "say" as const, pieces: ["Done."] }];

@@ -13,6 +13,7 @@ import {
   type OutgoingMessage,
   type QuestionCard,
   type Run,
+  type Step,
   type Task,
   type Transcript,
   type TranscriptBlock,
@@ -317,6 +318,74 @@ describe("a question the gateway doesn't send this connection (conversation.md 7
     ]);
     expect(shape(rowsOf(asking("result"), NOT_SENT))).not.toContain("asked");
   });
+});
+
+it("#5781 #5802: two runs that both ask on call_1 each show their own question in their own place", () => {
+  // Run A asked first and waited past the gateway's wait; run B, going on now, asks on the same id.
+  const asked = {
+    questions: [
+      { id: "route", question: "Which route should I plan?", options: ["Lake loop", "Ridge"] },
+    ],
+    timeoutSeconds: 30,
+  };
+  const ask = (id: string, fields: Partial<Step>) =>
+    toolStep("call_1", "ask_user", {
+      id,
+      args: asked,
+      argsText: stepText(JSON.stringify(asked)),
+      ...fields,
+    });
+  const items = [
+    user("u1", "Plan Saturday", 0),
+    message("assistant", "a1:1", [callBlock("call_1", "ask_user", asked)], { runId: "run-a" }),
+    user("u2", "And Sunday?", 2),
+    message("assistant", "b1:3", [callBlock("call_1", "ask_user", asked)], { runId: "run-b" }),
+  ];
+  const runs = [
+    run("completed", {
+      id: "run-a",
+      anchorItemId: items[0]!.id,
+      steps: [
+        ask("tool:a", {
+          status: "done",
+          startedAt: 1_000,
+          endedAt: 31_000,
+          result: stepText("No answer"),
+          details: { status: "no_answer" },
+        }),
+      ],
+    }),
+    run("waiting", {
+      id: "run-b",
+      origin: "gateway",
+      anchorItemId: items[2]!.id,
+      steps: [ask("tool:b", { startedAt: 40_000 })],
+    }),
+  ];
+  const sunday = card({ id: askUserQuestionId("run-b", "call_1"), runId: "run-b" });
+  const late = "late:run-a:call_1";
+  const placed = (rows: ChatShownRow[]) =>
+    rows.map((row) =>
+      row.kind === "late-question" ? row.id : row.kind === "question" ? row.card.runId : row.kind,
+    );
+  // A connection that is sent questions: run B's card at its call, run A's late card at its own.
+  expect(placed(rowsOf(transcript({ items, runs, questions: [sunday] })))).toEqual([
+    "user",
+    late,
+    "run-line",
+    "user",
+    "run-b",
+    "running",
+  ]);
+  // One that isn't: run B's call takes the place of its card, beside run A's late card.
+  expect(placed(rowsOf(transcript({ items, runs }), NOT_SENT))).toEqual([
+    "user",
+    late,
+    "run-line",
+    "user",
+    "asked",
+    "running",
+  ]);
 });
 
 describe("the card opening a task brings into view", () => {

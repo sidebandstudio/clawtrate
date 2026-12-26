@@ -105,6 +105,36 @@ for (const size of SIZES.filter((each) => each.name === "1440" || each.phone)) {
         await picture(page, name("waiting"));
       });
 
+      test("#5910: once the bot chosen is gone the page offers no switch until the person chooses another", async ({
+        page,
+      }) => {
+        await connections(page, "on", theme);
+        const shown = await account(page, "desk@example.com");
+        await tab(page, "Pip").click();
+        const calendar = shown.getByRole("switch", { name: "Read calendar", exact: true });
+        await calendar.focus();
+        await record(page, { without: "pip" });
+        await expect(shown.getByTestId("access-bot-gone")).toHaveText(
+          "That bot is gone. Choose another.",
+        );
+        await expect(page.getByTestId("b-announcer")).toHaveText(
+          "That bot is gone. Choose another.",
+        );
+        await expect(shown.getByRole("switch")).toHaveCount(0);
+        await expect(shown.getByRole("tab", { selected: true })).toHaveCount(0);
+        const first = shown.getByRole("tab").first();
+        await expect(first).toBeFocused();
+        await picture(page, name("bot-gone"));
+        // The next press chooses a bot, and allows nothing.
+        await page.keyboard.press("Space");
+        await expect(first).toHaveAttribute("aria-selected", "true");
+        await expect(calendar).toHaveAttribute("aria-checked", "false");
+        expect(await allowed(page)).toEqual([]);
+        await calendar.click();
+        await expect(calendar).toHaveAttribute("aria-checked", "true");
+        expect(await allowed(page)).toEqual(["main"]);
+      });
+
       test('#3635: a bot allowed one ability, its Remove, its question and the account\'s "…"', async ({
         page,
       }) => {
@@ -460,9 +490,9 @@ test("#4249: Activity names an account it couldn't read, shows the others, and r
 /** The engine's record changes while the page is open: its accounts, or its bots. */
 const record = (
   page: Page,
-  change: { accounts?: "none" | "back" | "no access"; without?: string },
+  change: { accounts?: "none" | "back" | "no access"; without?: string; allBots?: true },
 ) =>
-  page.evaluate(({ accounts, without }) => {
+  page.evaluate(({ accounts, without, allBots }) => {
     type State = {
       bots: { id: string }[];
       connections?: { reviewed: number; accounts: { bots: unknown[] }[] };
@@ -470,10 +500,12 @@ const record = (
     const held = window as unknown as {
       clawtrateFixture: { setState(change: (state: State) => State): void };
       was?: State["connections"];
+      bots?: State["bots"];
     };
     held.clawtrateFixture.setState((state) => {
       const { connections, ...rest } = state;
       if (accounts === "none") held.was = connections;
+      held.bots ??= state.bots;
       const now =
         accounts === "none"
           ? undefined
@@ -484,11 +516,139 @@ const record = (
               : connections;
       return {
         ...rest,
-        bots: state.bots.filter((bot) => bot.id !== without),
+        bots: allBots ? held.bots : state.bots.filter((bot) => bot.id !== without),
         ...(now && { connections: now }),
       };
     });
   }, change);
+
+const section = (page: Page, name: string) =>
+  settingsPage(page).getByRole("button", { name, exact: true });
+
+/** What Settings' live region says from now on, one entry each time it speaks. */
+const listen = async (page: Page) => {
+  await page.getByTestId("b-announcer").evaluate((region) => {
+    const said: string[] = [];
+    Object.assign(window, { said });
+    new MutationObserver(() => {
+      if (region.textContent) said.push(region.textContent);
+    }).observe(region, { childList: true, characterData: true, subtree: true });
+  });
+  return () => page.evaluate(() => (window as unknown as { said: string[] }).said);
+};
+
+test("#5910: the page keeps waiting for a choice, whatever bots come and go, and says it once", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  const said = await listen(page);
+  await tab(page, "Pip").click();
+  await record(page, { without: "pip" });
+  const waits = shown.getByTestId("access-bot-gone");
+  const tabs = shown.getByRole("tab");
+  await expect(waits).toBeVisible();
+  await expect(tabs.first()).toBeFocused();
+  // The tab with the keyboard goes too: the keyboard is on the next.
+  await record(page, { without: "main" });
+  await expect(tab(page, "main")).toHaveCount(0);
+  await expect(tabs.first()).toBeFocused();
+  // A bot of the same id later isn't the one chosen.
+  await record(page, { allBots: true });
+  await expect(tab(page, "Pip")).toBeVisible();
+  await expect(shown.getByRole("tab", { selected: true })).toHaveCount(0);
+  await expect(shown.getByRole("switch")).toHaveCount(0);
+  // The keyboard stayed on the tab it was on, now the second, and leaves it only as that goes.
+  await expect(tab(page, "Juniper")).toBeFocused();
+  await record(page, { without: "clawtrate-main-bot" });
+  await expect(tab(page, "Juniper")).toHaveCount(0);
+  await expect(tabs.first()).toBeFocused();
+  // Another section and back, and the accounts gone and back as on a reconnect.
+  await section(page, "General").click();
+  await expect(shown).toBeHidden();
+  await section(page, "Connections").click();
+  await expect(waits).toBeVisible();
+  await record(page, { accounts: "none" });
+  await expect(waits).toHaveCount(0);
+  await record(page, { accounts: "back" });
+  await expect(waits).toBeVisible();
+  expect(await said()).toEqual(["That bot is gone. Choose another."]);
+  // The arrows go on from the tab with the keyboard, though none is chosen.
+  await tabs.nth(1).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tabs.nth(2)).toHaveAttribute("aria-selected", "true");
+  await expect(tabs.nth(2)).toBeFocused();
+  expect(await allowed(page)).toEqual([]);
+});
+
+test("#5910: a bot that goes while another section is open is said on the way back, and a keyboard on none of it stays", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  const said = await listen(page);
+  await tab(page, "Pip").click();
+  await section(page, "General").click();
+  await expect(shown).toBeHidden();
+  await record(page, { without: "pip" });
+  await expect(title(page)).toBeFocused();
+  expect(await said()).toEqual([]);
+  await section(page, "Connections").click();
+  await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
+  await expect.poll(said).toEqual(["That bot is gone. Choose another."]);
+  // The next one goes while nothing on the page has the keyboard.
+  await tab(page, "main").click();
+  await tab(page, "main").blur();
+  await record(page, { without: "main" });
+  await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
+  await expect.poll(async () => (await said()).length).toBe(2);
+  await expect(page.locator("body")).toBeFocused();
+  // One that goes behind an open card is said once the card is closed.
+  await tab(page, "Juniper").click();
+  await shown.getByRole("button", { name: "Switch, desk@example.com" }).click();
+  const accounts = page.getByTestId("connections-accounts");
+  await expect(accounts).toBeVisible();
+  await record(page, { without: "clawtrate-main-bot" });
+  await expect(shown.getByTestId("access-bot-gone")).toBeVisible();
+  // The region speaks on the next frame.
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => setTimeout(done))));
+  expect(await said()).toHaveLength(2);
+  await accounts.getByRole("button", { name: "Close" }).click();
+  await expect(accounts).toHaveCount(0);
+  await expect.poll(async () => (await said()).length).toBe(3);
+});
+
+test("#5910: another engine's accounts open on their list, with no bot chosen from the one before", async ({
+  page,
+}) => {
+  await connections(page, "on");
+  const shown = await account(page, "desk@example.com");
+  await tab(page, "Pip").click();
+  await page.evaluate(() => {
+    type State = { connection: { gatewayId: string | null } };
+    const { clawtrateFixture } = window as unknown as {
+      clawtrateFixture: { setState(change: (state: State) => State): void };
+    };
+    clawtrateFixture.setState((state) => ({
+      ...state,
+      connection: { ...state.connection, gatewayId: "another-engine" },
+    }));
+  });
+  await expect(shown).toHaveCount(0);
+  await expect(row(page, "desk@example.com")).toBeVisible();
+  await account(page, "desk@example.com");
+  await expect(tab(page, "main")).toHaveAttribute("aria-selected", "true");
+});
+
+/** The bots that were given access, in the order asked. */
+const allowed = (page: Page) =>
+  page.evaluate(() =>
+    (
+      window as unknown as { clawtrateFixture: { sent: { type: string; botId?: string }[] } }
+    ).clawtrateFixture.sent
+      .filter((command) => command.type === "setGoogleAccess")
+      .map((command) => command.botId),
+  );
 
 test("#4249: a bot whose allowed access stopped working has no face on the list, and its access can still be removed", async ({
   page,

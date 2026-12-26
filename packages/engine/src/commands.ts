@@ -124,7 +124,7 @@ const BUILT_IN: Record<string, Decider> = {
     const botId = text(command, "botId");
     if (botId === undefined) return { refused: "A task needs a bot." };
     const bot = state.bot(botId);
-    if (bot?.status !== "ready")
+    if (bot?.status !== "ready" || bot.failure === "missing")
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     const { payload } = command;
     if (payload.files !== undefined) return { refused: FIRST_MESSAGE_FILES };
@@ -158,7 +158,7 @@ const BUILT_IN: Record<string, Decider> = {
     const taskId = text(command, "taskId");
     const task = taskId === undefined ? undefined : state.task(taskId);
     const bot = task && state.bot(task.botId);
-    if (task !== undefined && bot?.status !== "ready") {
+    if (task !== undefined && (bot?.status !== "ready" || bot.failure === "missing")) {
       return { refused: missingFolderLine(bot) ?? "That bot is not ready." };
     }
     return (TURN_DECIDERS["message.send"] as Decider)(state, command, newId);

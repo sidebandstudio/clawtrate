@@ -101,6 +101,7 @@ const OPEN: Record<string, () => Promise<Linked>> = {
   "it came late and asks to start": async () => {
     const f = await linked([say("The light is on.")]);
     const { clock } = f.engine;
+    f.service.ahead += 20 * 60_000;
     clock.advance(20 * 60_000);
     await soon(() => expect(f.service.signedIn).toHaveLength(2));
     await soon(() => expect(f.engine.links()?.reachable).toBe(true));
@@ -283,15 +284,45 @@ it.each([true, false])(
   "#5721: a message from before the switch changed never runs, also after a restart (turned on: %s)",
   async (on) => {
     const f = await linked([say("It is on.")], { on: !on });
-    const sentAt = f.engine.clock.now() - 1;
+    // From after the link, and well before the change: the two clocks are only as near as a message
+    // between them is quick.
+    f.service.ahead += 2_000;
+    f.engine.clock.advance(2_000);
+    const sentAt = f.engine.clock.now() - 1_000;
     await f.engine.call("use", { linkId: f.linkId, on });
     expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("changed");
-    const { home } = f.engine;
+    const { clock, home } = f.engine;
     await f.engine.close();
-    const again = await chatEngine(f.service, { home, answer: () => [say("It is on.")] });
+    const again = await chatEngine(f.service, { home, clock, answer: () => [say("It is on.")] });
     await soon(() => expect(again.links()?.reachable).toBe(true));
     expect(await f.service.got(f.service.deliver(f.linkId, { sentAt }))).toBe("changed");
-    const now = again.clock.now() + 1;
+    clock.advance(1_000);
+    f.service.ahead += 1_000;
+    const now = clock.now();
     expect(await f.service.got(f.service.deliver(f.linkId, { sentAt: now }))).toBe("running");
+  },
+);
+
+it.each([
+  ["ahead", -90_000],
+  ["behind", 90_000],
+])(
+  "#5841: whether a message is from before the switch changed goes by the service's clock, on a computer whose own is %s",
+  async (_, ahead) => {
+    const service = await chatService();
+    service.ahead = ahead;
+    const engine = await chatEngine(service);
+    const linkId = await engine.link();
+    const goOn = (ms: number) => {
+      service.ahead += ms;
+      engine.clock.advance(ms);
+    };
+    goOn(2_000);
+    const before = Date.now() + service.ahead - 1_000;
+    await engine.call("use", { linkId, on: true });
+    expect(await service.got(service.deliver(linkId, { sentAt: before }))).toBe("changed");
+    goOn(1_000);
+    const sentAt = Date.now() + service.ahead;
+    expect(await service.got(service.deliver(linkId, { sentAt }))).toBe("running");
   },
 );

@@ -2,9 +2,7 @@
 // holds, and the effect that copies the chosen bots in. Only what the import package's readers
 // return is read, and nothing is ever written into the other product's home.
 import { createHash, randomUUID } from "node:crypto";
-import { lstatSync, readdirSync, constants } from "node:fs";
-import { open, type FileHandle } from "node:fs/promises";
-import { basename, join, sep } from "node:path";
+import { basename, sep } from "node:path";
 import { cleanText } from "@clawtrate/agents";
 import {
   chosenHomeKind,
@@ -25,7 +23,7 @@ import {
   type UnreadableHome,
 } from "@clawtrate/import";
 import { checkLabel, checkPicture, PICTURE_MAX_BYTES } from "../bots/bot.ts";
-import { BotError, codeOf, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
+import { BotError, hashText, isNewPlainName, PLAIN_NAME } from "../bots/files.ts";
 import {
   addSkillFile,
   BOT_FILE_MAX_BYTES,
@@ -36,6 +34,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
+import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -63,6 +62,8 @@ import {
   type LeftItem,
   type Product,
 } from "./record.ts";
+import { sourcesOf, type Sources } from "./known-homes.ts";
+import { isSkillsOwn, readSource, skillFiles, type Read } from "./source.ts";
 
 /** Where the engine looks for other products' homes: the home folder and environment it started with. */
 export interface ImportFrom {
@@ -90,14 +91,13 @@ const WHERE_MAX_CHARS = 300;
 export const PROGRESS_EVERY_MS = 1000;
 /** A name an import writes into a bot's folder: a plain one short enough to be made. */
 const SEGMENT = { test: isNewPlainName };
-/** A file named like a store of secrets: never copied out of a skill. */
-const SECRET_FILE =
-  /^(\.env(\..*)?|\.netrc|\.npmrc|\.pypirc|auth\.json|credentials(\..*)?|id_(rsa|dsa|ecdsa|ed25519)(\..*)?|.*\.(pem|key|p12|pfx)|.*token.*\.json)$/i;
 
 interface FoundHome {
   id: string;
   product: Product;
   dir: string;
+  /** Other paths that gave this folder. */
+  names: string[];
   /** The Hermes profile `HERMES_HOME` names. */
   profile?: string;
   /** In a folder the person chose, not where the engine looks. */
@@ -110,16 +110,18 @@ const idOf = (product: Product, dir: string) => `${product}-${hash(dir).slice(0,
 function findHomes(from: ImportFrom): FoundHome[] {
   const env = { ...from.env };
   return [
-    ...findOpenClawHomes({ home: from.home, env }).map(({ dir }) => ({
+    ...findOpenClawHomes({ home: from.home, env }).map(({ dir, names = [] }) => ({
       id: idOf("openclaw", dir),
       product: "openclaw" as const,
       dir,
+      names,
     })),
     ...findHermesHomes({ home: from.home, env, platform: process.platform }).map(
-      ({ dir, profile }) => ({
+      ({ dir, names = [], profile }) => ({
         id: idOf("hermes", dir),
         product: "hermes" as const,
         dir,
+        names,
         ...(profile === undefined ? {} : { profile }),
       }),
     ),
@@ -154,7 +156,7 @@ function chosenHome(path: unknown, keepOut: readonly string[]): FoundHome | { re
   if (kind === "link") return { refused: CHOSEN_LINK };
   if (kind === "missing") return { refused: CHOSEN_MISSING };
   if (kind === undefined) return { refused: CHOSEN_REFUSED };
-  return { id: idOf(kind, dir), product: kind, dir, chosen: true };
+  return { id: idOf(kind, dir), product: kind, dir, names: [], chosen: true };
 }
 
 /**
@@ -176,6 +178,25 @@ function readHome(found: FoundHome, from: ImportFrom): OpenClawHome {
     found.dir,
     found.profile === undefined ? {} : { activeProfile: found.profile },
   );
+}
+
+/** The sources of what `home` holds, also when it was reached by another of its paths before. */
+function sourcesIn(
+  record: EngineRecord,
+  { product, names }: FoundHome,
+  home: OpenClawHome,
+  from: ImportFrom,
+): Sources {
+  // One the person chose may be one the engine found before.
+  let found: string[] = [];
+  try {
+    found = findHomes(from).flatMap((each) =>
+      each.product === product ? [each.dir, ...each.names] : [],
+    );
+  } catch {
+    // The person's own folder can't be listed, and the chosen home needn't be in it.
+  }
+  return record.view((state) => sourcesOf(state, product, home, [...names, ...found]));
 }
 
 /**
@@ -205,8 +226,6 @@ const modelOf = (bot: OpenClawBot): string | undefined => {
   return model === "" ? undefined : model;
 };
 
-const botSource = (product: Product, home: OpenClawHome, bot: OpenClawBot): string =>
-  `${product}:${home.id}:${bot.id}`;
 const chatSource = (bot: string, chat: OpenClawChat): string => `${bot}:${chat.key}`;
 const messageSource = (message: OpenClawMessage): string =>
   `${message.source.session ?? ""}:${message.source.seq ?? ""}`;
@@ -232,10 +251,6 @@ const cut = (text: string, max: number): string =>
  */
 const labelOf = (theme: string | undefined): string | undefined =>
   checkLabel(theme ?? null) ?? undefined;
-
-/** A schedule kept by its home and job, whichever bot runs it. */
-const scheduleSource = (product: Product, home: OpenClawHome, schedule: OpenClawSchedule): string =>
-  `${product}:${home.id}:schedule:${schedule.source.agent ?? ""}:${schedule.source.job ?? ""}`;
 
 /** A schedule's own time zone, or this computer's: the one the other product ran it in. */
 const zoneOf = (tz: string | undefined): string =>
@@ -287,7 +302,7 @@ function checkInFrom(
  * each that comes over as a check-in, by its source, and the reasons the others stay behind.
  */
 function schedulesOf(
-  product: Product,
+  sources: Sources,
   home: OpenClawHome,
   bot: OpenClawBot,
   now: number,
@@ -301,7 +316,7 @@ function schedulesOf(
     if ((schedule.agentId ?? home.defaultBot) !== bot.id) continue;
     const checkIn = checkInFrom(schedule, now);
     if (typeof checkIn === "string") left.push({ code: checkIn, where: schedule.name });
-    else made.push({ source: scheduleSource(product, home, schedule), checkIn });
+    else made.push({ source: sources.schedules.get(schedule) as string, checkIn });
   }
   return { made, left };
 }
@@ -372,12 +387,13 @@ export function importReaders(options: {
       } catch {
         return { refused: "That home cannot be read." };
       }
+      const sources = sourcesIn(record, found, home, importFrom);
       const counts = summarize(home).each;
       const start = after as number;
       const now = Date.now();
       const page = home.bots.slice(start, start + PREVIEW_PAGE);
       const bots = page.map((bot) => {
-        const source = botSource(found.product, home, bot);
+        const source = sources.bots.get(bot.id) as string;
         const {
           files,
           skills,
@@ -385,7 +401,7 @@ export function importReaders(options: {
           left: read,
         } = counts.find((each) => each.id === bot.id) as (typeof counts)[number];
         // What an import makes of the schedules: check-ins, and the reasons the rest stay.
-        const schedules = schedulesOf(found.product, home, bot, now);
+        const schedules = schedulesOf(sources, home, bot, now);
         const left: Counts = { ...read };
         for (const { code } of schedules.left) add(left, code);
         const removed = record.view(
@@ -495,64 +511,9 @@ export function retireGatewayGuides(record: EngineRecord, botsRoot: string, at: 
   }
 }
 
-type Read = Uint8Array | "missing" | "too-large" | "unreadable" | "not-plain";
-
-/**
- * Every file the import copies is read here: opened without following a link, refused unless the
- * open descriptor is a plain file with one name and at most `max` bytes, and streamed from it.
- */
-async function readSource(path: string, max: number): Promise<Read> {
-  let handle: FileHandle;
-  try {
-    handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  } catch (error) {
-    const code = codeOf(error);
-    return code === "ENOENT" ? "missing" : code === "ELOOP" ? "not-plain" : "unreadable";
-  }
-  try {
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1) return "not-plain";
-    if (stat.size > max) return "too-large";
-    const parts: Buffer[] = [];
-    let size = 0;
-    for await (const chunk of handle.createReadStream({ autoClose: false })) {
-      size += (chunk as Buffer).length;
-      if (size > max) return "too-large";
-      parts.push(chunk as Buffer);
-    }
-    return Buffer.concat(parts);
-  } catch {
-    return "unreadable";
-  } finally {
-    await handle.close();
-  }
-}
-
 /** The reason code for a file of `what` that `read` refused. */
 const notRead = (what: string, read: Exclude<Read, Uint8Array>): string =>
   read === "missing" || read === "unreadable" ? `${what}Vanished` : `${what}${upper(read)}`;
-
-/** A skill folder's plain files, by their parts under the folder; what is not copied is left. */
-function skillFiles(
-  dir: string,
-  leave: (code: string, where: string) => void,
-): { parts: string[]; path: string; size: number }[] {
-  const files: { parts: string[]; path: string; size: number }[] = [];
-  const visit = (parts: string[]) => {
-    for (const entry of readdirSync(join(dir, ...parts), { withFileTypes: true })) {
-      const path = join(dir, ...parts, entry.name);
-      if (SECRET_FILE.test(entry.name)) leave("skillSecretFiles", path);
-      else if (entry.isSymbolicLink()) leave("skillLinks", path);
-      else if (!SEGMENT.test(entry.name)) leave("skillOtherFiles", path);
-      else if (entry.isDirectory()) visit([...parts, entry.name]);
-      else if (entry.isFile()) {
-        files.push({ parts: [...parts, entry.name], path, size: lstatSync(path).size });
-      } else leave("skillOtherFiles", path);
-    }
-  };
-  visit([]);
-  return files;
-}
 
 /** A reader's message as what it brings to a task; pictures and files in it are left. */
 function entriesOf(
@@ -659,8 +620,10 @@ export function importEffectHandlers(options: {
         reported = now();
         commit("import.progress", `progress:${++commits}`, counted());
       };
+      const stopAsked = (): boolean =>
+        record.view((state) => state.importRow(importId)?.stopRequested) === true;
       const checkStop = (): void => {
-        if (record.view((state) => state.importRow(importId)?.stopRequested)) throw new Stopped();
+        if (stopAsked()) throw new Stopped();
       };
       const end = (status: string, failure?: string): EffectReport => ({
         kind: "import.end",
@@ -740,7 +703,7 @@ export function importEffectHandlers(options: {
             left("filesKept");
             continue;
           }
-          const read = await readSource(file.path, BOT_FILE_MAX_BYTES);
+          const read = await readSource(file.path, BOT_FILE_MAX_BYTES, file.id);
           if (typeof read === "string") {
             left(notRead("files", read));
             continue;
@@ -778,13 +741,18 @@ export function importEffectHandlers(options: {
         }
       };
 
-      /** Each skill not brought over before, copied whole: plain files only. */
+      /**
+       * Each skill not brought over before, copied whole: plain files only. A file that looks like a
+       * key (`keyKindOf`), or that can't be checked for one, stays behind, named, and the skill comes
+       * without it; when that is its `SKILL.md`, none of the skill comes.
+       */
       const copySkills = async (bot: OpenClawBot, botId: string, result: ImportedBot) => {
         const { came } = result;
         const copied = record.view((state) => state.importedFiles(botId));
         const added: Record<string, string> = {};
         const left = (code: string, path: string) => leave(result, code, inHome(path));
         for (const skill of bot.skills) {
+          if (stopAsked()) break;
           const name = skillName(skill);
           if (name === undefined) {
             left("skillNames", skill.dir);
@@ -793,7 +761,7 @@ export function importEffectHandlers(options: {
           if (copied[`skills/${name}`] !== undefined) continue;
           let files: ReturnType<typeof skillFiles>;
           try {
-            files = skillFiles(skill.dir, left);
+            files = skillFiles({ path: skill.dir, id: skill.id }, left);
           } catch {
             left("skillsUnreadable", skill.dir);
             continue;
@@ -803,11 +771,26 @@ export function importEffectHandlers(options: {
             continue;
           }
           let whole = true;
+          let kept = false;
+          const work = workTogether();
           for (const file of files) {
-            const read = await readSource(file.path, SKILL_MAX_BYTES);
+            const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
               left(notRead("skillFiles", read), file.path);
               whole = false;
+              continue;
+            }
+            const kind = await keyKindOf(file.parts, read, work);
+            // Not finished: the next import does.
+            if (stopAsked()) kept = true;
+            if (kind !== undefined && isSkillsOwn(file)) {
+              // Nothing of the skill comes, and only the person can change that.
+              left(kind === "unreadable" ? "skillsUnchecked" : "skillsWithKey", skill.dir);
+              kept = true;
+            }
+            if (kept) break;
+            if (kind !== undefined) {
+              left(kind === "unreadable" ? "skillFilesUnchecked" : "skillSecretFiles", file.path);
               continue;
             }
             try {
@@ -818,6 +801,7 @@ export function importEffectHandlers(options: {
               whole = false;
             }
           }
+          if (kept) continue;
           // A skill with a file not written is not recorded, so the next import tries it again.
           if (!whole) {
             left("skillsIncomplete", skill.dir);
@@ -1021,16 +1005,18 @@ export function importEffectHandlers(options: {
         return end("failed", "homeUnreadable");
       }
       homeDir = home.dir;
-      const bots = home.bots.filter((bot) => chosen.has(botSource(found.product, home, bot)));
+      // Once for the run, so its own bots change none.
+      const sources = sourcesIn(record, found, home, importFrom);
+      const bots = home.bots.filter((bot) => chosen.has(sources.bots.get(bot.id) as string));
       progress.bots.total = bots.length;
       progress.chats.total = bots.reduce((total, bot) => total + bot.chats.length, 0);
       try {
         for (const bot of bots) {
           checkStop();
-          const source = botSource(found.product, home, bot);
+          const source = sources.bots.get(bot.id) as string;
           const result: ImportedBot = { source, botId: null, came: {}, left: {} };
           results.push(result);
-          const schedules = schedulesOf(found.product, home, bot, now());
+          const schedules = schedulesOf(sources, home, bot, now());
           try {
             await copyBot(bot, source, result, schedules, found.product);
           } catch (error) {
