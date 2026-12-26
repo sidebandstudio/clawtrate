@@ -1265,13 +1265,14 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
         return;
       }
       case "bot.purged": {
-        const { botId, folder, copy } = frame;
+        const { botId, folder, filesLeft, copy } = frame;
         for (const [taskId, cached] of cachedRecords) {
           if (cached.task?.botId === botId) cachedRecords.delete(taskId);
         }
         const purged = {
           botId,
           ...(folder !== undefined && { folder }),
+          ...(filesLeft && { filesLeft }),
           ...(copy !== undefined && { copy }),
         };
         for (const listener of [...purgedListeners]) listener(purged);

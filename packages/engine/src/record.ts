@@ -6,6 +6,8 @@ import * as log from "./log.ts";
 import { ENGINE_ID, openDatabase, readMeta, transaction, writeMeta } from "./schema.ts";
 import type { GivenReference } from "./bots/references.ts";
 import { movedBefore } from "./bots/index.ts";
+import { purgeFolder, rememberRemoval } from "./bots/purge.ts";
+import type { TrashPlace } from "./bots/trash.ts";
 import { skillInventory, type InventoryAccess } from "./bots/inventory.ts";
 import { macLevelOf } from "./bots/mac-access.ts";
 import { markClientUse } from "./bots/make.ts";
@@ -845,6 +847,15 @@ export class EngineRecord {
     }
   }
 
+  purgeFolder(
+    root: string,
+    entry: string,
+    bot: { id: string; createdAt: number },
+    trash?: TrashPlace,
+  ) {
+    return purgeFolder(this.#db, root, entry, bot, trash);
+  }
+
   /** Starts the one worker that runs this record's effects. */
   startWorker(options: WorkerOptions): Worker {
     if (this.#worker !== undefined) throw new Error("This record already has a worker.");
@@ -1046,13 +1057,16 @@ export class EngineRecord {
       );
     if (row === undefined) throw new Error("The event was not stored.");
     const stored = log.toEvent(row);
-    // Capture the affected accounts before the projector clears their grants.
-    if (event.kind === "bot.settled" && event.payload.status === "removed")
+    // Keep the folder identity and capture affected accounts before the projector clears grants.
+    if (event.kind === "bot.settled" && event.payload.status === "removed") {
+      if (typeof command.payload.identity === "string")
+        rememberRemoval(this.#db, String(event.payload.botId), command.payload.identity);
       access.logRemoval(
         this.#db,
         String(event.payload.botId),
         String(command.payload.removedBy ?? "owner"),
       );
+    }
     if (event.kind === "task.deleted") access.keepMayHaveGone(this.#db, String(event.taskId));
     project(this.#db, stored);
     return stored;

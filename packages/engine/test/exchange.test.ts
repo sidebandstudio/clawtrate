@@ -2,6 +2,9 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { tempDir } from "../../../test/temp-dir.ts";
+import { createBot } from "../src/bots/index.ts";
+import { botEffectHandlers } from "../src/bots/work.ts";
 import { EXCHANGE_PAGE, EXCHANGE_PAGE_BYTES, type Exchange } from "../src/wire/frames.ts";
 import { ENGINE_PROTOCOL, READ_SCOPES } from "../src/index.ts";
 import { REQUESTS } from "../src/tools/exchange.ts";
@@ -323,19 +326,26 @@ describe("task.exchange", () => {
     expect(cut.messages[0]!.text).toBe("x".repeat(EXCHANGE_PAGE_BYTES));
   });
 
-  const removed = (e: ReturnType<typeof exchange>, kind: "bot.remove" | "move.dropped") => {
-    e.commit(kind, { botId: "fern" });
-    if (kind === "bot.remove")
-      e.commit("bot.settle", { botId: "fern", work: "remove", ok: true, entry: "fern" });
-    e.commit("bot.purge", { botId: "fern" });
-    e.commit("bot.settle", { botId: "fern", work: "purge", ok: true });
+  const removed = async (e: ReturnType<typeof exchange>, kind: "bot.remove" | "move.dropped") => {
+    const root = tempDir("exchange-");
+    if (kind === "bot.remove") createBot(root, { name: "fern", agent: "codex", at: 0 });
+    const worker = e.record.startWorker({ handlers: botEffectHandlers(e.record, root) });
+    try {
+      e.commit(kind, { botId: "fern" });
+      await worker.drain();
+      e.commit("bot.purge", { botId: "fern" });
+      await worker.drain();
+      expect(e.record.view((state) => state.bot("fern"))).toBeUndefined();
+    } finally {
+      await worker.stop();
+    }
   };
   for (const [name, go] of [
     ["is deleted", (e, taskId) => e.commit("task.delete", { taskId })],
     ["goes with its bot, removed for good", (e) => removed(e, "bot.remove")],
     ["goes with its bot, moved to another machine", (e) => removed(e, "move.dropped")],
-  ] as [string, (e: ReturnType<typeof exchange>, taskId: string) => void][])
-    it(`#4326: once the other bot's task ${name}, still gives what was asked, and says a reply the call was given is gone, never that one was when none was`, () => {
+  ] as [string, (e: ReturnType<typeof exchange>, taskId: string) => unknown][])
+    it(`#4326: once the other bot's task ${name}, still gives what was asked, and says a reply the call was given is gone, never that one was when none was`, async () => {
       const e = exchange();
       const otto = e.source();
       const asked = e.ask(otto, "fern", "Is the gate open?");
@@ -345,8 +355,8 @@ describe("task.exchange", () => {
       expect(e.page(otto.taskId).messages[0]).not.toHaveProperty("replyGone");
       const silent = e.ask(otto, "fern", "And the harbour?");
       e.answer(silent);
-      go(e, asked.taskId);
-      if (name === "is deleted") go(e, silent.taskId);
+      await go(e, asked.taskId);
+      if (name === "is deleted") await go(e, silent.taskId);
       const value = e.page(otto.taskId);
       expect(e.texts(value)).toEqual(["otto: Is the gate open?", "otto: And the harbour?"]);
       expect(value.messages.map(({ replyGone, cut }) => [replyGone, cut])).toEqual([
