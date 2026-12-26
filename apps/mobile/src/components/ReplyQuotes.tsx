@@ -229,7 +229,8 @@ export function InlineQuoteBar({
   passage: Passage;
   sends: boolean;
   canUse?: (() => boolean) | undefined;
-  onAdd: (comment: string) => boolean;
+  /** Why the draft didn't take it, or null once added. */
+  onAdd: (comment: string) => string | null;
   /** Where an unsent comment and its passage wait once the bar goes. */
   onKeep: (comment: string) => void;
   /** Why it didn't go, or null once sent; `shown` says whether this bar is still there. */
@@ -343,7 +344,8 @@ export function InlineQuoteBar({
             style={{ minHeight: TOUCH.taskRow }}
             onPress={() => {
               if (canUse?.() === false) return;
-              if (!onAdd(comment)) return setNote(QUOTE_WORDS.full);
+              const refused = onAdd(comment);
+              if (refused !== null) return setNote(refused);
               unsent.current = null;
               onCancel();
             }}

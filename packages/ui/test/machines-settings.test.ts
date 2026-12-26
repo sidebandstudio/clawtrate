@@ -172,6 +172,31 @@ describe("a machine's state row", () => {
     expect(idle).not.toContain("settings-card-dot");
   });
 
+  it("#5680: not in use, one whose Install again stopped at a check has Try again and isn't said to be connecting; a connected one keeps Switch", () => {
+    const check = {
+      state: "ended",
+      name: "homelab",
+      key: 1,
+      id: "lab",
+      target: "homelab",
+    } as const;
+    const kept = { name: "homelab", current: false, revoked: true, removal: null };
+    const connection: ConnectionState = {
+      ...base,
+      machine: { kept, list: [{ ...kept, id: "lab", target: "homelab", check }], run: null },
+    };
+    const lab = machinesOf(connection, [])[1]!;
+    const stopped = page(connection, { ...lab, homeId: "lab", state: "ended" });
+    expect(stopped).toContain("Tailscale's check for homelab ended");
+    expect(stopped).toContain(">Try again<");
+    expect(stopped).toContain(">Not connected<");
+    expect(stopped).not.toContain("Connecting");
+
+    const connected = page(connection, { ...lab, homeId: "lab", state: "connected" });
+    expect(connected).toContain(">Switch<");
+    expect(connected).not.toContain("Tailscale's check");
+  });
+
   it("with a setup code: connected with a setup code, can't reach it, not connected with Paste a setup code", () => {
     expect(page(onCode())).toContain("Connected · with a setup code");
     expect(page(onCode({ status: "reconnecting" }))).toContain(">Try now<");

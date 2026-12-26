@@ -528,6 +528,11 @@ export type Bot = {
    */
   askFirst?: string[];
   /**
+   * With `askFirst`, how well asking before each of them holds, in the words of `rules.status`, and
+   * "unknown" while the engine can't tell yet. Absent from an engine that doesn't say.
+   */
+  askStatus?: Record<string, string>;
+  /**
    * What can go on that list now: the engine's own tools (`ConnectionState.askFirst`) but those
    * `without` names, and whether its connected ones, running commands and going online can, or
    * could once its agent's program ("needs-update") or Clawtrate on the computer it works on

@@ -34,6 +34,22 @@ describe("a key file, by its name", () => {
     }
   });
 
+  it("#2112: is every file in a folder for sign-ins, whatever the file is", async () => {
+    const folders = "secrets credentials creds passwords secret credential password .ssh .aws";
+    const files =
+      "README.md rotate.sh refresh.ts step1.png policy.pdf page.html list.csv app.yaml any";
+    for (const folder of folders.split(" "))
+      for (const file of files.split(" "))
+        for (const path of [`${folder}/${file}`, `docs/${folder.toUpperCase()}/new/${file}`]) {
+          expect(keyKindByName(path.split("/")), path).toBe("sign-ins");
+          expect(await kind(path, "Ask Sam.\n"), path).toBe("sign-ins");
+        }
+    expect(await kind("home.zip", zipOf({ "secrets/README.md": "Ask Sam.\n" }))).toBe("sign-ins");
+    // A name that only has such a word in it, and a file beside such a folder.
+    for (const path of ["client-secrets/README.md", "about-passwords/a.md", "docs/secrets.md"])
+      expect(await kind(path, "Ask Sam.\n"), path).toBeUndefined();
+  });
+
   it("#2112: says which kind it is", () => {
     expect(keyKindByName(["id_rsa"])).toBe("private-key");
     expect(keyKindByName(["prod.env"])).toBe("sign-ins");
@@ -171,7 +187,6 @@ describe("a key file, by what is in it", () => {
       "app.yaml": `tokens:\n  work: ${secret}\n`,
       "list.yaml": `tokens:\n  - ${secret}\n`,
       "config.yaml.bak.1": "server:\n  password: S3cure-pass\n  host: example.com\n  port: 80\n",
-      "credentials/client.ts": `export const token = "${secret}";\n`,
       "settings.ini": "[mail]\nuser = sam\npassword = Tr0ub4dor&3\n",
       "settings.toml": `[api]\nsecret = "${secret}"\n`,
       "vars.txt": "HOST=example.com\nDB_PASSWORD=decoy-7f3a\n",
@@ -275,7 +290,6 @@ describe("an ordinary file of a skill", () => {
       "scripts/urls.ts": 'const urls = {\n  token: "https://oauth2.example.com/v2/token",\n};\n',
       "scripts/key.js":
         "function read(asn1) {\n  this.privateKey = asn1.result.privateKey;\n  return this;\n}\n",
-      "credentials/refresh.ts": "export const refresh = (token: string) => ask(token);\n",
       "workflow.yml": "env:\n  TOKEN: ${{ secrets.TOKEN }}\n",
       "empty.txt": "",
     };

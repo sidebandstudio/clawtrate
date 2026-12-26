@@ -34,7 +34,7 @@ import {
 import type { BotRow } from "../bots/record.ts";
 import { CHECKIN_TEXT_MAX_BYTES, nameFrom } from "../checkins/commands.ts";
 import { MIN_EVERY_MS, parseSchedule, type Schedule } from "../checkins/schedule.ts";
-import { keyKindOf } from "../key-files/index.ts";
+import { keyKindOf, workTogether } from "../key-files/index.ts";
 import { writtenIn } from "../moved-writer.ts";
 import { titleFrom } from "../tasks/commands.ts";
 import type { DirectRequest } from "../bots/work.ts";
@@ -753,6 +753,7 @@ export function importEffectHandlers(options: {
           }
           let whole = true;
           let kept = false;
+          const work = workTogether();
           for (const file of files) {
             const read = await readSource(file.path, SKILL_MAX_BYTES, file.id, file.folders);
             if (typeof read === "string") {
@@ -760,7 +761,7 @@ export function importEffectHandlers(options: {
               whole = false;
               continue;
             }
-            const kind = await keyKindOf(file.parts, read);
+            const kind = await keyKindOf(file.parts, read, work);
             // Not finished: the next import does.
             if (stopAsked()) kept = true;
             if (kind !== undefined && isSkillsOwn(file)) {
