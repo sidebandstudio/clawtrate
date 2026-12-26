@@ -624,8 +624,11 @@ export async function startEngine(options: StartEngineOptions): Promise<Engine> 
       tunnel?.close();
       const lanClosed = lan?.close();
       const workClosed = ownWork?.close();
-      if (record !== undefined) record.closing = true;
       const stopped = worker?.stop();
+      // No await or session teardown between stopping intake, saving live pieces and sealing the
+      // record. Even aborting an opening session can call back into the runner synchronously.
+      runner?.beginClose();
+      if (record !== undefined) record.closing = true;
       // The work in hand ends with its agent's session; work that would not end is given up on.
       const sessionsClosed = runner?.close();
       let cancel = () => {};

@@ -160,7 +160,7 @@ import {
 /** A task's agent session is closed after this long without a turn. */
 export const SESSION_IDLE_MS = 10 * 60_000;
 /**
- * `close()` waits this long for sessions still opening, then gives up on them. One that opens
+ * `close()` waits this long for sessions opening or closing, then gives up on them. One that opens
  * after the close began is closed at once and its turn is not started.
  */
 export const SESSION_OPEN_WAIT_MS = 10_000;
@@ -600,10 +600,9 @@ export interface TurnRunner {
    * (`noteWait`), and its program itself asks nothing.
    */
   onlyAsks(turnId: string): boolean;
-  /**
-   * Closes every open agent session and opens no more; waits for those still opening up to
-   * `SESSION_OPEN_WAIT_MS`.
-   */
+  /** Stop intake and write pending pieces synchronously before the engine refuses commits. */
+  beginClose(): void;
+  /** Ends the sessions, waiting up to `SESSION_OPEN_WAIT_MS` for those opening or closing. */
   close(): Promise<void>;
   /**
    * Closes the bot's open sessions, whose programs run in its folder; resolves once they have
@@ -2365,6 +2364,13 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
   };
 
   const onEvent = (taskId: string, held: Held, event: AgentEvent): void => {
+    // A closing session may still settle its open messages and calls. Only its end is needed
+    // to release the worker waiting for the turn.
+    if (closing) {
+      const ended = event.type === "turn_ended";
+      const closed = event.type === "session" && event.status === "closed";
+      if (!ended && !closed) return;
+    }
     if (event.type === "session") return onSession(taskId, held, event);
     if (event.type === "notice") return onNotice(taskId, held, event);
     if (event.type === "limits") {
@@ -3723,8 +3729,20 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     at: clock.now(),
   });
 
+  const beginClose = () => {
+    if (closing) return;
+    closing = true;
+    unsubscribe();
+    stopLimitCheck();
+    for (const turn of active.values()) {
+      dropEcho(turn);
+      writeUnwritten(turn);
+    }
+  };
+
   return {
     handlers,
+    beginClose,
     wakes: (effect) =>
       effect.kind === "request.respond" || effect.kind === "turn.steer"
         ? String(effect.payload.taskId)
@@ -3775,23 +3793,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return { bot, parts: start.parts, note: note.context };
     },
     async close() {
-      closing = true;
-      unsubscribe();
-      stopLimitCheck();
-      // A run still going as the engine closes keeps what it showed, as one that ends now does.
-      for (const turn of active.values()) {
-        dropEcho(turn);
-        writeUnwritten(turn);
-        turn.opening.abort();
-      }
+      beginClose();
+      for (const turn of active.values()) turn.opening.abort();
       let cancel = () => {};
       const giveUp = new Promise<void>(
         (resolve) => (cancel = clock.after(SESSION_OPEN_WAIT_MS, resolve)),
       );
       // A session a delete closed is closing already: it is waited for, not closed again.
       for (const [taskId, held] of [...sessions]) void closeSession(taskId, held);
-      await Promise.all(ending);
-      await Promise.race([Promise.all(opening), giveUp]);
+      await Promise.race([Promise.all([...ending, ...opening]), giveUp]);
       cancel();
     },
   };

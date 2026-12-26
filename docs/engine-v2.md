@@ -390,7 +390,7 @@ A program that runs the engine in its own process calls `startEngine` (`start.ts
 - `env`: the environment an agent's program is started with. Nothing else reaches it.
 - Optional: `host` (default `127.0.0.1`), `port` (0, the default, lets the system pick), `allowedHosts`, `allowedOrigins`, `importFrom` (without it, importing is not available), `clock`, `computer` (what each bot is told of the computer it runs on), `setUp` (without it, an install and a sign-in are refused), `tunnel` (without it, the shell has no `tunnel` and its calls are refused), `control` (the socket `serve` opens) and `fixedPort` (for `serve`).
 
-It resolves with `{ port, engineId, close() }` once the socket listens.
+It resolves with `{ port, engineId, close() }` once the socket listens. On close the engine stops taking work, saves the pending pieces of replies and thoughts, then refuses further commands before it ends the agent sessions. It waits up to ten seconds in all for sessions opening or closing.
 
 ### On a standalone Mac
 
