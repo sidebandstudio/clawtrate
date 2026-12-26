@@ -221,12 +221,22 @@ function skippedUntil({ bots, accounts }: ClawtrateState, botId: string) {
   return out?.skips ? out.until : null;
 }
 
+function canRunMissed(current: ClawtrateState, line: MissedRun, { taskKey, botId }: EndingEnv) {
+  const items = current.transcripts[taskKey]?.items;
+  if (!items || Date.now() < (skippedUntil(current, botId) ?? 0)) return false;
+  const routine = runsMissed(
+    line,
+    { taskKey, items },
+    current.routines.routines,
+    current.tasksByBot[botId] ?? NO_TASKS,
+    current.connection,
+  );
+  return routine?.botId === botId && routineActionTarget(current, routine) !== null;
+}
+
 /** A later skip can hide a successful run in the routine's last status. Its chat still names it. */
-function canRunFailed(
-  state: ClawtrateState,
-  { routine, runId }: TurnErrorRow,
-  { taskKey, botId }: EndingEnv,
-) {
+function canRunFailed(state: ClawtrateState, { routine }: TurnErrorRow, env: EndingEnv) {
+  const { taskKey, botId } = env;
   if (!routine || Date.now() < (skippedUntil(state, botId) ?? 0)) return false;
   const held = failedRunOffer(routine.id, routine.at, state.routines.routines, state.connection);
   if (held?.botId !== botId || !routineActionTarget(state, held)) return false;
@@ -234,14 +244,11 @@ function canRunFailed(
     ({ key, routine: made }) => key !== taskKey && made?.id === routine.id && made.at > routine.at,
   );
   if (newer) return false;
-  // A later skip in this same chat owns Run now, including the wait for its plan's reset.
-  const transcript = state.transcripts[taskKey];
-  if (!transcript) return true;
-  const run = transcript.runs.find((each) => each.id === runId);
-  const lastSkip = transcript.items.findLastIndex(
-    (item) => item.missedRun?.plan && item.missedRun.routineId === routine.id,
-  );
-  return lastSkip <= transcript.items.findIndex((item) => item.id === run?.anchorItemId);
+  // One plan notice can cover skips on both sides of a failed run in the same chat.
+  const notice = state.transcripts[taskKey]?.items.findLast(
+    (item) => item.missedRun?.routineId === routine.id,
+  )?.missedRun;
+  return !notice || !canRunMissed(state, notice, env);
 }
 
 export function SkippedRoutine({
@@ -257,40 +264,30 @@ export function SkippedRoutine({
   const { taskKey, botId, onOpenTask } = env;
   const run = useRoutineRunNow(line.routineId);
   const { state } = run;
-  const plan = line.plan!;
+  const { plan } = line;
   const [now, setNow] = useState(Date.now);
-  useWakeAtReset(now, setNow, plan.until, skippedUntil(state, botId));
+  useWakeAtReset(now, setNow, plan?.until, skippedUntil(state, botId));
   const accounts = state.accounts.accounts;
-  const account = accounts.find((each) => each.subscription === plan.id);
-  const words = missedRunWords(line, now, "", {
-    plan: account ? providerName(account, accounts) : plan.name,
-    until: untilWords(plan.until, line.dueAt ?? now),
-    still: now < plan.until && account?.out?.skips === true,
-  });
-  const eligible = (current: ClawtrateState) => {
-    const items = current.transcripts[taskKey]?.items;
-    if (!items || Date.now() < (skippedUntil(current, botId) ?? 0)) return false;
-    const routine = runsMissed(
-      line,
-      { taskKey, items },
-      current.routines.routines,
-      current.tasksByBot[botId] ?? NO_TASKS,
-      current.connection,
-    );
-    return routine?.botId === botId && routineActionTarget(current, routine) !== null;
-  };
+  const account = plan && accounts.find((each) => each.subscription === plan.id);
+  const words =
+    plan &&
+    missedRunWords(line, now, "", {
+      plan: account ? providerName(account, accounts) : plan.name,
+      until: untilWords(plan.until, line.dueAt ?? now),
+      still: now < plan.until && account?.out?.skips === true,
+    });
   const chat = run.chat;
   return (
     <View style={{ alignItems: "center", gap: S["space-2"], paddingHorizontal: 14 }}>
       <SystemLine line={words ? redact(words) : fallback} />
-      {!run.started && eligible(state) && (
+      {!run.started && canRunMissed(state, line, env) && (
         <Button
           testID="skipped-run-now"
           label={run.label}
           busy={run.starting}
           disabled={run.starting}
           onPress={() => {
-            if (eligible(client.store.get())) void run.press();
+            if (canRunMissed(client.store.get(), line, env)) void run.press();
           }}
         />
       )}

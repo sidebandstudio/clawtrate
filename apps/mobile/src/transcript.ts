@@ -631,7 +631,7 @@ function rowsOf(
         kind: "event",
         id: item.id,
         text,
-        ...(item.missedRun?.plan && { missedRun: item.missedRun }),
+        ...(item.missedRun && { missedRun: item.missedRun }),
       });
     rows.push(...noteRow(item));
     return rows;
