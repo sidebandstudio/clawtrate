@@ -47,7 +47,16 @@ export async function readSelection(
   let left = budget;
   for (let number = shown; number > 0; number--) {
     signal.throwIfAborted();
-    const page = await file.page(number);
+    // The viewer shares this page request. Stop waiting without cancelling it for other readers.
+    const stopped = Promise.withResolvers<never>();
+    const abort = () => stopped.reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    let page;
+    try {
+      page = await Promise.race([file.page(number), stopped.promise]);
+    } finally {
+      signal.removeEventListener("abort", abort);
+    }
     signal.throwIfAborted();
     const reading = readText(page);
     signal.addEventListener("abort", reading.cancel, { once: true });

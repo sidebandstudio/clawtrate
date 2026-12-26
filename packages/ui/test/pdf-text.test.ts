@@ -241,6 +241,38 @@ describe("#1546: Select all reads PDF text without drawing pages", () => {
     });
   });
 
+  it("#1546: clearing Select all releases a stalled page after reading earlier text", async () => {
+    const stop = new AbortController();
+    const waiting = Promise.withResolvers<void>();
+    const stalled = new Promise<never>(() => {});
+    const reads: number[] = [];
+    const file = {
+      page: async (number: number) => {
+        reads.push(number);
+        if (number === 2) {
+          waiting.resolve();
+          return stalled;
+        }
+        return {
+          streamTextContent: () =>
+            new ReadableStream({
+              start(controller) {
+                controller.enqueue({ items: [{ str: "Already read" }], styles: {} });
+                controller.close();
+              },
+            }),
+        };
+      },
+    };
+    const reading = readSelection(file, 3, stop.signal);
+    await waiting.promise;
+    stop.abort();
+    // The second page never arrives. Cancellation should settle before the next task.
+    const nextTask = new Promise<void>((resolve) => setImmediate(resolve));
+    await expect(Promise.race([reading, nextTask])).rejects.toBe(stop.signal.reason);
+    expect(reads).toEqual([3, 2]);
+  });
+
   it("#1546: clearing Select all stops the pending page and reads no further", async () => {
     const stop = new AbortController();
     const reads: number[] = [];
