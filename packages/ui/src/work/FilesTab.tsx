@@ -258,10 +258,10 @@ export function FilesTab({
   const headingRef = useRef<HTMLHeadingElement>(null);
   /**
    * Where focus goes once the level shows: a folder's heading, an opened file's preview (with what
-   * had focus as it opened), or a row Back returns to.
+   * had focus as it opened), or the row Back returns to (null for the Library itself).
    */
   const focusNext = useRef<
-    "heading" | { preview: Element | null; byKey: boolean } | { row: string } | null
+    "heading" | { preview: Element | null; byKey: boolean } | { row: string | null } | null
   >(null);
   /**
    * An opened file's preview gets focus, never its name; with the ring when a key started the open
@@ -310,7 +310,7 @@ export function FilesTab({
       );
       if (previous.length <= 1) return previous;
       const leaving = previous.at(-1)!;
-      focusNext.current = "from" in leaving && leaving.from ? { row: leaving.from } : null;
+      focusNext.current = "from" in leaving ? { row: leaving.from } : null;
       return previous.slice(0, -1);
     });
   }, [artifactRequest, reopened, connection, taskKey]);
@@ -443,12 +443,14 @@ export function FilesTab({
     if (el && el.scrollHeight - el.clientHeight >= saved) el.scrollTop = saved;
     if (!target) return;
     if ("preview" in target) return;
-    const row = rootRef.current?.querySelector<HTMLElement>(
-      `[data-row="${CSS.escape(target.row)}"]`,
-    );
-    if (row) {
+    // A file opened from chat has no Library row to return to.
+    const destination =
+      target.row === null
+        ? rootRef.current?.closest<HTMLElement>('[role="tabpanel"]')
+        : rootRef.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(target.row)}"]`);
+    if (destination) {
       focusNext.current = null;
-      row.focus({ preventScroll: true });
+      destination.focus({ preventScroll: true });
     }
   }, [level]);
   useLayoutEffect(settleLevel, [settleLevel]);
