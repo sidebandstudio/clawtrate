@@ -131,6 +131,72 @@ describe("what a bot that asks first works with", () => {
     expect(await folderLook(folder, env, join(folder, "site", "pages"))).toBe("set-up");
   });
 
+  it("#2112: only a missing skill at its own Windows link counts as absent", async () => {
+    const home = realpathSync.native(tempDir("plain-skills-"));
+    const folder = join(home, "bot");
+    const env = { HOME: home, USERPROFILE: home };
+    const skills = join(folder, "skills");
+    const link = join(folder, ".claude", "skills", "menus");
+    mkdirSync(dirname(link), { recursive: true });
+    mkdirSync(skills);
+    const target = join(skills, "menus");
+    symlinkSync(target, link, "junction");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    expect(await folderLook(folder, env)).toBe("plain");
+
+    put(target, { "SKILL.md": skill("hooks: {}\n") });
+    expect(await folderLook(folder, env)).toBe("set-up");
+    rmSync(target, { recursive: true });
+    const elsewhere = join(home, "elsewhere");
+    mkdirSync(elsewhere);
+    symlinkSync(join(elsewhere, "gone"), target, "junction");
+    expect(await folderLook(folder, env)).toBe("set-up");
+    rmSync(skills, { recursive: true });
+    symlinkSync(elsewhere, skills, "junction");
+    expect(await folderLook(folder, env)).toBe("set-up");
+  });
+
+  it("#2112: an archived skill stays absent through another spelling of the bots folder", async () => {
+    const home = realpathSync.native(tempDir("plain-skills-"));
+    const env = { HOME: home, USERPROFILE: home };
+    const bots = join(home, "bots");
+    const other = join(home, "other");
+    const folder = join(bots, "bot");
+    const alias = join(other, "bot");
+    const link = join(folder, ".claude", "skills", "menus");
+    mkdirSync(dirname(link), { recursive: true });
+    mkdirSync(join(folder, "skills"));
+    symlinkSync(bots, other, "junction");
+    symlinkSync(join(alias, "skills", "menus"), link, "junction");
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    expect(await folderLook(folder, env)).toBe("plain");
+    expect(await folderLook(alias, env)).toBe("plain");
+    rmSync(link);
+    symlinkSync(join(home, "elsewhere", "skills", "menus"), link, "junction");
+    mkdirSync(join(home, "elsewhere", "skills"), { recursive: true });
+    expect(await folderLook(alias, env)).toBe("set-up");
+  });
+
+  it("#2112: broken links at other names or in a working folder still need a check", async () => {
+    const home = realpathSync.native(tempDir("plain-skills-"));
+    const folder = join(home, "bot");
+    const env = { HOME: home, USERPROFILE: home };
+    const cwd = join(folder, "project");
+    const target = join(folder, "skills", "menus");
+    mkdirSync(dirname(target), { recursive: true });
+    vi.stubGlobal("process", Object.create(process, { platform: { value: "win32" } }));
+    onTestFinished(() => void vi.unstubAllGlobals());
+    for (const where of [cwd, folder]) {
+      const name = where === cwd ? "menus" : "other";
+      const link = join(where, ".claude", "skills", name);
+      mkdirSync(dirname(link), { recursive: true });
+      symlinkSync(target, link, "junction");
+      expect(await folderLook(folder, env, where)).toBe("set-up");
+    }
+  });
+
   it("#5080: is what is there at the time", async () => {
     const { home, folder, env } = bot({ "skills/menus/SKILL.md": skill("") });
     const link = join(folder, ".claude", "skills", "menus");

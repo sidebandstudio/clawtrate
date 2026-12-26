@@ -113,10 +113,18 @@ export interface Folder {
   path: string;
   dev: number;
   ino: number;
+  /** Its ids whole, when its caller checked them: later checks compare these, not the numbers. */
+  whole?: { dev: bigint; ino: bigint };
 }
 
 const same = (seen: { dev: number; ino: number }, entry: Stats | undefined): boolean =>
   entry !== undefined && entry.dev === seen.dev && entry.ino === seen.ino;
+
+/** Whether the real folder at `path` has the ids `whole`, compared whole, as bigints. */
+function hasIds(path: string, whole: { dev: bigint; ino: bigint }): boolean {
+  const entry = lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  return entry?.isDirectory() === true && entry.dev === whole.dev && entry.ino === whole.ino;
+}
 
 const lastOf = (folders: readonly Folder[]): Folder => folders[folders.length - 1] as Folder;
 
@@ -131,6 +139,10 @@ export function seeFolder(path: string): Folder | undefined {
 /** Throws unless every folder is still the real folder first seen at its path. */
 function confirm(folders: readonly Folder[]): void {
   for (const folder of folders) {
+    if (folder.whole !== undefined) {
+      if (hasIds(folder.path, folder.whole)) continue;
+      throw new BotError("invalid", "a folder changed while it was in use");
+    }
     const entry = entryAt(folder.path);
     if (!entry?.isDirectory() || !same(folder, entry)) {
       throw new BotError("invalid", "a folder changed while it was in use");
@@ -189,12 +201,20 @@ export function flushFolder(path: string): void {
 /**
  * The folders from `base` down through `names`, each a real folder. A missing one is made when
  * `make` is set (under a random name, checked, then renamed into place); otherwise the walk stops
- * and returns undefined.
+ * and returns undefined. With `whole`, the ids its caller checked, `base` must be that folder, and
+ * every check after holds it to them, compared whole: work given these folders is done in that
+ * folder or not at all.
  */
-export function walk(base: string, names: readonly string[], make: boolean): Folder[] | undefined {
+export function walk(
+  base: string,
+  names: readonly string[],
+  make: boolean,
+  whole?: { dev: bigint; ino: bigint },
+): Folder[] | undefined {
   const top = seeFolder(base);
   if (top === undefined) throw new BotError("not-found", "no such bot");
-  const folders = [top];
+  const folders = [whole === undefined ? top : { ...top, whole }];
+  if (whole !== undefined) confirm(folders);
   for (const name of names) {
     const path = join(lastOf(folders).path, name);
     let folder = seeFolder(path);
