@@ -470,6 +470,15 @@ describe("a message on its way", () => {
     await givenBack(sending, BACK.unsure);
   });
 
+  it("#5864: replaced by another session whose answer doesn't come in time, given back as one that may have arrived", async () => {
+    const { me, key } = await idle();
+    const { sending } = await sentOnce(me, key, "Next");
+    me.client.replacedBy(() => Promise.reject(new OutcomeUnknownError()));
+    me.client.stop();
+    await givenBack(sending, BACK.unsure);
+    expect(going(me.client.state.transcripts[key])).toEqual([]);
+  });
+
   it("F-081: sent and unanswered, given back when this client goes to another engine", async () => {
     const { me, key } = await idle();
     const other = await engine([]);

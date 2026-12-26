@@ -2032,8 +2032,11 @@ export function createEngineClient(options: EngineClientOptions): EngineClient {
           const lost = went.sends > 0 && error instanceof OutcomeUnknownError;
           // Its answer came, and only the shell's catching up to it was lost: the engine took it.
           const answered = lost && error.made !== undefined;
+          // An answer that doesn't come in time leaves it unknown too.
           const found =
-            lost && took !== null && !going.arrived ? await took(taskId, id, after) : null;
+            lost && took !== null && !going.arrived
+              ? await took(taskId, id, after).catch(() => null)
+              : null;
           if (found === true) {
             going.arrived = true;
             sendings.delete(id);
