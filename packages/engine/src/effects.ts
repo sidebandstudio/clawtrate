@@ -3,8 +3,15 @@ import type { Effect, EffectStatus, NewEffect } from "./types.ts";
 
 /** Attempts before an effect is marked failed. */
 export const MAX_ATTEMPTS = 3;
-/** The wait before the second attempt; it doubles for each one after. */
+/** The wait before the second attempt; it doubles for each one after, to `RETRY_MAX_MS` at most. */
 export const RETRY_BASE_MS = 1000;
+export const RETRY_MAX_MS = 60_000;
+/**
+ * What gives a running turn a person's words. It has no last attempt: marked failed, it would leave
+ * them shown as in the turn, though nobody knows that. Tried again, it gives nothing twice
+ * (`steersOver`, `maybeGiven`), and says in the end where the words went.
+ */
+const GIVES_WORDS: readonly string[] = ["turn.steer", "request.respond"];
 
 const toEffect = (row: Record<string, unknown>): Effect => ({
   effectId: String(row.effect_id),
@@ -113,14 +120,23 @@ export function cancelTaskEffects(
   ).run(now, now, why, value, value);
 }
 
-/** Back to pending after a failed attempt, or failed once the attempts are spent. `effect` is as claimed. */
+/**
+ * Back to pending after a failed attempt, or failed once the attempts are spent (`GIVES_WORDS`
+ * aside). `effect` is as claimed.
+ */
 export function retryOrFail(db: DatabaseSync, effect: Effect, now: number, error: string): void {
   const attempts = effect.attemptCount;
-  if (attempts >= MAX_ATTEMPTS) return settle(db, effect.effectId, "failed", now, error);
+  if (attempts >= MAX_ATTEMPTS && !GIVES_WORDS.includes(effect.kind))
+    return settle(db, effect.effectId, "failed", now, error);
   db.prepare(
     `UPDATE effects SET status = 'pending', available_at = ?, updated_at = ?, last_error = ?
      WHERE effect_id = ? AND status = 'running'`,
-  ).run(now + RETRY_BASE_MS * 2 ** (attempts - 1), now, error, effect.effectId);
+  ).run(
+    now + Math.min(RETRY_BASE_MS * 2 ** (attempts - 1), RETRY_MAX_MS),
+    now,
+    error,
+    effect.effectId,
+  );
 }
 
 /** Back to pending, due now, as if it had not been tried: its work waits for the next start. */
@@ -134,7 +150,8 @@ export function putBack(db: DatabaseSync, effectId: string, now: number): void {
 
 /**
  * At start: what was running when the last process ended is cancelled if it died with it, failed
- * if it has used its attempts, else run again. A turn's start that waited is due.
+ * if it has used its attempts (`GIVES_WORDS` aside), else run again. A turn's start that waited is
+ * due.
  */
 export function recoverRunning(db: DatabaseSync, now: number): void {
   db.prepare(
@@ -146,8 +163,9 @@ export function recoverRunning(db: DatabaseSync, now: number): void {
     `UPDATE effects SET status = 'failed', completed_at = ?, updated_at = ?,
        last_error = COALESCE(last_error, 'The process ended during each of its attempts.'),
        payload_json = '{}'
-     WHERE status = 'running' AND attempt_count >= ?`,
-  ).run(now, now, MAX_ATTEMPTS);
+     WHERE status = 'running' AND attempt_count >= ?
+       AND kind NOT IN (${GIVES_WORDS.map(() => "?").join()})`,
+  ).run(now, now, MAX_ATTEMPTS, ...GIVES_WORDS);
   db.prepare(
     `UPDATE effects SET status = 'pending', available_at = ?, updated_at = ?
      WHERE status = 'running'`,

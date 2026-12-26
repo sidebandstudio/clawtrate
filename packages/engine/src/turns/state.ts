@@ -1,4 +1,4 @@
-import type { DatabaseSync, SQLInputValue } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { stmt } from "../statements.ts";
 import { GIVE_CONTROL } from "../bots/mac-level.ts";
 import { STOP_ASKING } from "../bots/stop-asking.ts";
@@ -427,6 +427,7 @@ type TurnView = Pick<
   | "turnOutput"
   | "didAnything"
   | "waitingMessages"
+  | "waitingTurns"
 >;
 
 export function turnView(db: DatabaseSync): TurnView {
@@ -818,6 +819,26 @@ export function turnView(db: DatabaseSync): TurnView {
         .map(
           (row) => JSON.parse(String(row.payload_json)) as ReturnType<StateView["givingAtStop"]>[0],
         ),
+    waitingTurns: ({ id, taskId, turnId }) =>
+      db
+        .prepare(
+          `SELECT waits.id, waits.message_id,
+             (SELECT rowid FROM messages WHERE id = waits.message_id) >
+               (SELECT rowid FROM messages WHERE id = ?) AS later,
+             EXISTS (SELECT 1 FROM effects WHERE kind = 'turn.start' AND status = 'pending'
+               AND json_extract(payload_json, '$.turnId') = waits.id
+               AND json_extract(payload_json, '$.now') = 1) AS now
+           FROM turns AS waits WHERE waits.task_id = ? AND waits.status = 'queued'
+             AND waits.works_on IS (SELECT works_on FROM turns WHERE id = ?)
+           ORDER BY waits.rowid`,
+        )
+        .all(id, taskId, turnId)
+        .map((row) => ({
+          id: String(row.id),
+          messageId: String(row.message_id),
+          later: row.later === 1,
+          now: row.now === 1,
+        })),
     turnStart(turnId) {
       const row = db
         .prepare(
@@ -1006,6 +1027,9 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
         event.occurredAt,
         messageId,
       );
+    } else if (event.payload.untaken === true) {
+      // Handed to a run whose program never took it: as if it had never been.
+      db.prepare("UPDATE messages SET handed_at = NULL WHERE id = ?").run(messageId);
     }
   },
   "turn.began"(db, event) {
@@ -1237,13 +1261,10 @@ const projectors: Record<string, (db: DatabaseSync, event: StoredEvent) => void>
    */
   "turn.moved-first"(db, event) {
     for (const turnId of event.payload.behind as string[]) {
-      const row = db.prepare("SELECT * FROM turns WHERE id = ?").get(turnId);
-      if (row === undefined) continue;
-      const columns = Object.keys(row);
-      db.prepare("DELETE FROM turns WHERE id = ?").run(turnId);
-      db.prepare(
-        `INSERT INTO turns (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
-      ).run(...(Object.values(row) as SQLInputValue[]));
+      // Deleting a turn to move it would also delete its attempts and let it reuse a begin receipt.
+      db.prepare("UPDATE turns SET rowid = (SELECT MAX(rowid) + 1 FROM turns) WHERE id = ?").run(
+        turnId,
+      );
       db.prepare(
         `UPDATE effects SET status = 'cancelled', payload_json = '{}', completed_at = ?,
            updated_at = ?, last_error = 'Moved behind a message sent now.'

@@ -494,6 +494,8 @@ export interface SteerInput {
   readonly text: string;
   readonly files?: readonly TurnFile[];
   readonly links?: readonly TurnLink[];
+  /** Called once the program has the words, which it may take only later. */
+  readonly written?: () => void;
 }
 
 export interface TurnInput {
@@ -521,16 +523,20 @@ export interface TurnInput {
   readonly choice?: TurnChoice;
 }
 
+/** What a program said of input after its time to answer was over; `why` is its refusal's words. */
+export type LateAnswer = { readonly took: true } | { readonly took: false; readonly why: string };
+
 /**
  * Input went to the agent's program, which never said whether it took it: it ended first, its
- * session was closed, or, with `goesOn`, it runs and didn't answer in time.
+ * session was closed, or, with `later`, it runs and didn't answer in time. `later` is its answer,
+ * if one still comes, and undefined once none can.
  */
 export class UnansweredError extends Error {
-  readonly goesOn: boolean;
-  constructor(message: string, goesOn = false) {
+  readonly later: Promise<LateAnswer | undefined> | undefined;
+  constructor(message: string, later?: Promise<LateAnswer | undefined>) {
     super(message);
     this.name = "UnansweredError";
-    this.goesOn = goesOn;
+    this.later = later;
   }
 }
 
@@ -541,8 +547,10 @@ export interface AgentSession {
   subscribe(listener: (event: AgentEvent) => void): () => void;
   startTurn(input: TurnInput): Promise<void>;
   /**
-   * Rejects when the adapter's capabilities say it cannot steer. An `UnansweredError` says that the
-   * agent may have the input all the same; any other rejection, that it hasn't taken it.
+   * Resolves once the agent took the input, which can be long after it was `written`: a program takes
+   * it between two steps. One that never says so took it when its turn finishes. Rejects when the
+   * adapter's capabilities say it cannot steer. An `UnansweredError` says that the agent may have the
+   * input all the same; any other rejection, that it hasn't taken it and won't.
    */
   steerTurn(input: SteerInput): Promise<void>;
   interruptTurn(): Promise<void>;

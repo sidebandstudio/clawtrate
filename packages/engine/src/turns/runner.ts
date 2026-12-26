@@ -3944,7 +3944,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * What came of each steer that isn't to be given again, by its effect, until that is written: a
    * write that fails runs the effect again, and the program may have the words.
    */
-  const steersOver = new Map<string, Payload>();
+  const steersOver = new Map<string, { said: Payload; later: UnansweredError["later"] }>();
 
   const handlers: Record<string, EffectHandler> = {
     "turn.start": startTurn,
@@ -3960,20 +3960,21 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       return undefined;
     },
 
-    async "turn.steer"(effect) {
+    async "turn.steer"(effect, rest) {
       const { messageId, text } = effect.payload as { messageId: string; text: string };
       // Given to the program before this steer was sent (`queued.send-now`).
       const givenBefore = effect.payload.given === true;
       // What the program said of words it was given, when it said anything (`message.requeue`).
-      let said = steersOver.get(effect.effectId);
+      let { said, later } = steersOver.get(effect.effectId) ?? { said: {}, later: undefined };
       const turn = runningFor(effect.payload);
-      if (turn !== undefined && said === undefined) {
+      if (turn !== undefined && !steersOver.has(effect.effectId)) {
         await turn.whenStarted;
         const held = turn.session;
         const stirred = turn.stirred;
         try {
           if (
             !turn.ended &&
+            !turn.stopRequested &&
             !turn.delegated &&
             held !== undefined &&
             missingFolder(held.botId) === undefined
@@ -4000,6 +4001,9 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
                 .join("\n\n"),
               ...(steered.length > 0 && { files: steered }),
               ...(links.length > 0 && { links }),
+              // The program can take them much later. Meanwhile this effect stays running, so a
+              // killed engine finds it, but keeps no place a Stop or an answer needs.
+              written: () => rest?.(true),
             };
             // Written before the program is given the words: from then on the message is given,
             // whatever follows. Under this steer's own id, as the requeue below is: a message sent
@@ -4015,12 +4019,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           }
         } catch (error) {
           if (held?.machine !== undefined) return void unconfirmedThere(turn, held);
-          // The agent would not take it: the message gets a turn of its own, and the run is as it
-          // was, still waiting if it did. One it may have taken gets one that has failed.
+          // The agent would not take it, or ended first: the message gets a turn of its own, and
+          // the run is as it was, still waiting if it did. One it may have taken gets one that has
+          // failed.
           turn.stirred = stirred;
           if (!(error instanceof UnansweredError)) said = { refused: true };
-          else said = error.goesOn ? { silent: true } : { stopped: !closing };
-          steersOver.set(effect.effectId, said);
+          else {
+            later = error.later;
+            said = later ? { silent: true } : { stopped: !closing };
+          }
+          steersOver.set(effect.effectId, { said, later });
         }
       }
       waitsStill(String(effect.payload.taskId));
@@ -4028,8 +4036,15 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         messageId,
         ...said,
         ...(givenBefore && { given: true }),
+        ...(effect.payload.now === true && { now: true }),
       });
       steersOver.delete(effect.effectId);
+      const { taskId, turnId } = effect.payload;
+      void later?.then((answer) => {
+        const payload = { messageId, turnId, ...answer };
+        if (answer)
+          commitAs(String(taskId), `${effect.effectId}:late`, "message.answered-late", payload);
+      });
       return undefined;
     },
 
