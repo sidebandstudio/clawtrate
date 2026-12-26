@@ -95,6 +95,7 @@ import {
 import { atStart, machineName } from "../../../../packages/ui/src/format.ts";
 import { allTimeZones, othersRoutine } from "../presentation/routines.ts";
 import { useRuntime } from "../runtime.ts";
+import { dismissSheet, showSheet } from "../system-sheet.ts";
 import { FONTS, S, TOUCH, useTheme } from "../theme/index.ts";
 import { RoutineTime } from "./RoutineTime.tsx";
 import { useSheetAnimation } from "./motion.ts";
@@ -516,8 +517,28 @@ export function RoutineEditor({
     });
   };
 
+  // What was typed is never dropped by a stray Cancel or swipe: a changed draft asks first, in the
+  // desktop's words (#5864). While a save is on its way nothing closes, as the Cancel it disables.
+  const asks = admin && !deleted && JSON.stringify(draft) !== JSON.stringify(opened);
+  const owner = useRef({});
+  useEffect(() => () => dismissSheet(owner.current), []);
   const close = () => {
-    if (!saving) onClose();
+    if (saving) return;
+    if (!asks) return onClose();
+    showSheet(
+      owner.current,
+      {
+        title: "Discard changes?",
+        message: "Your changes to this routine haven't been saved.",
+        options: ["Discard", "Keep editing"],
+        destructiveButtonIndex: 0,
+        cancelButtonIndex: 1,
+        userInterfaceStyle: scheme,
+      },
+      (choice) => {
+        if (choice === 0) onClose();
+      },
+    );
   };
 
   const rows = [listRowBackground(c["bg-bubble"])];
@@ -900,7 +921,7 @@ export function RoutineEditor({
       supportedOrientations={SHEET_TURNS}
       animationType={animation}
       presentationStyle="pageSheet"
-      allowSwipeDismissal={!saving}
+      allowSwipeDismissal={!saving && !asks}
       onRequestClose={close}
     >
       <Host style={{ flex: 1, backgroundColor: c.bg }} colorScheme={scheme}>
