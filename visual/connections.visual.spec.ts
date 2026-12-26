@@ -560,8 +560,22 @@ test("#5910: the page keeps waiting for a choice, whatever bots come and go, and
   await expect(shown.getByRole("switch")).toHaveCount(0);
   // The keyboard stayed on the tab it was on, now the second, and leaves it only as that goes.
   await expect(tab(page, "Juniper")).toBeFocused();
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    Object.assign(window, { seen });
+    const say = (what: string) => (event: Event) =>
+      seen.push(`${what} ${(event.target as HTMLElement).outerHTML?.slice(0, 160)}`);
+    document.addEventListener("focusin", say("in"), true);
+    document.addEventListener("focusout", say("out"), true);
+  });
   await record(page, { without: "juniper" });
-  await expect(tabs.first()).toBeFocused();
+  await page.waitForTimeout(1000);
+  expect(
+    await page.evaluate(() => [
+      ...(window as unknown as { seen: string[] }).seen,
+      `now ${document.activeElement?.outerHTML.slice(0, 200)}`,
+    ]),
+  ).toEqual([]);
   // Another section and back, and the accounts gone and back as on a reconnect.
   await section(page, "General").click();
   await expect(shown).toBeHidden();
