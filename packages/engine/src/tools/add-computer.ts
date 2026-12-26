@@ -82,14 +82,15 @@ async function lookedUp(
 export const addComputer = defineTool({
   name: "add_computer",
   description:
-    "Adds one of the computers found on the person's Mac and not added yet, over SSH, as Add a " +
-    "computer in Settings › Computers does: it puts Clawtrate there and connects to it. Name it as " +
-    "list_computers does. Call it only when the person asks for it; when their own message doesn't " +
-    "name it, they are asked first. It can take minutes, and waits until that has ended. The person " +
-    "stays in the chat they are in, and the task shows a line once it is added. When their Mac is " +
-    "another computer than yours, name it as they do: Clawtrate on that Mac asks them there, so " +
-    "tell them that before you call it. Returns whether it is connected and how many bots it has, " +
-    "or why it wasn't added.",
+    "Adds one of the computers found on the computer the person uses Clawtrate on and not added " +
+    "yet, over SSH, as Add a computer in Settings › Computers does: it puts Clawtrate on the " +
+    "added computer and connects to it. Name it as list_computers does. Call it only when the " +
+    "person asks for it; when their own message doesn't name it, they are asked first. It can " +
+    "take minutes, and waits until that has ended. The person stays in the chat they are in, and " +
+    "the task shows a line once it is added. When the computer they use Clawtrate on is another " +
+    "computer than the one you run on, name the one to add as they do: Clawtrate on the computer " +
+    "they use it on asks them there, so tell them that before you call it. Returns whether it is " +
+    "connected and how many bots it has, or why it wasn't added.",
   input: {
     computer: z
       .string()

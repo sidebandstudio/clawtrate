@@ -32,8 +32,9 @@ import { createInterface } from "node:readline";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { ClawtrateState } from "../packages/core/src/index.ts";
 import { CHAT_LINK_SCHEME } from "../packages/core/src/chat-link.ts";
-import { debuggingPort } from "./desktop-driver.ts";
+import { debuggingPort, ownWindow } from "./desktop-driver.ts";
 import { CHECKOUT, launchArgs, launchPlace, packagedExecutable } from "./global-setup.ts";
+import { exitOf } from "./overlay-diagnostics.ts";
 import { quitWithin, withCleanup } from "./quit.ts";
 import { askToClose, forceEnd, mainWindowTitle } from "./windows.ts";
 
@@ -263,10 +264,7 @@ test("#5022: Enter held in another app as a chat link brings the window forward 
   await withCleanup(
     async () => {
       view = await chromium.connectOverCDP(`http://127.0.0.1:${await debuggingPort(data, copy)}`);
-      await expect
-        .poll(() => view!.contexts().flatMap((context) => context.pages()).length)
-        .toBeGreaterThan(0);
-      const page = view.contexts().flatMap((context) => context.pages())[0]!;
+      const page = await ownWindow(view, () => exitOf(copy));
       await expect(page.getByTestId("bot-list")).toBeVisible({ timeout: 30_000 });
       const { botId, gatewayId, words } = await makeBot(page);
       const link = `${CHAT_LINK_SCHEME}://chat?bot=${botId}&gateway=${gatewayId}&text=${encodeURIComponent(words)}`;

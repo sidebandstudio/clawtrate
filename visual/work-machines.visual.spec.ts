@@ -1,7 +1,8 @@
 // Settings › Computers on this Mac's engine with two computers that run its bots: the list, each
 // with its bots and its state; Add a computer with a work code made; a computer's page, connected
 // and away; and Remove, whose bots need a subscription chosen here, then the line once it is gone;
-// and the list, the page and Remove where two computers have connected as each.
+// and the list, the page and Remove where two computers have connected as each, and that page in the
+// Windows app.
 // And the same on an engine that runs no bots on another computer: it offers none, and a computer
 // that joined stays listed and can be removed.
 // The engine's shell and answers are the test's; every name, address and code is made up.
@@ -48,6 +49,9 @@ const MACHINES: WorkMachine[] = [
   },
 ];
 
+/** The first of them as a PC, for the Windows app. */
+const PCS = MACHINES.map((each, index) => (index === 0 ? { ...each, name: "Office PC" } : each));
+
 /** How each bot works, and how many of its routines are on, as the engine's shell says them. */
 const HAS: Record<string, Pick<Bot, "permissions" | "routinesOn">> = {
   pip: { permissions: "ask", routinesOn: 2 },
@@ -76,12 +80,17 @@ const CODE = {
 /**
  * This Mac's engine with the computers above in its shell, each bot working on its own, and the
  * commands answered here; Settings opens on Computers. Without `owner`, the
- * engine is another computer's, which the app joined with a code.
+ * engine is another computer's, which the app joined with a code. `pc`: the Windows app, on its PC.
  */
-async function open(page: Page, theme: Theme, code: object = CODE, owner = true) {
-  await openFixture(page, `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin`, theme);
+async function open(page: Page, theme: Theme, code: object = CODE, owner = true, pc = false) {
+  const host = pc ? "&host=windows" : "";
+  await openFixture(
+    page,
+    `scene=main&${OTTO_DISK}&panel=closed&engine=on&access=admin${host}`,
+    theme,
+  );
   await page.evaluate(
-    ({ machines, code, on, has, owner }) => {
+    ({ machines, code, on, has, owner, pc }) => {
       const host = window as unknown as Host;
       const fixture = host.clawtrateFixture;
       host.workCalls = [];
@@ -111,7 +120,7 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
         connection: {
           ...state.connection,
           engine: true,
-          computer: owner ? "this Mac" : "Mac mini",
+          computer: !owner ? "Mac mini" : pc ? "this PC" : "this Mac",
           scopes: owner
             ? [...state.connection.scopes, "owner"]
             : state.connection.scopes.filter((scope) => scope !== "owner"),
@@ -122,7 +131,7 @@ async function open(page: Page, theme: Theme, code: object = CODE, owner = true)
         ),
       }));
     },
-    { machines: MACHINES, code, on: WORKS_ON, has: HAS, owner },
+    { machines: pc ? PCS : MACHINES, code, on: WORKS_ON, has: HAS, owner, pc },
   );
   await page.keyboard.press("ControlOrMeta+,");
   const settings = settingsPage(page);
@@ -300,6 +309,25 @@ for (const theme of ["dark", "light"] as const) {
     });
   }
 }
+
+for (const size of SIZES.filter(({ name }) => name === "1440" || name === "phone"))
+  test.describe(`#5661: two computers have connected as one, in the Windows app, at ${size.name}`, () => {
+    test.use(contextFor(size, "dark"));
+
+    test("#5661: its page says that can happen after a PC is copied to a new one", async ({
+      page,
+    }) => {
+      const settings = await open(page, "dark", CODE, true, true);
+      await twoConnected(page);
+      await workRow(settings, "Office PC").locator(".mh-open").click();
+      await expect(
+        settings.getByTestId("work-machine-page").locator(".settings-card-row").first(),
+      ).toHaveText(
+        "Two computers have connected as Office PC.That can happen after a PC is copied to a new one. Remove Office PC here, then connect the one you want to keep.",
+      );
+      await picture(page, `work-machines-two-page-windows-dark-${size.name}.png`);
+    });
+  });
 
 /** The engine's next shell: it says nothing of bots on another computer, and Pip and Marlow are back. */
 const runsNoneElsewhere = (page: Page) =>

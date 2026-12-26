@@ -17,6 +17,7 @@ import {
   writeReadingWidth,
 } from "../src/panel-width.ts";
 import { CONVERSATION_MIN } from "../src/rail-width.ts";
+import { scrollToPage } from "../src/work/PdfPages.tsx";
 import {
   CSS_PER_POINT,
   FIT_WIDEST,
@@ -33,11 +34,13 @@ import {
   pagesNear,
   pageTop,
   pinchScale,
+  readyPageSizes,
   scaleOf,
   scrollKeeping,
   ZOOM_MAX,
   ZOOM_MIN,
   zoomAfter,
+  zoomAnchor,
   zoomIn,
   zoomKey,
   zoomOut,
@@ -45,6 +48,103 @@ import {
 } from "../src/work/pdf-view.ts";
 
 const letter = { width: 612, height: 792 };
+
+describe("Opening a PDF", () => {
+  function viewport(clientHeight: number, height: () => number) {
+    let top = 0;
+    return {
+      clientHeight,
+      get scrollTop() {
+        return top;
+      },
+      set scrollTop(value: number) {
+        top = Math.min(value, Math.max(0, height() - clientHeight));
+      },
+    };
+  }
+
+  it("#1511: a selection cannot span a gap in the measured pages", () => {
+    const measured = [letter];
+    measured[2] = letter;
+    expect(readyPageSizes(measured, 0)).toEqual([letter]);
+    measured[1] = letter;
+    expect(readyPageSizes(measured, 0)).toEqual([letter, letter, letter]);
+  });
+
+  it("#1511: a saved offset waits for the tall last page and every page above it", () => {
+    const tall = { width: 612, height: 3000 };
+    const measured = [letter];
+    expect(readyPageSizes(measured, 2)).toBeNull();
+    measured[2] = tall;
+    expect(readyPageSizes(measured, 2)).toBeNull();
+    measured[1] = letter;
+    expect(readyPageSizes(measured, 2)).toEqual([letter, letter, tall]);
+  });
+
+  it("#1511: a short placeholder below the saved page cannot erase its offset", () => {
+    const short = { width: 612, height: 90 };
+    const saved = { at: 1, within: 0.8 };
+    let layout = pageLayout([short, letter, short], 1);
+    const scroll = viewport(600, () => layout.height);
+    const pending = scrollToPage(scroll, layout, saved, 2, 1);
+    expect(pending).toEqual(saved);
+    expect(scroll.scrollTop).toBe(layout.height - 600);
+    expect(scroll.scrollTop).toBeGreaterThan(pageTop(layout, 1));
+
+    layout = pageLayout([short, letter, letter], 1);
+    expect(scrollToPage(scroll, layout, pending!, 3, 1)).toBeNull();
+    const span = layout.heights[1]! + PAGE_GAP;
+    expect(scroll.scrollTop).toBeCloseTo(pageTop(layout, 1) + 0.8 * span);
+  });
+
+  it("#1511: a reachable saved offset survives a temporary drop in document height", () => {
+    const first = { width: 612, height: 300 };
+    const second = { width: 612, height: 180 };
+    const third = { width: 612, height: 450 };
+    let layout = pageLayout([first, first, first], 1);
+    const scroll = viewport(768, () => layout.height);
+    const saved = { at: 0, within: 380 / (400 + PAGE_GAP) };
+    const pending = scrollToPage(scroll, layout, saved, 1, 1);
+    expect(scroll.scrollTop).toBeCloseTo(380);
+    expect(pending).toEqual(saved);
+
+    layout = pageLayout([first, second, first], 1);
+    const clamped = scrollToPage(scroll, layout, pending!, 2, 1);
+    expect(scroll.scrollTop).toBe(320);
+    expect(clamped).toEqual(saved);
+
+    layout = pageLayout([first, second, third], 1);
+    expect(scrollToPage(scroll, layout, clamped!, 3, 1)).toBeNull();
+    expect(scroll.scrollTop).toBeCloseTo(380);
+  });
+
+  it("#1511: opening at the top or with enough measured space leaves the scroll free", () => {
+    const layout = pageLayout([letter, letter], 1);
+    const scroll = viewport(600, () => layout.height);
+    const saved = { at: 0, within: 0.25 };
+    expect(scrollToPage(scroll, layout, { at: 0, within: 0 }, 1, "fit")).toBeNull();
+    expect(scrollToPage(scroll, layout, saved, 1, 1)).toBeNull();
+    expect(scrollToPage(scroll, layout, saved, 1, "fit")).toEqual(saved);
+  });
+
+  it("#1511: a wider second page keeps the view at the top of page one at Fit", () => {
+    const first = { width: 300, height: 300 };
+    const wide = { width: 600, height: 1200 };
+    const before = pageLayout([first, first], fitScale([first], 400));
+    const after = pageLayout([first, wide], fitScale([first, wide], 400));
+    const start = { left: 0, top: 0 };
+    const anchor = zoomAnchor(null, 424);
+    const next = scrollKeeping(before, after, 424, start, anchor);
+    expect(next.top).toBe(0);
+    expect(pageWindow(after, next.top, 768, false).current).toBe(0);
+
+    const scrolled = { left: 0, top: PAGE_GAP + 100 };
+    expect(scrollKeeping(before, after, 424, scrolled, anchor).top).toBe(PAGE_GAP + 50);
+    const pinch = { x: 212, y: PAGE_GAP + 100 };
+    const zoomed = pageLayout([first, wide], 1);
+    expect(scrollKeeping(after, zoomed, 424, start, pinch).top).toBe(100);
+  });
+});
 
 describe("#1370: the PDF viewer's zoom", () => {
   it("#1370: steps from 50% to 400%, in and out, and stops at each end", () => {
