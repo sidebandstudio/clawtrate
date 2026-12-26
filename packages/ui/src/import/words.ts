@@ -236,7 +236,7 @@ export const LEFT_GROUPS: readonly {
 }[] = [
   {
     title: "Skill files that look like keys",
-    line: "Clawtrate looks for these in each skill's folder and leaves them where they are.",
+    line: "Clawtrate leaves the ones it recognizes where they are.",
     codes: ["skillSecretFiles"],
   },
   {

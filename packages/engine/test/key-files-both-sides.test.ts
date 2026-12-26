@@ -15,6 +15,8 @@ const long = "k7#Vq2!mZx9@Lp4$Wn8&aB";
 
 const botToken = `${Buffer.from("123456789012345678").toString("base64")}.${madeUp(6)}.${madeUp(38)}`;
 
+const telegram = `1234567890:AA${madeUp(33)}`;
+
 const SESSION = `
   CREATE TABLE version (version INTEGER PRIMARY KEY);
   CREATE TABLE sessions (dc_id INTEGER PRIMARY KEY, server_address TEXT, port INTEGER, auth_key BLOB);
@@ -76,6 +78,16 @@ const STAYS: File[] = [
   ["a Dockerfile without a sign", "Dockerfile", `FROM node\nENV API_KEY ${key}\n`],
   ["a long password in a program", "send.py", `import os\n\n\nPASSWORD = "${long}"\n`],
   ["a Discord bot's token", "bot.js", `client.login("${botToken}");\n`],
+  [
+    "a Telegram bot's token in its address",
+    "send.sh",
+    `curl https://api.telegram.org/bot${telegram}/sendMessage\n`,
+  ],
+  [
+    "the same for a file",
+    "docs/get.md",
+    `See https://api.telegram.org/file/bot${telegram}/photos/a.jpg\n`,
+  ],
   ["a Notion token", "notes.md", `Use ntn_${madeUp(46)} for it.\n`],
   ["a Linear token", "ask.sh", `ask lin_api_${madeUp(40)}\n`],
   ["a call with a password in it", "config.py", 'PASSWORD = env("PASSWORD", "hunter22")\n'],
@@ -83,6 +95,12 @@ const STAYS: File[] = [
   ["a password that ends in brackets", "app.ini", "host=db\npassword=Welcome(1)\n"],
   ["a sign behind its brackets", "vars.txt", "HOST=db\nPASSWORD=Summer(2024)!\n"],
   ["a word in its brackets", "vars.txt", "HOST=db\nPASSWORD=Horse(battery)9\n"],
+  ["the same in YAML", "app.yaml", "host: db\npassword: Summer(2024)!\n"],
+  ["the same under a name in YAML", "app.yaml", "db:\n  password: Kq(x7)Vb2\n"],
+  ["the same in an INI file", "app.ini", "[db]\npassword = Winter(12)Rain9\n"],
+  ["the same in properties", "app.properties", "db.password=Summer(2024)!\n"],
+  ["the same in a list", "notes.txt", "host: db\npassword: Summer(2024)!\n"],
+  ["what reads as a call in settings", "app.ini", '[db]\npassword = Horse("x")\n'],
   ["nothing in its brackets", "vars.txt", "HOST=db\nPASSWORD=Horse()24!\n"],
   ["a line of a guide", "SKILL.md", `# Brew\n\nAPI key: ${key}\n`],
   ["a marked line of a guide", "SKILL.md", `# Brew\n\n- **API key:** \`${key}\`\n`],
@@ -99,6 +117,10 @@ const STAYS: File[] = [
   ["the same with marks", "creds/prod.md", "# Mail\n\n- **Password:** `hunter22`\n"],
   ["a script with a password among sign-ins", "secrets/run.sh", "DB_PASSWORD=hunter22 ./run\n"],
   ["a named key among sign-ins", "secrets/notes.md", `Start it with BRAVE=${key}.\n`],
+  ["a named key in a page", "secrets/a.html", `<p>API key: <code>${key}</code></p>\n`],
+  ["the same in hexadecimal", "secrets/a.html", `<p>API key: <code>${hex}</code></p>\n`],
+  ["a password in a page", "secrets/a.html", "<p>Password: <code>hunter22</code></p>\n"],
+  ["a password in a command", "secrets/a.sh", "#!/bin/sh\nmysql --password=hunter22 db\n"],
   ["a key in a page of a site", "secrets/notes.html", `<p>The new one: <b>${key}</b></p>\n`],
   ["a page with a key among sign-ins", "credentials/notes.md", `The new one:\n\n\`${key}\`\n`],
   ["a list named for tokens", "theme/tokens.json", json({ color: { primary: "#aa00ff" } })],
@@ -142,6 +164,11 @@ const COMES: File[] = [
     "credentials/README.md",
     "# Credentials\n\nRun it with `NODE_USE_ENV_PROXY=1 node get.js`.\n",
   ],
+  [
+    "a command in a script",
+    "secrets/dump.sh",
+    '#!/bin/sh\nmysql --password="$DB_PASSWORD" --secret-id prod/db\n',
+  ],
   ["a time in a guide", "secrets/aws.md", "# AWS\n\nSet `AWS_SESSION_DURATION=3600` first.\n"],
   ["a list in a guide", "creds/bot.md", "```\nTELEGRAM_ALLOWED_USERS=123456789\n```\n"],
   ["a setting in a script", "secrets/rotate.sh", "#!/bin/sh\nexport AWS_MAX_ATTEMPTS=5\n"],
@@ -152,6 +179,10 @@ const COMES: File[] = [
     `See https://example.com/docs?page=${madeUp(24)} first.\n`,
   ],
   ["a picture for sign-ins", "docs/credentials/step1.png", picture],
+  ["a font for sign-ins", "secrets/a.ttf", Buffer.from("00010000001001000004", "hex")],
+  ["an icon for sign-ins", "secrets/a.ico", Buffer.from("00000100010010100000", "hex")],
+  ["a film for sign-ins", "secrets/a.webm", Buffer.from("1a45dfa30100000000000023", "hex")],
+  ["a sound for sign-ins", "secrets/a.mp3", Buffer.from("fffb90640000000000000000", "hex")],
   ["a document for sign-ins", "references/passwords/policy.pdf", "%PDF-1.7\n%âãÏÓ\n1 0 obj\n"],
   // Keys that open nothing.
   ["a key to a drawing", "SKILL.md", "Take the file key: `kL9xQm2TvB8nR4wYz1Pc` in the URL.\n"],

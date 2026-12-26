@@ -90,7 +90,7 @@ function* kindOf(parts: readonly string[], bytes: Buffer, depth: number, room: R
     yield;
     if (SIGN_IN_BINARY.test(piece)) return "secret";
   }
-  return says !== "plain" && !isMedia(seen) ? "secret" : undefined;
+  return says !== "plain" && !isMedia(bytes) ? "secret" : undefined;
 }
 
 /** Text a stretch at a time, cut at a line's end where there is one, each running on into the next. */
@@ -126,8 +126,13 @@ const isTest = (parts: readonly string[]) =>
 const SIGN_IN_BINARY =
   /(?:refresh_token|client_secret|private_key|access_token)[^A-Za-z0-9]{1,12}(?:\w{1,3}[^\w]{1,4}){0,3}(?=[A-Za-z0-9_/+.-]{0,60}\d)[A-Za-z0-9_/+.-]{24,}/;
 
-const isMedia = (seen: string) =>
-  /^(?:\x89PNG|\xff\xd8\xff|GIF8|RIFF|%PDF|ID3|OggS|wOF[F2]|true|OTTO|.{1,4}ftyp|BM)/s.test(seen);
+/** Pictures, sound, films, fonts and documents, by how they begin. */
+const isMedia = (bytes: Buffer) =>
+  /^(?:\x89PNG|\xff\xd8\xff|GIF8|RIFF|%PDF|ID3|OggS|wOF[F2]|true|OTTO|.{4}ftyp|BM)/s.test(
+    bytes.toString("latin1", 0, 16),
+  ) ||
+  // A font, an icon, a film and sound with no other mark.
+  /^(?:0001000000|00000100|1a45dfa3|ffe3|fff[23ab])/.test(bytes.toString("hex", 0, 5));
 
 /** Keystores and keys that are not text, by how they begin, and a live database's own log. */
 function formatOf(bytes: Buffer): Found {
@@ -191,7 +196,7 @@ const MAX_PEM_CHARS = 8000;
 const WRAPPED_PEM = /LS0tLS1CRUdJTi[A-Za-z0-9+/=]{60,}/g;
 const OTHER_KEYS = /^---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----|AGE-SECRET-KEY-1[0-9A-Z]{50}/m;
 const TOKENS =
-  /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{18,}|xox[abeoprs]-[\w-]{20,}|xapp-[\w-]{20,}|sk-(?:ant-|proj-|or-|svcacct-)[\w-]{20,}|sk-[A-Za-z0-9]{32,}|[rs]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,}|AIza[\w-]{35}|ya29\.[\w-]{20,}|GOCSPX-[\w-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[\w-]{40,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|do[opr]_v1_[a-f0-9]{60,}|ntn_[A-Za-z0-9]{40,}|lin_api_[A-Za-z0-9]{40,}|\d{8,10}:AA[\w-]{33})(?![\w-])/g;
+  /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{30,}|glpat-[\w-]{18,}|xox[abeoprs]-[\w-]{20,}|xapp-[\w-]{20,}|sk-(?:ant-|proj-|or-|svcacct-)[\w-]{20,}|sk-[A-Za-z0-9]{32,}|[rs]k_live_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9+/=]{20,}|AIza[\w-]{35}|ya29\.[\w-]{20,}|GOCSPX-[\w-]{20,}|npm_[A-Za-z0-9]{36}|pypi-[\w-]{40,}|hf_[A-Za-z0-9]{30,}|gsk_[A-Za-z0-9]{30,}|xai-[A-Za-z0-9]{30,}|SG\.[\w-]{16,}\.[\w-]{16,}|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}|do[opr]_v1_[a-f0-9]{60,}|ntn_[A-Za-z0-9]{40,}|lin_api_[A-Za-z0-9]{40,}|(?:bot)?\d{8,10}:AA[\w-]{33})(?![\w-])/g;
 /** Discord's for a bot: the bot's own number in base64, then two more parts. */
 const BOT_TOKENS = /\b([MNO][\w-]{22,27})\.[\w-]{6}\.[\w-]{27,40}(?![\w-])/g;
 const WEBHOOKS =
@@ -384,6 +389,7 @@ function* holdsSecret(end: string, text: string, says: NameSays, test: boolean):
   const guide = says === "guide";
   const bar = { counts: test ? hasLongRun : isReal, hint };
   const inText = { counts: test ? hasLongRun : isKeyInText, hint: false };
+  const inGuide = { counts: bar.counts, hint: false };
   const large = text.length > MAX_PARSED_BYTES;
   const braced = /^\s*[{[]/.test(text);
   if (braced && !large) {
@@ -424,10 +430,12 @@ function* holdsSecret(end: string, text: string, says: NameSays, test: boolean):
   const keeps = guide || KEEPS_VALUES.has(end) || large || braced || (yield* isList(text));
   for (const piece of piecesOf(text)) {
     yield;
-    // Among sign-ins, a guide's marks around a name or a value are looked past.
-    if (pairsHoldSecret(guide ? piece.replace(/\*\*|`/g, "") : piece, keeps ? bar : inText))
-      return true;
-    if (textHoldsSecret(piece, inText)) return true;
+    // Among sign-ins, a guide is read without the marks around its names and values too.
+    const marks = /^html?$/.test(end) ? /<\/?[a-z][^<>]{0,200}>/gi : /\*\*|`/g;
+    for (const each of guide ? [piece, piece.replace(marks, " ")] : [piece]) {
+      if (pairsHoldSecret(each, keeps ? bar : inText, !KEEPS_VALUES.has(end))) return true;
+      if (textHoldsSecret(each, guide ? inGuide : inText)) return true;
+    }
     // `curl -u sam:password`, which a guide shows with a password that is none.
     const signsIn = !guide && /^(?:md|mdx|markdown|rst)$/.test(end) ? inText.counts : bar.counts;
     for (const [, password = ""] of piece.matchAll(USER_AND_PASSWORD))
@@ -565,9 +573,10 @@ function isCall(text: string, { counts }: Bar): boolean {
   return !given.split(/["'`,()\s]+/).some(counts);
 }
 
-function pairsHoldSecret(text: string, bar: Bar): boolean {
+/** Whether a text has a secret behind its name; with `calls`, a call for one is none. */
+function pairsHoldSecret(text: string, bar: Bar, calls = true): boolean {
   for (const [, name = "", rest = ""] of text.matchAll(PAIR)) {
-    if (isCall(rest, bar)) continue;
+    if (calls && isCall(rest, bar)) continue;
     const value = written(rest);
     if (isSecretPair(name, value, bar)) return true;
     // `//registry.example/:_authToken=...`: the name goes on behind the first sign.
