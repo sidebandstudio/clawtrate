@@ -719,12 +719,25 @@ describe("a command", () => {
   const writes = (count: number, text = "//cdn.example/x.js") =>
     Array.from({ length: count }, (_, at) => `cat > a.ts <<'E${at}'\n${text}\nE${at}\n`).join("");
 
-  it("#6050: that writes more texts than are looked into is read whole, so it asks more and never less", () => {
+  it("#6050: that writes more texts than are looked into is read whole, so a path in one is asked about too", () => {
     expect(named(writes(WRITTEN_MAX))).toEqual([]);
     expect(named(writes(WRITTEN_MAX + 1))).toEqual(["cdn.example"]);
-    // One quote in a text doesn't hide what comes after it.
-    const after = `${writes(WRITTEN_MAX + 1, "'")}cat '//nas.example/docs/a'`;
-    expect(named(after)).toEqual(["nas.example"]);
+  });
+
+  it("#6050: is asked about when a script it writes and runs has a quote alone before the path", () => {
+    const script = "cat > a.sh <<'EOF'\n# don't\necho a\nEOF\nsh a.sh\n";
+    expect(named(script)).toEqual([]);
+    expect(named(`${script}cat '//nas.example/docs/a'`)).toEqual(["nas.example"]);
+  });
+
+  it.each([
+    "cat '//nas.example/docs/a'",
+    "cat //nas'.example'/docs/a",
+    "cat //nas.example/'docs'/a",
+    "cat //'nas.example/docs/a'",
+    "node -e \"read(['//nas.example/docs/a'])\"",
+  ])("#6050: that writes many texts, one with a quote alone, is asked about: %s", (command) => {
+    expect(named(`${writes(WRITTEN_MAX + 1, "'")}${command}`)).toEqual(["nas.example"]);
   });
 
   it.each([

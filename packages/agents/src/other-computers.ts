@@ -135,14 +135,16 @@ const withoutWritten = (command: string): string =>
   );
 
 /**
- * How a command's text is read for the paths it goes to: without what it only writes to a file. One
- * that may hold more than `WRITTEN_MAX` such texts is read whole, and once more with no quotes, as
- * one quote in such a text would hide what comes after it.
+ * How a command's text is read for the paths it goes to: without what it only writes to a file, or
+ * whole when it may hold more than `WRITTEN_MAX` such texts. Each command is also read once with its
+ * quotes removed, and once with spaces in their place: one quote in a text that stays would hide
+ * what comes after it, and a path can have quotes inside it.
  */
-export const readingsOf = (command: string): string[] =>
-  (command.match(WRITTEN_STARTS)?.length ?? 0) > WRITTEN_MAX
-    ? [command, command.replace(/['"]/gu, " ")]
-    : [withoutWritten(command)];
+export const readingsOf = (command: string): string[] => {
+  const starts = command.match(WRITTEN_STARTS)?.length ?? 0;
+  const text = starts > WRITTEN_MAX ? command : withoutWritten(command);
+  return [...new Set([text, ...["", " "].map((put) => text.replace(/['"]/gu, put))])];
+};
 
 /** What names this computer itself, or a Linux on it, as well as it may name another one. */
 const MAYBE_HERE =
