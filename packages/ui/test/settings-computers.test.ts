@@ -213,8 +213,8 @@ describe("#4657: Settings › Computers' list", () => {
     expect(botsOf(here, [PIP], HOMES, true)).toEqual([PIP]);
     expect(botsOf(box, [PIP], HOMES, true)).toEqual([OTTO]);
     expect(botsOf(studio, [PIP], HOMES, true)).toBeNull();
-    // Connected with no bots: there are none yet.
-    expect(botsOf(box, [], [home("box", { kind: "ssh", bots: [] })], true)).toEqual([]);
+    // Connected with an empty list read on this connection.
+    expect(botsOf(box, [], [home("box", { kind: "ssh", tasksRead: true })], true)).toEqual([]);
     // Connected, its bots still being read: none known yet.
     expect(
       botsOf(box, [], [home("box", { kind: "ssh", bots: [], connecting: true })], true),
@@ -299,6 +299,29 @@ it("#5505: the same bot id on two computers keeps each name and model, and the s
   state.bots = [{ ...PIP, model: "green" }];
   state.accounts.readOn = { ...state.discovery.botsRead!, gatewayId: "previous" };
   expect(computerBots(state, "here")).toContain(">green</small>");
+});
+
+it("#5505: a bot moved to a new subscription shows its model only once chosen there", () => {
+  const state = stateOf();
+  state.bots = [{ ...PIP, model: "bravo/large" }];
+  const binding = {
+    botId: "pip",
+    provider: "opencode",
+    model: "bravo/large",
+    modelChoice: "needed",
+  } as BotBinding;
+  state.accounts = { ...state.accounts, readOn: state.discovery.botsRead!, bindings: [binding] };
+  expect(computerBots(state, "here")).toContain(">OpenCode</small>");
+  binding.modelChoice = "made";
+  expect(computerBots(state, "here")).toContain(">OpenCode · large</small>");
+});
+
+it("#5505: another computer can connect before it reports that it has no bots", () => {
+  const box = home("box", { kind: "ssh", connected: true, bots: [] });
+  const state = stateOf([HOMES[0]!, box]);
+  expect(computerBots(state, "box")).toBe("");
+  box.tasksRead = true;
+  expect(computerBots(state, "box")).toContain(W.noBots);
 });
 
 it("#5505: the computer page lists every bot and says none only after a list arrives", () => {

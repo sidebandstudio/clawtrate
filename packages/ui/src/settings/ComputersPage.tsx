@@ -2,7 +2,13 @@
 // reached, its bots and its state, and the computers that run the bots of the one in use), then
 // what is paired with that computer. A computer's row opens its page (`MachinesSection.tsx`), which
 // has Switch and everything else it has; Add computer stands beside the page's title.
-import { parseModelRef, type Bot, type ListedDevice, type WorkMachine } from "@clawtrate/core";
+import {
+  parseModelRef,
+  type Bot,
+  type BotHome,
+  type ListedDevice,
+  type WorkMachine,
+} from "@clawtrate/core";
 import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { BackgroundEngineCard } from "../BackgroundEngine.tsx";
 import { letsPhonesIn } from "../access.ts";
@@ -49,14 +55,13 @@ import "./computers.css";
 export function botsOf(
   machine: Machine,
   shown: readonly Bot[],
-  homes:
-    | readonly { id: string; connected: boolean; connecting?: true; bots: readonly Bot[] }[]
-    | undefined,
+  homes: readonly BotHome[] | undefined,
   answered: boolean,
 ): readonly Bot[] | null {
   if (machine.current) return answered ? shown : null;
   const home = homes?.find((each) => each.id === machine.homeId);
-  if (!home || (home.bots.length === 0 && (!home.connected || home.connecting))) return null;
+  if (!home) return null;
+  if (!home.bots.length && (!home.connected || home.connecting || !home.tasksRead)) return null;
   return home.bots;
 }
 
@@ -131,7 +136,10 @@ export function ComputerBots({ machine }: { machine: Machine }) {
             : binding?.provider
               ? ENGINE_AGENT_NAMES[binding.provider]
               : null;
-          const model = (parseModelRef(bot.model)?.model ?? bot.model)?.split("/").at(-1);
+          const model =
+            binding?.modelChoice === "needed"
+              ? null
+              : (parseModelRef(bot.model)?.model ?? bot.model)?.split("/").at(-1);
           const runsOn = bot.needsSubscription
             ? "Needs a subscription"
             : [program, model].filter(Boolean).join(" · ");

@@ -69,6 +69,7 @@ async function open(page: Page, theme: Theme, machines: string[]) {
       current: false,
       connected: true,
       gatewayId: `${id}-engine`,
+      tasksRead: true,
       bots: [],
       tasksByBot: {},
     });
