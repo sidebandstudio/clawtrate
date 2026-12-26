@@ -10,7 +10,7 @@
 import { taskLinkMarkdown, type Task } from "@clawtrate/core";
 import { CUT_WORDS } from "../../../../packages/ui/src/message-words.ts";
 import * as Clipboard from "expo-clipboard";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MAX_QUOTE_CHARS } from "@clawtrate/core";
 import { AccessibilityInfo, Modal, ScrollView, TextInput, View } from "react-native";
 import { passageAt, QUOTE_WORDS, type Passage } from "../reply-quotes.ts";
@@ -79,6 +79,10 @@ export function SelectText({
   const [comment, setComment] = useState("");
   const [quoteNote, setQuoteNote] = useState<string | null>(null);
   const [quoteSending, setQuoteSending] = useState(false);
+  // A comment typed for a quote goes to the chat's box with its passage once the sheet goes while
+  // it holds it, by Done or with the chat (#5864). Add to draft and Send end it.
+  const unsent = useRef<(() => void) | null>(null);
+  useEffect(() => () => unsent.current?.(), []);
   // Only a whole reply's words can be checked against the engine's.
   const passage =
     quote && result && result.failure === undefined && selection
@@ -155,7 +159,10 @@ export function SelectText({
                 placeholderTextColor={c["text-faint"]}
                 accessibilityLabel="Comment"
                 keyboardAppearance={scheme}
-                onChangeText={setComment}
+                onChangeText={(text) => {
+                  setComment(text);
+                  unsent.current = text.trim() ? () => quote.onAdd(quoting.passage, text) : null;
+                }}
                 style={{
                   maxHeight: 120,
                   fontFamily: FONTS.regular,
@@ -178,8 +185,10 @@ export function SelectText({
                   style={{ minHeight: TOUCH.taskRow }}
                   onPress={() => {
                     if (canUse?.() === false) return;
-                    if (quote.onAdd(quoting.passage, comment)) onClose();
-                    else setQuoteNote(QUOTE_WORDS.full);
+                    if (!quote.onAdd(quoting.passage, comment))
+                      return setQuoteNote(QUOTE_WORDS.full);
+                    unsent.current = null;
+                    onClose();
                   }}
                 />
                 {quoting.sends && (
@@ -192,10 +201,13 @@ export function SelectText({
                       if (canUse?.() === false) return;
                       setQuoteSending(true);
                       setQuoteNote(null);
+                      const kept = unsent.current;
+                      unsent.current = null;
                       void quote.onSend(quoting.passage, comment).then((refused) => {
                         setQuoteSending(false);
-                        if (refused === null) onClose();
-                        else setQuoteNote(refused);
+                        if (refused === null) return onClose();
+                        unsent.current ??= kept;
+                        setQuoteNote(refused);
                       });
                     }}
                   />

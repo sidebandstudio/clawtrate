@@ -1190,6 +1190,37 @@ describe("New bot on iPhone", () => {
     expect(ui.host("new-bot-name").props.value).toBe("Fern");
   });
 
+  it("#5864: what was typed over a bot's suggestion is there again when its card is set up after New bot was left, until its bot is made", async () => {
+    const ui = await sheet("openai/model", true, { engine: true });
+    await ui.type("Fern");
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    await ui.type("Willow");
+    await ui.job("Keeps my reading list and my notes.");
+    await ui.leave();
+    await ui.setOpen(true);
+    expect(ui.host("new-bot-name").props.value).toBe("Fern");
+    await ui.leave();
+    // Another card starts from its own words.
+    await ui.suggest({
+      name: "Birch",
+      job: JOB,
+      proposal: { messageId: "m-birch", proposalId: "p" },
+    });
+    expect(ui.host("new-bot-name").props.value).toBe("Birch");
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Willow");
+    expect(ui.host("new-bot-job").props.value).toBe("Keeps my reading list and my notes.");
+    await ui.press("new-bot-next");
+    await ui.press("new-bot-create");
+    expect(creates(ui.send)).toEqual([
+      expect.objectContaining({ name: "Willow", proposal: SUGGESTION }),
+    ]);
+    await ui.leave();
+    await ui.suggest({ name: "Maple", job: JOB, proposal: SUGGESTION });
+    expect(ui.host("new-bot-name").props.value).toBe("Maple");
+  });
+
   it("F-692: with no accounts, points to desktop Settings › Accounts and reads accounts again in place", async () => {
     const ui = await sheet(null, true, { accounts: [] });
     await ui.type("Test bot");

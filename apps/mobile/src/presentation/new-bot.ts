@@ -170,6 +170,10 @@ export function useNewBotDraft(gatewayId: string | null) {
   const [draft, setDraft] = useState(freshNewBot);
   // The person's own draft, put by while New bot holds a bot's suggestion.
   const own = useRef<NewBotDraft | null>(null);
+  // Each suggestion as it was when New bot was left, by its card, until its bot is made (#5864).
+  const suggestions = useRef(new Map<string, NewBotDraft>());
+  const cardOf = ({ messageId, proposalId }: BotTeamPress) =>
+    JSON.stringify([messageId, proposalId]);
   const [gateway, setGateway] = useState(gatewayId);
   if (gatewayId !== null && gatewayId !== gateway) {
     setGateway(gatewayId);
@@ -187,15 +191,30 @@ export function useNewBotDraft(gatewayId: string | null) {
   return {
     draft,
     patch: (patch: Partial<NewBotDraft>) => setDraft((current) => ({ ...current, ...patch })),
-    reset: () => setDraft((current) => ownAgain(current, freshNewBot())),
-    /** New bot filled in with a bot's suggestion. */
+    reset: () =>
+      setDraft((current) => {
+        if (current.suggested) suggestions.current.delete(cardOf(current.suggested));
+        return ownAgain(current, freshNewBot());
+      }),
+    /** New bot filled in with a bot's suggestion, as it was left there before. */
     suggest: ({ name, job, proposal }: Pick<SuggestedBot, "name" | "job" | "proposal">) =>
       setDraft((current) => {
         if (!current.suggested) own.current = current;
-        return { ...freshNewBot(), name, job, suggested: proposal };
+        return (
+          suggestions.current.get(cardOf(proposal)) ?? {
+            ...freshNewBot(),
+            name,
+            job,
+            suggested: proposal,
+          }
+        );
       }),
-    /** New bot was left: a suggestion's draft goes with it, and the person's own is back. */
-    leave: () => setDraft((current) => ownAgain(current, current)),
+    /** New bot was left: a suggestion's draft is put by for its card, and the person's own is back. */
+    leave: () =>
+      setDraft((current) => {
+        if (current.suggested) suggestions.current.set(cardOf(current.suggested), current);
+        return ownAgain(current, current);
+      }),
   };
 }
 

@@ -1272,6 +1272,76 @@ describe("touching and holding a message on iPhone, on the engine (#54)", () => 
   });
 });
 
+describe("a quote's comment not sent yet (#5864)", () => {
+  const REPLY = "Check the cache first.\n\nThen check the cache again before deploying to staging.";
+  const PASSAGE = "Check the cache";
+  /** The comments of the quotes waiting in the chat's box. */
+  const inBox = (drawn: Drawn) => all(drawn, "composer-quote-note").map(textOf);
+  async function quoteInBar(drawn: Drawn, comment?: string) {
+    await act(async () => {
+      one(drawn, "selectable-reply").props.onQuote({
+        nativeEvent: { start: 0, end: PASSAGE.length },
+      });
+    });
+    if (comment !== undefined)
+      await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
+  }
+  async function quoteInSheet(drawn: Drawn, comment?: string) {
+    await hold(drawn, all(drawn, "turn-bot")[0]!);
+    await choose("Select Text");
+    await act(async () =>
+      one(drawn, "select-text-field").props.onSelectionChange({
+        nativeEvent: { selection: { start: 0, end: PASSAGE.length } },
+      }),
+    );
+    await press(one(drawn, "select-quote"));
+    if (comment !== undefined)
+      await act(async () => one(drawn, "quote-comment").props.onChangeText(comment));
+  }
+
+  it("#5864: a comment typed in the quote bar waits in the chat's box with its passage once the chat is covered or left; Cancel, or no comment, leaves nothing there", async () => {
+    const chat = await onEngine({ reply: REPLY });
+    const drawn = await drawEngine(chat);
+    await quoteInBar(drawn, "Is this right?");
+    await press(one(drawn, "quote-cancel"));
+    await quoteInBar(drawn);
+    await drawn.update({ covered: true });
+    await drawn.update({});
+    expect(all(drawn, "composer-quote")).toHaveLength(0);
+
+    await quoteInBar(drawn, "Is this right?");
+    await drawn.update({ covered: true });
+    expect(all(drawn, "inline-quote-bar")).toHaveLength(0);
+    await drawn.update({});
+    expect(textOf(one(drawn, "composer-quote"))).toContain(PASSAGE);
+    expect(inBox(drawn)).toEqual(["Is this right?"]);
+
+    await press(one(drawn, "composer-quote-remove"));
+    await quoteInBar(drawn, "Still on?");
+    await act(async () => drawn.renderer.unmount());
+    expect(inBox(await drawEngine(chat))).toEqual(["Still on?"]);
+  });
+
+  it("#5864: a comment typed in Select Text's quote sheet waits in the chat's box with its passage once the sheet is put away; Add to draft puts it there once", async () => {
+    const chat = await onEngine({ reply: REPLY });
+    const drawn = await drawEngine(chat);
+    await quoteInSheet(drawn);
+    await press(one(drawn, "quote-close"));
+    expect(all(drawn, "composer-quote")).toHaveLength(0);
+
+    await quoteInSheet(drawn, "Is this right?");
+    await press(one(drawn, "quote-close"));
+    expect(all(drawn, "quote-sheet")).toHaveLength(0);
+    expect(textOf(one(drawn, "composer-quote"))).toContain(PASSAGE);
+    expect(inBox(drawn)).toEqual(["Is this right?"]);
+
+    await quoteInSheet(drawn, "And this?");
+    await press(one(drawn, "quote-add"));
+    expect(all(drawn, "quote-sheet")).toHaveLength(0);
+    expect(inBox(drawn)).toEqual(["Is this right?", "And this?"]);
+  });
+});
+
 describe("the answer bar above the composer (#3824)", () => {
   it("#3824: on the folded Duo the answer bar's title keeps to one line, so the chat keeps a strip above the keyboard at the largest text size", async () => {
     const shape = {
