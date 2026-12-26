@@ -119,7 +119,7 @@ test("#312: a Windows restart confirmation stays usable when the title row narro
   await page.setViewportSize({ width: 688, height: 560 });
   await openFixture(
     page,
-    `scene=stopped-not-sent&${OTTO_DISK}&updates=ready&host=windows&panel=closed`,
+    `gateway=on&scene=stopped-not-sent&${OTTO_DISK}&updates=ready&host=windows&panel=closed`,
   );
   const bar = page.getByTestId("titlebar");
   await bar.locator(".update-button").click();

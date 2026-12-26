@@ -202,6 +202,7 @@ export function restartWaitingMessages(
   const to = recipient ? " to " + recipient : "";
   // On the engine, runs go on where its bots live.
   const runsOn = engine ? machineName(state.connection!) : "the gateway";
+  const itStill = engine ? atStart(runsOn) : "The gateway";
   const warnings: string[] = [];
   const { keptUnsent, keptSent, unsent, sent } = count;
   if (keptUnsent)
@@ -225,8 +226,8 @@ export function restartWaitingMessages(
   if (sent)
     warnings.push(
       sent === 1
-        ? `1 message${to} was sent to ${runsOn} and isn't confirmed yet. Restarting stops following it. ${atStart(runsOn)} may still have it.`
-        : `${sent} messages${to} were sent to ${runsOn} and aren't confirmed yet. Restarting stops following them. ${atStart(runsOn)} may still have them.`,
+        ? `1 message${to} was sent to ${runsOn} and isn't confirmed yet. Restarting stops following it. ${itStill} may still have it.`
+        : `${sent} messages${to} were sent to ${runsOn} and aren't confirmed yet. Restarting stops following them. ${itStill} may still have them.`,
     );
   if (here.files)
     warnings.push(

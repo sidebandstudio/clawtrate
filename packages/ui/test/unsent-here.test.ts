@@ -70,6 +70,21 @@ describe("F-231: what a restart would discard", () => {
     expect(asked([], going("c", { unanswered: true }), { id: "d", status: "queued" })).toBe("");
   });
 
+  it("#5864: on a gateway, says that the gateway may still have a message", () => {
+    const sent = { id: "a", status: "unknown", leftAt: 1 };
+    const on = (...outbox: object[]) =>
+      restartWaitingMessages({
+        connection: initialState.connection,
+        bots: [{ id: "otto", name: "Otto" }],
+        tasksByBot: { otto: [{ key: "t1" }] },
+        transcripts: { t1: { outbox } },
+      } as never);
+    expect(on(sent)).toBe(
+      "1 message to Otto was sent to the gateway and isn't confirmed yet. Restarting stops following it. The gateway may still have it.",
+    );
+    expect(on(sent, sent)).toMatch(/following them\. The gateway may still have them\.$/);
+  });
+
   it("counts every passage held in the window", () => {
     const place = { gatewayId: "gateway-unsent", taskKey: "agent:otto:disk" };
     const before = heldQuoteCount();

@@ -588,7 +588,7 @@ test.describe("window dragging", () => {
     ],
     [
       "the restart confirmation asked from that panel",
-      `scene=stopped-not-sent&${OTTO_DISK}&updates=ready`,
+      `gateway=on&scene=stopped-not-sent&${OTTO_DISK}&updates=ready`,
       async (page: Page) => {
         await updateButton(page).click();
         await panel(page).getByRole("button", { name: "Restart", exact: true }).click();
