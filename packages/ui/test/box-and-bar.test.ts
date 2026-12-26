@@ -53,7 +53,7 @@ async function chat() {
     ...real,
     invoke: async (command: BridgeCommand) => {
       const result = await real.invoke(command);
-      if (command.type !== "takeBackMessage") return result;
+      if (command.type !== "takeBackMessage" || command.look) return result;
       await answered;
       return { ...(result as BridgeResultFor<TakeBack>), attachments: [FILE] };
     },
