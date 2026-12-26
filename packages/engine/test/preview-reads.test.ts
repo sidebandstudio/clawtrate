@@ -40,6 +40,10 @@ it("#5891: a preview is the one the whole text gives, character by character", (
       expect(cutLine(text, max), JSON.stringify(text.slice(0, 60))).toBe(fromAll(text, max));
 });
 
+it("#5891: with no room at all, a cut is its mark alone", () => {
+  for (const max of [0, -3]) expect(cutLine("Water the beds?", max)).toBe("…");
+});
+
 it("#5891: a preview of a long reply reads its beginning alone", () => {
   let read = 0;
   const { segment } = Intl.Segmenter.prototype;

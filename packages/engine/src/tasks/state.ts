@@ -168,7 +168,7 @@ const WEB_PAGE_TOOL = "WebFetch";
  */
 export function cutLine(text: unknown, max: number): string {
   const whole = String(text);
-  for (let read = max * 4; read < whole.length; read *= 4) {
+  for (let read = Math.max(max, 1) * 4; read < whole.length; read *= 4) {
     const line = oneLine(whole.slice(0, read));
     // One more character than is looked at: the last here may be half of one.
     if (graphemes(line, max + 2).length > max + 1) return cutAtWord(line, max);
