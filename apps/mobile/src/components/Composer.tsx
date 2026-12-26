@@ -42,7 +42,10 @@
 // shelf has them: why a send or a Stop didn't go, and a Stop the engine refused, "Couldn't stop
 // Otto.", or never answered, "Otto may still be working.", with Try again, which asks again where
 // the chat was opened, with write held, once per press. Each has Dismiss, and two or more Clear
-// all. Dictation is not here yet.
+// all. A draft of three lines or more can be tucked into one, by its grabber or its chevron, to read
+// the chat under it; opened again, the caret or selection is where it was, or on the blank left to
+// fill in (`draftPlace`). The bar is the system's glass, and the chat passes under it (`Glass`).
+// Dictation is not here yet.
 
 import {
   atMenuRows,
@@ -77,6 +80,7 @@ import {
 import {
   AccessibilityInfo,
   AppState,
+  LayoutAnimation,
   Pressable,
   TextInput,
   useWindowDimensions,
@@ -84,6 +88,8 @@ import {
   type AccessibilityActionEvent,
   type AccessibilityActionInfo,
 } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
+import { scheduleOnRN } from "react-native-worklets";
 import { canOperate } from "../../../../packages/ui/src/access.ts";
 import { currentRun, sendName, unconfirmedNewTask } from "../../../../packages/ui/src/live.ts";
 import {
@@ -96,9 +102,12 @@ import {
 import {
   COMPOSER_WORDS as W,
   composerView,
+  draftExcerpt,
+  draftPlace,
   fieldMaxHeight,
   refusalWords,
   sendWait,
+  tuckable,
   waitWords,
   yieldingFieldHeight,
   type SendWait,
@@ -143,7 +152,9 @@ import {
   useQuotes,
   type HeldQuote,
 } from "../../../../packages/ui/src/quotes.ts";
-import { ArrowUpIcon, CloseIcon } from "./icons.tsx";
+import { Glass } from "./Glass.tsx";
+import { ArrowUpIcon, ChevronDownIcon, ChevronUpIcon, CloseIcon, PencilIcon } from "./icons.tsx";
+import { useReduceMotion } from "./motion.ts";
 import { Button, secondaryLine, Txt } from "./ui.tsx";
 
 /** A round control in the bar: 40 points, its hit area 44. */
@@ -192,6 +203,48 @@ function Round({
     >
       {children}
     </Pressable>
+  );
+}
+
+/** Above a long draft: a drag down on it, or its chevron, tucks the draft away. */
+function TuckGrip({ onTuck }: { onTuck: () => void }) {
+  const { c } = useTheme();
+  const pan = usePanGesture({
+    activeOffsetY: 10,
+    onActivate: () => {
+      "worklet";
+      scheduleOnRN(onTuck);
+    },
+  });
+  return (
+    <GestureDetector gesture={pan}>
+      <View
+        testID="draft-grip"
+        style={{ height: 28, alignItems: "center", justifyContent: "center" }}
+      >
+        <View
+          style={{ width: 36, height: 5, borderRadius: 2.5, backgroundColor: c["text-faint"] }}
+        />
+        <Pressable
+          testID="draft-tuck"
+          accessibilityRole="button"
+          accessibilityLabel={W.tuck}
+          hitSlop={{ top: 8, bottom: 8 }}
+          onPress={() => onTuck()}
+          style={{
+            position: "absolute",
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: TOUCH.taskRow,
+            alignItems: "center",
+            justifyContent: "center",
+          }}
+        >
+          <ChevronDownIcon color={c["text-muted"]} size={14} />
+        </Pressable>
+      </View>
+    </GestureDetector>
   );
 }
 
@@ -512,12 +565,6 @@ export function Composer({
     }
   });
 
-  // Reply was chosen, or Edit put a message back: the field takes the focus, VoiceOver's too.
-  useEffect(() => {
-    if (!replyToId && !focusAt) return;
-    field.current?.focus();
-    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
-  }, [replyToId, quote, focusAt]);
   // The field's own autoFocus acts only as it mounts; one that turns on later focuses it here.
   const focusLater = useRef(!autoFocus);
   useEffect(() => {
@@ -561,11 +608,13 @@ export function Composer({
         )
       : menu.rows;
   useEffect(() => outside?.subscribe(() => setClosed(true)), [outside]);
-  // Where the caret goes once the field shows the text a choice set.
-  const caretAt = useRef<number | null>(null);
+  // Where the caret goes once the field shows the text a choice set, or shows again after a tuck.
+  const caretAt = useRef<{ start: number; end: number } | null>(null);
   useLayoutEffect(() => {
     if (caretAt.current === null) return;
-    field.current?.setSelection(caretAt.current, caretAt.current);
+    // iOS gives no focus to a field out of sight, so an opened draft takes it here.
+    field.current?.focus();
+    field.current?.setSelection(caretAt.current.start, caretAt.current.end);
     caretAt.current = null;
   });
   const choose = (picked: MenuRow) => {
@@ -597,7 +646,7 @@ export function Composer({
       drafts.set(draftKey, chosen.text, chosen.caret === null && !row.attach ? row : undefined);
     }
     setSelection({ start: next, end: next });
-    caretAt.current = next;
+    caretAt.current = { start: next, end: next };
     say(MENU_WORDS.added(row));
     field.current?.focus();
   };
@@ -608,6 +657,51 @@ export function Composer({
     say(MENU_WORDS.removed(chipShown));
     field.current?.focus();
   };
+
+  // The draft tucked into one line, by its key, so another draft here isn't; one with no words is
+  // never tucked. An answer has its question above it, and a field of one line gives nothing back.
+  const [tuckedDraft, setTuckedDraft] = useState<string | null>(null);
+  const [long, setLong] = useState(false);
+  const tucked = tuckedDraft === draftKey && text.trim() !== "";
+  const canTuck = long && !questionId && fieldLines !== 1 && text.trim() !== "";
+  const tuckedRow = useRef<ComponentRef<typeof Pressable>>(null);
+  const reduceMotion = useReduceMotion(canTuck || tucked);
+  const place = draftPlace(text, selection);
+  const moveTuck = (to: string | null) => {
+    if (!reduceMotion)
+      LayoutAnimation.configureNext({
+        duration: 250,
+        update: { type: LayoutAnimation.Types.easeInEaseOut },
+      });
+    setTuckedDraft(to);
+  };
+  // Hidden while it has the focus, the field would drop the bar behind the keyboard: it lets go
+  // first, and the bar rides down with the keyboard.
+  const tucking = useRef(false);
+  const tuck = () => {
+    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setClosed(true);
+    if (!focused) return moveTuck(draftKey);
+    tucking.current = true;
+    field.current?.blur();
+  };
+  const untuck = () => {
+    caretAt.current = place;
+    setSelection(place);
+    moveTuck(null);
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  };
+  useEffect(() => {
+    if (tucked && tuckedRow.current)
+      AccessibilityInfo.sendAccessibilityEvent(tuckedRow.current, "focus");
+  }, [tucked]);
+  // Reply was chosen, or Edit put a message back: the field takes the focus, VoiceOver's too.
+  useEffect(() => {
+    if (!replyToId && !focusAt) return;
+    if (tucked) return untuck();
+    field.current?.focus();
+    if (field.current) AccessibilityInfo.sendAccessibilityEvent(field.current, "focus");
+  }, [replyToId, quote, focusAt]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The notices above the composer: a Stop that didn't go through, until dismissed, then the
   // composer's own. A refusal dismissed is kept by its run and when it came, so the next one is
@@ -1298,321 +1392,415 @@ export function Composer({
         (message.text === skillCommand || message.text.startsWith(skillCommand + " ")),
     );
   const showMode = view.modeWord !== null && hasContent && items.length > 0;
+  // What stands above the bar keeps the screen's own ground: only the bar floats over the chat.
+  const above =
+    (asked !== null && wait !== null) ||
+    returned ||
+    lost ||
+    notices.length > 0 ||
+    skill.state !== null ||
+    at !== null ||
+    attachmentsShown ||
+    !!chipShown ||
+    commandRefusal !== null;
+  const stopping = view.stopping && (
+    <Txt
+      testID="stopping"
+      size={S["text-sm"]}
+      color="text-muted"
+      style={{ alignSelf: "center", paddingHorizontal: S["space-1"] }}
+    >
+      {W.stopping}
+    </Txt>
+  );
+  const stopButton = view.stoppable && (
+    <Round
+      testID="stop"
+      label={redact(`Stop ${name}`)}
+      fill="bg-bubble"
+      onPress={() => stop(view.stoppable!)}
+    >
+      <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
+    </Round>
+  );
 
   return (
-    <View
-      style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"], gap: S["space-2"] }}
-    >
-      {asked && wait && (
-        <View testID="composer-waits" style={{ gap: S["space-2"] }}>
-          <Txt size={S["text-sm"]} color="text-muted">
-            {waitWords(wait, connection)}
+    <View style={{ paddingHorizontal: S["space-4"], paddingBottom: S["space-2"] }}>
+      <View
+        style={
+          above && {
+            gap: S["space-2"],
+            marginHorizontal: -S["space-4"],
+            paddingHorizontal: S["space-4"],
+            paddingBottom: S["space-2"],
+            backgroundColor: c.bg,
+          }
+        }
+      >
+        {asked && wait && (
+          <View testID="composer-waits" style={{ gap: S["space-2"] }}>
+            <Txt size={S["text-sm"]} color="text-muted">
+              {waitWords(wait, connection)}
+            </Txt>
+            {wait === "naming" && (
+              <Button
+                testID="composer-retry"
+                label={W.retry}
+                onPress={() => void send({ type: "retry" }).catch(() => {})}
+              />
+            )}
+          </View>
+        )}
+        {returned && (
+          <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
+            {W.returned}
           </Txt>
-          {wait === "naming" && (
-            <Button
-              testID="composer-retry"
-              label={W.retry}
-              onPress={() => void send({ type: "retry" }).catch(() => {})}
-            />
-          )}
-        </View>
-      )}
-      {returned && (
-        <Txt testID="composer-returned" size={S["text-sm"]} color="text-muted">
-          {W.returned}
-        </Txt>
-      )}
-      {lost && (
-        <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
-          {ATTACH_WORDS.filesNotKept}
-        </Txt>
-      )}
-      {notices.length > 0 && (
-        <View
-          testID="notices"
-          accessibilityLabel={NOTICE_WORDS.group}
-          style={{ gap: S["space-2"] }}
-        >
-          {notices.map((each) => (
-            <View
-              key={each.id}
-              testID={each.stop === undefined ? "composer-notice" : "stop-notice"}
-              accessibilityRole="alert"
-              style={{
-                flexDirection: "row",
-                alignItems: "flex-start",
-                gap: S["space-2"],
-                backgroundColor: c["danger-soft"],
-                borderRadius: S["radius-md"],
-                padding: S["space-3"],
-              }}
-            >
-              <View style={{ flex: 1, gap: S["space-2"] }}>
-                <View>
-                  <Txt size={S["text-sm"]} weight="medium">
-                    {redact(each.title)}
-                  </Txt>
-                  {each.reason !== null && (
-                    <Txt size={S["text-sm"]} color="text-muted">
-                      {refusalWords(each.reason, redact)}
-                    </Txt>
-                  )}
-                </View>
-                {each.id === "composer" && notice?.answer && answer && (
-                  <Button
-                    testID="answer-try-again"
-                    label={NOTICE_WORDS.tryAgain}
-                    disabled={sendReason !== null}
-                    onPress={() => {
-                      if (drafts.get(draftKey) === text) void sendAnswer(answer);
-                    }}
-                  />
-                )}
-                {each.again && (
-                  <Button
-                    testID="stop-notice-retry"
-                    label={NOTICE_WORDS.tryAgain}
-                    onPress={() => stopAgain(each.stop!)}
-                  />
-                )}
-              </View>
-              <Pressable
-                testID="notice-dismiss"
-                accessibilityRole="button"
-                accessibilityLabel={NOTICE_WORDS.dismiss}
-                hitSlop={(TOUCH.taskRow - 28) / 2}
-                onPress={() => dismiss([each])}
+        )}
+        {lost && (
+          <Txt testID="composer-files-lost" size={S["text-sm"]} color="text-muted">
+            {ATTACH_WORDS.filesNotKept}
+          </Txt>
+        )}
+        {notices.length > 0 && (
+          <View
+            testID="notices"
+            accessibilityLabel={NOTICE_WORDS.group}
+            style={{ gap: S["space-2"] }}
+          >
+            {notices.map((each) => (
+              <View
+                key={each.id}
+                testID={each.stop === undefined ? "composer-notice" : "stop-notice"}
+                accessibilityRole="alert"
                 style={{
-                  width: 28,
-                  height: 28,
-                  alignItems: "center",
-                  justifyContent: "center",
+                  flexDirection: "row",
+                  alignItems: "flex-start",
+                  gap: S["space-2"],
+                  backgroundColor: c["danger-soft"],
+                  borderRadius: S["radius-md"],
+                  padding: S["space-3"],
                 }}
               >
-                <CloseIcon color={c["text-muted"]} size={14} />
+                <View style={{ flex: 1, gap: S["space-2"] }}>
+                  <View>
+                    <Txt size={S["text-sm"]} weight="medium">
+                      {redact(each.title)}
+                    </Txt>
+                    {each.reason !== null && (
+                      <Txt size={S["text-sm"]} color="text-muted">
+                        {refusalWords(each.reason, redact)}
+                      </Txt>
+                    )}
+                  </View>
+                  {each.id === "composer" && notice?.answer && answer && (
+                    <Button
+                      testID="answer-try-again"
+                      label={NOTICE_WORDS.tryAgain}
+                      disabled={sendReason !== null}
+                      onPress={() => {
+                        if (drafts.get(draftKey) === text) void sendAnswer(answer);
+                      }}
+                    />
+                  )}
+                  {each.again && (
+                    <Button
+                      testID="stop-notice-retry"
+                      label={NOTICE_WORDS.tryAgain}
+                      onPress={() => stopAgain(each.stop!)}
+                    />
+                  )}
+                </View>
+                <Pressable
+                  testID="notice-dismiss"
+                  accessibilityRole="button"
+                  accessibilityLabel={NOTICE_WORDS.dismiss}
+                  hitSlop={(TOUCH.taskRow - 28) / 2}
+                  onPress={() => dismiss([each])}
+                  style={{
+                    width: 28,
+                    height: 28,
+                    alignItems: "center",
+                    justifyContent: "center",
+                  }}
+                >
+                  <CloseIcon color={c["text-muted"]} size={14} />
+                </Pressable>
+              </View>
+            ))}
+            {notices.length > 1 && (
+              <Pressable
+                testID="notices-clear"
+                accessibilityRole="button"
+                onPress={() => dismiss(notices)}
+                style={{
+                  minHeight: TOUCH.taskRow,
+                  justifyContent: "center",
+                  alignSelf: "flex-end",
+                }}
+              >
+                <Txt size={S["text-sm"]} weight="medium" color="accent">
+                  {NOTICE_WORDS.clearAll}
+                </Txt>
               </Pressable>
-            </View>
-          ))}
-          {notices.length > 1 && (
-            <Pressable
-              testID="notices-clear"
-              accessibilityRole="button"
-              onPress={() => dismiss(notices)}
-              style={{ minHeight: TOUCH.taskRow, justifyContent: "center", alignSelf: "flex-end" }}
-            >
-              <Txt size={S["text-sm"]} weight="medium" color="accent">
-                {NOTICE_WORDS.clearAll}
-              </Txt>
-            </Pressable>
-          )}
-        </View>
-      )}
-      {skill.state && (
-        <SkillLine
-          state={skill.state}
-          undo={() => {
-            if (!sending.current && !skillQueued) skill.undo();
-          }}
-          undoDisabled={!!skillQueued}
-          dismiss={skill.dismiss}
-        />
-      )}
-      {at && (
-        <ComposerMenu
-          bot={name}
-          trigger={at.trigger}
-          query={at.query}
-          rows={menuRows?.filter(skill.available) ?? null}
-          error={menu.error}
-          onChoose={choose}
-          onRetry={menu.retry}
-          taken={attachmentsShown ? attachmentsHeight : 0}
-        />
-      )}
-      <AttachedFiles
-        view={attach.view}
-        line={attach.line}
-        onRemove={attach.remove}
-        onHeight={setAttachmentsHeight}
-        reply={
-          quotes.length > 0 ? (
-            <>
-              {reply}
-              <ComposerQuotes
-                quotes={quotes}
-                onRemove={(id) => removeQuote(quotePlace, id)}
-                onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
-              />
-            </>
-          ) : (
-            reply
-          )
-        }
-        tasks={taskKeys.map((key) => (
-          <DraftTaskChip
-            key={key}
-            taskKey={key}
-            gateway={opened.gatewayId}
-            onRemove={() => drafts.removeTask(draftKey, key)}
+            )}
+          </View>
+        )}
+        {skill.state && (
+          <SkillLine
+            state={skill.state}
+            undo={() => {
+              if (!sending.current && !skillQueued) skill.undo();
+            }}
+            undoDisabled={!!skillQueued}
+            dismiss={skill.dismiss}
           />
-        ))}
-      />
-      {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
-      {commandRefusal && (
-        <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
-          {commandRefusal}
-        </Txt>
-      )}
+        )}
+        {at && (
+          <ComposerMenu
+            bot={name}
+            trigger={at.trigger}
+            query={at.query}
+            rows={menuRows?.filter(skill.available) ?? null}
+            error={menu.error}
+            onChoose={choose}
+            onRetry={menu.retry}
+            taken={attachmentsShown ? attachmentsHeight : 0}
+          />
+        )}
+        <AttachedFiles
+          view={attach.view}
+          line={attach.line}
+          onRemove={attach.remove}
+          onHeight={setAttachmentsHeight}
+          reply={
+            quotes.length > 0 ? (
+              <>
+                {reply}
+                <ComposerQuotes
+                  quotes={quotes}
+                  onRemove={(id) => removeQuote(quotePlace, id)}
+                  onEdit={(id, comment) => editQuote(quotePlace, id, comment)}
+                />
+              </>
+            ) : (
+              reply
+            )
+          }
+          tasks={taskKeys.map((key) => (
+            <DraftTaskChip
+              key={key}
+              taskKey={key}
+              gateway={opened.gatewayId}
+              onRemove={() => drafts.removeTask(draftKey, key)}
+            />
+          ))}
+        />
+        {chipShown && <TokenChip chip={chipShown} onRemove={removeChip} />}
+        {commandRefusal && (
+          <Txt testID="task-command-refusal" size={S["text-sm"]} color="text-muted">
+            {commandRefusal}
+          </Txt>
+        )}
+      </View>
       <View
         testID="composer"
         style={{
-          flexDirection: "row",
-          alignItems: "flex-end",
           minHeight: 48,
           borderRadius: 24,
           borderWidth: 1,
           borderColor: focused ? c["accent-line"] : c["border-strong"],
-          backgroundColor: c["bg-raised"],
-          paddingLeft: attaches ? 3 : S["space-4"],
-          paddingRight: 3,
-          paddingVertical: 3,
-          gap: S["space-1"],
+          overflow: "hidden",
         }}
       >
-        {attaches && (
-          // At the largest text sizes, centred on the field's last line rather than under it.
+        <Glass radius={24} />
+        {tucked ? (
           <View
-            style={
-              stacked(fontScale) && {
-                // A one-line field is often shorter than the estimate: then its own height.
-                height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
-                justifyContent: "center",
-              }
-            }
-          >
-            <AttachButton
-              menu={
-                answering
-                  ? { menu: { offer: 0, rows: [] }, choose: () => {} }
-                  : attach.menu(() => {
-                      setClosed(true);
-                      onSeparate?.();
-                    })
-              }
-            />
-          </View>
-        )}
-        <TextInput
-          ref={field}
-          testID="composer-field"
-          editable={!firstMessage?.busy}
-          // VoiceOver names the empty field by its placeholder; a label too would say it twice.
-          placeholder={redact(placeholder)}
-          placeholderTextColor={c["text-faint"]}
-          value={text}
-          onChangeText={(next) => {
-            setClosed(false);
-            if (notice?.answer) setNotice(null);
-            setText(next);
-          }}
-          onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
-          // Backspace at the start of the words takes the chip away, as on the desktop.
-          onKeyPress={({ nativeEvent }) => {
-            if (nativeEvent.key === "Backspace" && selection?.start === 0 && selection.end === 0)
-              removeChip();
-          }}
-          multiline
-          // Return, on the screen's keyboard or a hardware one, adds a line.
-          submitBehavior="newline"
-          autoFocus={autoFocus}
-          keyboardAppearance={scheme}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
-          onLayout={({ nativeEvent }) => setFieldHeight(nativeEvent.layout.height)}
-          style={{
-            flex: 1,
-            minHeight: TOUCH.roundButton,
-            // A long draft gives way before Jump to latest leaves the chat above.
-            maxHeight: yieldingFieldHeight(
-              fieldMaxHeight(fontScale, height, fieldLines) +
-                (fieldLines === undefined ? 0 : 2 * fieldPadding),
-              oneLine,
-              fieldHeight,
-              fieldShortfall,
-            ),
-            paddingTop: fieldPadding,
-            paddingBottom: fieldPadding,
-            fontFamily: FONTS.regular,
-            fontSize: TOUCH.bodyText,
-            color: c.text,
-          }}
-        />
-        {showMode && (
-          <Pressable
-            testID="mode-word"
-            accessibilityRole="button"
-            accessibilityLabel={M.modeWord(view.modeWord!)}
-            accessibilityActions={modeMenu.actions}
-            onAccessibilityAction={modeMenu.onAction}
-            hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
-            onPress={() => modeMenu.open()}
-            style={({ pressed }) => ({
-              height: TOUCH.roundButton,
-              minWidth: TOUCH.roundButton,
-              maxWidth: MODE_WORD_MAX,
-              paddingHorizontal: S["space-3"],
-              borderRadius: TOUCH.roundButton / 2,
+            style={{
+              flexDirection: "row",
               alignItems: "center",
-              justifyContent: "center",
-              backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
-              ...secondaryLine(c),
-            })}
+              paddingRight: view.stoppable ? 3 : 0,
+            }}
           >
-            {/* One line in its pill at every text size, so the composer stays one row. */}
-            <Txt
-              size={S["text-sm"]}
-              weight="medium"
-              numberOfLines={1}
-              maxFontSizeMultiplier={1.5}
-              adjustsFontSizeToFit
-              minimumFontScale={0.6}
+            <Pressable
+              ref={tuckedRow}
+              testID="draft-tucked"
+              accessibilityRole="button"
+              accessibilityLabel={`${W.draft}. ${draftExcerpt(text, place.start)}`}
+              accessibilityHint={W.untuck}
+              onPress={() => untuck()}
+              style={({ pressed }) => ({
+                flex: 1,
+                flexDirection: "row",
+                alignItems: "center",
+                gap: S["space-2"],
+                minHeight: 46,
+                paddingHorizontal: S["space-4"],
+                opacity: pressed ? 0.7 : 1,
+              })}
             >
-              {view.modeWord}
-            </Txt>
-          </Pressable>
+              <PencilIcon color={c.accent} />
+              <Txt weight="medium" color="accent">
+                {W.draft}
+              </Txt>
+              <Txt numberOfLines={1} color="text-muted" style={{ flex: 1 }}>
+                {draftExcerpt(text, place.start)}
+              </Txt>
+              <ChevronUpIcon color={c["text-muted"]} size={14} />
+            </Pressable>
+            {stopping}
+            {stopButton}
+          </View>
+        ) : (
+          canTuck && <TuckGrip onTuck={tuck} />
         )}
-        {view.stopping && (
-          <Txt
-            testID="stopping"
-            size={S["text-sm"]}
-            color="text-muted"
-            style={{ alignSelf: "center", paddingHorizontal: S["space-1"] }}
-          >
-            {W.stopping}
-          </Txt>
-        )}
-        {view.stoppable && (
-          <Round
-            testID="stop"
-            label={redact(`Stop ${name}`)}
-            fill="bg-bubble"
-            onPress={() => stop(view.stoppable!)}
-          >
-            <View style={{ width: 10, height: 10, borderRadius: 2.5, backgroundColor: c.text }} />
-          </Round>
-        )}
-        {hasContent && (
-          <Round
-            testID="send"
-            label={questionId ? "Send answer" : sendName(view.mode)}
-            fill="bg-inverse"
-            disabled={sendReason}
-            onPress={() => submit()}
-            menu={items.length > 0 ? menuOf(true) : null}
-          >
-            <ArrowUpIcon color={c[sendReason === null ? "text-inverse" : "text-faint"]} />
-          </Round>
-        )}
+        {/* Kept while tucked, out of sight: its undo and its place are the system's. */}
+        <View
+          testID="composer-row"
+          style={{
+            display: tucked ? "none" : "flex",
+            flexDirection: "row",
+            alignItems: "flex-end",
+            paddingLeft: attaches ? 3 : S["space-4"],
+            paddingRight: 3,
+            paddingVertical: 2,
+            gap: S["space-1"],
+          }}
+        >
+          {attaches && (
+            // At the largest text sizes, centred on the field's last line rather than under it.
+            <View
+              style={
+                stacked(fontScale) && {
+                  // A one-line field is often shorter than the estimate: then its own height.
+                  height: fieldHeight > 0 ? Math.min(oneLine, fieldHeight) : oneLine,
+                  justifyContent: "center",
+                }
+              }
+            >
+              <AttachButton
+                menu={
+                  answering
+                    ? { menu: { offer: 0, rows: [] }, choose: () => {} }
+                    : attach.menu(() => {
+                        setClosed(true);
+                        onSeparate?.();
+                      })
+                }
+              />
+            </View>
+          )}
+          <TextInput
+            ref={field}
+            testID="composer-field"
+            editable={!firstMessage?.busy}
+            // VoiceOver names the empty field by its placeholder; a label too would say it twice.
+            placeholder={redact(placeholder)}
+            placeholderTextColor={c["text-faint"]}
+            value={text}
+            onChangeText={(next) => {
+              setClosed(false);
+              if (notice?.answer) setNotice(null);
+              setText(next);
+            }}
+            onSelectionChange={({ nativeEvent }) => setSelection(nativeEvent.selection)}
+            // Backspace at the start of the words takes the chip away, as on the desktop.
+            onKeyPress={({ nativeEvent }) => {
+              if (nativeEvent.key === "Backspace" && selection?.start === 0 && selection.end === 0)
+                removeChip();
+            }}
+            multiline
+            // Return, on the screen's keyboard or a hardware one, adds a line.
+            submitBehavior="newline"
+            autoFocus={autoFocus}
+            keyboardAppearance={scheme}
+            onFocus={() => {
+              setFocused(true);
+              // A tucked draft that was sent is over: the next one starts open.
+              setTuckedDraft(null);
+            }}
+            onBlur={() => {
+              setFocused(false);
+              if (tucking.current) setTuckedDraft(draftKey);
+              tucking.current = false;
+            }}
+            onLayout={({ nativeEvent }) => {
+              const { height } = nativeEvent.layout;
+              if (height === 0) return;
+              setFieldHeight(height);
+              // iOS says a text's size only as it changes: a draft kept from before is long by this.
+              if (tuckable(height - 2 * fieldPadding, fontScale)) setLong(true);
+            }}
+            onContentSizeChange={({ nativeEvent: { contentSize } }) => {
+              if (contentSize.width > 0)
+                setLong(tuckable(contentSize.height - 2 * fieldPadding, fontScale));
+            }}
+            style={{
+              flex: 1,
+              minHeight: TOUCH.roundButton,
+              // A long draft gives way before Jump to latest leaves the chat above.
+              maxHeight: yieldingFieldHeight(
+                fieldMaxHeight(fontScale, height, fieldLines) +
+                  (fieldLines === undefined ? 0 : 2 * fieldPadding),
+                oneLine,
+                fieldHeight,
+                fieldShortfall,
+              ),
+              paddingTop: fieldPadding,
+              paddingBottom: fieldPadding,
+              fontFamily: FONTS.regular,
+              fontSize: TOUCH.bodyText,
+              color: c.text,
+            }}
+          />
+          {showMode && (
+            <Pressable
+              testID="mode-word"
+              accessibilityRole="button"
+              accessibilityLabel={M.modeWord(view.modeWord!)}
+              accessibilityActions={modeMenu.actions}
+              onAccessibilityAction={modeMenu.onAction}
+              hitSlop={(TOUCH.taskRow - TOUCH.roundButton) / 2}
+              onPress={() => modeMenu.open()}
+              style={({ pressed }) => ({
+                height: TOUCH.roundButton,
+                minWidth: TOUCH.roundButton,
+                maxWidth: MODE_WORD_MAX,
+                paddingHorizontal: S["space-3"],
+                borderRadius: TOUCH.roundButton / 2,
+                alignItems: "center",
+                justifyContent: "center",
+                backgroundColor: c[pressed ? "bg-selected" : "button-fill"],
+                ...secondaryLine(c),
+              })}
+            >
+              {/* One line in its pill at every text size, so the composer stays one row. */}
+              <Txt
+                size={S["text-sm"]}
+                weight="medium"
+                numberOfLines={1}
+                maxFontSizeMultiplier={1.5}
+                adjustsFontSizeToFit
+                minimumFontScale={0.6}
+              >
+                {view.modeWord}
+              </Txt>
+            </Pressable>
+          )}
+          {stopping}
+          {stopButton}
+          {hasContent && (
+            <Round
+              testID="send"
+              label={questionId ? "Send answer" : sendName(view.mode)}
+              fill="bg-inverse"
+              disabled={sendReason}
+              onPress={() => submit()}
+              menu={items.length > 0 ? menuOf(true) : null}
+            >
+              <ArrowUpIcon color={c[sendReason === null ? "text-inverse" : "text-faint"]} />
+            </Round>
+          )}
+        </View>
       </View>
     </View>
   );

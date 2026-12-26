@@ -4,7 +4,8 @@
 // choose; Home and End go to the ends; Space or Enter chooses. On the engine
 // there is no gateway to choose, each plan goes by its one name, the plans that
 // can answer come first and the rest under "Other", and an account that can't
-// answer says why and can't be chosen; one that only waits to be set up has Set up beside it.
+// answer says why and can't be chosen; one that only waits to be set up has Set up beside it, and
+// one whose agent is too old there has Update under it.
 
 import {
   labelKey,
@@ -19,6 +20,7 @@ import { engineAgentLogo } from "../agent-logos.ts";
 import { OWNER_DOES } from "../access.ts";
 import { useBridge } from "../bridge.tsx";
 import { CheckIcon, ChevronIcon } from "../icons.tsx";
+import { AgentUpdate } from "../setup/FirstRun.tsx";
 import { ProviderLogo } from "./logos/ProviderLogo.tsx";
 import { StateDot } from "./parts.tsx";
 import { KNOWN_PROVIDERS } from "./provider-tiles.ts";
@@ -152,6 +154,11 @@ export function AccountChoices({
   // One that waits for its free models to be chosen: the person who may has the way there.
   const setUp = (account: GatewayAccount) =>
     account.freeModels === "offered" && unready(account) !== null ? engine?.onSetUp : undefined;
+  // An agent too old there for any bot: its update stands once, under the first of its accounts.
+  const old = new Map<string, string>();
+  for (const { accounts: rows } of engine ? groups : [])
+    for (const { id, provider, programNeeds } of rows)
+      if (programNeeds === "runs" && !old.has(provider)) old.set(provider, id);
   // With no row that can be chosen, the first still takes the tab stop, so its state can be read.
   const stop =
     chosen && values.includes(chosen) ? chosen : (values[0] ?? groups[0]?.accounts[0]?.id);
@@ -281,6 +288,9 @@ export function AccountChoices({
                         ) ?? null
                       }
                     />
+                  )}
+                  {old.get(account.provider) === account.id && (
+                    <AgentUpdate agent={account.provider} className="b-choice-update" />
                   )}
                 </li>
               );

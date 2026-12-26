@@ -477,6 +477,12 @@ export interface TurnRunnerOptions {
   >;
   /** A machine's name now, which the line of a turn it was cut off from says. */
   machineName?(machineId: string): string | undefined;
+  /**
+   * Settles once no update of `agent`'s program on the engine's own computer runs, or `signal`
+   * aborts, with how many have run: a turn that starts meanwhile waits for it, and one after it goes
+   * on in no session from before.
+   */
+  updated?(agent: unknown, signal: AbortSignal): Promise<number>;
   /** The name of the engine's own computer, which the line of a program to update on it says. */
   computerName?(): string | undefined;
 }
@@ -894,6 +900,8 @@ interface Held {
   readonly skills: SkillMarks | undefined;
   /** How often its bot's sessions had been outdated (`TurnRunner.reopen`) as it began to open. */
   readonly outdatings: number;
+  /** How many updates of its program had run (`TurnRunnerOptions.updated`); none on a machine. */
+  readonly updates: number;
   /** Opened for a turn that asks for its words (`BotSetup.forWords`). */
   readonly forWords: boolean;
   readonly botId: string;
@@ -1626,15 +1634,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
    * A turn on a machine whose link went before its input did: nothing ran there, so it waits for
    * the machine again (`turn.requeue`), as a message sent while it was away does. Its next start is
    * a new run, counted from nothing against `KEPT_A_TURN`: this one wrote nothing the machine sent.
+   * So does one here whose settings changed as it waited for an update. `line` is why it failed,
+   * where it can't be queued again.
    */
-  const waitsAgain = (turn: Running): void => {
+  const waitsAgain = (turn: Running, line = MACHINE_GONE): void => {
     if (turn.ended) return;
     const requeued = mustCommit(turn.taskId, `${turn.prefix}:requeue`, "turn.requeue", {
       turnId: turn.id,
     })?.events.some((event) => event.kind === "turn.requeued");
     if (requeued !== true) {
       if (turn.stopRequested) return finish(turn, "stopped");
-      return finish(turn, "failed", { kind: "other" }, MACHINE_GONE);
+      return finish(turn, "failed", { kind: "other" }, line);
     }
     turn.ended = true;
     if (active.get(turn.taskId) === turn) {
@@ -2700,12 +2710,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     choice: TurnChoice,
     turn: Running,
     machine: string | undefined,
+    updates: number,
     reopened = false,
   ): Promise<Held> => {
     const key = keyOf(bot, machine);
     const kept = sessions.get(task.id);
     const skillsNow = marksOf(machine, turn.skillsBefore?.skills);
-    if (kept !== undefined && keeps(kept, bot, adapter, choice, machine, skillsNow)) {
+    if (
+      kept !== undefined &&
+      kept.updates === updates &&
+      keeps(kept, bot, adapter, choice, machine, skillsNow)
+    ) {
       kept.closeIdle?.();
       kept.closeIdle = undefined;
       return kept;
@@ -2859,6 +2874,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
           key,
           skills: openedWith,
           outdatings: outdated,
+          updates,
           forWords: bot.forWords === true,
           botId,
           agent: bot.agent,
@@ -2940,7 +2956,18 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     if (replaced && !gone()) {
       if (reopened) throw new LineError(settingsChangedLine(canSendAgain(turn)));
       checkHome(turn, bot);
-      return sessionFor(task, messages, messageId, bot, adapter, choice, turn, machine, true);
+      return sessionFor(
+        task,
+        messages,
+        messageId,
+        bot,
+        adapter,
+        choice,
+        turn,
+        machine,
+        updates,
+        true,
+      );
     }
     // Its task was deleted: the delete ended the turn.
     if (held === undefined || gone()) throw new Error("This task was deleted.");
@@ -3211,6 +3238,16 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
     const asks = briefIds.asksChanges === true;
     const { whenEnded } = turn;
     try {
+      const settings = () => record.view((state) => settingsOf(state, task.id, task.botId));
+      const before = settings();
+      const updated = machine === undefined ? options.updated : undefined;
+      const updates = updated === undefined ? 0 : await updated(bot.agent, turn.opening.signal);
+      turn.opening.signal.throwIfAborted();
+      if (turn.ended) return;
+      // Its bot's settings changed during that wait: it begins again, on what they are now.
+      if (!resuming && settings() !== before) {
+        return waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
+      }
       const wanted = turn.asks?.of;
       if (begun.more !== undefined && wanted !== undefined) {
         const { more, ...rest } = begun;
@@ -3236,6 +3273,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         choice,
         turn,
         machine,
+        updates,
       ));
       const work = record.view((state) => state.workOf(message.id));
       if (turn.stopRequested || work?.holds === false) return finish(turn, "stopped");

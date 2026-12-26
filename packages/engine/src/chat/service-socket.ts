@@ -215,7 +215,10 @@ export class ChatSocket {
     settled?.(result);
   }
 
-  /** A sleep shows as time that passed with no look in it. */
+  /**
+   * A sleep shows as time that passed with no look in it, and a clock that was set back as one that
+   * reads less than at the last look. What the service said of its own time is wrong from then on.
+   */
   #watch(last: number, network: string): void {
     const { clock } = this.#options;
     this.#look = clock.after(CHAT_LOOK_MS, () => {
@@ -223,7 +226,7 @@ export class ChatSocket {
       this.#watch(now, networkThen);
       const socket = this.#socket;
       if (socket !== undefined && this.#on) {
-        if (now - this.#heard >= CHAT_SILENT_MS) {
+        if (now - this.#heard >= CHAT_SILENT_MS || now < last) {
           this.#wait = CHAT_RETRY_FIRST_MS;
           return this.#cut(socket);
         }

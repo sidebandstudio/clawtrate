@@ -41,6 +41,10 @@ export const COMPOSER_WORDS = {
   changed: "What Send does changed after you pressed it. Your words stay here. Press Send again.",
   retry: "Retry",
   newTask: "New task",
+  /** The one line a long draft is tucked into, and its two controls for VoiceOver. */
+  draft: "Draft",
+  tuck: "Tuck draft away",
+  untuck: "Opens it where you left off",
   /** The title a new task has until the gateway's list names it. */
   newTaskTitle: "New task",
   /**
@@ -187,4 +191,45 @@ export function yieldingFieldHeight(
 ): number {
   if (shortfall === undefined || field === 0) return most;
   return Math.min(most, Math.max(Math.min(oneLine, most), field - shortfall));
+}
+
+/** Lines a draft has before it can be tucked away: a shorter one hides little of the chat. */
+const TUCK_LINES = 3;
+
+/** Whether words this tall, without the field's padding, cover enough of the chat to tuck away. */
+export function tuckable(textHeight: number, fontScale: number): boolean {
+  // Between two lines and three of the face's own line height, 1.2.
+  return textHeight > (TUCK_LINES - 0.5) * TOUCH.bodyText * 1.2 * fontScale;
+}
+
+type Range = { start: number; end: number };
+
+/**
+ * Where a tucked draft opens again: on the words that were selected, else on the blank ("___")
+ * nearest the caret, which the chat was read to fill in, else at the caret.
+ */
+export function draftPlace(text: string, selection: Range | null): Range {
+  const start = Math.min(selection?.start ?? text.length, text.length);
+  const end = Math.min(selection?.end ?? text.length, text.length);
+  if (start !== end) return { start, end };
+  const away = (blank: Range) => Math.max(blank.start - start, start - blank.end, 0);
+  return [...text.matchAll(/_{3,}/g)]
+    .map(({ index, 0: blank }) => ({ start: index, end: index + blank.length }))
+    .reduce<Range>(
+      (near, blank) => (near.start === near.end || away(blank) < away(near) ? blank : near),
+      { start, end },
+    );
+}
+
+/** The tucked draft's line: its words from a little before `at`, whose end the row cuts. */
+export function draftExcerpt(text: string, at: number): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  const before = text.slice(0, at).replace(/\s+/g, " ").trimStart().length;
+  // Near the draft's end, more of what comes before fills the row.
+  const from = Math.min(before - 20, line.length - 40);
+  if (from <= 0) return line;
+  const space = line.indexOf(" ", from);
+  // Words with no space near are cut there, never inside a character.
+  const start = space >= 0 && space < before ? space + 1 : from;
+  return `…${line.slice(start).replace(/^[\uDC00-\uDFFF]/, "")}`;
 }

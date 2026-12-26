@@ -719,6 +719,16 @@ it("#4187: a link takes at most five open messages, and one turned away is taken
   expect(f.chat.waiting(SAM).map((each) => each.seq)).toContain("seq" in taken && taken.seq);
 });
 
+it("#5841: an answer on its way takes no place of a question", async () => {
+  const f = await open();
+  const link = f.link();
+  f.posting = () => new Promise(() => {});
+  for (let n = 0; n < LINK_OPEN_MAX; n += 1) await f.take(f.message(link));
+  const states = f.db.prepare("SELECT DISTINCT state FROM chat_events").all();
+  expect(states.map((row) => row.state)).toEqual(["claimed"]);
+  expect(f.chat.receive(f.message(link)).result).toBe("running");
+});
+
 it("#4187: a person has at most twenty open messages on all their links, and nobody else's count", async () => {
   const f = await open();
   const links = Array.from({ length: PERSON_OPEN_MAX / LINK_OPEN_MAX + 1 }, (_, n) =>
@@ -1916,9 +1926,7 @@ it("#4187: a post with no answer after a minute is uncertain, its person is told
   const answers: ((_: boolean) => void)[] = [];
   f.posting = () => new Promise<boolean>((resolve) => void answers.push(resolve));
   const seqs: number[] = [];
-  // One under way is still open: a service that answers nothing isn't given more and more.
   for (let n = 0; n < LINK_OPEN_MAX; n += 1) seqs.push(await f.take(f.message(link)));
-  expect(f.chat.receive(f.message(link))).toEqual({ result: "full" });
   f.clock.advance(POST_MS - 1);
   await tick();
   expect([f.chat.outcome(seqs[0]!), f.notices]).toEqual([undefined, []]);

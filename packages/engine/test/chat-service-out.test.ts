@@ -41,6 +41,16 @@ it("#4187: a long answer goes in parts, each under an id of its own, in order", 
   expect(new Set(ids).size).toBe(ids.length);
 });
 
+it("#5841: only the last part of an answer says that all of it is there", async () => {
+  const service = await chatService();
+  const engine = await chatEngine(service, { answer: () => LONG });
+  service.deliver(await engine.link());
+  await soon(() => expect(service.posted.at(-1)?.what).toEqual({ as: "status", status: "done" }));
+  const last = posts(service.sends).map((send) => send.last);
+  expect(last).toEqual([...Array(last.length - 1).fill(undefined), true]);
+  expect(last.length).toBeGreaterThan(1);
+});
+
 describe("a post whose answer was lost", () => {
   const DONE = { as: "status", status: "done" };
   const sentAs = ({ sendId, at }: ChatSend) => ({ sendId, at });
