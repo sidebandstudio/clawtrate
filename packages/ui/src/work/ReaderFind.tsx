@@ -279,8 +279,7 @@ function ReaderFindBar({
     let live = true;
     queueMicrotask(() => {
       if (!live || !queryRef.current) return;
-      // Back from Compare, mark the file again but keep its place through redraws until the
-      // person changes the query or steps to a match.
+      // Back from Compare, mark the file again but keep its place through automatic redraws.
       setKeepPlace(body.matches(".reader-body"));
       search(queryRef.current);
     });
@@ -291,6 +290,9 @@ function ReaderFindBar({
       observer.disconnect();
     };
   }, [bodyRef, search]);
+
+  // Switching views or toggling Wrap lines should show the current match again.
+  useLayoutEffect(() => setKeepPlace(false), [layout]);
 
   // Mark every match, the current one more strongly, and bring the current one into view.
   useLayoutEffect(() => {

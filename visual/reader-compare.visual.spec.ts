@@ -152,6 +152,45 @@ for (const size of [WIDE, PHONE]) {
 test.describe("reader compare behaviour", () => {
   test.use(contextFor(WIDE, "dark"));
 
+  test("#1583: changing the view, wrap or query after Compare brings the match into view", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: WIDE.width, height: 560 });
+    await openNotes(page);
+    await page.keyboard.press("ControlOrMeta+f");
+    const file = reader(page);
+    const field = file.getByRole("textbox", { name: /^Find/ });
+    const count = file.locator(".find-count");
+    const times = file.locator(".code-line", { hasText: "## Times" });
+    await field.fill("## Times");
+    await expect(count).toHaveText("No matches");
+    await compareWith(page);
+    await choice(page, 1).click();
+    await expect(file.getByTestId("compare")).toBeVisible();
+    await file.getByTestId("compare-close").click();
+    await expect(count).toHaveText("No matches");
+
+    // Only Source has the heading's Markdown.
+    await file.getByRole("tab", { name: "Source" }).click();
+    await expect(count).toHaveText("1 of 1");
+    await expect(times).toBeInViewport();
+
+    const returnToTop = async () => {
+      await page.locator(".work-sections").evaluate((pane) => (pane.scrollTop = 0));
+      await compareWith(page);
+      await expect(count).toHaveText("No matches");
+      await file.getByTestId("compare-close").click();
+      await expect(count).toHaveText("1 of 1");
+      await expect(times).not.toBeInViewport();
+    };
+    await returnToTop();
+    await file.getByRole("button", { name: "Wrap lines" }).click();
+    await expect(times).toBeInViewport();
+    await returnToTop();
+    await field.fill("Allow an hour");
+    await expect(file.locator(".code-line", { hasText: "Allow an hour" })).toBeInViewport();
+  });
+
   test("F-638: a file of the same name compared shows its changed line and words marked, Find finds in it, and Close goes back to the place read", async ({
     page,
   }) => {
