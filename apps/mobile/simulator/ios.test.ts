@@ -229,6 +229,7 @@ import {
   ENGINE_REPLY,
   ENGINE_ROUTE,
   ENGINE_CHOOSER,
+  ENGINE_KEY_ASKER,
   ENGINE_WEEK,
   ENGINE_WEEK_PLANS,
   ENGINE_TALKER,
@@ -13379,6 +13380,46 @@ describe("the iOS app", () => {
       } finally {
         await reset(() => textSize("large"));
       }
+    },
+  );
+
+  it(
+    "on the engine: #5923: on iPhone, words typed for a secret stay out of a message once its question closes, until Clear",
+    { tags: ["engine"], timeout: 30 * 60_000 },
+    async () => {
+      const { url, credential } = ownEngine();
+      onTestFinished(() => engineRemoveBots(url, credential, ["Sorrel"]));
+      const [sorrel] = await engineBots(url, credential, ["Sorrel"], ENGINE_KEY_ASKER);
+      const key = await engineTask(url, credential, sorrel!, "Open the shed", "Shed");
+      onTestFinished(() => engineSkipQuestions(url, credential, key));
+      const typed = { id: "composer-field", text: "shed-code-4417" };
+      launch({ fresh: true, engine: true });
+      await steps("secret-5923-type", [
+        waitFor({ id: "home" }, 120_000),
+        homeRow({ id: `bot-${sorrel}` }),
+        ...openBotTasks(sorrel!),
+        waitFor({ id: `task-${key}` }, 60_000),
+        tap({ id: `task-${key}` }),
+        waitFor({ id: "question-card" }, 180_000),
+        typeInto("composer-field", typed.text),
+      ]);
+      // The question closes elsewhere while what was typed for it is still in the box.
+      await engineSkipQuestions(url, credential, key);
+      await steps("secret-5923-closed", [
+        waitFor({ id: "secret-closed" }, 60_000),
+        see({ text: ".*That question has closed.*" }),
+        notSee({ id: "answer-clear" }),
+        see({ id: "send", enabled: false }),
+        see(typed),
+        still,
+      ]);
+      await shoot("secret-closed");
+      await steps("secret-5923-clear", [
+        tap({ id: "secret-clear" }),
+        waitGone({ id: "secret-closed" }),
+        notSee(typed),
+        notSee({ id: "send" }),
+      ]);
     },
   );
 

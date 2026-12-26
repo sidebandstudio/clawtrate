@@ -250,7 +250,7 @@ import {
   type ShownRow,
 } from "../presentation/outbox.ts";
 import { oldestPending } from "../../../../packages/ui/src/cards/placement.ts";
-import { answerTarget, questionKey } from "../question-drafts.ts";
+import { answerTarget, CLOSED_SECRET, questionKey } from "../question-drafts.ts";
 import { answersHere, withQuestions } from "../presentation/questions.ts";
 import { QuoteJumpContext, SentReplyQuotes, useQuoteMark } from "../components/ReplyQuotes.tsx";
 import { QUOTE_WORDS, quoteJump } from "../reply-quotes.ts";
@@ -1380,6 +1380,21 @@ export function Chat({
       : null;
   const answering = answerMode?.active && !extras && !filesAttached ? answerMode.card : null;
   const previewId = answering?.id ?? draft;
+  // Words written before the question go as a message until the box is empty once (#5923).
+  const asMessage =
+    draft === null && answerMode && !extras && !filesAttached && separateFor !== answerMode.card.id
+      ? answerMode.card
+      : null;
+  const secret = useSyncExternalStore(drafts.subscribe, () => drafts.secret(draftKey));
+  // Words set aside for an answer come back once the box answers nothing and is empty: the
+  // question was answered or closed, Clear was pressed, or the box turned to a message.
+  const aside = useSyncExternalStore(drafts.subscribe, () =>
+    drafts.get(draftKey) ? "" : drafts.aside(draftKey),
+  );
+  const backNow = answering ? "" : aside;
+  useEffect(() => {
+    if (backNow) drafts.set(draftKey, backNow, undefined, undefined, null);
+  }, [backNow, drafts, draftKey]);
   const tightAnswer = previewId && keyboardHeight > 0 && accessibilitySize(fontScale);
   // The answer bar or Answer takes the reply bar's place: a reply would go unseen, or as the answer.
   const replies = !previewId && !(answerMode && !extras && !filesAttached);
@@ -1401,14 +1416,24 @@ export function Chat({
   );
   const switchAnswer = (id: string, active: boolean) => {
     if (sendingAnswer || questions.get(questionKey(draftKey, id)).sending) return;
+    // Words typed for a secret go as nothing else until the box is empty (#5923).
+    if (secret && !(active && drafts.questionId(draftKey) === id)) return;
     // Focusing the field while a turn waits must not keep an empty answer open after Stop.
     setOwn(active ? { draftKey, id, waitingId } : null);
+    const words = drafts.get(draftKey);
+    // The box's message waits aside while it answers, and comes back in front of a message.
+    const parks =
+      active &&
+      words !== "" &&
+      drafts.questionId(draftKey) === null &&
+      drafts.separateFor(draftKey) !== id;
+    const aside = [drafts.aside(draftKey), parks ? words : ""].filter(Boolean).join("\n");
     drafts.set(
       draftKey,
-      drafts.get(draftKey),
+      parks ? "" : active ? words : [aside, words].filter(Boolean).join("\n"),
       undefined,
       undefined,
-      active ? id : { separateFor: id },
+      active ? (aside ? { answer: id, aside } : id) : { separateFor: id },
     );
     if (active) setFocusAt((count) => count + 1);
   };
@@ -3100,6 +3125,7 @@ export function Chat({
               draft={task.key}
               answersHere={here}
               answer={answering}
+              asMessage={asMessage}
               onSeparate={previewId ? () => switchAnswer(previewId, false) : undefined}
               autoFocus={autoFocus}
               replyToId={actions.replying?.messageId ?? null}
@@ -3107,7 +3133,31 @@ export function Chat({
               focusAt={focusAt}
               outside={outside}
               replyPreview={
-                previewId ? (
+                previewId && secret && !answering ? (
+                  <View
+                    testID="secret-closed"
+                    style={{ flexDirection: "row", alignItems: "center", gap: S["space-3"] }}
+                  >
+                    <View
+                      accessible
+                      accessibilityLabel={`${CLOSED_SECRET.title} ${CLOSED_SECRET.text}`}
+                      style={{ flex: 1 }}
+                    >
+                      <Txt size={S["text-sm"]} weight="medium">
+                        {CLOSED_SECRET.title}
+                      </Txt>
+                      <Txt size={S["text-sm"]} color="text-muted">
+                        {CLOSED_SECRET.text}
+                      </Txt>
+                    </View>
+                    <Button
+                      testID="secret-clear"
+                      small
+                      label="Clear"
+                      onPress={() => drafts.set(draftKey, "")}
+                    />
+                  </View>
+                ) : previewId ? (
                   <ReplyBar
                     answer={
                       // The card shows the question: the bar only says what Send answers.
@@ -3115,10 +3165,10 @@ export function Chat({
                         ? { title: redact(`Answering ${bot.name}`) }
                         : { title: "Unsent answer", text: "This question is unavailable." }
                     }
-                    disabled={sendingAnswer}
+                    disabled={sendingAnswer || secret}
                     onClear={() => switchAnswer(previewId, false)}
                   />
-                ) : answerMode && !extras && !filesAttached ? (
+                ) : asMessage ? null : answerMode && !extras && !filesAttached ? (
                   <Button
                     testID="answer-resume"
                     style={{ minHeight: TOUCH.taskRow }}

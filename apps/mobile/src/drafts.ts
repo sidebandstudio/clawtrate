@@ -97,8 +97,16 @@ export type Pressed = {
   taskKeys?: readonly string[];
 };
 
+/**
+ * The words answer this question. Typed for a secret (`secret`), they never go as a message
+ * while there are any; `aside` holds the words the box held before, an ordinary draft that comes
+ * back once the answer is done with (#5923). Emptied, an answer keeps only what it set aside.
+ */
+type Answering = { answer: string; secret?: true; aside?: string };
 // Closing the preview is a choice about one question, even before the first word.
-type DraftQuestion = string | { separateFor: string } | null;
+type DraftQuestion = string | Answering | { separateFor: string } | null;
+const answerOf = (saved: DraftQuestion | undefined): Answering | null =>
+  typeof saved === "string" ? { answer: saved } : saved && "answer" in saved ? saved : null;
 export type DraftPreview = { text: string; at: number };
 
 export type Drafts = {
@@ -121,6 +129,10 @@ export type Drafts = {
   ): void;
   questionId(key: string): string | null;
   separateFor(key: string): string | null;
+  /** The draft's words were typed for a secret (`Answering`). */
+  secret(key: string): boolean;
+  /** The words set aside while the draft answers (`Answering`), "" for none. */
+  aside(key: string): string;
   /** Task keys in the order they were added, kept with the draft's words. */
   taskKeys(key: string): readonly string[];
   removeTask(key: string, task: string): void;
@@ -255,6 +267,16 @@ function parse(value: string | null): Kept {
           const question = answers[key];
           if (record(question) && words(question.separateFor))
             return [key, text, { separateFor: question.separateFor }];
+          if (record(question) && words(question.answer))
+            return [
+              key,
+              text,
+              {
+                answer: question.answer,
+                ...(question.secret === true && { secret: true as const }),
+                ...(words(question.aside) && { aside: question.aside }),
+              },
+            ];
           return [key, text, words(question) ? question : null];
         }),
       held: (Array.isArray(kept.held) ? kept.held : []).flatMap((each): Kept["held"] => {
@@ -451,7 +473,13 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       if (text !== "") local.set(key, text);
       return;
     }
-    if (question && (text || typeof question === "object")) answers.set(key, question);
+    const emptied = text ? null : answerOf(question);
+    const kept = emptied
+      ? emptied.aside
+        ? { answer: emptied.answer, aside: emptied.aside }
+        : null
+      : question;
+    if (kept) answers.set(key, kept);
     else answers.delete(key);
     drafts.delete(key);
     if (text !== "") drafts.set(key, text);
@@ -743,12 +771,21 @@ export function createDrafts(store: KeyValueStore, state?: DraftsState, session?
       void write();
       notify();
     },
-    questionId: (key) => {
-      const saved = answers.get(key);
-      return typeof saved === "string" ? saved : null;
+    questionId: (key) => (get(key) ? (answerOf(answers.get(key))?.answer ?? null) : null),
+    separateFor: (key) => {
+      const saved = separate(key);
+      return saved && "separateFor" in saved ? saved.separateFor : null;
     },
-    separateFor: (key) => separate(key)?.separateFor ?? null,
+    secret: (key) => answerOf(answers.get(key))?.secret === true,
+    aside: (key) => answerOf(answers.get(key))?.aside ?? "",
+    // Left out, the question keeps a closed preview, and an answer that is a secret or holds
+    // words set aside: neither goes into a message unasked.
     set: (key, text, chip, taskKeys, question = separate(key)) => {
+      // The same question's answer keeps its secret mark and the words it set aside.
+      const was = answerOf(answers.get(key));
+      const now = answerOf(question);
+      if (was && now?.answer === was.answer && typeof answers.get(key) === "object")
+        question = { ...was, ...now };
       if (
         get(key) === text &&
         (answers.get(key) ?? null) === question &&
