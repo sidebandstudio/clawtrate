@@ -18,6 +18,8 @@ import {
 } from "@clawtrate/agents";
 import {
   noDesktopUpdates,
+  parseBridgeCommand,
+  type AgentSignInStart,
   type ClawtrateBridge,
   type ClawtrateState,
   type EngineAgent,
@@ -31,8 +33,14 @@ import { tempDir } from "../../../test/temp-dir.ts";
 import { BridgeProvider } from "../../ui/src/bridge.tsx";
 import { RunEnding } from "../../ui/src/LiveTurn.tsx";
 import { FirstRun } from "../../ui/src/setup/FirstRun.tsx";
-import { createEngineClient, createEngineSession, type EngineSocket } from "../src/index.ts";
-import { connected, engine, manualClock, peer, until } from "./engine.ts";
+import {
+  createEngineClient,
+  createEngineSession,
+  NOT_CONNECTED,
+  OutcomeUnknownError,
+  type EngineSocket,
+} from "../src/index.ts";
+import { connected, engine, manualClock, peer, SECRET, until } from "./engine.ts";
 
 const SCRIPT = new TextEncoder().encode("#!/bin/sh\nexit 0\n");
 const ARGS = { claude: CLAUDE_SIGN_IN, codex: CODEX_SIGN_IN } as const;
@@ -394,6 +402,181 @@ describe("the first-run page on the engine", () => {
     expect(JSON.stringify(app.client.state)).not.toContain(SHORT_CODE);
     await app.session.apply({ type: "stopAgentSignIn", agent: "codex", away: true });
     await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+  });
+
+  it("#5929: leaving a sign-in offline stops it on reconnect and the next press waits for that stop", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const { code } = (await run.client.call("device.code.create", {})) as { code: string };
+    const app = await peer(run.address, { pair: { code, name: "Laptop" } });
+    await connected(app.client);
+    const target = { agent: "codex", away: true } as const;
+    const start = () => app.apply({ type: "signInAgent", ...target });
+    const sent = (kind: string) =>
+      app.sockets.flatMap((socket) => socket.sent).filter((frame) => frame.kind === kind);
+    expect(await start()).toMatchObject({ result: "started" });
+    await until(app.client, (state) => row(state, "codex")?.signingIn);
+    app.sockets[0]!.socket.terminate();
+    await until(app.client, (state) => state.connection.status === "reconnecting");
+    await expect(app.apply({ type: "stopAgentSignIn", ...target })).rejects.toThrow(NOT_CONNECTED);
+    expect(sent("agent.sign-in.away.stop")).toHaveLength(0);
+
+    app.hold.when = (frame) =>
+      frame.t === "answer" && frame.id === sent("agent.sign-in.away.stop")[0]?.id;
+    app.client.retry();
+    await until(app.client, (state) => row(state, "codex")?.signingIn === false);
+    await expect.poll(() => app.hold.frames.length).toBe(1);
+    expect(sent("agent.sign-in.away")).toHaveLength(1);
+    const { attempt } = sent("agent.sign-in.away")[0]!.payload as { attempt: string };
+    expect(attempt).toEqual(expect.any(String));
+    expect(sent("agent.sign-in.away.stop")[0]!.payload).toEqual({ attempt });
+    const gone = createEngineSession(app.client);
+    const waiting = gone.apply({ type: "signInAgent", ...target });
+    await app.client.read("machines.list", {});
+    gone.dispose();
+    await expect(waiting).rejects.toThrow();
+    const pressed = start();
+    await app.client.read("machines.list", {});
+    expect(sent("agent.sign-in.away")).toHaveLength(1);
+    app.hold.frames[0]!.deliver();
+    expect(await pressed).toMatchObject({ result: "started" });
+    expect(sent("agent.sign-in.away")).toHaveLength(2);
+    expect(sent("agent.sign-in.away.stop")).toHaveLength(1);
+  });
+
+  it("#5929: dialing the same engine again finishes a stop only with the same device", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const { code } = (await run.client.call("device.code.create", {})) as { code: string };
+    const app = await peer(run.address, { pair: { code, name: "Laptop" } });
+    await connected(app.client);
+    const target = { agent: "codex", away: true } as const;
+    let expected = 0;
+    for (const when of ["before", "during", "after", "another device"]) {
+      expect(await app.apply({ type: "signInAgent", ...target })).toMatchObject({
+        result: "started",
+      });
+      const stop = () => app.apply({ type: "stopAgentSignIn", ...target });
+      if (when === "before" || when === "another device") {
+        app.client.pause();
+        await expect(stop()).rejects.toThrow(NOT_CONNECTED);
+      }
+      await app.client.connect({
+        url: run.address,
+        ...(when === "another device" && { token: SECRET }),
+      });
+      if (when === "during") await expect(stop()).rejects.toThrow(NOT_CONNECTED);
+      await connected(app.client);
+      if (when === "after") await stop();
+      await app.client.read("machines.list", {});
+      const stops = app.sockets
+        .flatMap(({ sent }) => sent)
+        .filter((frame) => frame.kind === "agent.sign-in.away.stop");
+      if (when !== "another device") expected++;
+      expect(stops).toHaveLength(expected);
+    }
+  });
+
+  it("#5929: on an older engine a dismissed screen never stops a replacement sign-in", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const app = await peer(run.address, {
+      reshape(frame) {
+        if (frame.t === "welcome") delete frame.signInAttempts;
+      },
+    });
+    await connected(app.client);
+    const target = { agent: "codex", away: true } as const;
+    const start = () => app.apply({ type: "signInAgent", ...target });
+    const stop = () => app.apply({ type: "stopAgentSignIn", ...target });
+    app.hold.when = (frame) =>
+      frame.t === "answer" && (frame.value as AgentSignInStart)?.result === "started";
+    const first = start();
+    await expect.poll(() => app.hold.frames.length).toBe(1);
+    await stop();
+    const retry = start();
+    const calls = () =>
+      app.sockets.flatMap(({ sent }) => sent).filter(({ kind }) => kind === "agent.sign-in.away");
+    expect(calls()).toHaveLength(1);
+    // The dismissed code may already have been replaced when its answer arrives.
+    await run.client.call("agent.sign-in.stop", { agent: "codex" });
+    expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
+      result: "started",
+    });
+    app.hold.frames[0]!.deliver();
+    expect(await first).toMatchObject({ result: "started" });
+    app.hold.when = null;
+    expect(await retry).toMatchObject({ result: "failed", reason: "signing-in" });
+    expect(calls()).toHaveLength(2);
+    expect(app.sockets[0]!.sent.some((frame) => frame.kind === "agent.sign-in.away.stop")).toBe(
+      false,
+    );
+    await run.client.call("agent.sign-in.stop", { agent: "codex" });
+    expect(await start()).toMatchObject({ result: "started" });
+    // Another device can replace the sign-in even after this screen has its code.
+    await run.client.call("agent.sign-in.stop", { agent: "codex" });
+    expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
+      result: "started",
+    });
+    await stop();
+    expect(await start()).toMatchObject({ result: "failed", reason: "signing-in" });
+    const other = createEngineSession(app.client);
+    const refused = other.apply({ type: "signInAgent", ...target });
+    await other.apply({ type: "stopAgentSignIn", ...target });
+    expect(await refused).toMatchObject({ result: "failed", reason: "signing-in" });
+    app.client.pause();
+    await run.client.call("agent.sign-in.stop", { agent: "codex" });
+    expect(await run.apply({ type: "signInAgent", ...target })).toMatchObject({
+      result: "started",
+    });
+    app.client.retry();
+    await connected(app.client);
+    await stop();
+    const stops = app.sockets
+      .flatMap(({ sent }) => sent)
+      .filter((frame) => frame.kind === "agent.sign-in.away.stop");
+    expect(stops).toHaveLength(0);
+  });
+
+  it("#5929: losing a start's answer stops only that attempt and an old screen cannot stop the next", async () => {
+    const run = await setUp();
+    run.place("codex");
+    run.opened();
+    await until(run.client, (state) => row(state, "codex")?.state === "not-signed-in");
+    const target = { agent: "codex", away: true } as const;
+    const start = (ref: string) =>
+      run.apply(parseBridgeCommand({ type: "signInAgent", ...target, ref }));
+    run.hold.when = (frame) =>
+      frame.t === "answer" && (frame.value as AgentSignInStart)?.result === "started";
+    const lost = start("first");
+    await expect.poll(() => run.hold.frames.length).toBe(1);
+    await run.client.connect({ url: run.address });
+    await expect(lost).rejects.toBeInstanceOf(OutcomeUnknownError);
+    run.hold.when = null;
+    await until(run.client, (state) => row(state, "codex")?.lastSignIn === "not-finished");
+    expect(await start("second")).toMatchObject({ result: "started" });
+    await run.apply(parseBridgeCommand({ type: "stopAgentSignIn", ...target, ref: "first" }));
+    const other = createEngineSession(run.client);
+    await other.apply({ type: "stopAgentSignIn", ...target, ref: "second" });
+    const sent = run.sockets
+      .flatMap(({ sent }) => sent)
+      .filter((frame) => String(frame.kind).startsWith("agent.sign-in"));
+    expect(sent.map((frame) => frame.kind)).toEqual([
+      "agent.sign-in.away",
+      "agent.sign-in.away.stop",
+      "agent.sign-in.away",
+    ]);
+    const { attempt } = sent[0]!.payload as { attempt: string };
+    expect(attempt).toEqual(expect.any(String));
+    expect(sent[1]!.payload).toEqual({ attempt });
+    expect(sent[2]!.payload).toMatchObject({ agent: "codex", attempt: expect.any(String) });
+    expect(sent[2]!.payload).not.toEqual(sent[0]!.payload);
   });
 
   it("a turn that ends because the agent is signed out shows the card with Sign in", async () => {

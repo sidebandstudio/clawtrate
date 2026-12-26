@@ -2907,6 +2907,60 @@ describe("Providers in iPhone Settings on the engine", () => {
     ).toEqual([]);
   });
 
+  it("#5929: switching sign-ins on iPhone stops the displaced one and leaving stops the second", async () => {
+    const agents = ["kiro", "copilot"] as const;
+    const starts = agents.map(() => Promise.withResolvers<unknown>());
+    const send = vi.fn(async (command: BridgeCommand) => {
+      if (command.type === "signInAgent") return starts[command.agent === "kiro" ? 0 : 1]!.promise;
+    });
+    const { renderer } = settings(
+      send,
+      { ...connected, clientId: "phone" },
+      null,
+      () => {},
+      undefined,
+      true,
+      {},
+      {
+        accounts: {
+          ...accounts,
+          accounts: agents.map((agent) => account(`${agent}:${agent}`, { status: "missing" })),
+          bindings: [],
+        },
+        engineAgents: agents.map(
+          (agent) => ({ agent, signsInBy: "code", signInCommand: "login" }) as EngineAgent,
+        ),
+      },
+    );
+    press(renderer, "providers-open");
+    for (const agent of agents) press(renderer, `providers-sign-in-start-${agent}`);
+    const answer = {
+      result: "started",
+      way: "device",
+      url: "https://example.invalid",
+      expiresAt: Date.now() + 60_000,
+    };
+    await act(async () => starts[1]!.resolve({ ...answer, code: "SECOND" }));
+    await act(async () => starts[0]!.resolve({ ...answer, code: "FIRST" }));
+    expect(textOf(renderer.root.findByProps({ testID: "providers-sign-in-code-copilot" }))).toBe(
+      "SECOND",
+    );
+    act(() => renderer.unmount());
+    const calls = send.mock.calls
+      .map(([command]) => command)
+      .filter((command) => command.type === "signInAgent" || command.type === "stopAgentSignIn");
+    expect(calls.map((command) => command.type)).toEqual([
+      "signInAgent",
+      "stopAgentSignIn",
+      "signInAgent",
+      "stopAgentSignIn",
+    ]);
+    for (const index of [0, 2]) {
+      expect(calls[index]!.ref).toEqual(expect.any(String));
+      expect(calls[index + 1]).toEqual({ ...calls[index], type: "stopAgentSignIn" });
+    }
+  });
+
   it("#5615: on iPhone, Cancel beside Kiro's code in Subscriptions stops its sign-in, and Sign in comes back once the engine has stopped it", async () => {
     const stopped = Promise.withResolvers<undefined>();
     const send = vi.fn(async (command: BridgeCommand): Promise<unknown> =>

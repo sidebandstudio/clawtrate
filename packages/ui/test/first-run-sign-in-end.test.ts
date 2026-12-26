@@ -76,7 +76,13 @@ const ACCOUNTS = [
  * test says; each stop is counted; the bridge's state is the row last given to the page, or the
  * one the host has before the page does. With `named`, that subscription's own card in place of it.
  */
-function mount(away: boolean, first: EngineAgent, strict = false, named?: GatewayAccount) {
+function mount(
+  away: boolean,
+  first: EngineAgent,
+  strict = false,
+  named?: GatewayAccount,
+  signInAttempts = true,
+) {
   let latest = first;
   let hello = 1;
   const answers: ((answer: AgentSignInStart) => void)[] = [];
@@ -86,7 +92,11 @@ function mount(away: boolean, first: EngineAgent, strict = false, named?: Gatewa
   let holding = false;
   const stops: (() => void)[] = [];
   bridge = {
-    getState: () => ({ engineAgents: [latest], accounts: { accounts: ACCOUNTS } }),
+    getState: () => ({
+      engineAgents: [latest],
+      accounts: { accounts: ACCOUNTS },
+      connection: { clientId: "viewer", signInAttempts },
+    }),
     invoke: (command: { type: string }) => {
       calls.push(command.type);
       if (command.type === "signInAgent")
@@ -234,6 +244,42 @@ const pasted = (id: string): AgentSignInStart => ({
 const count = (calls: string[], kind: string) => calls.filter((call) => call === kind).length;
 
 const FAILED = { away: "failed", here: "not-finished" } as const;
+
+it("#5929: Cancel stays cancelled when a look remounts the step, until the next press", async () => {
+  const copilot = row({ agent: "copilot", canSignIn: false, signsInBy: "page" });
+  const page = mount(true, copilot, true);
+  pages.push(page);
+  await page.open();
+  await page.press(W.signIn);
+  await page.answer(0, started(true, "first"));
+  await page.press(W.cancel);
+  await page.reconnect();
+  await page.give({ ...copilot, state: "looking" });
+  await page.give(copilot);
+  expect(page.calls).toEqual(["signInAgent", "stopAgentSignIn"]);
+  await page.press(W.signIn);
+  await page.answer(1, started(true, "second"));
+  expect(page.codeShown()).toBe("SYNTHETIC-CODE");
+});
+
+it("#5929: an older engine gets no automatic replacement on reconnect", async () => {
+  const page = mount(
+    true,
+    row({ agent: "copilot", canSignIn: false, signsInBy: "page" }),
+    false,
+    undefined,
+    false,
+  );
+  pages.push(page);
+  await page.open();
+  await page.press(W.signIn);
+  await page.answer(0, started(true, "first"));
+  await page.reconnect();
+  expect(page.codeShown()).toBeNull();
+  expect(page.calls).toEqual(["signInAgent"]);
+  await page.press(W.signIn);
+  expect(page.calls).toEqual(["signInAgent", "signInAgent"]);
+});
 
 // How the page gets the row's states against the start's answer.
 const ORDERS = {
