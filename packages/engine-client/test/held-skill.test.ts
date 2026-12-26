@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type * as Fs from "node:fs";
 import { dirname, join } from "node:path";
 import { setImmediate } from "node:timers/promises";
@@ -21,7 +21,7 @@ afterEach(() => {
   disk.open = undefined;
 });
 
-it.each(["unchanged", "edited"])(
+it.each(["unchanged", "edited", "in a replacement folder"])(
   "#6117: saving a skill retries the read of its front matter while locked, then finds it %s",
   async (state) => {
     const { address, home, clock } = await engine([]);
@@ -30,7 +30,8 @@ it.each(["unchanged", "edited"])(
     const name = "notes";
     const path = join(home, "bots", botId, "skills", name, "SKILL.md");
     mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(path, "---\nname: notes\nversion: 2\n---\n\nBefore.\n");
+    const before = "---\nname: notes\nversion: 2\n---\n\nBefore.\n";
+    writeFileSync(path, before);
     const { hash } = await me.apply({ type: "readBotSkill", botId, name });
     const held = Promise.withResolvers<void>();
     disk.open = (opened) => {
@@ -52,8 +53,19 @@ it.each(["unchanged", "edited"])(
     await setImmediate();
     disk.open = undefined;
     if (state === "edited") writeFileSync(path, "Changed elsewhere.");
+    if (state === "in a replacement folder") {
+      const folder = join(home, "bots", botId);
+      const old = join(home, "previous");
+      renameSync(folder, old);
+      mkdirSync(dirname(path), { recursive: true });
+      copyFileSync(join(old, "bot.json"), join(folder, "bot.json"));
+      writeFileSync(path, before);
+    }
     clock.advance(100);
-    if (state === "edited") {
+    if (state === "in a replacement folder") {
+      expect(await result).toMatchObject({ reason: "No such bot." });
+      expect(readFileSync(path, "utf8")).toBe(before);
+    } else if (state === "edited") {
       expect(await result).toEqual(new Error(CHANGED_SINCE_READ));
       expect(readFileSync(path, "utf8")).toBe("Changed elsewhere.");
     } else {

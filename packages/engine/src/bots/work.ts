@@ -109,6 +109,7 @@ import {
   profileShut,
   restore,
   revert,
+  saveBotMatches,
   seeMemory,
   writtenByPerson,
 } from "../memory/index.ts";
@@ -949,6 +950,7 @@ export function botReaders(options: {
       if (typeof botId !== "string") return { refused: BAD_READ };
       const row = record.view((state) => state.bot(botId));
       if (row?.status !== "ready" && row?.failure !== "missing") return { refused: NO_SUCH_BOT };
+      if (!saveBotMatches(options, botId)) return { refused: NO_SUCH_BOT };
       // Queued file work can defer the change to the record, but the read already knows the path.
       const missing = () => {
         const { title, reason } = missingFolderWords(row.name, join(botsRoot, botId));

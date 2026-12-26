@@ -83,6 +83,7 @@ async function setUp(name: string, ...failures: string[]) {
     original,
     path,
     peer,
+    profile,
     ping,
     read,
     save,
@@ -443,3 +444,64 @@ it("#6117: a queued edit also needs the original bot when its turn comes", async
   expect(e.attempts).toEqual([0]);
   expect(e.read()).toBe(before);
 });
+
+it("#6117: an item edit follows an earlier held write to its archive", async () => {
+  const e = await setUp("archive/memory.md", "EBUSY");
+  const memory = join(e.botsRoot, botId, "MEMORY.md");
+  writeFileSync(memory, before);
+  const id = e.memory()[0]!.id;
+  const other = await owner(e.server.port);
+  const archive = e.save();
+  await e.ping();
+  const edit = other.call("bot.memory.item", { botId, id, text });
+  await e.ping(other);
+  const during = readFileSync(memory, "utf8");
+  e.clock.advance(100);
+  expect(await archive).toMatchObject({ ok: true });
+  expect(await edit).toMatchObject({ ok: true });
+  expect(during).toBe(before);
+  expect(readFileSync(memory, "utf8")).toBe(text);
+  expect(e.read().startsWith(text)).toBe(true);
+  expect(e.read().match(/<!-- archived /g)).toHaveLength(1);
+});
+
+it("#6117: a held replacement keeps its place ahead of a later archive write", async () => {
+  const e = await setUp("MEMORY.md", "EBUSY");
+  const name = "archive/memory.md";
+  const archive = join(e.botsRoot, botId, name);
+  mkdirSync(dirname(archive), { recursive: true });
+  writeFileSync(archive, before);
+  const edit = e.peer.call("bot.memory.item", { botId, id: e.memory()[0]!.id, text });
+  await e.ping();
+  const replace = e.peer.call("bot.file.write", { botId, name, hash: hashText(before), text });
+  await e.ping();
+  e.clock.advance(100);
+  expect(await edit).toMatchObject({ ok: true });
+  expect(await replace).toMatchObject({ ok: false, reason: "stale" });
+  expect(readFileSync(archive, "utf8").startsWith(before)).toBe(true);
+});
+
+it.each(["initial read", "retry"])(
+  "#6117: a blocked item lookup releases the profile ruled out on the %s",
+  async (when) => {
+    const e = await setUp("MEMORY.md");
+    const id = e.memory()[0]!.id;
+    const profile = join(e.profile, "USER.md");
+    writeFileSync(profile, before);
+    disk.held = when === "retry" ? profile : e.path;
+    const edit = e.peer.call("bot.memory.item", { botId, id, text });
+    await e.ping();
+    if (when === "retry") {
+      disk.held = e.path;
+      e.clock.advance(100);
+    }
+    const add = e.peer.call("profile.memory.add", { text: "New profile item." });
+    await e.ping();
+    const during = readFileSync(profile, "utf8");
+    disk.held = undefined;
+    e.clock.advance(100);
+    expect(await edit).toMatchObject({ ok: true });
+    expect(await add).toMatchObject({ ok: true });
+    expect(during).toContain("New profile item.");
+  },
+);

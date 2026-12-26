@@ -72,12 +72,22 @@ export interface MemoryPlace {
 }
 
 /** An app save can wait for a file. Only its synchronous call sees this check. */
-export type SaveCheck = (
-  place: MemoryPlace,
-  botId: string,
-  possible?: (key: string) => boolean,
-) => (key: string) => void;
+export interface SaveCheck {
+  bot(place: MemoryPlace, botId: string): boolean;
+  possible(matches: (key: string) => boolean): void;
+  reserve(...keys: string[]): void;
+}
 const saveChecks = new WeakMap<EngineRecord, SaveCheck>();
+
+/** A skill save reads the file before sending its write. Pin the bot for that read too. */
+export function saveBotMatches(place: MemoryPlace, botId: string): boolean {
+  return saveChecks.get(place.record)?.bot(place, botId) ?? true;
+}
+
+function appSave(place: MemoryPlace, botId: string): SaveCheck | undefined {
+  if (botId && !saveBotMatches(place, botId)) throw new BotError("not-found", "no such bot");
+  return saveChecks.get(place.record);
+}
 
 export function withSaveCheck<T>(record: EngineRecord, check: SaveCheck, call: () => T): T {
   const previous = saveChecks.get(record);
@@ -1483,7 +1493,7 @@ export function addItem(
   if (scope === "task" && (taskId === undefined || !own(taskId))) {
     throw new BotError("not-found", "that conversation is gone");
   }
-  saveChecks.get(place.record)?.(place, botId)(keyOf(botId, fileFor(scope, taskId ?? "")));
+  appSave(place, botId)?.reserve(keyOf(botId, fileFor(scope, taskId ?? "")));
   const source: MemorySource = from === undefined ? PERSON : { by: "person", from };
   remember(place, botId, taskId ?? "", scope, text, source, at);
 }
@@ -1503,8 +1513,14 @@ export function changeItem(
   const line = text === null ? null : itemText(text);
   // A lock may prevent even reading the item. Until it can be identified, keep later
   // writes to its possible files in order. Reading a candidate alone never waits on a save.
-  const reserve = saveChecks.get(place.record)?.(place, botId, (key) =>
-    files.some((file) => keyOf(botId, file) === key),
+  const save = appSave(place, botId);
+  let checked = 0;
+  save?.possible((key) =>
+    files.some(
+      (file, index) =>
+        index >= checked &&
+        (keyOf(botId, file) === key || (line !== null && keyOf(botId, archiveOf(file)) === key)),
+    ),
   );
   for (const file of files) {
     const key = keyOf(botId, file);
@@ -1519,13 +1535,15 @@ export function changeItem(
           const item = memoryItems(content).find((each) => itemId(key, each.text) === id);
           found = item !== undefined;
           if (item === undefined) return undefined;
-          reserve?.(key);
           const next = changeMemoryItem(content, item, line);
           const now = memoryItems(next).find((each) => each.start === item.start)?.text;
           // A person can change a link and then put it back. Each edit supersedes the bot's
           // correction even if its words stay the same.
           if (line !== null && now !== undefined && next !== content) {
+            save?.reserve(key, keyOf(botId, archiveOf(file)));
             entry = recordReplaced(place, botId, file, item.text, now, PERSON, at);
+          } else {
+            save?.reserve(key);
           }
           return next;
         },
@@ -1548,6 +1566,7 @@ export function changeItem(
       throw error;
     }
     if (found) return;
+    checked++;
   }
   const theirs = shutFrom(place);
   if (
@@ -1620,7 +1639,7 @@ export function writtenByPerson<T>(
   write: () => T,
 ): T {
   const file = chatNotesAt(place, botId, path) ?? memoryFileAt(path);
-  saveChecks.get(place.record)?.(place, botId)(file ? keyOf(botId, file) : `bot/${botId}/${path}`);
+  appSave(place, botId)?.reserve(file ? keyOf(botId, file) : `bot/${botId}/${path}`);
   if (file === undefined) return write();
   heldNotes(place, file);
   try {

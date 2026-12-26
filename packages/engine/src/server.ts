@@ -276,27 +276,33 @@ const MAX_WAITING_SAVES = 32;
 const SAVE_WAITING = "Another save is still waiting for this file. Try again.";
 interface FileSave {
   connection: Connection;
-  blocks?: (key: string) => boolean;
+  possible?: (key: string) => boolean;
+  keys?: string[];
   sameBot?: () => boolean;
   retries: number;
   cancel?: () => void;
 }
 
-/** Recheck a delayed write before it can read or change the bot's memory. */
+/** Recheck a delayed save and reserve all files it will change before writing any of them. */
 function checkSave(save: FileSave, saves: Set<FileSave>): SaveCheck {
-  return (place, botId, possible) => {
-    if (botId) {
-      if (save.retries === 0) save.sameBot = sameSaveBot(place, botId);
-      else if (!save.sameBot?.()) throw new BotError("not-found", "no such bot");
-    }
-    if (possible) save.blocks ??= possible;
-    return (key) => {
-      save.blocks = (other) => other === key;
+  return {
+    bot(place, botId) {
+      if (save.retries > 0) return save.sameBot?.() === true;
+      save.sameBot = sameSaveBot(place, botId);
+      return true;
+    },
+    possible(matches) {
+      if (!save.keys) save.possible = matches;
+    },
+    reserve(...keys) {
+      save.keys = keys;
+      delete save.possible;
       for (const earlier of saves) {
         if (earlier === save) break;
-        if (earlier.blocks?.(key)) throw new BotError("unavailable", asMessage(SAVE_WAITING));
+        if (keys.some((key) => earlier.keys?.includes(key) ?? earlier.possible?.(key)))
+          throw new BotError("unavailable", asMessage(SAVE_WAITING));
       }
-    };
+    },
   };
 }
 
@@ -3815,8 +3821,7 @@ export async function startEngineServer(options: EngineServerOptions): Promise<E
           removed: () => deviceId !== undefined && devices.name(deviceId) === undefined,
         };
         const call = () => direct(scopes, frame, connection, caller, role);
-        const answer =
-          save && frame.t === "call" ? withSaveCheck(record, checkSave(save, saves), call) : call();
+        const answer = save ? withSaveCheck(record, checkSave(save, saves), call) : call();
         if (answer instanceof Promise) return void answer.then(reply);
         return reply(answer);
       }
