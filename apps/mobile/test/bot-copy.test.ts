@@ -5,7 +5,14 @@
 import "./row-gestures.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { readBotFile, writeBotFile, type Bot, type BotFile } from "@clawtrate/core";
+import {
+  readBotFile,
+  sha256Hex,
+  utf8Bytes,
+  writeBotFile,
+  type Bot,
+  type BotFile,
+} from "@clawtrate/core";
 import { createElement, Fragment, useState, type ComponentProps } from "react";
 import { act, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
 import { waitForScreen as settle } from "./fixtures/render.ts";
@@ -234,6 +241,20 @@ async function choose(renderer: ReactTestRenderer, word: string) {
   await heldMenu(one(renderer, "bot-otto"))!.choose(word);
 }
 
+/** Share… on Otto, and its sheet once it shows what the file holds. */
+async function shareSheet(renderer: ReactTestRenderer) {
+  await choose(renderer, "Share…");
+  await settle(() =>
+    all(renderer, "share-bot-send").some((each) => !each.props.accessibilityState.disabled),
+  );
+}
+
+/** Share…, then the sheet's Share. */
+async function share(renderer: ReactTestRenderer) {
+  await shareSheet(renderer);
+  await press(one(renderer, "share-bot-send"));
+}
+
 const named = (chat: EngineChat, name: string) =>
   chat.me.client.state.bots.find((each) => each.name === name);
 
@@ -267,13 +288,15 @@ const sharing: ShareFile = async (_name, bytes) => {
   shared.push(bytes);
   return "shared";
 };
-/** The picture in the next file Share… hands over. */
-async function pictureShared() {
+/** The next file Share… hands over, read. */
+async function fileShared() {
   await settle(() => shared.length > 0);
   const read = readBotFile(shared.shift()!);
   if (!read.ok) throw new Error(read.reason);
-  return read.file.picture;
+  return read.file;
 }
+/** The picture in the next file Share… hands over. */
+const pictureShared = async () => (await fileShared()).picture;
 
 describe("a bot copied, shared and added from a file on iPhone", () => {
   it("F-048: on iPhone, Duplicate… asks only for the copy's name, keeps a refused name with the engine's reason under it, and opens the copy it makes", async () => {
@@ -319,7 +342,7 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
       return "shared";
     });
     const { renderer } = await home({ shareFile });
-    await choose(renderer, "Share…");
+    await share(renderer);
     await settle(() => shared.length > 0);
     expect(shared[0]!.name).toBe("otto.clawtrate-bot.json");
     const read = readBotFile(shared[0]!.bytes);
@@ -335,21 +358,65 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     const viewers: Viewer[] = [];
     const shareFile = vi.fn<ShareFile>(async (_name, _bytes, viewer) => {
       viewers.push(viewer);
-      return "shared";
+      return "dismissed";
     });
     const shown = { active: true };
     const { chat, renderer } = await home({ shareFile }, shown);
-    await choose(renderer, "Share…");
+    await share(renderer);
     await settle(() => viewers.length === 1);
     expect(viewers[0]!.gone()).toBe(false);
     shown.active = false;
     await redraw(chat);
     expect(viewers[0]!.gone()).toBe(true);
+    expect(all(renderer, "share-bot")).toHaveLength(0);
     shown.active = true;
     await redraw(chat);
-    await choose(renderer, "Share…");
+    await share(renderer);
     await settle(() => viewers.length === 2);
     expect(viewers[1]!.gone()).toBe(false);
+  });
+
+  it("F-049: on iPhone, Share… first shows Otto's name, model and whole job, and hands on exactly that: the job left out with its switch off, and a longer Personality never, which the sheet says", async () => {
+    const { chat, renderer } = await home({ shareFile: sharing });
+    await shareSheet(renderer);
+    expect(textOf(one(renderer, "share-bot-title"))).toBe("Share Otto");
+    expect(textOf(one(renderer, "share-bot-name"))).toBe("Otto");
+    expect(textOf(one(renderer, "share-bot-model"))).toBe("Codex picks");
+    expect(textOf(one(renderer, "share-bot-job-text"))).toBe("Helps with the garden.");
+    expect(one(renderer, "share-bot-job").props.isOn).toBe(true);
+    expect(all(renderer, "share-bot-personality")).toHaveLength(0);
+    await press(one(renderer, "share-bot-send"));
+    expect(await fileShared()).toMatchObject({ name: "Otto", job: "Helps with the garden." });
+    // Sent, the sheet has nothing more to do.
+    expect(all(renderer, "share-bot")).toHaveLength(0);
+
+    await shareSheet(renderer);
+    await act(async () => one(renderer, "share-bot-job").props.onIsOnChange(false));
+    expect(all(renderer, "share-bot-job-text")).toHaveLength(0);
+    await press(one(renderer, "share-bot-send"));
+    expect((await fileShared()).job).toBeNull();
+
+    const soul = "Helps with the garden.\n\nThe spare key is under the marigolds.\n";
+    const now = await chat.me.apply({ type: "readBotExport", botId: chat.botId });
+    const before = now.files["SOUL.md"];
+    if (before.state !== "present") throw new Error(before.state);
+    await chat.me.apply({
+      type: "writeBotInstruction",
+      botId: chat.botId,
+      name: "SOUL.md",
+      content: soul,
+      expectedHash: sha256Hex(utf8Bytes(before.text)),
+      stamp: stamp(chat.me.client),
+    });
+    await shareSheet(renderer);
+    expect(textOf(one(renderer, "share-bot-personality"))).toBe("Personality isn't included.");
+    expect(all(renderer, "share-bot-job")).toHaveLength(0);
+    await press(one(renderer, "share-bot-send"));
+    await settle(() => shared.length > 0);
+    const text = new TextDecoder().decode(shared[0]);
+    expect(text).not.toContain("garden");
+    expect(text).not.toContain("marigolds");
+    expect((await fileShared()).job).toBeNull();
   });
 
   it("#1458: on iPhone, Share… writes Otto's photo drawn again at most 128 pixels a side, with none of what the camera wrote into it", async () => {
@@ -359,7 +426,7 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
       Buffer.concat([png(600, 400), Buffer.from("Exif camera place")]),
     );
     native.png = (px) => png(px, px, 200).toString("base64");
-    await choose(renderer, "Share…");
+    await share(renderer);
     // 42 points at the scale of 3: iOS draws out of sight in whole points.
     expect(await pictureShared()).toBe(urlOf(png(126, 126, 200)));
     expect(native.drawn).toEqual([{ href: photo, px: 126 }]);
@@ -370,7 +437,7 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
     const large = await onDisk(chat, Buffer.concat([png(600, 400), Buffer.alloc(40_000)]));
     // At the largest side it is still too large for a file, as a photo's PNG can be.
     native.png = (px) => png(px, px, px === 126 ? 30_000 : 0).toString("base64");
-    await choose(renderer, "Share…");
+    await share(renderer);
     expect(await pictureShared()).toBe(urlOf(png(96)));
     expect(native.drawn).toEqual([
       { href: large, px: 126 },
@@ -380,10 +447,10 @@ describe("a bot copied, shared and added from a file on iPhone", () => {
 
   it("#1458: on iPhone, Share… writes no picture for a bot with none, or with one too large to draw, and draws nothing", async () => {
     const { chat, renderer } = await home({ shareFile: sharing });
-    await choose(renderer, "Share…");
+    await share(renderer);
     expect(await pictureShared()).toBeNull();
     await onDisk(chat, png(60_000, 60_000));
-    await choose(renderer, "Share…");
+    await share(renderer);
     expect(await pictureShared()).toBeNull();
     expect(native.drawn).toEqual([]);
   });
