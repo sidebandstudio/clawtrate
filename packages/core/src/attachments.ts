@@ -327,7 +327,7 @@ export class AttachmentStore {
     for (const id of ids) this.entries.delete(id);
   }
 
-  /** Forget what a page handed over and no message took: it is gone, and nothing else names them. */
+  /** Forget what a page handed over and no message took: it is gone, and nothing else names it. */
   releasePage(page: number): void {
     for (const [id, entry] of this.entries) if (entry.page === page) this.entries.delete(id);
   }

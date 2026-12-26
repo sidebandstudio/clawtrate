@@ -157,8 +157,7 @@ let host: Host | null = null;
 /** The host lets go of what it holds of `files`: nothing here sends them any more. */
 export function letGoFiles(files: readonly Attached[], from: Pick<Host, "send"> | null = host) {
   const attachmentIds = heldIds(files);
-  if (attachmentIds.length > 0)
-    void from?.send({ type: "releaseAttachments", attachmentIds });
+  if (attachmentIds.length > 0) void from?.send({ type: "releaseAttachments", attachmentIds });
 }
 // A draft's files go with it: with its chat, its bot or its computer.
 onDropped((which) => {
@@ -185,8 +184,8 @@ function letGoOfGoneChats(now: number) {
 
 const LOOK_MS = 60_000;
 /**
- * While the app is drawn, the host hears each minute which files still wait here, in every chat. One
- * it doesn't have any more says so on its chip then, not only at Send.
+ * While the app is drawn, the host hears each minute which files still wait here, in every chat.
+ * One it doesn't have any more says so on its chip then, not only at Send.
  */
 export function followHeldFiles(bridge: Host): () => void {
   host = bridge;

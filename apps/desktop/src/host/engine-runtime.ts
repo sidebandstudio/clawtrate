@@ -213,7 +213,7 @@ export async function startEngineRuntime(
       engine: true,
     },
     // The engine's file limits and words: the desktop window and the web host on the engine both
-    // hold their files here. A browser's page can go without a word, so its files have a time limit.
+    // hold their files here. A browser's page can go without a word: its files have a time limit.
     policy: {
       attachments:
         options.kind === "desktop"
