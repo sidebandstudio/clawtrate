@@ -20,7 +20,7 @@ import { act, createElement, useSyncExternalStore, type ReactElement } from "rea
 import type { ReactTestInstance, ReactTestRenderer } from "react-test-renderer";
 import { mount, stubAnimationFrames } from "./fixtures/render.ts";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createAttached, type Attached } from "../src/attached.ts";
+import { createAttached, DeviceFull, type Attached } from "../src/attached.ts";
 import { historyStamps } from "../src/bot-files.ts";
 import type * as GatewayReadModule from "../src/gateway-read.ts";
 import { createDrafts, DRAFTS_KEY, draftKey, type Drafts } from "../src/drafts.ts";
@@ -63,6 +63,10 @@ const native = vi.hoisted(() => ({
   sizes: new Map<string, number>(),
   /** What exists in the stand-in file system. */
   exists: new Set<string>(),
+  /** Why a move fails, when one does. */
+  moveFails: null as Error | null,
+  /** The free space the system reports, in bytes. */
+  free: 64_000_000_000,
 }));
 
 vi.mock("react-native", async () => {
@@ -200,6 +204,7 @@ vi.mock("expo-file-system", () => {
       native.exists.delete(this.uri);
     }
     moveSync(to: { uri: string }) {
+      if (native.moveFails) throw native.moveFails;
       native.asked.push(["move", this.uri, to.uri]);
       native.exists.delete(this.uri);
       native.exists.add(to.uri);
@@ -236,7 +241,12 @@ vi.mock("expo-file-system", () => {
   return {
     File,
     Directory,
-    Paths: { cache: { uri: CACHE, parentDirectory: { uri: "file:///library/" } } },
+    Paths: {
+      cache: { uri: CACHE, parentDirectory: { uri: "file:///library/" } },
+      get availableDiskSpace() {
+        return native.free;
+      },
+    },
   };
 });
 
@@ -793,6 +803,25 @@ describe("the system's pickers (host/pickers.ts)", () => {
     expect(native.exists.has(kept)).toBe(true);
     pickers.remove(kept);
     expect(native.asked).toEqual([["delete", kept]]);
+  });
+
+  it("#6052: a copy that can't be moved is put down to a full device only when the system reports less free space than the file needs", () => {
+    const pickers = createPickers(device, paste);
+    const at = "file:///cache/Pasted/A1.png";
+    native.exists = new Set([at]);
+    native.sizes.set(at, 4_000_000);
+    try {
+      native.moveFails = new Error("The operation couldn't be completed.");
+      native.free = 20_000_000;
+      expect(() => pickers.keep(at, "f0")).toThrow(DeviceFull);
+      // With room to spare, the failure is something else.
+      native.free = 64_000_000_000;
+      expect(() => pickers.keep(at, "f0")).toThrow("The operation couldn't be completed.");
+      expect(() => pickers.keep(at, "f0")).not.toThrow(DeviceFull);
+    } finally {
+      native.moveFails = null;
+      native.free = 64_000_000_000;
+    }
   });
 
   it("#6052: a phone restored from a backup deletes at launch the kept files no draft or waiting message names: those of a session it no longer has, and those its drafts lost", async () => {
@@ -1880,7 +1909,7 @@ describe("files and the end of the app, on the engine", () => {
     const storage = memoryStorage();
     const first = await launch(storage);
     first.pickers.keep = () => {
-      throw new Error("No space left on the device.");
+      throw new DeviceFull();
     };
     first.attached.add(A, [chosen(first.pickers, "shelf.png", "image/png", SHOT)]);
     const [chip] = first.attached.get(A);
@@ -1899,6 +1928,19 @@ describe("files and the end of the app, on the engine", () => {
     expect(
       attachedView(pad.attached.get(A), { taskKey: A, text: "", steer: false }, null).rows[0]!.line,
     ).toBe("Won't be kept if Clawtrate closes. This iPad is full.");
+  });
+
+  it("#6052: a file whose copy can't be kept for another reason than a full device says only that it won't be kept if Clawtrate closes", async () => {
+    const { attached, pickers } = await launch(memoryStorage());
+    pickers.keep = () => {
+      throw new Error("The operation couldn't be completed.");
+    };
+    attached.add(A, [chosen(pickers, "shelf.png", "image/png", SHOT)]);
+    const view = attachedView(attached.get(A), { taskKey: A, text: "", steer: false }, null);
+    expect(view.rows.map((row) => [row.line, row.refused])).toEqual([
+      ["Won't be kept if Clawtrate closes.", false],
+    ]);
+    expect(view.sendReason).toBeNull();
   });
 
   it("#6052: a kept file whose copy is gone at launch, for any other reason, says so on its chip as one kept 30 days does", async () => {

@@ -47,8 +47,11 @@ export type Chip = {
   keptAt?: number;
   /** Nothing is left of it to send: it goes without it. */
   gone?: true;
-  /** Its copy couldn't be kept, as on a full device, which this names: it is lost if the app closes. */
-  unkept?: Device;
+  /**
+   * Its copy couldn't be kept: it is lost if the app closes. The device, when that was because it
+   * is full.
+   */
+  unkept?: Device | true;
 };
 
 export type Attached = {
@@ -101,6 +104,13 @@ const NONE: readonly Chip[] = Object.freeze([]);
 const KEPT_MS = 30 * 24 * 60 * 60_000;
 /** Deleted tasks' drafts remembered at most, for a pick or send still under way. */
 const MAX_DROPPED = 50;
+
+/** A copy `Pickers.keep` couldn't move because the device is out of space. */
+export class DeviceFull extends Error {
+  constructor() {
+    super("The device is out of space.");
+  }
+}
 
 /** A send that Forget overtook: nothing of it comes back. */
 export class Forgotten extends Error {
@@ -219,8 +229,8 @@ export function createAttached(
     if (!keeping) return file;
     try {
       return { ...file, uri: keeping.pickers.keep(file.uri, keeping.folder), keptAt: Date.now() };
-    } catch {
-      return { ...file, unkept: keeping.device };
+    } catch (error) {
+      return { ...file, unkept: error instanceof DeviceFull ? keeping.device : true };
     }
   };
 

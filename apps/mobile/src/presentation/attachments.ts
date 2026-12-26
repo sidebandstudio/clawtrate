@@ -28,9 +28,11 @@ export const ATTACH_WORDS = {
   unread: "Couldn't be read. Remove it and add it again.",
   /** A file kept with its draft that is gone, as after 30 days: the desktop's words. */
   notKept: "Wasn't kept. Add it again.",
-  /** A file whose copy couldn't be kept with its draft, on a full iPhone or iPad. */
-  notKeptIfClosed: (device: "iPhone" | "iPad") =>
-    `Won't be kept if Clawtrate closes. This ${device} is full.`,
+  /** A file whose copy couldn't be kept with its draft; on a full iPhone or iPad, it says so. */
+  notKeptIfClosed: (device: "iPhone" | "iPad" | true) =>
+    device === true
+      ? "Won't be kept if Clawtrate closes."
+      : `Won't be kept if Clawtrate closes. This ${device} is full.`,
   /** A name or type the gateway can't be given (`validateAttachmentMeta`). */
   cannotName: "Its name or type can't be sent.",
   /** Send's reason while a file is over its limit: the desktop's words. */
@@ -112,7 +114,7 @@ export function attachedView(
     uri: string;
     error: string | null;
     gone?: true;
-    unkept?: "iPhone" | "iPad";
+    unkept?: "iPhone" | "iPad" | true;
   }>,
   message: { taskKey: string; text: string; steer: boolean; replyToId?: string | null },
   given: SendLimits | null,

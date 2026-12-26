@@ -18,6 +18,7 @@ import { fromBase64 } from "@clawtrate/core";
 import * as DocumentPicker from "expo-document-picker";
 import { Directory, File, Paths } from "expo-file-system";
 import * as ImagePicker from "expo-image-picker";
+import { DeviceFull } from "../attached.ts";
 
 /** A file the person chose: the app's copy, with its name, type and size. */
 export type PickedFile = { uri: string; name: string; mimeType: string; bytes: number };
@@ -63,7 +64,10 @@ export type Pickers = {
   read(uri: string): Promise<string>;
   /** Keep a file given back to be edited, from its base64, as a new copy; the copy's address. */
   write(content: string): Promise<string>;
-  /** Move a copy into the app's own `folder`, out of the cache, under a new name; its address. */
+  /**
+   * Move a copy into the app's own `folder`, out of the cache, under a new name; its address. Throws
+   * `DeviceFull` when that failed for want of space.
+   */
   keep(uri: string, folder: string): string;
   /**
    * The copies `keep` put in `folder`, by name: each one's address, in order, or null where it is
@@ -88,6 +92,9 @@ export type Pickers = {
 const EDITED = "Edited";
 /** The folders in the app's cache the pickers put their copies in, and nothing else. */
 const COPIES = ["ImagePicker", "DocumentPicker", "Pasted", EDITED];
+/** Room iOS keeps for itself: with less free beyond a file, writing it fails for want of space. */
+const FULL_BELOW = 100 * 1024 * 1024;
+
 /** Where copies kept with drafts go (`keep`), a folder for each session in it. */
 const keptRoot = () => new Directory(Paths.cache.parentDirectory, "Application Support", "Drafts");
 
@@ -195,11 +202,20 @@ export function createPickers(device: CameraCheck, paste: NativePaste): Pickers 
       return copy.uri;
     },
     keep: (uri, folder) => {
-      const into = new Directory(keptRoot(), folder);
-      into.create({ intermediates: true, idempotent: true });
-      const copy = new File(into, `${Date.now()}-${(written += 1)}`);
-      new File(uri).moveSync(copy);
-      return copy.uri;
+      const file = new File(uri);
+      try {
+        const into = new Directory(keptRoot(), folder);
+        into.create({ intermediates: true, idempotent: true });
+        const copy = new File(into, `${Date.now()}-${(written += 1)}`);
+        file.moveSync(copy);
+        return copy.uri;
+      } catch (error) {
+        // Expo passes on no error code, so the free space the system reports says if it was room.
+        // shortcut: another failure with this little room left is put down to it too; read the
+        // error's code once Expo passes it on.
+        if (Paths.availableDiskSpace < file.size + FULL_BELOW) throw new DeviceFull();
+        throw error;
+      }
     },
     kept: (folder, names) => {
       const into = new Directory(keptRoot(), folder);
