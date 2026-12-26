@@ -185,6 +185,8 @@ test.describe("ask about a pdf behaviour", () => {
   }) => {
     await openGuide(page);
     await goTo(page, 1, "Tell someone");
+    // Select All ends at the last mounted text layer. Page 30 must be in the range before it draws.
+    await expect(pdfPage(page, 30).locator(".pdf-text")).toBeEmpty({ timeout: 20_000 });
     await reader(page).getByTestId("pdf-scroll").focus();
     await page.keyboard.press("ControlOrMeta+a");
     await expect(action(page)).toBeVisible();
