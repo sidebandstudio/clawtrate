@@ -532,7 +532,7 @@ function BotPanel({
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useLandOnTab(ref, accountId);
+  void accountId;
   return (
     <div
       ref={ref}
