@@ -710,6 +710,9 @@ export const callSettleIdOf = (startId: string): string =>
 export const isCallSettleId = (id: unknown): id is string =>
   typeof id === "string" && /^call-settle:[0-9a-f]{32}$/.test(id);
 
+/** Why a read is refused whose answer is longer than the engine sends: a client asks for less. */
+export const ANSWER_TOO_LARGE = "too large";
+
 /** A reaction is at most this many bytes in UTF-8. */
 /** The most of a call's input, as JSON, a work item keeps (`WorkItem.input`). */
 export const ITEM_INPUT_MAX_BYTES = 64 * 1024;
@@ -1894,6 +1897,11 @@ export interface Turn {
    * waits, queued, until it can. Not there for a turn sent for the engine's own computer.
    */
   worksOn?: string;
+  /**
+   * Its run took steps this page leaves out, as it was read with `steps: false`. Only in such a page
+   * of `task.history`, and never on a turn that took none.
+   */
+  stepsLeftOut?: true;
 }
 
 /**
@@ -4882,7 +4890,8 @@ export type ServerFrame =
   | { t: "answer"; id: string; ok: true; value: unknown }
   /**
    * `connectionId`: with `already-connected`, the id of the account row already kept. `botIds`: with
-   * `own-skill`, the bots that have one.
+   * `own-skill`, the bots that have one. `oldest`: with `ANSWER_TOO_LARGE` for a page of
+   * `task.history`, the id of its oldest message, which the page before it is read from.
    */
   | {
       t: "answer";
@@ -4892,6 +4901,7 @@ export type ServerFrame =
       kind?: string;
       connectionId?: string;
       botIds?: string[];
+      oldest?: string;
     }
   /** With `changed`, `tasks` holds only the tasks that changed since the shell before it. */
   | ({ t: "shell"; changed?: ShellChanges } & Shell)

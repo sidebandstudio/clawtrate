@@ -828,14 +828,20 @@ export const TASK_READERS: Record<string, Reader> = {
     const taskId = optionalText(payload, "taskId");
     const before = optionalText(payload, "before");
     const pages = paging(payload);
-    if (typeof taskId !== "string" || typeof before !== "string" || pages === undefined) {
+    const { steps = true } = payload;
+    if (
+      typeof taskId !== "string" ||
+      typeof before !== "string" ||
+      typeof steps !== "boolean" ||
+      pages === undefined
+    ) {
       return { refused: "Bad read." };
     }
     const from = db
       .prepare("SELECT ordinal FROM messages WHERE id = ? AND task_id = ?")
       .get(before, taskId);
     if (from === undefined) return { refused: "That message is not in the task." };
-    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal) }) };
+    return { value: page(db, taskId, { limit: pages.limit, before: Number(from.ordinal), steps }) };
   },
 
   /**

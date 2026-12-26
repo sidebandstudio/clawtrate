@@ -1265,6 +1265,44 @@ describe("reads", () => {
     expect(last.value).toMatchObject({ messages: [{ text: "Message 1" }], earlier: false });
   });
 
+  it("#5905: a page too large names its oldest message, and leaves its runs' steps out when asked", async () => {
+    const record = testRecord();
+    const taskId = newTask(record);
+    const does = (kind: string, payload: Record<string, unknown>) =>
+      expect(run(record, kind, payload).receipt.status).toBe("accepted");
+    for (const n of [1, 2, 3]) {
+      say(record, taskId, `Message ${n}`);
+      const turnId = record.snapshot(taskId).turns.at(-1)!.id;
+      does("turn.begin", { turnId });
+      const step = { turnId, kind: "command", title: "ls", status: "completed" };
+      for (let i = 0; n === 2 && i < 5; i += 1)
+        does("turn.item", { ...step, itemId: `step-${i}`, detail: "y".repeat(1024 * 1024) });
+      does("turn.message", { turnId, messageId: `reply-${n}`, text: `Reply ${n}`, whole: true });
+      does("turn.end", { turnId, status: "finished" });
+    }
+    const peer = await owner((await serve(record)).port);
+    const ids = record.snapshot(taskId).messages.map((message) => message.id);
+    const from = { taskId, before: ids[4] };
+
+    const refused = await ask(peer, "task.history", { ...from, limit: 3 });
+    expect(refused).toMatchObject({ ok: false, reason: "too large", oldest: ids[1] });
+
+    type Read = { messages: { id: string }[]; turns: Record<string, unknown>[]; items: unknown[] };
+    const bare = await ask(peer, "task.history", { ...from, limit: 3, steps: false });
+    const page = bare.value as Read;
+    expect(page.messages.map(({ id }) => id)).toEqual(ids.slice(1, 4));
+    expect(page.items).toEqual([]);
+    // Only the run that took steps says that they are left out.
+    expect(page.turns.map((turn) => turn.stepsLeftOut)).toEqual([undefined, true]);
+
+    // An app that doesn't ask is sent every step, and no such word.
+    const small = await ask(peer, "task.history", { taskId, before: ids[2] });
+    for (const turn of (small.value as Read).turns) expect(turn).not.toHaveProperty("stepsLeftOut");
+    const bad = await ask(peer, "task.history", { ...from, steps: "no" });
+    expect(bad).toMatchObject({ ok: false, reason: "Bad read." });
+    expect(bad).not.toHaveProperty("oldest");
+  });
+
   it("refuses a rename to a caller that may only read", async () => {
     const record = testRecord();
     const taskId = newTask(record);
