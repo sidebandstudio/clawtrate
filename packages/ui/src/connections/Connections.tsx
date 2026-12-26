@@ -380,11 +380,7 @@ export function useConnectionsSection({
     if (landing !== null) land(landing);
   }, [landing, first, land]);
   // Another engine has its own accounts and bots: its list, with nothing chosen on the one before.
-  useMachineChange(useLastVerified(state.connection), () => {
-    setPage({ page: "list" });
-    setOver(null);
-    setBotId(null);
-  });
+  useMachineChange(useLastVerified(state.connection), () => {});
 
   // With no account listed, as on a reconnect, what was open over its page goes and stays gone.
   useEffect(() => {
