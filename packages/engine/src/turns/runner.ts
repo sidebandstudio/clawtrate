@@ -3246,8 +3246,7 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
       ...(choice.model === undefined ? {} : { model: choice.model }),
       folder: createHash("sha256").update(bot.folder).digest("hex").slice(0, 32),
     };
-    // What a restart's attempt resumes on, as the record has it now: held to it again before its
-    // input goes, whatever changed while its session opened.
+    // Hold the turn to these settings again after waiting for skills or resuming on a restart.
     const resumedOn = record.view((state) => settingsOf(state, task.id, task.botId));
     const looked = onlyAnswers ? undefined : changes?.outside(task.botId);
     const begun = resuming
@@ -3382,15 +3381,17 @@ export function createTurnRunner(options: TurnRunnerOptions): TurnRunner {
         checkLimits();
         return finish(turn, "stopped");
       }
-      // Its bot moved to another model, subscription or other setting while its session opened:
-      // never given its input on what it was not begun on, it ends as the restart ends a turn.
-      if (
-        resuming &&
-        record.view((state) => settingsOf(state, task.id, task.botId)) !== resumedOn
-      ) {
-        setImmediate(() => void closeSession(turn.taskId, held));
-        const now = record.view((state) => settingsOf(state, task.id, task.botId));
-        return endedByRestart(turn, settingsMoved(resumedOn, now));
+      // Placing and linking skills can both wait. Give the message only to the current program.
+      const withSkills =
+        machine === undefined && bot.onlyAnswers === undefined && skills !== undefined;
+      const now = resuming || withSkills ? settings() : resumedOn;
+      if (now !== resumedOn) {
+        if (resuming) {
+          setImmediate(() => void closeSession(turn.taskId, held));
+          return endedByRestart(turn, settingsMoved(resumedOn, now));
+        }
+        waitsAgain(turn, settingsChangedLine(canSendAgain(turn)));
+        return void closeSession(turn.taskId, held);
       }
       // Checked again once its session is open, before the program is given anything: the folder
       // on disk, and for a retry the folder it may run in. A changed one gives it nothing, and the

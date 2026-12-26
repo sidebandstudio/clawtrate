@@ -15,7 +15,7 @@ import {
   type ScriptStep,
   type TurnFailure,
 } from "@clawtrate/agents";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -582,6 +582,48 @@ describe("a task's new agent conversation", () => {
     expect(handedIn(claude.prompts[1])).toBeUndefined();
     expect(await e.lines()).toEqual([carriedOnLine("claude")]);
   });
+
+  it.each(["agent", "subscription"])(
+    "#2112: only the new %s gets a message after a switch during skill linking",
+    async (change) => {
+      const first = agent("first", [[say("Previous.")]]);
+      const next = agent("next", [[say("Current.")]]);
+      const home = realpathSync(tempDir("other-subscription-"));
+      const closed = vi.fn();
+      const e = await engine({
+        codex: {
+          ...first.adapter,
+          async openSession(input) {
+            if (input.home === home) return next.adapter.openSession(input);
+            const session = await first.adapter.openSession(input);
+            return {
+              ...session,
+              close() {
+                closed();
+                return session.close();
+              },
+            };
+          },
+        },
+        claude: next.adapter,
+      });
+      const add = { agent: "codex", name: "Other", home };
+      const update =
+        change === "agent"
+          ? { agent: "claude" }
+          : { subscription: made(await command(e.peer, "subscription.add", add)) };
+      hold();
+      await e.send("Make a chart", undefined, async () => {
+        await vi.waitFor(() => expect(skillSteps.waiting).toHaveLength(1));
+        await command(e.peer, "bot.update", { botId: e.botId, ...update });
+        letGo();
+      });
+      expect(first.prompts).toEqual([]);
+      expect(closed).toHaveBeenCalledTimes(first.opened.length);
+      expect(next.prompts).toHaveLength(1);
+      expect(next.prompts[0]).toContain("Make a chart");
+    },
+  );
 
   it("#2112: a skill added in Settings during linking reaches the next session once", async () => {
     const atOpen: boolean[] = [];
