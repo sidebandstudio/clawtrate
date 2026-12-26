@@ -728,6 +728,8 @@ export function removal(row: BotRow | undefined, at: number, extra: Payload = {}
   }));
 }
 
+const FOLDER_IN_USE = "The bot's folder is still in use.";
+
 /** Ask to stop work only if the folder moves. Until then a second delete must wait. */
 export function stoppingRemoval(
   state: StateView,
@@ -735,8 +737,7 @@ export function stoppingRemoval(
   at: number,
   extra: Payload = {},
 ): Decision {
-  if (row && state.botWorkWaiting(row.id, "bot.remove"))
-    return { refused: "The bot's folder is still in use." };
+  if (row && state.botWorkWaiting(row.id, "bot.remove")) return { refused: FOLDER_IN_USE };
   return removal(row, at, { ...extra, stopWork: true });
 }
 
@@ -1901,6 +1902,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
         return stoppingRemoval(state, state.bot(botId), command.at, deletedBy(state, command));
       }
       if (state.botTurnRunning(botId)) return { refused: WORKING };
+      if (state.botWorkWaiting(botId, "bot.remove")) return { refused: FOLDER_IN_USE };
       return removal(state.bot(botId), command.at, deletedBy(state, command));
     }),
 
@@ -1913,7 +1915,7 @@ export const BOT_DECIDERS: Record<string, Decider> = {
       // to close before it touches the files.
       if (state.botActiveTurns(botId).some((id) => !state.turn(id)?.stopRequested))
         return { refused: WORKING };
-      if (state.botWorkWaiting(botId)) return { refused: "The bot's folder is still in use." };
+      if (state.botWorkWaiting(botId)) return { refused: FOLDER_IN_USE };
       return requestWrite(state.bot(botId), ["removed"], ({ id, removedEntry }) => ({
         kind: "bot.purge",
         payload: { botId: id, entry: removedEntry, ...deletedBy(state, command) },

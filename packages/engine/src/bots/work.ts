@@ -338,6 +338,9 @@ export function botEffectHandlers(
       const folder = join(botsRoot, botId);
       try {
         return await retryBotMove(folder, () => {
+          // Undo of a make is only for a bot nobody has used, even during a retry.
+          if (payload.makeId !== undefined && record.view((state) => state.usedByPerson(botId)))
+            throw new BotError("changed", "the bot has been used since it was made");
           // Import Undo has no permission to stop a turn that started during a wait.
           if (!payload.stopWork && record.view((state) => state.botTurnRunning(botId)))
             throw new BotError("unavailable", "the bot is working on a task");
@@ -349,7 +352,9 @@ export function botEffectHandlers(
         if (
           payload.failed !== true ||
           (error instanceof BotError &&
-            (error.code === "file-busy" || error.code === "move-denied"))
+            (error.code === "file-busy" ||
+              error.code === "move-denied" ||
+              error.code === "changed"))
         )
           throw error;
         clearUnfinishedCreate(botsRoot, botId);
@@ -361,8 +366,10 @@ export function botEffectHandlers(
       await closeBot(botId);
       const entry = entryOf(payload) ?? "";
       const { createdAt } = heldNow(botId);
-      const bot = await retryBotMove(join(botsRoot, ".removed", entry), () =>
-        restoreBot(botsRoot, entry, createdAt),
+      const bot = await retryBotMove(
+        join(botsRoot, ".removed", entry),
+        () => restoreBot(botsRoot, entry, createdAt),
+        join(botsRoot, botId),
       );
       return { bot };
     }),

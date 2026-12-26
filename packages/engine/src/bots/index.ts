@@ -2014,12 +2014,19 @@ export function removeTaskNotes(root: string, id: string, taskId: string): void 
 }
 
 /** Keep the first folder across waits. Each attempt checks its settings and destination again. */
-export async function retryBotMove<T>(source: string, move: () => T): Promise<T> {
+export async function retryBotMove<T>(
+  source: string,
+  move: () => T,
+  restoredAt?: string,
+): Promise<T> {
   let seen: Folder | undefined;
   for (let retries = 0; ; retries++) {
     try {
-      if (seen) confirmFolders([seen]);
-      else seen = seeFolder(source);
+      if (!seen) seen = seeFolder(source);
+      // Another Undo can put this exact folder back while we wait.
+      else if (restoredAt && entryAt(source) === undefined)
+        confirmFolders([{ ...seen, path: restoredAt }]);
+      else confirmFolders([seen]);
       return move();
     } catch (error) {
       const code = codeOf(error);
