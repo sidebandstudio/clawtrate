@@ -68,6 +68,7 @@ import {
 import {
   createAgentWork,
   setUpStarter,
+  type StartAwayProgram,
   type StartSetUpProgram,
   SIGN_IN_END_WAIT_MS,
   type SetUpChild,
@@ -380,6 +381,8 @@ function setUpWork(
     cwd?: string;
     /** Starts the installers and sign-ins in place of the stand-in. */
     start?: StartSetUpProgram;
+    /** Starts the sign-ins from another device; none of the tests here runs a real program. */
+    startAway?: StartAwayProgram;
     /** Stand-in adapters in place of the two over stand-in programs. */
     agents?: ReadonlyMap<string, AgentAdapter>;
     /** On Windows, the computer's programs, made up. */
@@ -400,6 +403,7 @@ function setUpWork(
   const platform = options.platform ?? "darwin";
   const setUp = {
     start: options.start ?? stand.start,
+    ...(options.startAway === undefined ? {} : { startAway: options.startAway }),
     platform,
     home,
     fetch: fetcher.get,
@@ -2216,6 +2220,198 @@ describe("a sign-in", () => {
     await until(() => expect(entry("codex").signingIn).toBe(false));
     expect(entry("codex").lastSignIn).toBe("not-finished");
     expect(stand.children[2]!.ends).toBe(1);
+  });
+
+  /**
+   * Claude Code's sign-in under way, on this computer or `away`, by code from another device, and
+   * of a `named` subscription or its own; then a look that has its answer from before the sign-in
+   * was saved, and gives it when the test says: the engine's own, or a person's Check again.
+   */
+  async function lookedTooEarly({ away = false, named = false, checkAgain = false } = {}) {
+    const stand = setUpStand();
+    const e = setUpWork({
+      start: stand.start,
+      startAway: (launch) =>
+        Object.assign(stand.start(launch), {
+          address: Promise.resolve("https://claude.ai/oauth/authorize?code=true"),
+          write: () => true,
+        }),
+    });
+    placeProgram(e.folder, "claude");
+    const work = named ? e.addSubscription("claude") : undefined;
+    const target = work === undefined ? { agent: "claude" } : { subscription: work.id };
+    const started = await e.call(away ? "agent.sign-in.away" : "agent.sign-in", target);
+    expect(started).toMatchObject({ value: { result: "started" } });
+    const row = () =>
+      work === undefined
+        ? e.entry("claude")
+        : e.work.signInOf({ id: work.id, agent: "claude", isDefault: false })!;
+    const looks = () => e.claude.state.calls.filter(({ args }) => args[0] === "auth").length;
+    const before = looks();
+    const early = gate();
+    e.claude.state.gate = early.promise;
+    if (checkAgain) void e.call("agents.look", { subscription: work?.id ?? "claude", fresh: true });
+    else e.clock.advance(SIGN_IN_LOOK_MS);
+    await until(() => expect(looks()).toBe(before + 1));
+    e.claude.state.gate = undefined;
+    const child = stand.children[0]!;
+    /** How many looks began after that one. */
+    const later = () => looks() - before - 1;
+    return { ...e, child, early, target, row, later, home: work?.home };
+  }
+  const WAYS = [false, true].flatMap((away) =>
+    [false, true].flatMap((named) =>
+      [false, true].map((checkAgain) => ({ away, named, checkAgain })),
+    ),
+  );
+
+  it.each(WAYS)(
+    "#5858: a look that began before a sign-in was saved never says it didn't finish (away $away, named $named, Check again $checkAgain)",
+    async (way) => {
+      const { claude, call, child, early, target, row, later } = await lookedTooEarly(way);
+      if (way.away)
+        expect(await call("agent.sign-in.code", { ...target, code: "a-code" })).toEqual({
+          value: { result: "sent" },
+        });
+      claude.state.signed = "yes";
+      child.exit(0);
+      await settle();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      expect(row()).toMatchObject({ state: "ready", lastSignIn: "finished" });
+      expect(later()).toBe(1);
+    },
+  );
+
+  it("#5858: a sign-in that ended with no one signed in still says so, after one look from after its end", async () => {
+    for (const [away, lastSignIn] of [
+      [false, "not-finished"],
+      [true, "failed"],
+    ] as const) {
+      const { child, early, row, later } = await lookedTooEarly({ away });
+      child.exit(1);
+      await settle();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      expect(row()).toMatchObject({ state: "not-signed-in", lastSignIn });
+      expect(later()).toBe(1);
+    }
+  });
+
+  it("#5858: a sign-in is looked at once after its end when no look was under way, or when that one says signed in", async () => {
+    const alone = await lookedTooEarly();
+    alone.early.open();
+    await until(() => expect(alone.entry("claude").lookedAt).toBe(SIGN_IN_LOOK_MS));
+    alone.child.exit(0);
+    await until(() => expect(alone.row().signingIn).toBe(false));
+    expect(alone.row().lastSignIn).toBe("not-finished");
+    expect(alone.later()).toBe(1);
+
+    // Saved before that look asked, which gives its answer after the end: nothing is left to ask.
+    const e = setUpWork();
+    placeProgram(e.folder, "claude");
+    await e.call("agent.sign-in", { agent: "claude" });
+    e.claude.state.signed = "yes";
+    const held = gate();
+    e.claude.state.gate = held.promise;
+    const looks = () => e.claude.state.calls.filter(({ args }) => args[0] === "auth").length;
+    const before = looks();
+    void e.call("agents.look", { subscription: "claude", fresh: true });
+    await until(() => expect(looks()).toBe(before + 1));
+    e.stand.children[0]!.exit(0);
+    await settle();
+    held.open();
+    await until(() => expect(e.entry("claude").signingIn).toBe(false));
+    expect(e.entry("claude").lastSignIn).toBe("finished");
+    await settle();
+    expect(looks()).toBe(before + 1);
+  });
+
+  it.each([
+    ["stopped", false, "not-finished"],
+    ["stopped", true, "not-finished"],
+    ["out of time", false, "not-finished"],
+    ["out of time", true, "expired"],
+    ["on a folder since replaced", false, null],
+    ["on a folder since replaced", true, null],
+    ["left as the engine closes", false, null],
+    ["left as the engine closes", true, null],
+  ] as const)(
+    "#5858: a sign-in %s while a look after its end is waited for ends as it did before (away %s)",
+    async (how, away, lastSignIn) => {
+      const e = await lookedTooEarly({ away, named: true });
+      const { work, clock, call, claude, child, early, target, row, later } = e;
+      claude.state.signed = "yes";
+      child.exit(0);
+      await settle();
+      expect(row().signingIn).toBe(true);
+      if (how === "stopped")
+        expect(await call(away ? "agent.sign-in.away.stop" : "agent.sign-in.stop", target)).toEqual(
+          { value: { result: "stopped" } },
+        );
+      // The look's own deadline is over first: then the one after the sign-in's end is under way.
+      if (how === "out of time") {
+        claude.state.gate = new Promise(() => {});
+        clock.advance(LOOK_DEADLINE_MS);
+        await until(() => expect(later()).toBe(1));
+        clock.advance(SIGN_IN_LIMIT_MS);
+      }
+      if (how === "on a folder since replaced") {
+        renameSync(e.home!, join(tempDir("before-"), "home"));
+        mkdirSync(e.home!);
+      }
+      if (how === "left as the engine closes") await work.close();
+      early.open();
+      await until(() => expect(row().signingIn).toBe(false));
+      // Long enough for a look too many to have asked.
+      for (let i = 0; i < 5; i += 1) await settle();
+      expect(row().lastSignIn).toBe(lastSignIn);
+      expect(later()).toBe(how === "out of time" ? 1 : 0);
+    },
+  );
+
+  it("#5858: a login completed by code on another device is looked at again at once after an early look", async () => {
+    const looks = {
+      now: { found: true, signedIn: false } as AgentLook,
+      gate: undefined as Promise<void> | undefined,
+      begun: 0,
+    };
+    const login = Promise.withResolvers<"completed" | "expired" | "failed">();
+    const adapter = {
+      kind: "codex",
+      async look() {
+        const { now, gate } = looks;
+        looks.begun += 1;
+        await gate;
+        return now;
+      },
+      deviceSignIn: async () => ({
+        started: {
+          url: "https://auth.openai.com/codex/device",
+          code: "ABCD-EFGH",
+          ended: login.promise,
+          stop: async () => {},
+          exited: Promise.resolve(),
+        },
+      }),
+    } as unknown as AgentAdapter;
+    const { call, entry } = setUpWork({ agents: new Map([["codex", adapter]]) });
+    expect(await call("agent.sign-in.away", { agent: "codex" })).toMatchObject({
+      value: { result: "started", way: "device" },
+    });
+    const early = gate();
+    looks.gate = early.promise;
+    void call("agents.look", { subscription: "codex", fresh: true });
+    await until(() => expect(looks.begun).toBe(2));
+    looks.now = { found: true, signedIn: true };
+    looks.gate = undefined;
+    login.resolve("completed");
+    await settle();
+    early.open();
+    // No time passes on the engine's clock: its next look every few seconds isn't waited for.
+    await until(() => expect(entry("codex").signingIn).toBe(false));
+    expect(entry("codex")).toMatchObject({ state: "ready", lastSignIn: "finished" });
+    expect(looks.begun).toBe(3);
   });
 
   it("ended for a removal, is waited for only so long: a program that won't end is said not to have", async () => {
