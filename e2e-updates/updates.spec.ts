@@ -65,6 +65,13 @@ const folderWait = PRIVATE_DIRECTORIES_TIMEOUT_MS + 5_000;
 const checkWait = 30_000;
 
 /**
+ * How long the app's own window may take to draw its sidebar, which waits for the engine. The
+ * first starts share a Windows runner with an installer being built, and one drew it just after
+ * 30 s.
+ */
+const sidebarWait = 60_000;
+
+/**
  * A long wait's limit, also added to the running test's deadline. The rest of the
  * deadline stays the spec's usual time for the app's start, clicks and short checks,
  * so a slow run ends at this wait and its own message, not the test's (#577).
@@ -191,10 +198,12 @@ const test = base.extend<{
           });
           // On Windows the title row draws inside .app while the engine starts. The
           // shell that handles the Settings shortcut is ready once the rail appears.
-          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }));
+          const { timeout } = longWait(sidebarWait);
+          await within("sidebar drawn", page.locator(".rail").waitFor({ timeout: 0 }), timeout);
           return page;
         } catch (cause) {
-          // What the app printed, its data folder and its window say where its start stopped.
+          // What the app printed, its data folder and its window say where its start stopped. A
+          // page can be its own address, and 300 KB of it held the report up for minutes.
           let files: string;
           try {
             files = readdirSync(profile).join(", ");
@@ -206,7 +215,7 @@ const test = base.extend<{
             .innerText({ timeout: 2_000 })
             .catch((error: Error) => error.message.split("\n")[0]);
           throw new Error(
-            `${(cause as Error).message}\nProcess: ${app.exitCode ?? "running"}\nData folder: ${files}\nWindow: ${shown?.url() ?? "none"} ${JSON.stringify(text ?? "")}\nApp output:\n${output}`,
+            `${(cause as Error).message}\nProcess: ${app.exitCode ?? "running"}\nData folder: ${files}\nWindow: ${shown?.url().slice(0, 200) ?? "none"} ${JSON.stringify(text ?? "")}\nApp output:\n${output}`,
             { cause },
           );
         }
