@@ -6,6 +6,7 @@
 import { createServer, type Server, type ServerOptions } from "node:https";
 import type { Outcome } from "../../apps/desktop/packaging/windows-beta.ts";
 import { WINDOWS_BETA_FEED_URL } from "../../apps/desktop/packaging/windows-feed.ts";
+import { isNewer, parseVersion } from "../../apps/desktop/src/main/update/version.ts";
 import {
   signatureAddress,
   signedFeed,
@@ -22,19 +23,44 @@ const ONE_FILE = signedFeedAddress(FEED)!.pathname;
 const TWO_FILES = [FEED.pathname, signatureAddress(FEED).pathname];
 
 /**
+ * The first version whose app asks for `feed.signed` (#5739). A trial can start from or try an older
+ * build, which knows only the two files: that is right for it, and says nothing about the one file.
+ */
+export const ONE_FILE_SINCE = "0.2.245";
+
+/**
  * The case whose server has no `feed.signed`, as a site from before that file: the app must take the
  * feed and its signature from the two files beside it, through a whole upgrade.
  */
 export const TWO_FILES_CASE: Outcome = "busy-upgrade";
 
-/** What one read of the feed asks for in the case `name`, in order. */
-export const feedRead = (name: Outcome): string[] =>
-  name === TWO_FILES_CASE ? [ONE_FILE, ...TWO_FILES] : [ONE_FILE];
-
-/** What the last read of the feed asked for: every read asks for the one file first. */
+/** What the last read of the feed asked for: a read starts at the one file, or without it at the feed. */
 export function lastFeedRead(requests: readonly string[]): string[] {
   const asked = requests.filter((path) => path === ONE_FILE || TWO_FILES.includes(path));
-  return asked.slice(Math.max(asked.lastIndexOf(ONE_FILE), 0));
+  const one = asked.lastIndexOf(ONE_FILE);
+  return asked.slice(Math.max(one < 0 ? asked.lastIndexOf(TWO_FILES[0]!) : one, 0));
+}
+
+/**
+ * Whether the app that calls itself `version` read the feed in the case `name` as that version must,
+ * and for the case's record: what it read and must read, why, and whether that proves the one file.
+ */
+export function feedReadBy(name: Outcome, version: string | null, requests: readonly string[]) {
+  const read = lastFeedRead(requests);
+  const running = parseVersion(version);
+  const old = running !== null && isNewer(parseVersion(ONE_FILE_SINCE)!, running);
+  const expected = old
+    ? TWO_FILES
+    : name === TWO_FILES_CASE
+      ? [ONE_FILE, ...TWO_FILES]
+      : [ONE_FILE];
+  const ok = running !== null && read.join() === expected.join();
+  let why = `builds from ${ONE_FILE_SINCE} on read the one file, and the server has it`;
+  if (running === null) why = "the app gave no version, so what it must read is unknown";
+  else if (old) why = `builds before ${ONE_FILE_SINCE} know only the two files`;
+  else if (name === TWO_FILES_CASE)
+    why = `builds from ${ONE_FILE_SINCE} on ask for the one file first, and this case's server has none`;
+  return { ok, seen: { version, read, expected, why, provesOneFile: ok && read.length === 1 } };
 }
 
 /** The feed with one more byte, which its signature does not cover. */

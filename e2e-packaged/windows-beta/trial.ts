@@ -12,8 +12,9 @@
 // whose certificate comes from a throwaway root the trial puts in the machine's trusted roots. The
 // app's own feed address and release keys do the rest. The trial starts the app with a named data
 // folder and a debugging port, so its engine runs the scripted agent: no agent program runs. The
-// server has the feed's files as the site does, `feed.signed` with them, except in `busy-upgrade`,
-// where the app must read the feed and its signature from the two files (staging.ts). The case:
+// server has the feed's files as the site does, `feed.signed` with them, except in `busy-upgrade`.
+// Which of them the app must read depends on its own version, and the record's `feedRead` says
+// which it read and why (staging.ts). The case:
 //
 // - `idle-upgrade` and `busy-upgrade`: the predecessor, with a bot, its main task and a second task
 //   with history, is offered the candidate, downloads it and restarts into it, idle or with a run
@@ -92,7 +93,7 @@ import {
   walkWindow,
   withoutMarkers,
 } from "./first-window.ts";
-import { feedRead, lastFeedRead, staging, uncovered } from "./staging.ts";
+import { feedReadBy, staging, uncovered } from "./staging.ts";
 
 export const CASES = [
   "idle-upgrade",
@@ -356,7 +357,7 @@ async function setUp(page: PlaywrightPage): Promise<Holdings> {
 const snapshot = (page: PlaywrightPage) =>
   page.evaluate(`${UPDATES}.get()`) as Promise<UpdateSnapshot>;
 
-/** A check on the running track, to its answer, which must come from the files the case serves. */
+/** A check on the running track, to its answer, read from the files the running version must read. */
 async function checkForUpdate(page: PlaywrightPage): Promise<UpdateSnapshot> {
   const first = await snapshot(page);
   await page.evaluate(
@@ -366,12 +367,9 @@ async function checkForUpdate(page: PlaywrightPage): Promise<UpdateSnapshot> {
     const now = await snapshot(page);
     return ["checking", "not-checked"].includes(now.state.kind) ? null : now;
   });
-  const read = lastFeedRead(requests);
-  check(
-    `the app read the feed from ${feedRead(name).length === 1 ? "the one file" : "the two files, without the one"}`,
-    read.join() === feedRead(name).join(),
-    read,
-  );
+  const read = feedReadBy(name, first.runningVersion, requests);
+  result.feedRead = read.seen;
+  check("the app read the feed from the files its version must read", read.ok, read.seen);
   return checked;
 }
 
