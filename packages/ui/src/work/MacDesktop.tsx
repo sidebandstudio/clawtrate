@@ -55,11 +55,13 @@ export function MacDesktop({
 }) {
   const desktop = useRef<HTMLImageElement>(null);
   const press = useRef<Press | undefined>(undefined);
+  const held = useRef(new Map<string, string>());
   const active = !!frameId;
   useEffect(() => {
     if (active) desktop.current?.focus({ preventScroll: true });
     else {
       press.current = undefined;
+      held.current.clear();
     }
   }, [active]);
   const dispatch = (input: MacInput, start?: Press) => {
@@ -135,12 +137,24 @@ export function MacDesktop({
         const amount = Math.min(20, Math.ceil(Math.abs(delta) / (event.deltaMode === 0 ? 36 : 1)));
         dispatch({ action: "scroll", ...at, direction, amount });
       }}
+      onBlur={() => held.current.clear()}
+      onKeyUp={(event) => held.current.delete(event.code || event.key)}
       onKeyDown={(event) => {
         if (!active) return;
+        const code = event.code || event.key;
+        if (!event.repeat) held.current.delete(code);
         const input = keyboard(event);
         if (!input) return;
         event.preventDefault();
         event.stopPropagation();
+        // Only repeat a plain arrow or deletion key that went down on this picture.
+        if (event.repeat) {
+          if (input.action !== "key" || held.current.get(code) !== input.keys) return;
+        } else if (
+          input.action === "key" &&
+          /^(left|right|up|down|backspace|delete)$/.test(input.keys)
+        )
+          held.current.set(code, input.keys);
         dispatch(input);
       }}
     />
